@@ -78,7 +78,8 @@ struct PortForwardTarget: Equatable, Sendable {
 /// The Agent conversation running in a pane, as the Info pane presents it.
 struct InspectorInfoAgent: Equatable, Sendable {
     let agent: SupportedAgent
-    let conversationID: String
+    /// Nil while an Agent is running but has not yet bound a conversation ID.
+    let conversationID: String?
     /// Transcript file on this Mac. Nil for a remote conversation, and until
     /// a local one has been located.
     let sessionPath: String?

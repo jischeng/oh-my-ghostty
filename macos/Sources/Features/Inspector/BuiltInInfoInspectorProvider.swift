@@ -324,9 +324,15 @@ final class BuiltInInfoInspectorProvider {
             return
         }
         let tabID = context.tabID
-        agentDescriptorObservers[tabID] = controller.$agentResumeDescriptors
+        let descriptors = controller.$agentResumeDescriptors
             .dropFirst()
             .removeDuplicates()
+            .map { _ in () }
+        let activities = controller.$agentActivities
+            .dropFirst()
+            .removeDuplicates()
+            .map { _ in () }
+        agentDescriptorObservers[tabID] = descriptors.merge(with: activities)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -344,25 +350,90 @@ final class BuiltInInfoInspectorProvider {
         guard let surfaceID = context.surfaceID else { return nil }
         for controller in TerminalController.all {
             guard let view = controller.surfaceTree.first(where: { $0.id == surfaceID }) else { continue }
-            return agentInfo(descriptor: controller.agentResumeDescriptor(for: view), session: session)
+            return agentInfo(
+                descriptor: controller.agentResumeDescriptor(for: view),
+                activity: controller.agentActivity(for: view),
+                session: session
+            )
         }
         return nil
     }
 
     /// Presents a conversation only while it belongs to the pane's current
     /// host; a descriptor from before a connection handoff is not this pane's.
-    func agentInfo(descriptor: AgentResumeDescriptor?, session: PaneSessionContext) -> InspectorInfoAgent? {
-        guard let descriptor,
-              let binding = PaneAgentHistoryService.Binding.current(descriptor: descriptor, session: session)
-        else { return nil }
+    /// When an Agent is already running in the pane before a conversation ID is
+    /// bound, falls back to its live activity so the Info pane still shows the
+    /// active Agent and its subscription quota.
+    func agentInfo(
+        descriptor: AgentResumeDescriptor?,
+        activity: TabActivity? = nil,
+        session: PaneSessionContext
+    ) -> InspectorInfoAgent? {
+        if let descriptor {
+            if let binding = PaneAgentHistoryService.Binding.current(descriptor: descriptor, session: session) {
+                return .init(
+                    agent: binding.agent,
+                    conversationID: binding.conversationID.rawValue,
+                    // Only a local transcript is a file the user can open here.
+                    sessionPath: binding.remoteHost == nil
+                        ? agentSessionPath(agent: binding.agent, conversationID: binding.conversationID) : nil,
+                    remoteHost: binding.remoteHost
+                )
+            }
+            if descriptor.conversationID == nil,
+               AgentQuotaStore.supports(descriptor.agent),
+               let remoteHost = matchingHost(descriptor: descriptor, session: session),
+               remoteHost == nil {
+                return .init(
+                    agent: descriptor.agent,
+                    conversationID: nil,
+                    sessionPath: nil,
+                    remoteHost: nil
+                )
+            }
+            return nil
+        }
+        guard let source = activity?.source,
+              let activeAgent = SupportedAgent(rawValue: source),
+              AgentQuotaStore.supports(activeAgent),
+              sessionRemoteHost(session) == nil else {
+            return nil
+        }
         return .init(
-            agent: binding.agent,
-            conversationID: binding.conversationID.rawValue,
-            // Only a local transcript is a file the user can open here.
-            sessionPath: binding.remoteHost == nil
-                ? agentSessionPath(agent: binding.agent, conversationID: binding.conversationID) : nil,
-            remoteHost: binding.remoteHost
+            agent: activeAgent,
+            conversationID: nil,
+            sessionPath: nil,
+            remoteHost: nil
         )
+    }
+
+    private func sessionRemoteHost(_ session: PaneSessionContext) -> String? {
+        switch session.state {
+        case .local:
+            return nil
+        case .sshConnecting(let ssh):
+            return ssh.alias
+        case .sshReady(let ssh, _):
+            return ssh.transferTarget
+        }
+    }
+
+    /// Returns `Optional<String?>`: `.none` when the descriptor belongs to a
+    /// different host than `session`, `.some(nil)` for a matching local session,
+    /// or `.some(host)` for a matching remote SSH session.
+    private func matchingHost(
+        descriptor: AgentResumeDescriptor,
+        session: PaneSessionContext
+    ) -> String?? {
+        switch (descriptor.scope, session.state) {
+        case (.local, .local):
+            return .some(nil)
+        case (.remote, .sshReady(let ssh, _)):
+            guard let host = descriptor.sshReplay?.transferTarget, host == ssh.transferTarget else { return .none }
+            return .some(host)
+        default:
+            return .none
+        }
     }
 
     /// Returns the cached transcript path, locating it in the background.

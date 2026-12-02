@@ -644,9 +644,8 @@ private struct InspectorAgentSectionView: View {
 
             InfoSectionValue(
                 title: agent.agent.displayName,
-                detail: agent.conversationID,
-                help: agent.sessionPath ?? agent.conversationID,
-                detailTruncation: .middle
+                detail: nil,
+                help: agent.sessionPath ?? agent.conversationID ?? agent.agent.displayName
             ) {
                 if let icon = NSImage(named: agent.agent.assetName) {
                     Image(nsImage: icon)
@@ -660,8 +659,10 @@ private struct InspectorAgentSectionView: View {
             ForEach(agent.actions, id: \.self) { action in
                 switch action {
                 case .copyConversationID:
-                    InfoCopyRow(title: strings.copyConversationID, value: agent.conversationID,
-                                copy: actions.copy)
+                    if let conversationID = agent.conversationID {
+                        InfoCopyRow(title: strings.copyConversationID, value: conversationID,
+                                    copy: actions.copy)
+                    }
                 case .copySessionPath(let path):
                     InfoCopyRow(title: strings.copySessionPath, value: path, copy: actions.copy)
                         .help(path)
@@ -675,6 +676,8 @@ private struct InspectorAgentSectionView: View {
                     }
                 }
             }
+
+            InspectorAgentQuotaView(agent: agent, strings: strings)
         }
         .padding(.top, InfoLayout.sectionTopInset)
         .padding(.bottom, InfoLayout.sectionBottomInset)
@@ -688,9 +691,10 @@ extension InspectorInfoAgent {
         case revealSession(String)
     }
 
-    /// The transcript rows appear once the local file has been located.
+    /// Conversation and transcript rows appear once bound/located.
     var actions: [Action] {
-        [.copyConversationID] + (sessionPath.map { [.copySessionPath($0), .revealSession($0)] } ?? [])
+        (conversationID != nil ? [.copyConversationID] : [])
+            + (sessionPath.map { [.copySessionPath($0), .revealSession($0)] } ?? [])
     }
 }
 

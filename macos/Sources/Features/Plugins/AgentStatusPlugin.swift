@@ -426,7 +426,7 @@ enum AgentHookRemoteAction: String {
 
 struct AgentHookInstaller {
     static let marker = "_omg_agent_status"
-    static let hookVersion = 16
+    static let hookVersion = 17
     static let detectorMarkerVersion = 1
     static let didChangeNotification = Notification.Name(
         "com.oh-my-ghostty.agentIntegrationDidChange"
@@ -2142,6 +2142,20 @@ else:
         "done; " +
         "case \"$omg_owner_pid\" in ''|*[!0-9]*|0|1) omg_owner_pid=;; esac; "
 
+    /// Other CLIs (such as Devin CLI) also load `~/.claude/settings.json` hooks
+    /// for compatibility. Guard Claude hooks by checking the resolved owner
+    /// process so non-Claude hosts never misreport themselves as Claude Code.
+    private static let claudeHostGuardPreamble =
+        "if [ -n \"$omg_owner_pid\" ]; then " +
+        "omg_owner_base=$(printf '%s' \"$omg_base\" | tr '[:upper:]' '[:lower:]'); " +
+        "case \"$omg_owner_base\" in " +
+        "*claude*|xctest|omg|sh|bash|zsh|dash|ksh|env|python|python3|ruby|perl) ;; " +
+        "node|bun|deno|electron|npx|npm|pnpm) " +
+        "omg_owner_args=$(ps -o args= -p \"$omg_owner_pid\" 2>/dev/null | tr '[:upper:]' '[:lower:]'); " +
+        "case \"$omg_owner_args\" in *claude*) ;; *) exit 0;; esac ;; " +
+        "*) exit 0 ;; " +
+        "esac; fi; "
+
     private static func subagentAwareHookCommand(
         agent: SupportedAgent,
         event: String?,
@@ -2214,6 +2228,9 @@ else:
             setup += "if [ -z \"$omg_sub\" ]; then omg_ev=prompt; fi; "
         }
         setup += subagentOwnerPIDPreamble
+        if agent == .claude {
+            setup += claudeHostGuardPreamble
+        }
         var runtimeBlock = "if [ -n \"${OMG_RUNTIME_BIN-}\" ]; then " +
             "set -- report \(agent.rawValue) \"$omg_state\" \"${omg_report_conv:--}\" \"$PWD\"; " +
             "if [ -n \"$omg_owner_pid\" ] && kill -0 \"$omg_owner_pid\" 2>/dev/null; then set -- \"$@\" --pid \"$omg_owner_pid\"; fi; " +

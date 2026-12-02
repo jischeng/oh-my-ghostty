@@ -2786,7 +2786,7 @@ struct AgentStatusPluginTests {
 
     @Test func claudeHooksV15PassOwnerPIDHandleStopFailureAskUserQuestionSubagentStopAndUpgradeFromV14() async throws {
         let currentVersion = AgentHookInstaller.hookVersion
-        #expect(currentVersion == 16)
+        #expect(currentVersion == 17)
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }
         let claudeURL = home.appendingPathComponent(".claude/settings.json")

@@ -39,6 +39,45 @@ struct InfoStrings: Equatable, Sendable {
     var agentTitle: String { t("Agent", "Agent") }
     var copyConversationID: String { t("Copy Conversation ID", "复制会话 ID") }
     var copySessionPath: String { t("Copy Transcript Path", "复制会话文件路径") }
+    var quotaTitle: String { t("Quota", "订阅额度") }
+    var quotaCheckAction: String { t("Check Quota", "查看额度") }
+    var quotaRefreshHelp: String { t("Refresh quota", "刷新额度") }
+    var quotaLoading: String { t("Checking quota…", "正在查询额度…") }
+    var quotaAntigravityHint: String {
+        t("Runs `agy /usage` only when clicked. Never polled in the background.",
+          "仅在手动点击时执行 `agy /usage`，不会在后台自动刷新。")
+    }
+    var quotaEnableClaudeAction: String { t("Enable Claude Quota", "启用 Claude 额度") }
+    var quotaEnableClaudeHint: String {
+        t("Reads local rate limits via Claude Code's statusLine with no extra requests.",
+          "通过 Claude Code 官方 statusLine 本地读取，不产生额外请求。")
+    }
+    var quotaDisabledWindow: String { t("Off", "未启用") }
+    func quotaRemaining(_ percent: String) -> String {
+        t("\(percent) left", "剩余 \(percent)")
+    }
+    func quotaResetIn(_ countdown: String) -> String {
+        t("resets in \(countdown)", "\(countdown) 后重置")
+    }
+    var quotaSourceLocalLog: String { t("Session log", "会话日志") }
+    var quotaSourceCLI: String { t("CLI", "命令行") }
+    var quotaSourceStatusLine: String { t("statusLine", "statusLine") }
+    var quotaStaleHint: String { t("stale", "可刷新") }
+    var quotaResetCards: String { t("Reset Cards", "重置卡") }
+    var quotaUseResetCard: String { t("Use", "使用") }
+    var quotaResetConfirmTitle: String { t("Use a Codex Reset Card?", "使用 Codex 重置卡？") }
+    func quotaResetConfirmMessage(available: Int) -> String {
+        t(
+            "This will redeem 1 reset card (\(available) available) to reset eligible rate-limit windows. No card is consumed if nothing is eligible.",
+            "将消耗 1 张重置卡（当前可用 \(available) 张）以重置可重置的限额窗口。如果当前无需重置，不会扣除重置卡。"
+        )
+    }
+    var quotaResetConfirmAction: String { t("Use Reset Card", "确认使用") }
+    var quotaResetSucceeded: String { t("Rate limit reset applied.", "已使用重置卡并重置限额。") }
+    var quotaResetNothingToReset: String { t("No rate limit currently needs a reset.", "当前没有需要重置的限额，未扣除重置卡。") }
+    var quotaResetNoCredit: String { t("No reset cards available.", "暂无可用重置卡。") }
+    var quotaResetAlreadyRedeemed: String { t("This reset was already applied.", "该重置请求已生效。") }
+    var quotaDisableClaudeAction: String { t("Disable Claude statusLine", "移除 Claude statusLine") }
     var portsTitle: String { t("Ports", "端口") }
     var remoteTargetColumn: String { t("Remote Target", "远端目标") }
     var forwardedAddressColumn: String { t("Forwarded Address", "转发地址") }

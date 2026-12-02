@@ -708,11 +708,12 @@ NATIVE_UPDATES = {
     "omp": ["update"], "qoder": ["update"],
     "opencode": ["upgrade"], "pi": ["update", "--all"],
     "reasonix": ["upgrade"], "antigravity": ["update"],
-    "cursor": ["update"], "amp": ["update"],
+    "cursor": ["update"], "devin": ["update"], "amp": ["update"],
     "copilot": ["update"], "droid": ["update"],
     "kimi": ["upgrade", "--yes"],
     "hermes": ["update", "--yes", "--no-gateway-restart"],
     "grok": ["update"], "cline": ["update"], "qwen": ["update"],
+    "trae": ["update"],
 }
 
 def run(args, timeout=30):

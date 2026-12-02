@@ -1,0 +1,50 @@
+{
+  "id": "devin",
+  "displayName": "Devin",
+  "command": "devin",
+  "iconAsset": "AgentDevin",
+  "opticalScale": 0.92,
+  "process": {
+    "executables": [
+      "devin"
+    ],
+    "runtimeMarkers": [
+      "devin"
+    ]
+  },
+  "resume": {
+    "resumeArguments": [
+      "--resume",
+      "{id}"
+    ]
+  },
+  "hook": {
+    "kind": "json",
+    "dialect": "nested",
+    "path": "~/.config/devin/config.json",
+    "events": [
+      {
+        "name": "SessionStart",
+        "state": "idle"
+      },
+      {
+        "name": "UserPromptSubmit",
+        "state": "working",
+        "prompt": true
+      },
+      {
+        "name": "PreToolUse",
+        "state": "working"
+      },
+      {
+        "name": "PostToolUse",
+        "state": "working"
+      },
+      {
+        "name": "Stop",
+        "state": "done"
+      }
+    ],
+    "conversationField": "session_id"
+  }
+}

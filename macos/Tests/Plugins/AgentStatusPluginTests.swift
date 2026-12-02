@@ -131,11 +131,13 @@ struct AgentStatusPluginTests {
             .copilot: ("copilot", "AgentCopilot", 5),
             .crush: ("crush", "AgentCrushGlyph", 0),
             .cursor: ("cursor-agent", "AgentCursor", 5),
+            .devin: ("devin", "AgentDevin", 5),
             .droid: ("droid", "AgentDroidGlyph", 5),
             .grok: ("grok", "AgentGrok", 5),
             .hermes: ("hermes", "AgentHermesGlyph", 4),
             .kimi: ("kimi", "AgentKimi", 3),
             .qwen: ("qwen", "AgentQwen", 5),
+            .trae: ("trae-cli", "AgentTrae", 5),
         ]
         for agent in SupportedAgent.allCases {
             let definition = agent.definition
@@ -262,7 +264,9 @@ struct AgentStatusPluginTests {
             .omp: ["omp", "--resume=019f-test_session"],
             .opencode: ["opencode", "--session", "019f-test_session"],
             .grok: ["grok", "--resume", "019f-test_session"],
+            .devin: ["devin", "--resume", "019f-test_session"],
             .qwen: ["qwen", "--resume", "019f-test_session"],
+            .trae: ["trae-cli", "--resume", "019f-test_session"],
         ]
         for (agent, tokens) in expectedResumeTokens {
             let descriptor = AgentResumeDescriptor(

@@ -27,17 +27,20 @@ const RemoteAgent = enum {
     copilot,
     crush,
     cursor,
+    devin,
     droid,
     grok,
     hermes,
     kimi,
     qwen,
+    trae,
 
     fn commandName(self: RemoteAgent) []const u8 {
         return switch (self) {
             .qoder => "qodercli",
             .antigravity => "agy",
             .cursor => "cursor-agent",
+            .trae => "trae-cli",
             else => @tagName(self),
         };
     }
@@ -1122,7 +1125,7 @@ fn writeRemoteAgentInvocation(
         }
     } else switch (agent) {
         .codex => try writer.writeAll(" resume "),
-        .claude, .grok, .hermes, .qoder, .qwen, .reasonix => try writer.writeAll(" --resume "),
+        .claude, .devin, .grok, .hermes, .qoder, .qwen, .reasonix, .trae => try writer.writeAll(" --resume "),
         .pi => try writer.writeAll(" --session-id "),
         .omp => try writer.writeAll(" --resume="),
         .opencode => try writer.writeAll(" --session "),

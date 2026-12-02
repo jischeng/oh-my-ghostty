@@ -363,6 +363,7 @@ AGENT_ALIASES = {
     "grok": "grok",
     "hermes": "hermes",
     "cursor-agent": "cursor",
+    "devin": "devin",
     "copilot": "copilot",
     "github-copilot-cli": "copilot",
     "gh-copilot": "copilot",
@@ -373,6 +374,9 @@ AGENT_ALIASES = {
     "crush": "crush",
     "droid": "droid",
     "reasonix": "reasonix",
+    "trae-cli": "trae",
+    "traecli": "trae",
+    "trae-agent": "trae",
 }
 
 WRAPPERS = {

@@ -1,0 +1,54 @@
+{
+  "id": "trae",
+  "displayName": "Trae",
+  "command": "trae-cli",
+  "iconAsset": "AgentTrae",
+  "opticalScale": 0.9,
+  "process": {
+    "executables": [
+      "trae-cli",
+      "traecli",
+      "trae-agent",
+      "ta"
+    ],
+    "runtimeMarkers": [
+      "trae-cli",
+      "traecli"
+    ]
+  },
+  "resume": {
+    "resumeArguments": [
+      "--resume",
+      "{id}"
+    ]
+  },
+  "hook": {
+    "kind": "json",
+    "dialect": "nested",
+    "path": "~/.trae/hooks.json",
+    "events": [
+      {
+        "name": "SessionStart",
+        "state": "idle"
+      },
+      {
+        "name": "UserPromptSubmit",
+        "state": "working",
+        "prompt": true
+      },
+      {
+        "name": "PreToolUse",
+        "state": "working"
+      },
+      {
+        "name": "PostToolUse",
+        "state": "working"
+      },
+      {
+        "name": "Stop",
+        "state": "done"
+      }
+    ],
+    "conversationField": "session_id"
+  }
+}

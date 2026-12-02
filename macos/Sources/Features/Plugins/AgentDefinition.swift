@@ -15,11 +15,13 @@ enum SupportedAgent: String, CaseIterable, Codable, Identifiable, Sendable {
     case copilot
     case crush
     case cursor
+    case devin
     case droid
     case grok
     case hermes
     case kimi
     case qwen
+    case trae
 
     var id: String { rawValue }
     var definition: AgentDefinition { AgentCatalog.shared.definition(for: self) }
@@ -33,8 +35,8 @@ enum SupportedAgent: String, CaseIterable, Codable, Identifiable, Sendable {
     func normalizedTitle(_ title: String) -> String {
         switch self {
         case .codex, .qoder, .reasonix, .opencode, .amp, .antigravity,
-             .cline, .copilot, .crush, .cursor, .droid, .grok, .hermes,
-             .kimi, .qwen:
+             .cline, .copilot, .crush, .cursor, .devin, .droid, .grok, .hermes,
+             .kimi, .qwen, .trae:
             return title
         case .claude:
             guard title.contains("Claude Code") else { return title }
@@ -477,11 +479,13 @@ final class AgentCatalog: @unchecked Sendable {
             .copilot: "AgentCopilotManifest",
             .crush: "AgentCrushManifest",
             .cursor: "AgentCursorManifest",
+            .devin: "AgentDevinManifest",
             .droid: "AgentDroidManifest",
             .grok: "AgentGrokManifest",
             .hermes: "AgentHermesManifest",
             .kimi: "AgentKimiManifest",
             .qwen: "AgentQwenManifest",
+            .trae: "AgentTraeManifest",
         ]
         definitions = Dictionary(uniqueKeysWithValues: SupportedAgent.allCases.map { agent in
             guard let assetName = assetNames[agent],

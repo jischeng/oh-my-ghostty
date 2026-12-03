@@ -983,97 +983,60 @@ def main():
         if isinstance(raw_tty, str) and VALID_TTY_RE.match(raw_tty):
             tty = raw_tty
 
-    if tty:
-        procs = foreground_processes_on_tty(tty)
-        if requested_agent:
-            procs = [p for p in procs if p["agent"] == requested_agent]
-        if not procs:
-            print("{}")
-            return
-        procs.sort(key=lambda p: (0 if p["pid"] == p["pgid"] else 1, -p["started"]))
-        siblings = None
-        chosen_agent = procs[0]["agent"]
-        chosen_cwd = None
-        chosen_cid = None
-        chosen_auth = False
-        for proc in procs:
-            agent = proc["agent"]
-            if agent == "antigravity":
-                allow_cwd_fallback = True
-                if siblings is None:
-                    siblings = [
-                        p for p in all_foreground_agent_processes("antigravity")
-                        if p["tty"] != tty
-                    ]
-                if siblings:
-                    sel_cwd = os.path.realpath(read_proc_cwd(proc["pid"]) or fallback_cwd or "")
-                    for sib in siblings:
-                        sib_cwd = os.path.realpath(read_proc_cwd(sib["pid"]) or "")
-                        if sel_cwd and sib_cwd == sel_cwd:
-                            sib_cid, _, _ = resolve_antigravity_for_proc(sib, home, None, set(), False)
-                            if not sib_cid or sib_cid not in excluded:
-                                allow_cwd_fallback = False
-                                break
-                cid, resolved_cwd, auth = resolve_antigravity_for_proc(
-                    proc, home, fallback_cwd, excluded, allow_cwd_fallback
-                )
-            else:
-                cid, resolved_cwd, auth = resolve_generic_for_proc(proc, home, fallback_cwd, excluded)
-            if chosen_cwd is None and resolved_cwd:
-                chosen_cwd = resolved_cwd
-            if cid:
-                chosen_agent = agent
-                chosen_cid = cid
-                chosen_cwd = resolved_cwd or chosen_cwd
-                chosen_auth = bool(auth)
-                break
-        out = {"agent": chosen_agent, "authoritative": bool(chosen_cid and chosen_auth)}
-        if chosen_cid:
-            out["conversation_id"] = chosen_cid
-        if chosen_cwd:
-            out["cwd"] = chosen_cwd
-        print(json.dumps(out))
+    # A host-wide match cannot establish which SSH pane owns the conversation.
+    if not tty:
+        print("{}")
         return
 
-    # Plain SSH fallback without runtime record or remoteTTY: succeed ONLY when all
-    # unclaimed foreground processes for the target agent resolve to a single conversation.
-    candidates = all_foreground_agent_processes(requested_agent)
-    if not candidates:
+    procs = foreground_processes_on_tty(tty)
+    if requested_agent:
+        procs = [p for p in procs if p["agent"] == requested_agent]
+    if not procs:
         print("{}")
         return
-    by_tty = {}
-    for proc in candidates:
-        by_tty.setdefault(proc["tty"], []).append(proc)
-    resolved = []
-    single_tty = len(by_tty) == 1
-    for tty_key, tty_procs in by_tty.items():
-        tty_procs.sort(key=lambda p: (0 if p["pid"] == p["pgid"] else 1, -p["started"]))
-        tty_resolved = None
-        for proc in tty_procs:
-            if proc["agent"] == "antigravity":
-                cid, cwd, auth = resolve_antigravity_for_proc(
-                    proc, home, fallback_cwd, excluded, single_tty
-                )
-            else:
-                cid, cwd, auth = resolve_generic_for_proc(proc, home, fallback_cwd, excluded)
-            if cid:
-                tty_resolved = (proc["agent"], cid, cwd, auth)
-                break
-        if tty_resolved:
-            resolved.append(tty_resolved)
-        elif not single_tty:
-            # Another TTY has an unresolved foreground agent; refuse to guess across TTYs.
-            print("{}")
-            return
-    unique = {(a, cid) for a, cid, _, _ in resolved}
-    if len(unique) == 1:
-        agent, cid, cwd, auth = resolved[0]
-        out = {"agent": agent, "conversation_id": cid, "authoritative": bool(auth)}
-        if cwd:
-            out["cwd"] = cwd
-        print(json.dumps(out))
-    else:
-        print("{}")
+    procs.sort(key=lambda p: (0 if p["pid"] == p["pgid"] else 1, -p["started"]))
+    siblings = None
+    chosen_agent = procs[0]["agent"]
+    chosen_cwd = None
+    chosen_cid = None
+    chosen_auth = False
+    for proc in procs:
+        agent = proc["agent"]
+        if agent == "antigravity":
+            allow_cwd_fallback = True
+            if siblings is None:
+                siblings = [
+                    p for p in all_foreground_agent_processes("antigravity")
+                    if p["tty"] != tty
+                ]
+            if siblings:
+                sel_cwd = os.path.realpath(read_proc_cwd(proc["pid"]) or fallback_cwd or "")
+                for sib in siblings:
+                    sib_cwd = os.path.realpath(read_proc_cwd(sib["pid"]) or "")
+                    if sel_cwd and sib_cwd == sel_cwd:
+                        sib_cid, _, _ = resolve_antigravity_for_proc(sib, home, None, set(), False)
+                        if not sib_cid or sib_cid not in excluded:
+                            allow_cwd_fallback = False
+                            break
+            cid, resolved_cwd, auth = resolve_antigravity_for_proc(
+                proc, home, fallback_cwd, excluded, allow_cwd_fallback
+            )
+        else:
+            cid, resolved_cwd, auth = resolve_generic_for_proc(proc, home, fallback_cwd, excluded)
+        if chosen_cwd is None and resolved_cwd:
+            chosen_cwd = resolved_cwd
+        if cid:
+            chosen_agent = agent
+            chosen_cid = cid
+            chosen_cwd = resolved_cwd or chosen_cwd
+            chosen_auth = bool(auth)
+            break
+    out = {"agent": chosen_agent, "authoritative": bool(chosen_cid and chosen_auth)}
+    if chosen_cid:
+        out["conversation_id"] = chosen_cid
+    if chosen_cwd:
+        out["cwd"] = chosen_cwd
+    print(json.dumps(out))
 
 
 if __name__ == "__main__":

@@ -963,6 +963,21 @@ struct AgentRemoteConversationDiscoveryTests {
         ), python: python)
         #expect(leaderResult?.conversationID?.rawValue == convLeader)
         #expect(leaderResult?.isAuthoritative == true)
+
+        // Another SSH pane has not reported its TTY. The leader's conversation
+        // must stay unbound there even when it is the only match on the host.
+        let unboundPaneResult = try await runProbeLocally(.init(
+            agent: .antigravity,
+            connection: connection,
+            runtimeRevision: nil,
+            runtimePaneID: nil,
+            remoteTTY: nil,
+            remoteWorkingDirectory: repo.path,
+            launchedAfter: Date(),
+            excludedConversationIDs: [],
+            homeDirectoryOverride: home.path
+        ), python: python)
+        #expect(unboundPaneResult == nil)
         ptyLeader.stop()
 
         // `-c` workspace summary fallback resolves `convContinue` with `isAuthoritative == false`.

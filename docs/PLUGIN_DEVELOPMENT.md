@@ -1802,6 +1802,10 @@ Agent presentation and resume state. Recoverable disconnects first retain an
 exact conversation in the separate, inactive SSH recovery descriptor. A matching
 typed `omg +ssh` end performs the same cleanup; the next authenticated remote Fish/bash/zsh prompt remains an
 additional orphan-recovery signal (`cwd` and bash/zsh `cwdhex` are both accepted).
+SSH conversation discovery requires a TTY from the pane's managed `omgd`
+record or shell metadata. Until that TTY is available, the pane can still
+receive conversation IDs through its own Hook or TAP events. A foreground
+Agent elsewhere on the host cannot supply that pane's title or resume ID.
 Native terminal clients can also report Agent activity through OSC 7501. OMG
 uses Ghostty's program-status parser (backported from upstream commit
 `c7f68a7f48c6a5b357689eb8c2328bc2dab5d8ed`) and forwards validated reports over

@@ -19,9 +19,6 @@ actor AgentQuotaReader {
                 now: now
             )
         case .antigravity:
-            guard manual else {
-                return .awaitingManualTrigger(.antigravity)
-            }
             guard let executable = AgentQuotaCLI.findExecutable(
                 named: "agy", inPATH: environment["PATH"] ?? "/usr/bin:/bin"
             ) else {
@@ -111,9 +108,9 @@ final class AgentQuotaStore: ObservableObject {
 
     private let fetcher: Fetcher
     private let now: () -> Date
-    private let codexCacheInterval: TimeInterval
-    private let antigravityCacheInterval: TimeInterval
+    private let cacheInterval: TimeInterval
     private let failureRetryInterval: TimeInterval
+    private let antigravityManualOnly: () -> Bool
     private let cacheURL: URL?
     private var lastAttempt: [SupportedAgent: Date] = [:]
     private var inFlight: [SupportedAgent: Task<Void, Never>] = [:]
@@ -126,9 +123,9 @@ final class AgentQuotaStore: ObservableObject {
     init(
         fetcher: Fetcher? = nil,
         now: @escaping () -> Date = Date.init,
-        codexCacheInterval: TimeInterval = 5 * 60,
-        antigravityCacheInterval: TimeInterval = 15 * 60,
+        cacheInterval: TimeInterval = 15 * 60,
         failureRetryInterval: TimeInterval = 60,
+        antigravityManualOnly: (() -> Bool)? = nil,
         cacheURL: URL? = nil
     ) {
         let reader = AgentQuotaReader()
@@ -144,9 +141,9 @@ final class AgentQuotaStore: ObservableObject {
             )
         }
         self.now = now
-        self.codexCacheInterval = codexCacheInterval
-        self.antigravityCacheInterval = antigravityCacheInterval
+        self.cacheInterval = cacheInterval
         self.failureRetryInterval = failureRetryInterval
+        self.antigravityManualOnly = antigravityManualOnly ?? { OhMyGhosttySettings.shared.antigravityManualQuota }
         self.cacheURL = cacheURL ?? (usesDefaultFetcher ? Self.defaultCacheURL : nil)
         loadDiskCache()
     }
@@ -159,7 +156,7 @@ final class AgentQuotaStore: ObservableObject {
         if let existing = reports[agent] {
             return existing
         }
-        if agent == .antigravity {
+        if agent == .antigravity && antigravityManualOnly() {
             return .awaitingManualTrigger(.antigravity)
         }
         return .unavailable(agent, "")
@@ -169,16 +166,18 @@ final class AgentQuotaStore: ObservableObject {
         refreshing.contains(agent)
     }
 
-    /// Called when the Info pane displays a local supported Agent.
+    /// Called when the Info pane displays a local supported Agent (and
+    /// periodically while the Info pane remains visible).
     ///
-    /// - Antigravity: never launches `agy` automatically. Keeps existing cached
-    ///   report (if any) or leaves it in `.awaitingManualTrigger`.
-    /// - Claude: passively reads the local status-line cache file.
-    /// - Codex: prefers the active session transcript JSONL, throttled by cache.
+    /// Shared across all tabs, workspaces, and windows: reads hit the shared
+    /// memory/disk cache first and refresh at most once every 15 minutes, with
+    /// in-flight deduplication so multiple open panes never trigger duplicate
+    /// CLI calls. Antigravity stays manual-only when `antigravityManualQuota`
+    /// is enabled.
     func inspectIfNeeded(for agent: SupportedAgent, sessionPath: String?, remoteHost: String?) {
         guard remoteHost == nil, Self.supports(agent) else { return }
 
-        if agent == .antigravity {
+        if agent == .antigravity && antigravityManualOnly() {
             if reports[.antigravity] == nil {
                 reports[.antigravity] = .awaitingManualTrigger(.antigravity)
             }
@@ -191,15 +190,15 @@ final class AgentQuotaStore: ObservableObject {
             return
         }
 
-        // Codex
+        // Codex, or Antigravity when manual-only is turned off.
         let currentTime = now()
-        if let existing = reports[.codex], let last = lastAttempt[.codex] {
-            let interval = existing.availability.isAvailable ? codexCacheInterval : failureRetryInterval
+        if let existing = reports[agent], let last = lastAttempt[agent] {
+            let interval = existing.availability.isAvailable ? cacheInterval : failureRetryInterval
             if currentTime.timeIntervalSince(last) < interval {
                 return
             }
         }
-        startFetch(for: .codex, sessionPath: sessionPath, manual: false)
+        startFetch(for: agent, sessionPath: sessionPath, manual: false)
     }
 
     /// Called only when the user explicitly clicks "Check Quota" / "Refresh".
@@ -250,11 +249,10 @@ final class AgentQuotaStore: ObservableObject {
         return outcomeResult
     }
 
-    /// True when an Antigravity cached report is older than the 15-minute freshness window.
+    /// True when a cached report is older than the 15-minute freshness window.
     func isStale(_ report: AgentQuotaReport) -> Bool {
         guard report.availability.isAvailable, let readAt = report.readAt else { return false }
-        let limit = report.agent == .antigravity ? antigravityCacheInterval : codexCacheInterval
-        return now().timeIntervalSince(readAt) >= limit
+        return now().timeIntervalSince(readAt) >= cacheInterval
     }
 
     private func startFetch(for agent: SupportedAgent, sessionPath: String?, manual: Bool) {

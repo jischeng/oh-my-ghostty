@@ -190,6 +190,15 @@ extension NativeSettingsController {
     func agentOverview(_ form: NativeSettingsForm) {
         form.section(strings.terminalCodingAgentsSection)
         toggle(form, strings.agentStatusHooksLabel, \.agentStatusHooksEnabled, help: strings.agentStatusHooksHelp)
+        toggle(
+            form,
+            text("Manual quota refresh for Antigravity", "Antigravity 仅手动刷新额度"),
+            \.antigravityManualQuota,
+            help: text(
+                "Only run `agy usage` when you click Check Quota or Refresh in the Info pane. Turn off to auto-refresh every 15 minutes from cache like Codex.",
+                "开启后仅在信息栏点击「查看额度」或刷新时执行 `agy usage`；关闭后与 Codex 一样优先读缓存并每 15 分钟自动刷新。"
+            )
+        )
         let manageButton = SettingsActionButton(text("Manage…", "管理…")) { [weak self] in
             self?.presentLocalCodingAgentsSheet()
         }

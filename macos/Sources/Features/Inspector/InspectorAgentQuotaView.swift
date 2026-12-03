@@ -6,6 +6,7 @@ struct InspectorAgentQuotaView: View {
     let agent: InspectorInfoAgent
     let strings: InfoStrings
     @ObservedObject private var store = AgentQuotaStore.shared
+    @ObservedObject private var settings = OhMyGhosttySettings.shared
     @State private var claudeInstallError: String?
     @State private var showingResetConfirmation = false
     @State private var resetFeedback: String?
@@ -44,6 +45,24 @@ struct InspectorAgentQuotaView: View {
                     sessionPath: next.sessionPath,
                     remoteHost: next.remoteHost
                 )
+            }
+            .onChange(of: settings.antigravityManualQuota) { _ in
+                store.inspectIfNeeded(
+                    for: agent.agent,
+                    sessionPath: agent.sessionPath,
+                    remoteHost: agent.remoteHost
+                )
+            }
+            .task(id: agent) {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(60))
+                    guard !Task.isCancelled else { break }
+                    store.inspectIfNeeded(
+                        for: agent.agent,
+                        sessionPath: agent.sessionPath,
+                        remoteHost: agent.remoteHost
+                    )
+                }
             }
             .alert(strings.quotaResetConfirmTitle, isPresented: $showingResetConfirmation) {
                 Button(strings.cancel, role: .cancel) {}

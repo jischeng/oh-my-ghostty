@@ -244,8 +244,8 @@ enum AgentQuotaProviders {
 
     // MARK: - Antigravity
 
-    /// Runs `agy -p "/usage" --output-format json`. Called only on explicit user
-    /// click — never automatically when switching tabs or opening the Info pane.
+    /// Runs `agy usage --json`. By default called only on explicit user click
+    /// unless `agents.antigravityManualQuota` is disabled in Settings.
     static func readAntigravity(
         executable: String,
         environment: [String: String],
@@ -253,7 +253,7 @@ enum AgentQuotaProviders {
     ) throws -> AgentQuotaReport {
         let data = try AgentQuotaCLI.run(
             executable: executable,
-            arguments: ["-p", "/usage", "--output-format", "json"],
+            arguments: ["usage", "--json"],
             environment: environment,
             timeout: 25
         )
@@ -311,10 +311,15 @@ enum AgentQuotaProviders {
         guard !windows.isEmpty else {
             return .unavailable(.antigravity, "agy reported no quota")
         }
+        let rawPlan = (payload["tier"] as? String)
+            ?? (payload["plan"] as? String)
+            ?? (root["tier"] as? String)
+            ?? (root["plan"] as? String)
         return AgentQuotaReport(
             agent: .antigravity,
             availability: .available,
             source: .cli,
+            planLabel: rawPlan.map(formatPlanLabel),
             windows: windows,
             readAt: now
         )

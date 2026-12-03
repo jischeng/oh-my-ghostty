@@ -44,8 +44,8 @@ struct InfoStrings: Equatable, Sendable {
     var quotaRefreshHelp: String { t("Refresh quota", "刷新额度") }
     var quotaLoading: String { t("Checking quota…", "正在查询额度…") }
     var quotaAntigravityHint: String {
-        t("Runs `agy /usage` only when clicked. Never polled in the background.",
-          "仅在手动点击时执行 `agy /usage`，不会在后台自动刷新。")
+        t("Runs `agy usage` only when clicked. Configurable in Settings › Agents.",
+          "仅在手动点击时执行 `agy usage`，可在「设置 › Agent」中调整。")
     }
     var quotaEnableClaudeAction: String { t("Enable Claude Quota", "启用 Claude 额度") }
     var quotaEnableClaudeHint: String {

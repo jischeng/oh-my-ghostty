@@ -147,9 +147,10 @@ struct AgentQuotaStoreTests {
         }
     }
 
-    @Test func antigravityNeverAutoFetchesAndRespectsManualTrigger() async {
+    @Test func antigravityRespectsManualSettingAndAutoRefreshCache() async {
         let recorder = CallRecorder()
         var currentDate = Date(timeIntervalSince1970: 1_800_000_000)
+        var manualOnly = true
         let store = AgentQuotaStore(
             fetcher: { agent, sessionPath, manual, now in
                 await recorder.record(agent, sessionPath, manual)
@@ -161,7 +162,8 @@ struct AgentQuotaStoreTests {
                     readAt: now
                 )
             },
-            now: { currentDate }
+            now: { currentDate },
+            antigravityManualOnly: { manualOnly }
         )
 
         store.inspectIfNeeded(for: .antigravity, sessionPath: nil, remoteHost: nil)
@@ -170,13 +172,22 @@ struct AgentQuotaStoreTests {
 
         store.refreshManually(for: .antigravity, sessionPath: nil, remoteHost: nil)
         try? await Task.sleep(for: .milliseconds(50))
-        let calls = await recorder.calls
-        #expect(calls == [.init(agent: .antigravity, sessionPath: nil, manual: true)])
+        #expect(await recorder.calls == [.init(agent: .antigravity, sessionPath: nil, manual: true)])
         #expect(store.report(for: .antigravity).availability == .available)
         #expect(!store.isStale(store.report(for: .antigravity)))
 
+        // With manualOnly disabled, cache is still reused within 15 minutes and auto-refreshed after 15 minutes.
+        manualOnly = false
+        store.inspectIfNeeded(for: .antigravity, sessionPath: nil, remoteHost: nil)
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(await recorder.calls.count == 1)
+
         currentDate = currentDate.addingTimeInterval(15 * 60 + 1)
         #expect(store.isStale(store.report(for: .antigravity)))
+        store.inspectIfNeeded(for: .antigravity, sessionPath: nil, remoteHost: nil)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await recorder.calls.count == 2)
+        #expect(await recorder.calls.last?.manual == false)
     }
 
     @Test func remoteAgentsAreSkippedAndCodexRespectsCache() async {

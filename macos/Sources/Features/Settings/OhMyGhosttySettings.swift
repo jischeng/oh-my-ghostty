@@ -466,6 +466,11 @@ final class OhMyGhosttySettings: ObservableObject {
             description: "Accept normalized activity events from agent adapters.",
             requiresNewWindow: false, category: "plugins"),
         .init(
+            id: "agents.antigravityManualQuota", type: .boolean, defaultValue: "true",
+            allowedValues: nil, minimum: nil, maximum: nil,
+            description: "Only run `agy usage` when manually triggered in the Info pane.",
+            requiresNewWindow: false, category: "plugins"),
+        .init(
             id: "agents.openQuickInputOnStart", type: .boolean, defaultValue: "false",
             allowedValues: nil, minimum: nil, maximum: nil,
             description: "Open Quick Input when an agent starts without changing keyboard focus.",
@@ -924,6 +929,9 @@ final class OhMyGhosttySettings: ObservableObject {
     }
     @Published var agentStatusHooksEnabled = true {
         didSet { persist("agents.statusHooks", agentStatusHooksEnabled) }
+    }
+    @Published var antigravityManualQuota = true {
+        didSet { persist("agents.antigravityManualQuota", antigravityManualQuota) }
     }
     @Published var openQuickInputOnAgentStart = false {
         didSet {
@@ -1617,6 +1625,7 @@ final class OhMyGhosttySettings: ObservableObject {
             notificationSound = boolValue("notifications.sound", fallback: false)
             notificationSoundTone = enumValue("notifications.soundTone", fallback: .systemDefault)
             agentStatusHooksEnabled = boolValue("agents.statusHooks", fallback: true)
+            antigravityManualQuota = boolValue("agents.antigravityManualQuota", fallback: true)
             openQuickInputOnAgentStart = boolValue(
                 "agents.openQuickInputOnStart",
                 fallback: false

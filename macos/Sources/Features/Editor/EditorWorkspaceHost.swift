@@ -200,7 +200,10 @@ struct EditorWorkspaceHost<Terminal: View>: View {
                         action: { workspace.isVisible = false }
                     )
                 }
+                .fixedSize()
+                .layoutPriority(1)
             }
+            .frame(height: 28)
             .buttonStyle(.borderless)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
@@ -748,14 +751,15 @@ private struct EditorMarkdownModeSwitch: View {
     @State private var anchorBox = EditorAnchorBox()
 
     var body: some View {
-        Picker("", selection: $document.isPreviewMode) {
-            Text("Edit").tag(false)
-            Text("Preview").tag(true)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
-        .frame(width: 116)
+        EditorMarkdownModeSegmentedControl(
+            isPreviewMode: document.isPreviewMode,
+            select: { isPreview in
+                if document.isPreviewMode != isPreview {
+                    document.isPreviewMode = isPreview
+                }
+            }
+        )
+        .fixedSize()
         .background(EditorAnchorReader(box: anchorBox))
         .onHover { hovering in
             if hovering {
@@ -771,6 +775,56 @@ private struct EditorMarkdownModeSwitch: View {
         }
         .onDisappear {
             EditorHoverTooltipPresenter.shared.cancel(anchor: anchorBox)
+        }
+    }
+}
+
+struct EditorMarkdownModeSegmentedControl: NSViewRepresentable {
+    let isPreviewMode: Bool
+    let select: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(select: select) }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(
+            labels: ["Edit", "Preview"],
+            trackingMode: .selectOne,
+            target: context.coordinator,
+            action: #selector(Coordinator.activate(_:))
+        )
+        control.segmentStyle = .rounded
+        control.controlSize = .small
+        control.segmentDistribution = .fillEqually
+        control.font = .systemFont(ofSize: 11, weight: .medium)
+        control.setAccessibilityLabel("Switch Edit / Preview")
+        control.selectedSegment = isPreviewMode ? 1 : 0
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.select = select
+        let targetSegment = isPreviewMode ? 1 : 0
+        if control.selectedSegment != targetSegment {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            control.selectedSegment = targetSegment
+            CATransaction.commit()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSegmentedControl, context: Context) -> CGSize? {
+        let fitting = nsView.fittingSize
+        return CGSize(width: ceil(fitting.width), height: ceil(fitting.height))
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var select: (Bool) -> Void
+        init(select: @escaping (Bool) -> Void) { self.select = select }
+
+        @objc func activate(_ sender: NSSegmentedControl) {
+            guard (0..<2).contains(sender.selectedSegment) else { return }
+            select(sender.selectedSegment == 1)
         }
     }
 }

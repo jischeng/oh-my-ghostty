@@ -213,4 +213,43 @@ struct EditorVisibilityHostTests {
         #expect(!editorStore.isEditorCovering(surfaceID: surface.id))
         #expect(workspace.documents.count == 1)
     }
+
+    @Test func markdownModeSwitchMatchesFittingSizeAndSyncsSelectionWithoutFrameShift() throws {
+        var selectedValues: [Bool] = []
+        let host = NSHostingView(rootView: EditorMarkdownModeSegmentedControl(
+            isPreviewMode: true,
+            select: { selectedValues.append($0) }
+        ).fixedSize())
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+
+        func findSegmentedControl(in view: NSView) -> NSSegmentedControl? {
+            if let control = view as? NSSegmentedControl { return control }
+            for subview in view.subviews {
+                if let control = findSegmentedControl(in: subview) { return control }
+            }
+            return nil
+        }
+
+        let control = try #require(findSegmentedControl(in: host))
+        let initialFrame = control.frame
+        #expect(control.selectedSegment == 1)
+        #expect(control.segmentDistribution == .fillEqually)
+        #expect(host.bounds.width >= ceil(control.fittingSize.width))
+        #expect(host.bounds.height >= ceil(control.fittingSize.height))
+
+        // Programmatic switch to Edit keeps the exact same frame without overflowing or shifting.
+        host.rootView = EditorMarkdownModeSegmentedControl(
+            isPreviewMode: false,
+            select: { selectedValues.append($0) }
+        ).fixedSize()
+        host.layoutSubtreeIfNeeded()
+        #expect(control.selectedSegment == 0)
+        #expect(control.frame == initialFrame)
+
+        // User activation routes the toggled mode back through the callback.
+        control.selectedSegment = 1
+        control.sendAction(control.action, to: control.target)
+        #expect(selectedValues == [true])
+    }
 }

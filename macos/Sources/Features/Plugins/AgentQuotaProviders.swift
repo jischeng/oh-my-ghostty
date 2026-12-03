@@ -311,15 +311,10 @@ enum AgentQuotaProviders {
         guard !windows.isEmpty else {
             return .unavailable(.antigravity, "agy reported no quota")
         }
-        let rawPlan = (payload["tier"] as? String)
-            ?? (payload["plan"] as? String)
-            ?? (root["tier"] as? String)
-            ?? (root["plan"] as? String)
         return AgentQuotaReport(
             agent: .antigravity,
             availability: .available,
             source: .cli,
-            planLabel: rawPlan.map(formatPlanLabel),
             windows: windows,
             readAt: now
         )

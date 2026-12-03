@@ -53,10 +53,21 @@ struct InspectorAgentQuotaView: View {
                     remoteHost: agent.remoteHost
                 )
             }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                guard NSApplication.shared.keyWindow != nil else { return }
+                store.inspectIfNeeded(
+                    for: agent.agent,
+                    sessionPath: agent.sessionPath,
+                    remoteHost: agent.remoteHost
+                )
+            }
             .task(id: agent) {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(60))
                     guard !Task.isCancelled else { break }
+                    guard NSApplication.shared.isActive, NSApplication.shared.keyWindow != nil else {
+                        continue
+                    }
                     store.inspectIfNeeded(
                         for: agent.agent,
                         sessionPath: agent.sessionPath,

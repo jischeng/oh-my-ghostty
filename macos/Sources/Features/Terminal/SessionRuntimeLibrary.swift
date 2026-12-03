@@ -1555,6 +1555,11 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
         scroll.scrollerStyle = .overlay
         scroll.documentView = document
         scroll.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+        ])
         let heightConstraint = scroll.heightAnchor.constraint(equalToConstant: 120)
         scrollHeightConstraint = heightConstraint
         heightConstraint.isActive = true
@@ -1946,7 +1951,11 @@ private final class BackgroundSessionRowView: NSView, OMGNativeThemeApplying {
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
 
-        let row = NSStackView(views: [iconView, textStack, NSView(), badgeLabel, closeButton])
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+
+        let row = NSStackView(views: [iconView, textStack, spacer, badgeLabel, closeButton])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8

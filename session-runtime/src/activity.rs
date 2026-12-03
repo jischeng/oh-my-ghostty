@@ -228,9 +228,7 @@ impl Snapshot {
                     if !tier1_agents.iter().any(|a| a == &item.agent) {
                         tier1_agents.push(item.agent.clone());
                     }
-                    if item.state == "working"
-                        && field(&signal.metadata, ':', "phase").is_none()
-                    {
+                    if item.state == "working" && field(&signal.metadata, ':', "phase").is_none() {
                         let rec_id = field(&signal.metadata, ':', "id").unwrap_or("");
                         if osc7501_is_child_record_in_signals(
                             &item.agent,
@@ -256,8 +254,8 @@ impl Snapshot {
                         hook_conv_by_agent.retain(|(agent, _)| agent != &item.agent);
                         hook_conv_by_agent.push((item.agent.clone(), conv.clone()));
                     }
-                    let is_root = field(&signal.metadata, ';', "omg_context")
-                        .is_none_or(|s| s.is_empty());
+                    let is_root =
+                        field(&signal.metadata, ';', "omg_context").is_none_or(|s| s.is_empty());
                     if is_root {
                         t2_root_states.push((item.agent.clone(), item.state));
                     }
@@ -2287,7 +2285,11 @@ impl State {
                     let existing = self.pending.as_deref().unwrap_or(&self.records);
                     let incoming_agent = field(&effective_metadata, ':', "app")
                         .and_then(crate::agents::normalize_id);
-                    osc7501_is_child_record_in_tracker(incoming_agent.as_deref(), &raw_key, existing)
+                    osc7501_is_child_record_in_tracker(
+                        incoming_agent.as_deref(),
+                        &raw_key,
+                        existing,
+                    )
                 }
             }
         } else if tap {

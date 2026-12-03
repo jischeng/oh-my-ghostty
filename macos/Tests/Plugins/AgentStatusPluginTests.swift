@@ -118,7 +118,7 @@ struct AgentStatusPluginTests {
 
     @Test func bundledAgentCatalogDefinesHooksAndResume() {
         let expected: [SupportedAgent: (String, String, Int)] = [
-            .codex: ("codex", "AgentOpenAI", 7),
+            .codex: ("codex", "AgentOpenAI", 9),
             .claude: ("claude", "AgentClaude", 13),
             .pi: ("pi", "AgentPi", 7),
             .qoder: ("qodercli", "AgentQoder", 7),
@@ -2790,7 +2790,7 @@ struct AgentStatusPluginTests {
 
     @Test func claudeHooksV15PassOwnerPIDHandleStopFailureAskUserQuestionSubagentStopAndUpgradeFromV14() async throws {
         let currentVersion = AgentHookInstaller.hookVersion
-        #expect(currentVersion == 17)
+        #expect(currentVersion == 18)
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }
         let claudeURL = home.appendingPathComponent(".claude/settings.json")

@@ -194,6 +194,7 @@ impl Snapshot {
         let mut tier2_agents: Vec<String> = Vec::new();
         let mut hook_conv_by_agent: Vec<(String, String)> = Vec::new();
         let mut t2_candidates: Vec<Presentation> = Vec::new();
+        let mut t2_root_states: Vec<(String, &'static str)> = Vec::new();
         let mut t3_candidates: Vec<Presentation> = Vec::new();
 
         for signal in &self.records {
@@ -219,13 +220,26 @@ impl Snapshot {
                 }
                 continue;
             }
-            let Some(item) = parse_presentation(signal, inherited_app.as_deref()) else {
+            let Some(mut item) = parse_presentation(signal, inherited_app.as_deref()) else {
                 continue;
             };
             match item.tier {
                 Tier::ProgramStatus => {
                     if !tier1_agents.iter().any(|a| a == &item.agent) {
                         tier1_agents.push(item.agent.clone());
+                    }
+                    if item.state == "working"
+                        && field(&signal.metadata, ':', "phase").is_none()
+                    {
+                        let rec_id = field(&signal.metadata, ':', "id").unwrap_or("");
+                        if osc7501_is_child_record_in_signals(
+                            &item.agent,
+                            rec_id,
+                            &self.records,
+                            inherited_app.as_deref(),
+                        ) {
+                            item.background = true;
+                        }
                     }
                     if best_t1_7501
                         .as_ref()
@@ -241,6 +255,11 @@ impl Snapshot {
                     if let Some(conv) = item.conversation.as_ref() {
                         hook_conv_by_agent.retain(|(agent, _)| agent != &item.agent);
                         hook_conv_by_agent.push((item.agent.clone(), conv.clone()));
+                    }
+                    let is_root = field(&signal.metadata, ';', "omg_context")
+                        .is_none_or(|s| s.is_empty());
+                    if is_root {
+                        t2_root_states.push((item.agent.clone(), item.state));
                     }
                     t2_candidates.push(item);
                 }
@@ -350,6 +369,26 @@ impl Snapshot {
                     }
                 }
             }
+            if let Some(bg) = t2_candidates
+                .iter()
+                .rev()
+                .find(|t2| t2.agent == t1.agent && t2.state == "working" && t2.background)
+            {
+                if matches!(t1.state, "done" | "idle") {
+                    return Some(bg.clone());
+                }
+                if t1.state == "working" && !t1.background {
+                    let has_stopped_root = t2_root_states.iter().any(|(agent, state)| {
+                        agent == &t1.agent && matches!(*state, "done" | "idle")
+                    });
+                    let has_active_root = t2_root_states.iter().any(|(agent, state)| {
+                        agent == &t1.agent && matches!(*state, "working" | "needsAttention")
+                    });
+                    if has_stopped_root && !has_active_root {
+                        return Some(bg.clone());
+                    }
+                }
+            }
             if t1.state != "idle" {
                 return Some(t1.clone());
             }
@@ -366,6 +405,68 @@ impl Snapshot {
         }
         best_t1.or(best_t2).or(best_t3)
     }
+}
+
+fn osc7501_id_has_ancestor(child_id: &str, candidate_id: &str) -> bool {
+    if child_id.is_empty() {
+        return false;
+    }
+    if candidate_id.is_empty() {
+        return true;
+    }
+    child_id
+        .strip_prefix(candidate_id)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn osc7501_is_child_record_in_signals(
+    agent: &str,
+    record_id: &str,
+    records: &[Signal],
+    fallback_app: Option<&str>,
+) -> bool {
+    if record_id.is_empty() {
+        return false;
+    }
+    records.iter().any(|sig| {
+        if sig.id != "omg-program-status" {
+            return false;
+        }
+        let other_id = field(&sig.metadata, ':', "id").unwrap_or("");
+        if !osc7501_id_has_ancestor(record_id, other_id) {
+            return false;
+        }
+        let other_agent = field(&sig.metadata, ':', "app")
+            .and_then(crate::agents::normalize_id)
+            .or_else(|| fallback_app.map(str::to_owned));
+        other_agent.as_deref() == Some(agent)
+    })
+}
+
+fn osc7501_is_child_record_in_tracker(
+    agent: Option<&str>,
+    record_id: &str,
+    records: &[Record],
+) -> bool {
+    let Some(agent) = agent else {
+        return false;
+    };
+    if record_id.is_empty() {
+        return false;
+    }
+    records.iter().any(|rec| {
+        if rec.signal.id != "omg-program-status" {
+            return false;
+        }
+        let other_id = field(&rec.signal.metadata, ':', "id").unwrap_or("");
+        if !osc7501_id_has_ancestor(record_id, other_id) {
+            return false;
+        }
+        field(&rec.signal.metadata, ':', "app")
+            .and_then(crate::agents::normalize_id)
+            .as_deref()
+            == Some(agent)
+    })
 }
 
 /// Canonical priority lattice (lower rank = higher priority):
@@ -2179,7 +2280,16 @@ impl State {
             .then(|| field(&effective_metadata, ';', "omg_context").filter(|s| !s.is_empty()))
             .flatten();
         let is_background = if native {
-            field(&effective_metadata, ':', "phase") == Some("background")
+            match field(&effective_metadata, ':', "phase") {
+                Some("background") => true,
+                Some("foreground") => false,
+                _ => {
+                    let existing = self.pending.as_deref().unwrap_or(&self.records);
+                    let incoming_agent = field(&effective_metadata, ':', "app")
+                        .and_then(crate::agents::normalize_id);
+                    osc7501_is_child_record_in_tracker(incoming_agent.as_deref(), &raw_key, existing)
+                }
+            }
         } else if tap {
             false
         } else {
@@ -4985,5 +5095,169 @@ mod tests {
         }
         let _ = bare_shell.kill();
         let _ = bare_shell.wait();
+    }
+
+    #[test]
+    fn osc7501_child_id_reports_as_background_without_clobbering_root_done() {
+        let mut vt = Vt::new(24, 80).unwrap();
+        // Root record establishes Claude Code session.
+        vt.write(b"\x1b]7501;state=working:app=claude-code\x07");
+        let fg = vt.activity().presentation().unwrap();
+        assert_eq!(fg.agent, "claude");
+        assert_eq!(fg.state, "working");
+        assert!(!fg.background);
+
+        // Background task child record arrives while root is working: foreground still wins.
+        vt.write(b"\x1b]7501;state=working:app=claude-code:id=task_1\x07");
+        let still_fg = vt.activity().presentation().unwrap();
+        assert_eq!(still_fg.state, "working");
+        assert!(!still_fg.background);
+
+        // Main turn finishes (`done`): child record surfaces as background working (purple).
+        vt.write(b"\x1b]7501;state=done:app=claude-code\x07");
+        let bg = vt.activity().presentation().unwrap();
+        assert_eq!(bg.agent, "claude");
+        assert_eq!(bg.state, "working");
+        assert!(bg.background);
+
+        // Another child arrives after root `done`: must not wipe root `done`.
+        vt.write(b"\x1b]7501;state=working:app=claude-code:id=task_2\x07");
+        vt.write(b"\x1b]7501;state=clear:id=task_1\x07");
+        let bg2 = vt.activity().presentation().unwrap();
+        assert_eq!(bg2.state, "working");
+        assert!(bg2.background);
+
+        // Clearing all children restores root `done`.
+        vt.write(b"\x1b]7501;state=clear:id=task_2\x07");
+        let done = vt.activity().presentation().unwrap();
+        assert_eq!(done.state, "done");
+        assert!(!done.background);
+    }
+
+    #[test]
+    fn tier2_background_subagent_surfaces_over_tier1_done_idle_and_waiting_root() {
+        let mut vt = Vt::new(24, 80).unwrap();
+        // 1. Codex: OSC 7501 root finishes (`done`), while Tier 2 SubagentStart is running.
+        vt.write(b"\x1b]7501;state=done:app=codex\x07");
+        vt.activity_mut().consume_report(
+            "codex",
+            "working",
+            12345,
+            true,
+            false,
+            Some("codex-conv"),
+            Some("/tmp"),
+            Some("sub-1"),
+            None,
+            Some("background"),
+            None,
+            None,
+            None,
+        );
+        let codex_bg = vt.activity().presentation().unwrap();
+        assert_eq!(codex_bg.agent, "codex");
+        assert_eq!(codex_bg.state, "working");
+        assert!(codex_bg.background);
+
+        // SubagentStop clears child, restoring Tier 1 `done`.
+        vt.activity_mut().consume_report(
+            "codex",
+            "end",
+            12345,
+            true,
+            false,
+            Some("codex-conv"),
+            Some("/tmp"),
+            Some("sub-1"),
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        let codex_done = vt.activity().presentation().unwrap();
+        assert_eq!(codex_done.state, "done");
+        assert!(!codex_done.background);
+
+        // 2. Antigravity: OSC 7501 stays `working` while root waits for background subagent,
+        //    whereas Tier 2 root Hook already reported `done` and child Hook reported `working(bg)`.
+        let mut agy = Vt::new(24, 80).unwrap();
+        agy.write(b"\x1b]7501;state=working:app=antigravity\x07");
+        agy.activity_mut().consume_report(
+            "antigravity",
+            "working",
+            22222,
+            true,
+            false,
+            Some("root-conv"),
+            Some("/tmp"),
+            None,
+            None,
+            None,
+            None,
+            Some("prompt"),
+            None,
+        );
+        agy.activity_mut().consume_report(
+            "antigravity",
+            "working",
+            22222,
+            true,
+            false,
+            Some("root-conv"),
+            Some("/tmp"),
+            Some("child-conv"),
+            None,
+            Some("background"),
+            None,
+            None,
+            None,
+        );
+        // While root is still working, foreground wins.
+        let agy_fg = agy.activity().presentation().unwrap();
+        assert_eq!(agy_fg.state, "working");
+        assert!(!agy_fg.background);
+
+        // Root Stop hook arrives (`done`), while OSC 7501 still reports root `working`:
+        // should surface as background working (purple).
+        agy.activity_mut().consume_report(
+            "antigravity",
+            "done",
+            22222,
+            true,
+            false,
+            Some("root-conv"),
+            Some("/tmp"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        let agy_bg = agy.activity().presentation().unwrap();
+        assert_eq!(agy_bg.agent, "antigravity");
+        assert_eq!(agy_bg.state, "working");
+        assert!(agy_bg.background);
+
+        // New user prompt on root immediately restores foreground working (blue).
+        agy.activity_mut().consume_report(
+            "antigravity",
+            "working",
+            22222,
+            true,
+            false,
+            Some("root-conv"),
+            Some("/tmp"),
+            None,
+            None,
+            None,
+            None,
+            Some("prompt"),
+            None,
+        );
+        let agy_fg2 = agy.activity().presentation().unwrap();
+        assert_eq!(agy_fg2.state, "working");
+        assert!(!agy_fg2.background);
     }
 }

@@ -426,7 +426,7 @@ enum AgentHookRemoteAction: String {
 
 struct AgentHookInstaller {
     static let marker = "_omg_agent_status"
-    static let hookVersion = 17
+    static let hookVersion = 18
     static let detectorMarkerVersion = 1
     static let didChangeNotification = Notification.Name(
         "com.oh-my-ghostty.agentIntegrationDidChange"
@@ -3134,6 +3134,28 @@ struct AgentContextSignalReducer: Sendable {
     var currentContextID: String? { currentRecord?.id }
     var currentActivity: TabActivity? { currentRecord?.activity }
     var hasRemoteActivity: Bool { activities.contains { $0.scope == .remote } }
+
+    func hasStoppedRootWithBackgroundWork(forSource source: String) -> Bool {
+        let hasBackgroundWork = activities.contains {
+            !$0.terminated &&
+                $0.activity.source == source &&
+                $0.activity.state == .working &&
+                $0.activity.phase == .background
+        }
+        guard hasBackgroundWork else { return false }
+        let hasStoppedRoot = activities.contains {
+            $0.context == nil &&
+                $0.activity.source == source &&
+                ($0.activity.state == .done || $0.activity.state == .idle)
+        }
+        let hasActiveRoot = activities.contains {
+            !$0.terminated &&
+                $0.context == nil &&
+                $0.activity.source == source &&
+                ($0.activity.state == .working || $0.activity.state == .needsAttention)
+        }
+        return hasStoppedRoot && !hasActiveRoot
+    }
 
     func hasActiveLocalContext(
         for agent: SupportedAgent,

@@ -54,6 +54,7 @@ struct AgentProgramStatus {
         let agent: SupportedAgent?
         let state: TabActivityState
         let phase: TabActivityPhase?
+        let explicitPhase: Bool
         let attention: TabAttentionKind?
         let message: String?
         let progress: Double?
@@ -68,6 +69,7 @@ struct AgentProgramStatus {
             agent: SupportedAgent?,
             state: TabActivityState,
             phase: TabActivityPhase?,
+            explicitPhase: Bool = false,
             attention: TabAttentionKind?,
             message: String?,
             progress: Double?,
@@ -81,6 +83,7 @@ struct AgentProgramStatus {
             self.agent = agent
             self.state = state
             self.phase = phase
+            self.explicitPhase = explicitPhase
             self.attention = attention
             self.message = message
             self.progress = progress
@@ -99,8 +102,12 @@ struct AgentProgramStatus {
             activity(enrichedBy: nil)
         }
 
-        func activity(enrichedBy tap: Record?) -> TabActivity? {
+        func activity(
+            enrichedBy tap: Record?,
+            resolvedPhase: TabActivityPhase? = nil
+        ) -> TabActivity? {
             guard let agent else { return nil }
+            let effectivePhase = resolvedPhase ?? phase
             let resolvedMessage: String? = if acknowledged {
                 nil
             } else {
@@ -123,7 +130,7 @@ struct AgentProgramStatus {
             return .init(
                 source: agent.rawValue,
                 state: effectiveState,
-                phase: acknowledged ? nil : phase,
+                phase: acknowledged ? nil : effectivePhase,
                 attentionKind: acknowledged ? nil : attention,
                 label: agent.displayName,
                 message: resolvedMessage,
@@ -142,7 +149,10 @@ struct AgentProgramStatus {
         let enrichment = selected.source == .osc7501
             ? latestTAPRecord(for: selected.agent)
             : nil
-        return selected.activity(enrichedBy: enrichment)
+        return selected.activity(
+            enrichedBy: enrichment,
+            resolvedPhase: resolvedPhase(for: selected)
+        )
     }
 
     var activeSessionID: String? {
@@ -191,7 +201,9 @@ struct AgentProgramStatus {
         case "error": state = .error
         default: return false
         }
-        let phase: TabActivityPhase? = state == .working && fields["phase"] == "background"
+        let rawPhase = fields["phase"]
+        let explicitPhase = rawPhase == "background" || rawPhase == "foreground"
+        let parsedPhase: TabActivityPhase? = state == .working && rawPhase == "background"
             ? .background
             : nil
         let progress = fields["progress"].flatMap { raw -> Double? in
@@ -211,7 +223,18 @@ struct AgentProgramStatus {
         guard let agent = resolvedAgent else {
             return false
         }
-        if state == .working, phase != .background {
+        let effectivePhase: TabActivityPhase? = if state == .working {
+            if explicitPhase {
+                parsedPhase
+            } else if hasAncestorRecord(for: id, agent: agent) {
+                .background
+            } else {
+                nil
+            }
+        } else {
+            nil
+        }
+        if state == .working, effectivePhase != .background {
             for index in records.indices
             where !records[index].acknowledged &&
                 (records[index].state == .done || records[index].state == .error) {
@@ -228,7 +251,8 @@ struct AgentProgramStatus {
             id: id,
             agent: agent,
             state: state,
-            phase: phase,
+            phase: parsedPhase,
+            explicitPhase: explicitPhase,
             attention: attention,
             message: fields["msg"].flatMap { Self.text($0, limit: 2048) },
             progress: state == .working || state == .needsAttention ? progress : nil,
@@ -274,12 +298,18 @@ struct AgentProgramStatus {
     /// agent does not natively support OSC 7501 `blocked`.
     static func preferredActivity(
         program: TabActivity?,
-        fallback: TabActivity?
+        fallback: TabActivity?,
+        hasStoppedRootHook: Bool = false
     ) -> TabActivity? {
         if let program {
             let allowsSameAgentHookOverride =
                 SupportedAgent(rawValue: program.source)?
                     .definition.supportsNativeOSC7501Blocked != true
+            let sameAgentBackgroundWork = fallback.flatMap { fb -> TabActivity? in
+                fb.source == program.source &&
+                    fb.state == .working &&
+                    fb.phase == .background ? fb : nil
+            }
             if program.state != .idle {
                 if program.state == .working,
                    let fallback,
@@ -288,11 +318,24 @@ struct AgentProgramStatus {
                    allowsSameAgentHookOverride {
                     return fallback
                 }
+                if let sameAgentBackgroundWork {
+                    if program.state == .done {
+                        return sameAgentBackgroundWork
+                    }
+                    if program.state == .working,
+                       program.phase != .background,
+                       hasStoppedRootHook {
+                        return sameAgentBackgroundWork
+                    }
+                }
                 return program
             }
             if let fallback, fallback.state != .idle {
                 if fallback.source != program.source {
                     return fallback
+                }
+                if let sameAgentBackgroundWork {
+                    return sameAgentBackgroundWork
                 }
                 if fallback.state == .error, allowsSameAgentHookOverride {
                     return fallback
@@ -320,8 +363,8 @@ struct AgentProgramStatus {
                 best = record
                 continue
             }
-            let nextPriority = Self.priority(record)
-            let existingPriority = Self.priority(existing)
+            let nextPriority = priority(record)
+            let existingPriority = priority(existing)
             if nextPriority > existingPriority ||
                 (nextPriority == existingPriority &&
                     !(existing.source == .osc7501 && record.source == .tap)) {
@@ -331,10 +374,28 @@ struct AgentProgramStatus {
         return best
     }
 
-    private static func priority(_ record: Record) -> Int {
+    private func hasAncestorRecord(for id: String, agent: SupportedAgent?) -> Bool {
+        guard !id.isEmpty, let agent else { return false }
+        return records.contains { other in
+            guard other.source == .osc7501, other.agent == agent else { return false }
+            if other.id.isEmpty { return true }
+            return id.hasPrefix(other.id + "/")
+        }
+    }
+
+    private func resolvedPhase(for record: Record) -> TabActivityPhase? {
+        guard record.effectiveState == .working else { return nil }
+        if record.explicitPhase { return record.phase }
+        if record.source == .osc7501, hasAncestorRecord(for: record.id, agent: record.agent) {
+            return .background
+        }
+        return record.phase
+    }
+
+    private func priority(_ record: Record) -> Int {
         switch record.effectiveState {
         case .needsAttention: 5
-        case .working: record.phase == .background ? 3 : 4
+        case .working: resolvedPhase(for: record) == .background ? 3 : 4
         case .error: 2
         case .done: 1
         case .idle: 0

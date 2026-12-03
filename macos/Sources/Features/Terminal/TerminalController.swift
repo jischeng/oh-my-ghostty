@@ -2389,9 +2389,13 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         case .clear: nil
         case nil: agentReducers[surface.id]?.currentActivity
         }
+        let programActivity = agentProgramStatuses[surface.id]?.activity
         let activity = AgentProgramStatus.preferredActivity(
-            program: agentProgramStatuses[surface.id]?.activity,
-            fallback: fallback
+            program: programActivity,
+            fallback: fallback,
+            hasStoppedRootHook: programActivity.map {
+                agentReducers[surface.id]?.hasStoppedRootWithBackgroundWork(forSource: $0.source) ?? false
+            } ?? false
         )
         applyAgentActivityUpdate(activity.map(AgentActivityUpdate.set) ?? .clear, for: surface.id)
     }
@@ -2405,9 +2409,13 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         case .set(let activity): activity
         case .clear: nil
         }
+        let programActivity = agentProgramStatuses[surfaceID]?.activity
         let update = AgentProgramStatus.preferredActivity(
-            program: agentProgramStatuses[surfaceID]?.activity,
-            fallback: proposed
+            program: programActivity,
+            fallback: proposed,
+            hasStoppedRootHook: programActivity.map {
+                agentReducers[surfaceID]?.hasStoppedRootWithBackgroundWork(forSource: $0.source) ?? false
+            } ?? false
         ).map(AgentActivityUpdate.set) ?? .clear
         let previousActivity = agentActivities[surfaceID]
         let previousState = previousActivity?.state
@@ -2561,7 +2569,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 )
                 let activity = AgentProgramStatus.preferredActivity(
                     program: status.activity,
-                    fallback: reducer.currentActivity
+                    fallback: reducer.currentActivity,
+                    hasStoppedRootHook: status.activity.map {
+                        reducer.hasStoppedRootWithBackgroundWork(forSource: $0.source)
+                    } ?? false
                 )
                 applyAgentActivityUpdate(
                     activity.map(AgentActivityUpdate.set) ?? .clear,
@@ -2670,7 +2681,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
         let activity = AgentProgramStatus.preferredActivity(
             program: status.activity,
-            fallback: agentReducers[surface.id]?.currentActivity
+            fallback: agentReducers[surface.id]?.currentActivity,
+            hasStoppedRootHook: status.activity.map {
+                agentReducers[surface.id]?.hasStoppedRootWithBackgroundWork(forSource: $0.source) ?? false
+            } ?? false
         )
         applyAgentActivityUpdate(activity.map(AgentActivityUpdate.set) ?? .clear, for: surface.id)
     }

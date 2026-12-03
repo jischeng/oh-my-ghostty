@@ -580,4 +580,120 @@ struct AgentProgramStatusTests {
         )
         #expect(controller.agentActivities[surface.id]?.state == .working)
     }
+
+    @Test func osc7501ChildRecordMapsToBackgroundAndPreservesRootDone() {
+        var status = AgentProgramStatus()
+        #expect(status.consume("state=working:app=claude-code") == true)
+        #expect(status.activity?.state == .working)
+        #expect(status.activity?.phase == nil)
+
+        // Child task under root is background working, so foreground root still wins.
+        #expect(status.consume("state=working:app=claude-code:id=bg_1") == true)
+        #expect(status.activity?.state == .working)
+        #expect(status.activity?.phase == nil)
+
+        // Root completes: child task surfaces as background working (purple).
+        #expect(status.consume("state=done:app=claude-code") == true)
+        #expect(status.activity?.state == .working)
+        #expect(status.activity?.phase == .background)
+
+        // Second child arrives while root is done: must not wipe root `done`.
+        #expect(status.consume("state=working:app=claude-code:id=bg_2") == true)
+        #expect(status.consume("state=clear:id=bg_1") == true)
+        #expect(status.activity?.state == .working)
+        #expect(status.activity?.phase == .background)
+
+        // Clearing all children restores root `done`.
+        #expect(status.consume("state=clear:id=bg_2") == true)
+        #expect(status.activity?.state == .done)
+        #expect(status.activity?.phase == nil)
+    }
+
+    @Test func tier2BackgroundWorkSurfacesOverTier1DoneIdleAndWaitingRoot() {
+        func makeActivity(
+            source: String,
+            state: TabActivityState,
+            phase: TabActivityPhase? = nil
+        ) -> TabActivity {
+            TabActivity(
+                source: source,
+                state: state,
+                phase: phase,
+                label: nil,
+                message: nil,
+                detail: nil,
+                progress: nil,
+                icon: nil
+            )
+        }
+
+        // 1. Codex: Tier 1 `done` / `idle` yields to same-agent Tier 2 background subagent.
+        let codexDone = makeActivity(source: "codex", state: .done)
+        let codexIdle = makeActivity(source: "codex", state: .idle)
+        let codexBg = makeActivity(source: "codex", state: .working, phase: .background)
+        let overDone = AgentProgramStatus.preferredActivity(program: codexDone, fallback: codexBg)
+        #expect(overDone?.state == .working)
+        #expect(overDone?.phase == .background)
+        let overIdle = AgentProgramStatus.preferredActivity(program: codexIdle, fallback: codexBg)
+        #expect(overIdle?.state == .working)
+        #expect(overIdle?.phase == .background)
+
+        // Codex manifest registers SubagentStart and SubagentStop hooks.
+        let codexEvents = Set(SupportedAgent.codex.definition.hook.events.map(\.name))
+        #expect(codexEvents.contains("SubagentStart"))
+        #expect(codexEvents.contains("SubagentStop"))
+
+        // 2. Antigravity: Tier 1 root stays `working` while waiting for background subagent,
+        //    whereas Tier 2 root Hook already stopped (`done`) and child Hook is `working(.background)`.
+        var reducer = AgentContextSignalReducer()
+        let agyWorking = makeActivity(source: "antigravity", state: .working)
+        _ = reducer.consume(.init(
+            action: .start,
+            id: "omg-agent-antigravity-4242",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_event=prompt"
+        ))
+        _ = reducer.consume(.init(
+            action: .start,
+            id: "omg-agent-antigravity-4242",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=child-1;omg_phase=background"
+        ))
+        #expect(reducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity") == false)
+        let whileRootActive = AgentProgramStatus.preferredActivity(
+            program: agyWorking,
+            fallback: reducer.currentActivity,
+            hasStoppedRootHook: reducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity")
+        )
+        #expect(whileRootActive?.state == .working)
+        #expect(whileRootActive?.phase == nil)
+
+        // Root Stop arrives (`done`) while child subagent is still running.
+        _ = reducer.consume(.init(
+            action: .start,
+            id: "omg-agent-antigravity-4242",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=done"
+        ))
+        #expect(reducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity") == true)
+        let whileWaitingBg = AgentProgramStatus.preferredActivity(
+            program: agyWorking,
+            fallback: reducer.currentActivity,
+            hasStoppedRootHook: reducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity")
+        )
+        #expect(whileWaitingBg?.state == .working)
+        #expect(whileWaitingBg?.phase == .background)
+
+        // New user prompt on root immediately restores foreground working.
+        _ = reducer.consume(.init(
+            action: .start,
+            id: "omg-agent-antigravity-4242",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_event=prompt"
+        ))
+        #expect(reducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity") == false)
+        let resumedFg = AgentProgramStatus.preferredActivity(
+            program: agyWorking,
+            fallback: reducer.currentActivity,
+            hasStoppedRootHook: reducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity")
+        )
+        #expect(resumedFg?.state == .working)
+        #expect(resumedFg?.phase == nil)
+    }
 }

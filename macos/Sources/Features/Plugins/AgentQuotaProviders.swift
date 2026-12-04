@@ -311,10 +311,19 @@ enum AgentQuotaProviders {
         guard !windows.isEmpty else {
             return .unavailable(.antigravity, "agy reported no quota")
         }
+        let account = (payload["email"] as? String)
+            ?? (payload["account"] as? String)
+            ?? (root["email"] as? String)
+        let rawPlan = (payload["tier"] as? String)
+            ?? (payload["plan"] as? String)
+            ?? (root["tier"] as? String)
+            ?? (root["plan"] as? String)
         return AgentQuotaReport(
             agent: .antigravity,
             availability: .available,
             source: .cli,
+            planLabel: rawPlan.map(formatPlanLabel),
+            accountLabel: account?.trimmingCharacters(in: .whitespacesAndNewlines),
             windows: windows,
             readAt: now
         )
@@ -348,14 +357,47 @@ enum AgentQuotaProviders {
 
     // MARK: - Claude
 
-    static func readClaude(cacheURL: URL, now: Date) throws -> AgentQuotaReport {
+    static func readClaude(
+        cacheURL: URL,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        now: Date
+    ) throws -> AgentQuotaReport {
         guard let data = try? Data(contentsOf: cacheURL) else {
             return .unavailable(.claude, "Claude status line has not reported yet")
         }
-        return claudeReport(from: data, now: now)
+        return claudeReport(
+            from: data,
+            accountEmail: localClaudeAccountEmail(environment: environment),
+            now: now
+        )
     }
 
-    static func claudeReport(from data: Data, now: Date) -> AgentQuotaReport {
+    static func localClaudeAccountEmail(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        let candidates = [
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude.json"),
+            AgentQuotaClaudeStatusLine.claudeConfigDirectory(environment: environment)
+                .appendingPathComponent(".claude.json"),
+        ]
+        for url in candidates {
+            guard let data = try? Data(contentsOf: url),
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let account = root["oauthAccount"] as? [String: Any],
+                  let email = account["emailAddress"] as? String else {
+                continue
+            }
+            let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return nil
+    }
+
+    static func claudeReport(
+        from data: Data,
+        accountEmail: String? = nil,
+        now: Date
+    ) -> AgentQuotaReport {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return .unavailable(.claude, "Claude status line cache is unreadable")
         }
@@ -385,12 +427,15 @@ enum AgentQuotaProviders {
         }
 
         let model = root["model"] as? [String: Any]
+        let email = accountEmail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let accountLabel = (email?.isEmpty == false ? email : nil)
+            ?? (model?["display_name"] as? String)
         return AgentQuotaReport(
             agent: .claude,
             availability: .available,
             source: .statusLine,
             planLabel: subscriptionLabel(root),
-            accountLabel: model?["display_name"] as? String,
+            accountLabel: accountLabel,
             windows: windows,
             readAt: cacheWriteDate(root) ?? now
         )

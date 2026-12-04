@@ -98,15 +98,6 @@ struct InspectorAgentQuotaView: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
 
-            if let plan = report.planLabel, !plan.isEmpty {
-                Text(plan)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(Color.primary.opacity(0.06), in: Capsule())
-            }
-
             Spacer(minLength: 4)
 
             if isRefreshing {
@@ -167,12 +158,8 @@ struct InspectorAgentQuotaView: View {
 
     private var availableBody: some View {
         VStack(alignment: .leading, spacing: 11) {
-            if let account = report.accountLabel, !account.isEmpty {
-                Text(account)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+            if hasAccountRow {
+                accountRow
             }
             ForEach(report.windows) { window in
                 windowRow(window)
@@ -182,6 +169,33 @@ struct InspectorAgentQuotaView: View {
             }
             if let resetCount = report.resetCreditsCount, resetCount > 0 {
                 resetCardsRow(resetCount)
+            }
+        }
+    }
+
+    private var hasAccountRow: Bool {
+        let hasAccount = report.accountLabel?.isEmpty == false
+        let hasPlan = report.planLabel?.isEmpty == false
+        return hasAccount || hasPlan
+    }
+
+    private var accountRow: some View {
+        HStack(alignment: .center, spacing: 6) {
+            if let account = report.accountLabel, !account.isEmpty {
+                Text(account)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            if let plan = report.planLabel, !plan.isEmpty {
+                Text(plan)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                    .fixedSize()
             }
         }
     }

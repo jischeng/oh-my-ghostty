@@ -53,24 +53,30 @@ actor AgentQuotaReader {
         environment: [String: String],
         now: Date
     ) -> AgentQuotaReport {
-        // Automatic reads prefer the active session's local JSONL transcript:
-        // zero child processes and zero network requests.
+        // Prefer one-shot `codex app-server` so account email, plan, and reset
+        // credits are populated alongside rate limits (shared 15-minute cache).
+        // Fall back to the local session JSONL transcript if the CLI is absent
+        // or unavailable.
+        if let executable = AgentQuotaCLI.findExecutable(
+            named: "codex", inPATH: environment["PATH"] ?? "/usr/bin:/bin"
+        ) {
+            do {
+                return try AgentQuotaProviders.readCodexViaCLI(
+                    executable: executable, environment: environment, now: now
+                )
+            } catch {
+                if !manual, let sessionPath,
+                   let report = AgentQuotaProviders.readCodexFromTranscript(path: sessionPath, now: now) {
+                    return report
+                }
+                return .unavailable(.codex, Self.reason(error))
+            }
+        }
         if !manual, let sessionPath,
            let report = AgentQuotaProviders.readCodexFromTranscript(path: sessionPath, now: now) {
             return report
         }
-        guard let executable = AgentQuotaCLI.findExecutable(
-            named: "codex", inPATH: environment["PATH"] ?? "/usr/bin:/bin"
-        ) else {
-            return .unavailable(.codex, "codex is not installed")
-        }
-        do {
-            return try AgentQuotaProviders.readCodexViaCLI(
-                executable: executable, environment: environment, now: now
-            )
-        } catch {
-            return .unavailable(.codex, Self.reason(error))
-        }
+        return .unavailable(.codex, "codex is not installed")
     }
 
     nonisolated static func reason(_ error: Error) -> String {
@@ -355,7 +361,7 @@ final class AgentQuotaStore: ObservableObject {
 
         let task = Task { [weak self] in
             guard let self else { return }
-            let result = await self.fetcher(
+            var result = await self.fetcher(
                 key.agent,
                 sessionPath,
                 conversationID,
@@ -363,6 +369,11 @@ final class AgentQuotaStore: ObservableObject {
                 manual,
                 timestamp
             )
+            if result.availability.isAvailable,
+               result.accountLabel == nil,
+               let previousAccount = self.reports[key]?.accountLabel {
+                result.accountLabel = previousAccount
+            }
             self.reports[key] = result
             if result.availability.isAvailable {
                 self.saveDiskCache()

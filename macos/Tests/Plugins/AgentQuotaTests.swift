@@ -130,6 +130,14 @@ struct AgentQuotaProviderTests {
         #expect(report.windows.count == 2)
         #expect(report.windows[0].tone == .danger)
         #expect(report.windows[1].tone == .healthy)
+
+        let withEmail = AgentQuotaProviders.claudeReport(
+            from: Data(payload.utf8),
+            accountEmail: "claude@example.com",
+            now: now
+        )
+        #expect(withEmail.accountLabel == "claude@example.com")
+        #expect(withEmail.planLabel == "Max")
     }
 }
 
@@ -335,10 +343,11 @@ struct AgentQuotaRemoteTests {
             remoteHost: "dev-box",
             manual: false,
             now: now,
-            runner: { _ in #"{"state":"ok","data":"\#(encodedClaude)"}"# }
+            runner: { _ in #"{"state":"ok","data":"\#(encodedClaude)","account_email":"remote-claude@example.com"}"# }
         )
         #expect(claudeOK.availability == .available)
         #expect(claudeOK.planLabel == "Max")
+        #expect(claudeOK.accountLabel == "remote-claude@example.com")
         #expect(claudeOK.windows.first?.usedPercent == 25.0)
 
         try await AgentQuotaRemote.installClaudeStatusLine(

@@ -208,7 +208,13 @@ enum AgentQuotaRemote {
                   let cacheData = Data(base64Encoded: encoded) else {
                 return .unavailable(.claude, "Claude status line cache is unreadable")
             }
-            return AgentQuotaProviders.claudeReport(from: cacheData, now: now)
+            let accountEmail = (root["account_email"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return AgentQuotaProviders.claudeReport(
+                from: cacheData,
+                accountEmail: accountEmail?.isEmpty == false ? accountEmail : nil,
+                now: now
+            )
         default:
             return .unavailable(.claude, "Claude status line cache is unreadable")
         }
@@ -359,13 +365,18 @@ enum AgentQuotaRemote {
                 buf_state[0] += chunk
             raise RuntimeError("codex app-server did not answer " + method)
 
-        if not manual:
+        def emit_transcript_fallback():
+            if manual:
+                return False
             line = find_transcript_rate_limits()
             if line:
                 print(json.dumps({"mode": "transcript", "data": base64.b64encode(line).decode("ascii")}))
-                sys.exit(0)
+                return True
+            return False
 
         if not codex_bin:
+            if emit_transcript_fallback():
+                sys.exit(0)
             print(json.dumps({"error": "codex is not installed"}))
             sys.exit(0)
 
@@ -388,7 +399,8 @@ enum AgentQuotaRemote {
                 account = None
             print(json.dumps({"mode": "cli", "limits": limits, "account": account}))
         except Exception as exc:
-            print(json.dumps({"error": str(exc)}))
+            if not emit_transcript_fallback():
+                print(json.dumps({"error": str(exc)}))
         finally:
             try:
                 sel.close()
@@ -557,10 +569,31 @@ enum AgentQuotaRemote {
             print(json.dumps({"state": "not_installed"}))
             sys.exit(0)
 
+        account_email = None
+        for candidate in (
+            os.path.join(os.path.expanduser("~"), ".claude.json"),
+            os.path.join(claude_dir, ".claude.json"),
+        ):
+            if os.path.islink(candidate) or not os.path.isfile(candidate):
+                continue
+            try:
+                with open(candidate, "r", encoding="utf-8") as cf:
+                    croot = json.load(cf)
+                oa = croot.get("oauthAccount") if isinstance(croot, dict) else None
+                email = oa.get("emailAddress") if isinstance(oa, dict) else None
+                if isinstance(email, str) and email.strip():
+                    account_email = email.strip()
+                    break
+            except Exception:
+                continue
+
         try:
             with open(cache_path, "rb") as f:
                 data = f.read()
-            print(json.dumps({"state": "ok", "data": base64.b64encode(data).decode("ascii")}))
+            payload = {"state": "ok", "data": base64.b64encode(data).decode("ascii")}
+            if account_email:
+                payload["account_email"] = account_email
+            print(json.dumps(payload))
         except FileNotFoundError:
             print(json.dumps({"state": "no_cache"}))
         except Exception as exc:

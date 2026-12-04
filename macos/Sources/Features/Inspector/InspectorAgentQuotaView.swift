@@ -1,26 +1,27 @@
 import SwiftUI
 
 /// Displays on-demand subscription quota inside the Inspector Info pane for the
-/// currently active local Agent (Codex, Claude, or Antigravity).
+/// currently active Agent (Codex, Claude, or Antigravity), both local and SSH.
 struct InspectorAgentQuotaView: View {
     let agent: InspectorInfoAgent
     let strings: InfoStrings
     @ObservedObject private var store = AgentQuotaStore.shared
     @ObservedObject private var settings = OhMyGhosttySettings.shared
     @State private var claudeInstallError: String?
+    @State private var installingClaudeStatusLine = false
     @State private var showingResetConfirmation = false
     @State private var resetFeedback: String?
 
     private var report: AgentQuotaReport {
-        store.report(for: agent.agent)
+        store.report(for: agent.agent, remoteHost: agent.remoteHost)
     }
 
     private var isRefreshing: Bool {
-        store.isRefreshing(agent.agent)
+        store.isRefreshing(agent.agent, remoteHost: agent.remoteHost)
     }
 
     var body: some View {
-        if agent.remoteHost == nil && AgentQuotaStore.supports(agent.agent) {
+        if AgentQuotaStore.supports(agent.agent) {
             VStack(alignment: .leading, spacing: 8) {
                 headerRow
                 contentBody
@@ -34,6 +35,7 @@ struct InspectorAgentQuotaView: View {
                 store.inspectIfNeeded(
                     for: agent.agent,
                     sessionPath: agent.sessionPath,
+                    conversationID: agent.conversationID,
                     remoteHost: agent.remoteHost
                 )
             }
@@ -43,6 +45,7 @@ struct InspectorAgentQuotaView: View {
                 store.inspectIfNeeded(
                     for: next.agent,
                     sessionPath: next.sessionPath,
+                    conversationID: next.conversationID,
                     remoteHost: next.remoteHost
                 )
             }
@@ -50,6 +53,7 @@ struct InspectorAgentQuotaView: View {
                 store.inspectIfNeeded(
                     for: agent.agent,
                     sessionPath: agent.sessionPath,
+                    conversationID: agent.conversationID,
                     remoteHost: agent.remoteHost
                 )
             }
@@ -58,6 +62,7 @@ struct InspectorAgentQuotaView: View {
                 store.inspectIfNeeded(
                     for: agent.agent,
                     sessionPath: agent.sessionPath,
+                    conversationID: agent.conversationID,
                     remoteHost: agent.remoteHost
                 )
             }
@@ -71,6 +76,7 @@ struct InspectorAgentQuotaView: View {
                     store.inspectIfNeeded(
                         for: agent.agent,
                         sessionPath: agent.sessionPath,
+                        conversationID: agent.conversationID,
                         remoteHost: agent.remoteHost
                     )
                 }
@@ -114,6 +120,7 @@ struct InspectorAgentQuotaView: View {
                     store.refreshManually(
                         for: agent.agent,
                         sessionPath: agent.sessionPath,
+                        conversationID: agent.conversationID,
                         remoteHost: agent.remoteHost
                     )
                 } label: {
@@ -192,7 +199,7 @@ struct InspectorAgentQuotaView: View {
 
                 Spacer(minLength: 4)
 
-                if store.consumingCodexReset {
+                if store.isConsumingCodexReset(remoteHost: agent.remoteHost) {
                     ProgressView()
                         .controlSize(.mini)
                         .scaleEffect(0.72)
@@ -221,7 +228,7 @@ struct InspectorAgentQuotaView: View {
     }
 
     private func performCodexReset() async {
-        let result = await store.consumeCodexResetCredit()
+        let result = await store.consumeCodexResetCredit(remoteHost: agent.remoteHost)
         switch result {
         case .success(.reset):
             resetFeedback = strings.quotaResetSucceeded
@@ -293,6 +300,7 @@ struct InspectorAgentQuotaView: View {
                 store.refreshManually(
                     for: agent.agent,
                     sessionPath: agent.sessionPath,
+                    conversationID: agent.conversationID,
                     remoteHost: agent.remoteHost
                 )
             } label: {
@@ -320,18 +328,12 @@ struct InspectorAgentQuotaView: View {
     private var claudeOptInBody: some View {
         VStack(alignment: .leading, spacing: 4) {
             Button {
-                do {
-                    try AgentQuotaClaudeStatusLine.install()
-                    claudeInstallError = nil
-                    store.reloadClaudeState()
-                } catch {
-                    claudeInstallError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                }
+                Task { await installClaudeStatusLine() }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "gauge.with.dots.needle.33percent")
                         .font(.system(size: 11, weight: .medium))
-                    Text(strings.quotaEnableClaudeAction)
+                    Text(installingClaudeStatusLine ? strings.quotaLoading : strings.quotaEnableClaudeAction)
                         .font(.system(size: 11, weight: .medium))
                 }
                 .foregroundStyle(Color.accentColor)
@@ -340,11 +342,29 @@ struct InspectorAgentQuotaView: View {
                 .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
+            .disabled(installingClaudeStatusLine)
 
             Text(claudeInstallError ?? strings.quotaEnableClaudeHint)
                 .font(.system(size: 10))
                 .foregroundStyle(claudeInstallError == nil ? .tertiary : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func installClaudeStatusLine() async {
+        guard !installingClaudeStatusLine else { return }
+        installingClaudeStatusLine = true
+        claudeInstallError = nil
+        defer { installingClaudeStatusLine = false }
+        do {
+            if let remoteHost = agent.remoteHost {
+                try await AgentQuotaRemote.installClaudeStatusLine(remoteHost: remoteHost)
+            } else {
+                try AgentQuotaClaudeStatusLine.install()
+            }
+            store.reloadClaudeState(remoteHost: agent.remoteHost)
+        } catch {
+            claudeInstallError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
 

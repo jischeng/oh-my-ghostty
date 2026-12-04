@@ -119,6 +119,7 @@ final class BuiltInInfoInspectorProvider {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.synchronizeWithTerminalControllers()
+                self?.publishPresentedContexts()
             }
         })
         notificationObservers.append(NotificationCenter.default.addObserver(
@@ -382,39 +383,38 @@ final class BuiltInInfoInspectorProvider {
             }
             if descriptor.conversationID == nil,
                AgentQuotaStore.supports(descriptor.agent),
-               let remoteHost = matchingHost(descriptor: descriptor, session: session),
-               remoteHost == nil {
+               let remoteHost = matchingHost(descriptor: descriptor, session: session) {
                 return .init(
                     agent: descriptor.agent,
                     conversationID: nil,
                     sessionPath: nil,
-                    remoteHost: nil
+                    remoteHost: remoteHost
                 )
             }
             return nil
         }
         guard let source = activity?.source,
               let activeAgent = SupportedAgent(rawValue: source),
-              AgentQuotaStore.supports(activeAgent),
-              sessionRemoteHost(session) == nil else {
+              AgentQuotaStore.supports(activeAgent) else {
             return nil
         }
-        return .init(
-            agent: activeAgent,
-            conversationID: nil,
-            sessionPath: nil,
-            remoteHost: nil
-        )
-    }
-
-    private func sessionRemoteHost(_ session: PaneSessionContext) -> String? {
         switch session.state {
         case .local:
-            return nil
-        case .sshConnecting(let ssh):
-            return ssh.alias
+            return .init(
+                agent: activeAgent,
+                conversationID: nil,
+                sessionPath: nil,
+                remoteHost: nil
+            )
         case .sshReady(let ssh, _):
-            return ssh.transferTarget
+            return .init(
+                agent: activeAgent,
+                conversationID: nil,
+                sessionPath: nil,
+                remoteHost: ssh.transferTarget
+            )
+        case .sshConnecting:
+            return nil
         }
     }
 

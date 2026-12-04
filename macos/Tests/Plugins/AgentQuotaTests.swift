@@ -139,11 +139,25 @@ struct AgentQuotaStoreTests {
         struct Call: Equatable {
             let agent: SupportedAgent
             let sessionPath: String?
+            let conversationID: String?
+            let remoteHost: String?
             let manual: Bool
         }
         var calls: [Call] = []
-        func record(_ agent: SupportedAgent, _ sessionPath: String?, _ manual: Bool) {
-            calls.append(.init(agent: agent, sessionPath: sessionPath, manual: manual))
+        func record(
+            _ agent: SupportedAgent,
+            _ sessionPath: String?,
+            _ conversationID: String?,
+            _ remoteHost: String?,
+            _ manual: Bool
+        ) {
+            calls.append(.init(
+                agent: agent,
+                sessionPath: sessionPath,
+                conversationID: conversationID,
+                remoteHost: remoteHost,
+                manual: manual
+            ))
         }
     }
 
@@ -152,8 +166,8 @@ struct AgentQuotaStoreTests {
         var currentDate = Date(timeIntervalSince1970: 1_800_000_000)
         var manualOnly = true
         let store = AgentQuotaStore(
-            fetcher: { agent, sessionPath, manual, now in
-                await recorder.record(agent, sessionPath, manual)
+            fetcher: { agent, sessionPath, conversationID, remoteHost, manual, now in
+                await recorder.record(agent, sessionPath, conversationID, remoteHost, manual)
                 return AgentQuotaReport(
                     agent: agent,
                     availability: .available,
@@ -172,7 +186,9 @@ struct AgentQuotaStoreTests {
 
         store.refreshManually(for: .antigravity, sessionPath: nil, remoteHost: nil)
         try? await Task.sleep(for: .milliseconds(50))
-        #expect(await recorder.calls == [.init(agent: .antigravity, sessionPath: nil, manual: true)])
+        #expect(await recorder.calls == [
+            .init(agent: .antigravity, sessionPath: nil, conversationID: nil, remoteHost: nil, manual: true),
+        ])
         #expect(store.report(for: .antigravity).availability == .available)
         #expect(!store.isStale(store.report(for: .antigravity)))
 
@@ -190,40 +206,162 @@ struct AgentQuotaStoreTests {
         #expect(await recorder.calls.last?.manual == false)
     }
 
-    @Test func remoteAgentsAreSkippedAndCodexRespectsCache() async {
+    @Test func localAndRemoteHostsHaveIndependentCachesAndDiskPersistence() async throws {
         let recorder = CallRecorder()
-        let currentDate = Date(timeIntervalSince1970: 1_800_000_000)
+        var currentDate = Date(timeIntervalSince1970: 1_800_000_000)
+        let cacheURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("omg-quota-cache-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: cacheURL) }
+
         let store = AgentQuotaStore(
-            fetcher: { agent, sessionPath, manual, now in
-                await recorder.record(agent, sessionPath, manual)
+            fetcher: { agent, sessionPath, conversationID, remoteHost, manual, now in
+                await recorder.record(agent, sessionPath, conversationID, remoteHost, manual)
+                let used = remoteHost == nil ? 10.0 : (remoteHost == "user@dev-box" ? 42.0 : 88.0)
                 return AgentQuotaReport(
                     agent: agent,
                     availability: .available,
                     source: manual ? .cli : .localTranscript,
-                    windows: [.init(id: "primary", label: "5-hour", kind: .session, usedPercent: 10)],
+                    planLabel: remoteHost ?? "Local",
+                    windows: [.init(id: "primary", label: "5-hour", kind: .session, usedPercent: used)],
                     readAt: now
                 )
             },
-            now: { currentDate }
+            now: { currentDate },
+            cacheURL: cacheURL
         )
 
-        store.inspectIfNeeded(for: .codex, sessionPath: "/tmp/a.jsonl", remoteHost: "dev-box")
-        store.refreshManually(for: .antigravity, sessionPath: nil, remoteHost: "dev-box")
-        try? await Task.sleep(for: .milliseconds(30))
-        #expect(await recorder.calls.isEmpty)
-
+        store.inspectIfNeeded(for: .codex, sessionPath: nil, conversationID: "conv-remote", remoteHost: "user@dev-box")
         store.inspectIfNeeded(for: .codex, sessionPath: "/tmp/a.jsonl", remoteHost: nil)
-        try? await Task.sleep(for: .milliseconds(50))
-        store.inspectIfNeeded(for: .codex, sessionPath: "/tmp/a.jsonl", remoteHost: nil)
-        try? await Task.sleep(for: .milliseconds(30))
-        #expect(await recorder.calls.count == 1)
+        try? await Task.sleep(for: .milliseconds(60))
 
-        store.refreshManually(for: .codex, sessionPath: "/tmp/a.jsonl", remoteHost: nil)
+        #expect(store.report(for: .codex, remoteHost: nil).windows.first?.usedPercent == 10.0)
+        #expect(store.report(for: .codex, remoteHost: "user@dev-box").windows.first?.usedPercent == 42.0)
+        #expect(await recorder.calls.count == 2)
+
+        // Second inspect for the same host hits cache; manual refresh forces a new read.
+        store.inspectIfNeeded(for: .codex, sessionPath: nil, conversationID: "conv-remote", remoteHost: "user@dev-box")
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(await recorder.calls.count == 2)
+
+        store.refreshManually(for: .codex, sessionPath: nil, conversationID: "conv-remote", remoteHost: "user@dev-box")
         try? await Task.sleep(for: .milliseconds(50))
-        let calls = await recorder.calls
-        #expect(calls.count == 2)
-        #expect(calls[0].manual == false)
-        #expect(calls[1].manual == true)
+        #expect(await recorder.calls.count == 3)
+        #expect(await recorder.calls.last == .init(
+            agent: .codex,
+            sessionPath: nil,
+            conversationID: "conv-remote",
+            remoteHost: "user@dev-box",
+            manual: true
+        ))
+
+        // Remote Claude obeys remoteClaudeCacheInterval (60s), avoiding redundant SSH calls.
+        store.inspectIfNeeded(for: .claude, sessionPath: nil, remoteHost: "user@dev-box")
+        try? await Task.sleep(for: .milliseconds(50))
+        store.inspectIfNeeded(for: .claude, sessionPath: nil, remoteHost: "user@dev-box")
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(await recorder.calls.filter { $0.agent == .claude }.count == 1)
+
+        currentDate = currentDate.addingTimeInterval(61)
+        store.inspectIfNeeded(for: .claude, sessionPath: nil, remoteHost: "user@dev-box")
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await recorder.calls.filter { $0.agent == .claude }.count == 2)
+
+        // Disk cache preserves both local and user@host remote entries.
+        let reloaded = AgentQuotaStore(
+            fetcher: { agent, _, _, _, _, _ in .unavailable(agent, "should not fetch") },
+            now: { currentDate },
+            cacheURL: cacheURL
+        )
+        #expect(reloaded.report(for: .codex, remoteHost: nil).windows.first?.usedPercent == 10.0)
+        #expect(reloaded.report(for: .codex, remoteHost: "user@dev-box").windows.first?.usedPercent == 42.0)
+    }
+}
+
+struct AgentQuotaRemoteTests {
+    @Test func codexRemoteParsesTranscriptAndCLIResponses() async {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let transcriptLine = #"{"timestamp":"2026-11-30T10:00:00.000Z","payload":{"rate_limits":{"plan_type":"pro","primary":{"used_percent":18.0,"window_minutes":300,"resets_at":1800003600}}}}"#
+        let encoded = Data(transcriptLine.utf8).base64EncodedString()
+
+        let transcriptReport = await AgentQuotaRemote.read(
+            .codex,
+            conversationID: "conv-1",
+            remoteHost: "dev-box",
+            manual: false,
+            now: now,
+            runner: { _ in #"{"mode":"transcript","data":"\#(encoded)"}"# }
+        )
+        #expect(transcriptReport.availability == .available)
+        #expect(transcriptReport.source == .localTranscript)
+        #expect(transcriptReport.planLabel == "Pro")
+        #expect(transcriptReport.windows.first?.usedPercent == 18.0)
+
+        let cliPayload = """
+        {"mode":"cli","limits":{"rateLimits":{"planType":"plus","primary":{"usedPercent":35,"windowDurationMins":300,"resetsAt":1800003600}},"rateLimitResetCredits":{"availableCount":1}},"account":{"account":{"email":"remote@example.com","planType":"Team"}}}
+        """
+        let cliReport = await AgentQuotaRemote.read(
+            .codex,
+            conversationID: nil,
+            remoteHost: "dev-box",
+            manual: true,
+            now: now,
+            runner: { _ in cliPayload }
+        )
+        #expect(cliReport.availability == .available)
+        #expect(cliReport.source == .cli)
+        #expect(cliReport.planLabel == "Team")
+        #expect(cliReport.accountLabel == "remote@example.com")
+        #expect(cliReport.resetCreditsCount == 1)
+    }
+
+    @Test func claudeAndAntigravityRemoteParseStatesAndErrors() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let notInstalled = await AgentQuotaRemote.read(
+            .claude,
+            conversationID: nil,
+            remoteHost: "dev-box",
+            manual: false,
+            now: now,
+            runner: { _ in #"{"state":"not_installed"}"# }
+        )
+        #expect(notInstalled.availability == .claudeStatusLineNotEnabled)
+
+        let claudeJSON = #"{"subscription_type":"max","rate_limits":{"five_hour":{"used_percentage":25,"resets_at":1800003600}}}"#
+        let encodedClaude = Data(claudeJSON.utf8).base64EncodedString()
+        let claudeOK = await AgentQuotaRemote.read(
+            .claude,
+            conversationID: nil,
+            remoteHost: "dev-box",
+            manual: false,
+            now: now,
+            runner: { _ in #"{"state":"ok","data":"\#(encodedClaude)"}"# }
+        )
+        #expect(claudeOK.availability == .available)
+        #expect(claudeOK.planLabel == "Max")
+        #expect(claudeOK.windows.first?.usedPercent == 25.0)
+
+        try await AgentQuotaRemote.installClaudeStatusLine(
+            remoteHost: "dev-box",
+            runner: { _ in #"{"ok":true}"# }
+        )
+
+        let agyMissing = await AgentQuotaRemote.read(
+            .antigravity,
+            conversationID: nil,
+            remoteHost: "dev-box",
+            manual: true,
+            now: now,
+            runner: { _ in #"{"omg_error":"agy is not installed"}"# }
+        )
+        #expect(agyMissing.availability == .unavailable("agy is not installed"))
+
+        let outcome = try await AgentQuotaRemote.consumeCodexResetCredit(
+            remoteHost: "dev-box",
+            idempotencyKey: "k-1",
+            runner: { _ in #"{"outcome":"reset"}"# }
+        )
+        #expect(outcome == .reset)
     }
 }
 

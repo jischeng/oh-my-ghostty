@@ -798,6 +798,67 @@ struct BuiltInInfoInspectorProviderTests {
         provider.shutdown()
     }
 
+    @Test func remoteQuotaAgentAppearsBeforeConversationBindingOnReadySSH() throws {
+        let provider = BuiltInInfoInspectorProvider(
+            registry: InspectorRegistry(),
+            persistenceURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        )
+        let remoteDescriptor = AgentResumeDescriptor(
+            agent: .codex,
+            conversationID: nil,
+            scope: .remote,
+            workingDirectory: "/home/test",
+            sshReplay: .init(
+                version: 1,
+                ssh: "/usr/bin/ssh",
+                forwardEnv: false,
+                terminfo: false,
+                cache: false,
+                args: ["host-A"]
+            )
+        )
+        let activity = TabActivity(
+            source: SupportedAgent.claude.rawValue,
+            state: .working,
+            label: nil,
+            message: nil,
+            detail: nil,
+            progress: nil,
+            icon: nil
+        )
+
+        var connecting = PaneSessionContext(workingDirectory: "/tmp", terminalTitle: "shell")
+        connecting.apply(
+            .init(action: .start, id: "omg-ssh-1", metadata: "type=remote;targethost=host-A"),
+            currentWorkingDirectory: "/tmp",
+            currentTerminalTitle: "remote"
+        )
+        #expect(provider.agentInfo(descriptor: nil, activity: activity, session: connecting) == nil)
+
+        var session = PaneSessionContext(workingDirectory: "/tmp", terminalTitle: "shell")
+        session.apply(
+            .init(action: .start, id: "omg-ssh-1", metadata: "type=remote;targethost=host-A;cwd=/home/test"),
+            currentWorkingDirectory: "/tmp",
+            currentTerminalTitle: "remote"
+        )
+
+        let fromDescriptor = try #require(provider.agentInfo(descriptor: remoteDescriptor, session: session))
+        #expect(fromDescriptor == InspectorInfoAgent(
+            agent: .codex,
+            conversationID: nil,
+            sessionPath: nil,
+            remoteHost: "host-A"
+        ))
+
+        let fromActivity = try #require(provider.agentInfo(descriptor: nil, activity: activity, session: session))
+        #expect(fromActivity == InspectorInfoAgent(
+            agent: .claude,
+            conversationID: nil,
+            sessionPath: nil,
+            remoteHost: "host-A"
+        ))
+    }
+
     private func sshContext(
         alias: String,
         serverID: String,

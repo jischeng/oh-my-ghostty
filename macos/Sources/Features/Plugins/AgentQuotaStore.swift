@@ -78,17 +78,52 @@ actor AgentQuotaReader {
     }
 }
 
-/// On-demand, per-agent quota cache for the Inspector Info pane.
+/// Identifies one quota cache slot: local (`remoteHost == nil`) or a specific
+/// remote SSH host.
+struct AgentQuotaKey: Hashable, Sendable {
+    let agent: SupportedAgent
+    let remoteHost: String?
+
+    init(agent: SupportedAgent, remoteHost: String? = nil) {
+        self.agent = agent
+        let trimmed = remoteHost?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.remoteHost = (trimmed?.isEmpty == false) ? trimmed : nil
+    }
+
+    var storageKey: String {
+        if let remoteHost {
+            return "\(agent.rawValue)@\(remoteHost)"
+        }
+        return agent.rawValue
+    }
+
+    init?(storageKey: String) {
+        if let separator = storageKey.firstIndex(of: "@") {
+            let rawAgent = String(storageKey[..<separator])
+            let host = String(storageKey[storageKey.index(after: separator)...])
+            guard let agent = SupportedAgent(rawValue: rawAgent), !host.isEmpty else {
+                return nil
+            }
+            self.init(agent: agent, remoteHost: host)
+        } else {
+            guard let agent = SupportedAgent(rawValue: storageKey) else { return nil }
+            self.init(agent: agent, remoteHost: nil)
+        }
+    }
+}
+
+/// On-demand, per-agent (and per-host) quota cache for the Inspector Info pane.
 ///
 /// Safety and stability rules:
 /// - Never polls on a timer.
 /// - Never reads vendor OAuth tokens or calls vendor HTTP endpoints.
-/// - Remote SSH agents are ignored (local CLI quota does not apply to them).
+/// - Local and remote SSH hosts keep independent cache entries so remote
+///   subscriptions never collide with local ones.
 /// - Antigravity is strictly manual-trigger only (never invoked automatically)
 ///   and cached for 15 minutes after a successful manual check.
-/// - Codex prefers the local session JSONL transcript and only runs a one-shot
+/// - Codex prefers the session JSONL transcript and only runs a one-shot
 ///   `codex app-server` when needed or manually refreshed.
-/// - Claude reads passively from its local `statusLine` cache file.
+/// - Claude reads passively from its `statusLine` cache file (local or remote).
 @MainActor
 final class AgentQuotaStore: ObservableObject {
     static let shared = AgentQuotaStore()
@@ -98,22 +133,25 @@ final class AgentQuotaStore: ObservableObject {
     typealias Fetcher = @Sendable (
         _ agent: SupportedAgent,
         _ sessionPath: String?,
+        _ conversationID: String?,
+        _ remoteHost: String?,
         _ manual: Bool,
         _ now: Date
     ) async -> AgentQuotaReport
 
-    @Published private(set) var reports: [SupportedAgent: AgentQuotaReport] = [:]
-    @Published private(set) var refreshing: Set<SupportedAgent> = []
-    @Published private(set) var consumingCodexReset = false
+    @Published private(set) var reports: [AgentQuotaKey: AgentQuotaReport] = [:]
+    @Published private(set) var refreshing: Set<AgentQuotaKey> = []
+    @Published private(set) var consumingCodexResetHosts: Set<AgentQuotaKey> = []
 
     private let fetcher: Fetcher
     private let now: () -> Date
     private let cacheInterval: TimeInterval
+    private let remoteClaudeCacheInterval: TimeInterval
     private let failureRetryInterval: TimeInterval
     private let antigravityManualOnly: () -> Bool
     private let cacheURL: URL?
-    private var lastAttempt: [SupportedAgent: Date] = [:]
-    private var inFlight: [SupportedAgent: Task<Void, Never>] = [:]
+    private var lastAttempt: [AgentQuotaKey: Date] = [:]
+    private var inFlight: [AgentQuotaKey: Task<Void, Never>] = [:]
 
     static var defaultCacheURL: URL {
         AgentQuotaClaudeStatusLine.supportDirectory
@@ -124,13 +162,23 @@ final class AgentQuotaStore: ObservableObject {
         fetcher: Fetcher? = nil,
         now: @escaping () -> Date = Date.init,
         cacheInterval: TimeInterval = 15 * 60,
+        remoteClaudeCacheInterval: TimeInterval = 60,
         failureRetryInterval: TimeInterval = 60,
         antigravityManualOnly: (() -> Bool)? = nil,
         cacheURL: URL? = nil
     ) {
         let reader = AgentQuotaReader()
         let usesDefaultFetcher = fetcher == nil
-        self.fetcher = fetcher ?? { agent, sessionPath, manual, timestamp in
+        self.fetcher = fetcher ?? { agent, sessionPath, conversationID, remoteHost, manual, timestamp in
+            if let remoteHost, !remoteHost.isEmpty {
+                return await AgentQuotaRemote.read(
+                    agent,
+                    conversationID: conversationID,
+                    remoteHost: remoteHost,
+                    manual: manual,
+                    now: timestamp
+                )
+            }
             let environment = AgentQuotaCLI.environment()
             return await reader.read(
                 agent,
@@ -142,6 +190,7 @@ final class AgentQuotaStore: ObservableObject {
         }
         self.now = now
         self.cacheInterval = cacheInterval
+        self.remoteClaudeCacheInterval = remoteClaudeCacheInterval
         self.failureRetryInterval = failureRetryInterval
         self.antigravityManualOnly = antigravityManualOnly ?? { OhMyGhosttySettings.shared.antigravityManualQuota }
         self.cacheURL = cacheURL ?? (usesDefaultFetcher ? Self.defaultCacheURL : nil)
@@ -152,8 +201,9 @@ final class AgentQuotaStore: ObservableObject {
         supportedAgents.contains(agent)
     }
 
-    func report(for agent: SupportedAgent) -> AgentQuotaReport {
-        if let existing = reports[agent] {
+    func report(for agent: SupportedAgent, remoteHost: String? = nil) -> AgentQuotaReport {
+        let key = AgentQuotaKey(agent: agent, remoteHost: remoteHost)
+        if let existing = reports[key] {
             return existing
         }
         if agent == .antigravity && antigravityManualOnly() {
@@ -162,89 +212,126 @@ final class AgentQuotaStore: ObservableObject {
         return .unavailable(agent, "")
     }
 
-    func isRefreshing(_ agent: SupportedAgent) -> Bool {
-        refreshing.contains(agent)
+    func isRefreshing(_ agent: SupportedAgent, remoteHost: String? = nil) -> Bool {
+        refreshing.contains(AgentQuotaKey(agent: agent, remoteHost: remoteHost))
     }
 
-    /// Called when the Info pane displays a local supported Agent (and
-    /// periodically while the Info pane remains visible).
+    func isConsumingCodexReset(remoteHost: String? = nil) -> Bool {
+        consumingCodexResetHosts.contains(AgentQuotaKey(agent: .codex, remoteHost: remoteHost))
+    }
+
+    /// Called when the Info pane displays a supported Agent (and periodically
+    /// while the Info pane remains visible).
     ///
-    /// Shared across all tabs, workspaces, and windows: reads hit the shared
-    /// memory/disk cache first and refresh at most once every 15 minutes, with
+    /// Shared across all tabs, workspaces, and windows for the same host:
+    /// reads hit the shared memory/disk cache first and refresh at most once
+    /// every 15 minutes (60 seconds for remote Claude status-line reads), with
     /// in-flight deduplication so multiple open panes never trigger duplicate
-    /// CLI calls. Antigravity stays manual-only when `antigravityManualQuota`
-    /// is enabled.
-    func inspectIfNeeded(for agent: SupportedAgent, sessionPath: String?, remoteHost: String?) {
-        guard remoteHost == nil, Self.supports(agent) else { return }
+    /// CLI or SSH calls. Antigravity stays manual-only when
+    /// `antigravityManualQuota` is enabled.
+    func inspectIfNeeded(
+        for agent: SupportedAgent,
+        sessionPath: String?,
+        conversationID: String? = nil,
+        remoteHost: String?
+    ) {
+        guard Self.supports(agent) else { return }
+        let key = AgentQuotaKey(agent: agent, remoteHost: remoteHost)
 
         if agent == .antigravity && antigravityManualOnly() {
-            if reports[.antigravity] == nil {
-                reports[.antigravity] = .awaitingManualTrigger(.antigravity)
+            if reports[key] == nil {
+                reports[key] = .awaitingManualTrigger(.antigravity)
             }
             return
         }
 
-        if agent == .claude {
+        if agent == .claude && key.remoteHost == nil {
             // Local file read only — cheap and zero-network, so always reflect latest turn.
-            startFetch(for: .claude, sessionPath: sessionPath, manual: false)
+            startFetch(for: key, sessionPath: sessionPath, conversationID: conversationID, manual: false)
             return
         }
 
-        // Codex, or Antigravity when manual-only is turned off.
         let currentTime = now()
-        if let existing = reports[agent], let last = lastAttempt[agent] {
-            let interval = existing.availability.isAvailable ? cacheInterval : failureRetryInterval
+        if let existing = reports[key], let last = lastAttempt[key] {
+            let successInterval = (agent == .claude && key.remoteHost != nil)
+                ? remoteClaudeCacheInterval
+                : cacheInterval
+            let interval = existing.availability.isAvailable ? successInterval : failureRetryInterval
             if currentTime.timeIntervalSince(last) < interval {
                 return
             }
         }
-        startFetch(for: agent, sessionPath: sessionPath, manual: false)
+        startFetch(for: key, sessionPath: sessionPath, conversationID: conversationID, manual: false)
     }
 
     /// Called only when the user explicitly clicks "Check Quota" / "Refresh".
-    func refreshManually(for agent: SupportedAgent, sessionPath: String?, remoteHost: String?) {
-        guard remoteHost == nil, Self.supports(agent) else { return }
-        startFetch(for: agent, sessionPath: sessionPath, manual: true)
+    func refreshManually(
+        for agent: SupportedAgent,
+        sessionPath: String?,
+        conversationID: String? = nil,
+        remoteHost: String?
+    ) {
+        guard Self.supports(agent) else { return }
+        let key = AgentQuotaKey(agent: agent, remoteHost: remoteHost)
+        startFetch(for: key, sessionPath: sessionPath, conversationID: conversationID, manual: true)
     }
 
     /// Re-checks Claude status-line state after enabling/disabling it in Settings
     /// or from the Info pane button.
-    func reloadClaudeState() {
-        startFetch(for: .claude, sessionPath: nil, manual: false)
+    func reloadClaudeState(remoteHost: String? = nil) {
+        let key = AgentQuotaKey(agent: .claude, remoteHost: remoteHost)
+        startFetch(for: key, sessionPath: nil, conversationID: nil, manual: false)
     }
 
-    /// Consumes one Codex rate-limit reset card via `codex app-server`, then
-    /// refreshes Codex quota when the server state may have changed.
-    func consumeCodexResetCredit() async -> Result<AgentQuotaProviders.ResetCreditOutcome, Error> {
-        guard !consumingCodexReset else {
+    /// Consumes one Codex rate-limit reset card via `codex app-server` (locally
+    /// or on the pane's remote SSH host), then refreshes Codex quota when the
+    /// server state may have changed.
+    func consumeCodexResetCredit(
+        remoteHost: String? = nil
+    ) async -> Result<AgentQuotaProviders.ResetCreditOutcome, Error> {
+        let key = AgentQuotaKey(agent: .codex, remoteHost: remoteHost)
+        guard !consumingCodexResetHosts.contains(key) else {
             return .failure(AgentQuotaCLI.Failure(message: "A reset request is already in progress"))
         }
-        consumingCodexReset = true
-        defer { consumingCodexReset = false }
+        consumingCodexResetHosts.insert(key)
+        defer { consumingCodexResetHosts.remove(key) }
 
-        let environment = AgentQuotaCLI.environment()
-        let key = UUID().uuidString
-        let outcomeResult: Result<AgentQuotaProviders.ResetCreditOutcome, Error> = await Task.detached(priority: .userInitiated) {
-            guard let executable = AgentQuotaCLI.findExecutable(
-                named: "codex", inPATH: environment["PATH"] ?? "/usr/bin:/bin"
-            ) else {
-                return .failure(AgentQuotaCLI.Failure(message: "codex is not installed"))
-            }
+        let idempotencyKey = UUID().uuidString
+        let outcomeResult: Result<AgentQuotaProviders.ResetCreditOutcome, Error>
+        if let remoteHost = key.remoteHost {
             do {
-                let outcome = try AgentQuotaProviders.consumeCodexResetCredit(
-                    executable: executable,
-                    environment: environment,
-                    idempotencyKey: key
+                let outcome = try await AgentQuotaRemote.consumeCodexResetCredit(
+                    remoteHost: remoteHost,
+                    idempotencyKey: idempotencyKey
                 )
-                return .success(outcome)
+                outcomeResult = .success(outcome)
             } catch {
-                return .failure(error)
+                outcomeResult = .failure(error)
             }
-        }.value
+        } else {
+            let environment = AgentQuotaCLI.environment()
+            outcomeResult = await Task.detached(priority: .userInitiated) {
+                guard let executable = AgentQuotaCLI.findExecutable(
+                    named: "codex", inPATH: environment["PATH"] ?? "/usr/bin:/bin"
+                ) else {
+                    return .failure(AgentQuotaCLI.Failure(message: "codex is not installed"))
+                }
+                do {
+                    let outcome = try AgentQuotaProviders.consumeCodexResetCredit(
+                        executable: executable,
+                        environment: environment,
+                        idempotencyKey: idempotencyKey
+                    )
+                    return .success(outcome)
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+        }
 
         if case .success(let outcome) = outcomeResult,
            outcome == .reset || outcome == .alreadyRedeemed || outcome == .noCredit {
-            startFetch(for: .codex, sessionPath: nil, manual: true)
+            startFetch(for: key, sessionPath: nil, conversationID: nil, manual: true)
         }
         return outcomeResult
     }
@@ -255,23 +342,35 @@ final class AgentQuotaStore: ObservableObject {
         return now().timeIntervalSince(readAt) >= cacheInterval
     }
 
-    private func startFetch(for agent: SupportedAgent, sessionPath: String?, manual: Bool) {
-        if inFlight[agent] != nil { return }
-        refreshing.insert(agent)
+    private func startFetch(
+        for key: AgentQuotaKey,
+        sessionPath: String?,
+        conversationID: String?,
+        manual: Bool
+    ) {
+        if inFlight[key] != nil { return }
+        refreshing.insert(key)
         let timestamp = now()
-        lastAttempt[agent] = timestamp
+        lastAttempt[key] = timestamp
 
         let task = Task { [weak self] in
             guard let self else { return }
-            let result = await self.fetcher(agent, sessionPath, manual, timestamp)
-            self.reports[agent] = result
+            let result = await self.fetcher(
+                key.agent,
+                sessionPath,
+                conversationID,
+                key.remoteHost,
+                manual,
+                timestamp
+            )
+            self.reports[key] = result
             if result.availability.isAvailable {
                 self.saveDiskCache()
             }
-            self.refreshing.remove(agent)
-            self.inFlight.removeValue(forKey: agent)
+            self.refreshing.remove(key)
+            self.inFlight.removeValue(forKey: key)
         }
-        inFlight[agent] = task
+        inFlight[key] = task
     }
 
     private func loadDiskCache() {
@@ -280,13 +379,13 @@ final class AgentQuotaStore: ObservableObject {
               let cached = try? JSONDecoder().decode([String: AgentQuotaReport].self, from: data) else {
             return
         }
-        for (rawAgent, report) in cached {
-            guard let agent = SupportedAgent(rawValue: rawAgent),
-                  Self.supports(agent),
+        for (rawKey, report) in cached {
+            guard let key = AgentQuotaKey(storageKey: rawKey),
+                  Self.supports(key.agent),
                   report.availability.isAvailable else { continue }
-            reports[agent] = report
+            reports[key] = report
             if let readAt = report.readAt {
-                lastAttempt[agent] = readAt
+                lastAttempt[key] = readAt
             }
         }
     }
@@ -294,8 +393,8 @@ final class AgentQuotaStore: ObservableObject {
     private func saveDiskCache() {
         guard let cacheURL else { return }
         var payload: [String: AgentQuotaReport] = [:]
-        for (agent, report) in reports where report.availability.isAvailable {
-            payload[agent.rawValue] = report
+        for (key, report) in reports where report.availability.isAvailable {
+            payload[key.storageKey] = report
         }
         guard let data = try? JSONEncoder().encode(payload) else { return }
         try? OMGPrivateFileWriter.writeAtomically(data, to: cacheURL)

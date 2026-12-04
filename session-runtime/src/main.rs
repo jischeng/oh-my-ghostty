@@ -203,6 +203,55 @@ enum HostLaunchMode {
     Local { force_takeover: bool },
 }
 
+fn is_vt_shared_lib(name: &str) -> bool {
+    name.starts_with("libghostty-vt")
+        && (name.ends_with(".dylib") || name.ends_with(".so") || name.contains(".so."))
+}
+
+fn copy_missing_vt_shared_libs(src_dir: &Path, dst_dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(entries) = std::fs::read_dir(src_dir) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if !is_vt_shared_lib(name) {
+            continue;
+        }
+        let src = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&src) else {
+            continue;
+        };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let dst = dst_dir.join(name);
+        if dst.is_file() {
+            continue;
+        }
+        let nonce =
+            omg_session_runtime::record::nonce().unwrap_or_else(|_| std::process::id().to_string());
+        let tmp = dst_dir.join(format!(".{}.tmp-{}", name, &nonce[..12.min(nonce.len())]));
+        std::fs::copy(&src, &tmp)?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700))?;
+        match std::fs::rename(&tmp, &dst) {
+            Ok(()) => {}
+            Err(err) if dst.is_file() => {
+                let _ = std::fs::remove_file(&tmp);
+                let _ = err;
+            }
+            Err(err) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(err);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn stage_or_resolve_local_helper(
     exe: &Path,
     support: Option<&Path>,
@@ -229,6 +278,7 @@ pub(crate) fn stage_or_resolve_local_helper(
     let cached = versions_root.join(rev);
     let cached_exe = cached.join("omgd");
     if cached.join("revision").is_file() && cached_exe.is_file() {
+        copy_missing_vt_shared_libs(src_dir, &cached)?;
         return Ok(cached_exe);
     }
     std::fs::create_dir_all(&versions_root)?;
@@ -258,6 +308,7 @@ pub(crate) fn stage_or_resolve_local_helper(
                 std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(mode))?;
             }
         }
+        copy_missing_vt_shared_libs(src_dir, &staging)?;
         if !staging.join("omgd").is_file() {
             let dst = staging.join("omgd");
             std::fs::copy(exe, &dst)?;
@@ -268,6 +319,7 @@ pub(crate) fn stage_or_resolve_local_helper(
             Err(err) if cached.join("revision").is_file() && cached_exe.is_file() => {
                 let _ = std::fs::remove_dir_all(&staging);
                 let _ = err;
+                copy_missing_vt_shared_libs(src_dir, &cached)?;
                 Ok(())
             }
             Err(err) => Err(err),
@@ -1648,6 +1700,39 @@ while time.monotonic() < deadline:
                 }
             }
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn stage_or_resolve_local_helper_copies_and_repairs_vt_dylibs() {
+        let base = std::env::temp_dir().join(format!("omg-stage-vt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let src_dir = base.join("bundle/session-runtime");
+        let support = base.join("support");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let src_exe = src_dir.join("omgd");
+        std::fs::write(&src_exe, b"omgd-bin").unwrap();
+        std::fs::write(src_dir.join("revision"), b"rev-test-123\n").unwrap();
+        std::fs::write(src_dir.join("snapshot-revision"), b"snap-1\n").unwrap();
+        std::fs::write(src_dir.join("libghostty-vt.1.0.2.dylib"), b"dylib-bytes").unwrap();
+
+        let staged = super::stage_or_resolve_local_helper(&src_exe, Some(&support)).unwrap();
+        let version_dir = support.join("session-runtime/versions/rev-test-123");
+        assert_eq!(staged, version_dir.join("omgd"));
+        assert_eq!(
+            std::fs::read(version_dir.join("libghostty-vt.1.0.2.dylib")).unwrap(),
+            b"dylib-bytes"
+        );
+
+        // Simulate a previously incomplete cache directory missing the dylib.
+        std::fs::remove_file(version_dir.join("libghostty-vt.1.0.2.dylib")).unwrap();
+        let repaired = super::stage_or_resolve_local_helper(&src_exe, Some(&support)).unwrap();
+        assert_eq!(repaired, version_dir.join("omgd"));
+        assert_eq!(
+            std::fs::read(version_dir.join("libghostty-vt.1.0.2.dylib")).unwrap(),
+            b"dylib-bytes"
+        );
+
         let _ = std::fs::remove_dir_all(&base);
     }
 }

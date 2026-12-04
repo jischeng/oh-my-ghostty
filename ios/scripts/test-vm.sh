@@ -133,10 +133,10 @@ ip=$(omg_vm_ip)
 # Keep a stale manual gateway (often left on the documented 18790) from
 # colliding with this disposable run.
 port=$(bash "$devtool" python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
-omg_vm_ssh "command -v python3 >/dev/null" || omg_vm_die "Guest needs Python 3"
+omg_vm_ssh "test -x /usr/bin/python3" || omg_vm_die "Guest needs /usr/bin/python3"
 omg_vm_scp_to "$ip" "$root/ios/scripts/vm-fixture.py" /tmp/omg-mobile-vm-fixture.py
 fixture_started=true
-omg_vm_ssh "nohup python3 /tmp/omg-mobile-vm-fixture.py \
+omg_vm_ssh "nohup /usr/bin/python3 /tmp/omg-mobile-vm-fixture.py \
   --directory '$guest_directory' --listen '$ip:$port' \
   >'$guest_directory.log' 2>&1 </dev/null &"
 ready=false

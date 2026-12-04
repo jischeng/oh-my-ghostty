@@ -297,7 +297,13 @@ extension TerminalController {
         current: PaneSessionContext,
         surfaceID: UUID
     ) {
-        guard current.isSSHSession else { return }
+        guard let currentSSH = Self.remoteDiscoverySSH(in: current) else { return }
+        let previousSSH = Self.remoteDiscoverySSH(in: previous)
+        let changedConnection = previousSSH?.connectionID != currentSSH.connectionID
+        let changedTTY = previousSSH?.remoteTTY != currentSSH.remoteTTY
+        if previousSSH != nil, changedConnection || changedTTY {
+            cancelRemoteConversationDiscovery(for: surfaceID)
+        }
         let surface = surfaceTree.first(where: { $0.id == surfaceID })
 
         // Promote an OSC 7501 / TAP program status that arrived before the 1s foreground
@@ -335,28 +341,23 @@ extension TerminalController {
             return
         }
 
-        if case .sshReady = current.state {
-            let becameReady: Bool = switch previous?.state {
-            case .sshReady: false
-            default: true
-            }
-            if agentResumeDescriptors[surfaceID]?.conversationID == nil {
-                if let preferred = agentResumeDescriptors[surfaceID]?.agent {
-                    scheduleRemoteConversationDiscovery(for: surfaceID, preferredAgent: preferred)
-                } else if becameReady {
-                    scheduleRemoteConversationDiscovery(
-                        for: surfaceID,
-                        preferredAgent: nil,
-                        delays: [.milliseconds(700)]
-                    )
-                }
-            }
-            return
-        }
-
-        if agentResumeDescriptors[surfaceID]?.conversationID == nil,
-           let preferred = agentResumeDescriptors[surfaceID]?.agent {
+        guard agentResumeDescriptors[surfaceID]?.conversationID == nil else { return }
+        if let preferred = agentResumeDescriptors[surfaceID]?.agent {
             scheduleRemoteConversationDiscovery(for: surfaceID, preferredAgent: preferred)
+        } else {
+            let readyToProbe: Bool = switch (previous?.state, current.state) {
+            case (.sshReady, .sshReady): changedConnection
+            case (_, .sshReady): true
+            default: false
+            }
+            let receivedTTY = currentSSH.remoteTTY != nil && (changedConnection || changedTTY)
+            if readyToProbe || receivedTTY {
+                scheduleRemoteConversationDiscovery(
+                    for: surfaceID,
+                    preferredAgent: nil,
+                    delays: [.milliseconds(700)]
+                )
+            }
         }
     }
 
@@ -394,7 +395,7 @@ extension TerminalController {
               let surface = surfaceTree.first(where: { $0.id == surfaceID }),
               let context = paneSessionContexts[surfaceID],
               isRemotePaneConnectedForDiscovery(surface: surface, context: context),
-              let connection = remoteDiscoveryConnection(for: surface, context: context),
+              let endpoint = remoteDiscoveryEndpoint(for: surface, context: context),
               let existing = agentResumeDescriptors[surfaceID],
               existing.scope == .remote else {
             return
@@ -405,7 +406,7 @@ extension TerminalController {
         let request = makeRemoteDiscoveryRequest(
             for: surface,
             context: context,
-            connection: connection,
+            endpoint: endpoint,
             preferredAgent: nil,
             launchedAfter: Date().addingTimeInterval(-30)
         )
@@ -419,10 +420,12 @@ extension TerminalController {
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled,
                   let self,
-                  self.remoteConversationDiscoveryTokens[surfaceID] == token else { return }
+                  self.remoteConversationDiscoveryTokens[surfaceID] == token,
+                  self.currentRemoteDiscoveryEndpoint(for: surfaceID) == endpoint else { return }
             let result = await discoverer(request)
             guard !Task.isCancelled,
                   self.remoteConversationDiscoveryTokens[surfaceID] == token,
+                  self.currentRemoteDiscoveryEndpoint(for: surfaceID) == endpoint,
                   self.paneSessionContexts[surfaceID]?.state == context.state else { return }
             // If a typed hook or program status already confirmed a running agent, keep it.
             if self.agentProgramStatuses[surfaceID]?.activity != nil ||
@@ -461,14 +464,13 @@ extension TerminalController {
               !hasActiveTypedHookTurn(for: surfaceID),
               let surface = surfaceTree.first(where: { $0.id == surfaceID }),
               let context = paneSessionContexts[surfaceID],
-              isRemotePaneConnectedForDiscovery(surface: surface, context: context) else {
+              remoteDiscoveryEndpoint(for: surface, context: context) != nil else {
             return
         }
         if remoteConversationDiscoveryTasks[surfaceID] != nil {
             guard restartExisting else { return }
             cancelRemoteConversationDiscovery(for: surfaceID)
         }
-        guard let connection = remoteDiscoveryConnection(for: surface, context: context) else { return }
         let launchedAt = Date()
         let initialConversationID = agentResumeDescriptors[surfaceID]?.conversationID
         let token = UUID()
@@ -496,19 +498,14 @@ extension TerminalController {
                       !self.hasActiveTypedHookTurn(for: surfaceID),
                       let currentSurface = self.surfaceTree.first(where: { $0.id == surfaceID }),
                       let currentContext = self.paneSessionContexts[surfaceID],
-                      self.isRemotePaneConnectedForDiscovery(surface: currentSurface, context: currentContext),
-                      let currentConnection = self.remoteDiscoveryConnection(
-                        for: currentSurface,
-                        context: currentContext
-                      ) else {
+                      let endpoint = self.remoteDiscoveryEndpoint(for: currentSurface, context: currentContext) else {
                     return
                 }
-                _ = connection
                 let effectiveAgent = self.agentResumeDescriptors[surfaceID]?.agent ?? activeAgent
                 let request = self.makeRemoteDiscoveryRequest(
                     for: currentSurface,
                     context: currentContext,
-                    connection: currentConnection,
+                    endpoint: endpoint,
                     preferredAgent: effectiveAgent,
                     launchedAfter: launchedAt
                 )
@@ -517,9 +514,7 @@ extension TerminalController {
                       self.remoteConversationDiscoveryTokens[surfaceID] == token,
                       allowAuthoritativeOverride || self.agentResumeDescriptors[surfaceID]?.conversationID == nil,
                       !self.hasActiveTypedHookTurn(for: surfaceID),
-                      let afterSurface = self.surfaceTree.first(where: { $0.id == surfaceID }),
-                      let afterContext = self.paneSessionContexts[surfaceID],
-                      self.isRemotePaneConnectedForDiscovery(surface: afterSurface, context: afterContext) else {
+                      self.currentRemoteDiscoveryEndpoint(for: surfaceID) == endpoint else {
                     return
                 }
                 guard let outcome, let detectedAgent = outcome.agent ?? effectiveAgent else {
@@ -549,13 +544,34 @@ extension TerminalController {
         }
     }
 
-    private func makeRemoteDiscoveryRequest(
+    private struct RemoteDiscoveryEndpoint: Equatable {
+        let connection: GitSSHConnection
+        let connectionID: String
+        let runtimeRevision: String?
+        let runtimePaneID: UUID?
+        let remoteTTY: String?
+    }
+
+    private static func remoteDiscoverySSH(in context: PaneSessionContext?) -> PaneSessionContext.SSH? {
+        switch context?.state {
+        case .sshConnecting(let ssh), .sshReady(let ssh, _): ssh
+        case .local, nil: nil
+        }
+    }
+
+    private func currentRemoteDiscoveryEndpoint(for surfaceID: UUID) -> RemoteDiscoveryEndpoint? {
+        guard let surface = surfaceTree.first(where: { $0.id == surfaceID }),
+              let context = paneSessionContexts[surfaceID] else { return nil }
+        return remoteDiscoveryEndpoint(for: surface, context: context)
+    }
+
+    private func remoteDiscoveryEndpoint(
         for surface: Ghostty.SurfaceView,
-        context: PaneSessionContext,
-        connection: GitSSHConnection,
-        preferredAgent: SupportedAgent?,
-        launchedAfter: Date
-    ) -> AgentRemoteConversationDiscovery.Request {
+        context: PaneSessionContext
+    ) -> RemoteDiscoveryEndpoint? {
+        guard isRemotePaneConnectedForDiscovery(surface: surface, context: context),
+              let ssh = Self.remoteDiscoverySSH(in: context),
+              let connection = remoteDiscoveryConnection(for: surface, context: context) else { return nil }
         let runtimeDescriptor = (surface.runtimeInlineSession?.descriptor ?? surface.runtimeDescriptor)
             .flatMap { $0.isLocal ? nil : $0 }
         let runtimePaneID: UUID? = if let inline = surface.runtimeInlineSession {
@@ -565,15 +581,27 @@ extension TerminalController {
         } else {
             nil
         }
-        let remoteTTY: String? = switch context.state {
-        case .local: nil
-        case .sshConnecting(let ssh), .sshReady(let ssh, _): ssh.remoteTTY
-        }
+        return RemoteDiscoveryEndpoint(
+            connection: connection,
+            connectionID: ssh.connectionID,
+            runtimeRevision: runtimeDescriptor?.revision,
+            runtimePaneID: runtimePaneID,
+            remoteTTY: ssh.remoteTTY
+        )
+    }
+
+    private func makeRemoteDiscoveryRequest(
+        for surface: Ghostty.SurfaceView,
+        context: PaneSessionContext,
+        endpoint: RemoteDiscoveryEndpoint,
+        preferredAgent: SupportedAgent?,
+        launchedAfter: Date
+    ) -> AgentRemoteConversationDiscovery.Request {
         let excluded: Set<AgentConversationID> = if let preferredAgent {
             claimedConversationIDs(
                 for: preferredAgent,
                 scope: .remote,
-                remoteTransferTarget: connection.destination,
+                remoteTransferTarget: endpoint.connection.destination,
                 excludingSurfaceID: surface.id
             )
         } else {
@@ -581,10 +609,10 @@ extension TerminalController {
         }
         return AgentRemoteConversationDiscovery.Request(
             agent: preferredAgent,
-            connection: connection,
-            runtimeRevision: runtimeDescriptor?.revision,
-            runtimePaneID: runtimePaneID,
-            remoteTTY: remoteTTY,
+            connection: endpoint.connection,
+            runtimeRevision: endpoint.runtimeRevision,
+            runtimePaneID: endpoint.runtimePaneID,
+            remoteTTY: endpoint.remoteTTY,
             remoteWorkingDirectory: context.remoteWorkingDirectory,
             launchedAfter: launchedAfter,
             excludedConversationIDs: excluded

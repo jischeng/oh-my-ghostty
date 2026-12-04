@@ -1804,8 +1804,10 @@ typed `omg +ssh` end performs the same cleanup; the next authenticated remote Fi
 additional orphan-recovery signal (`cwd` and bash/zsh `cwdhex` are both accepted).
 SSH conversation discovery requires a TTY from the pane's managed `omgd`
 record or shell metadata. Until that TTY is available, the pane can still
-receive conversation IDs through its own Hook or TAP events. A foreground
-Agent elsewhere on the host cannot supply that pane's title or resume ID.
+receive conversation IDs through its own Hook or TAP events. When shell metadata
+later supplies a TTY, an unbound pane is probed again. Results are applied only
+while the SSH connection and terminal identity still match the request. A
+foreground Agent elsewhere on the host cannot supply that pane's title or resume ID.
 Native terminal clients can also report Agent activity through OSC 7501. OMG
 uses Ghostty's program-status parser (backported from upstream commit
 `c7f68a7f48c6a5b357689eb8c2328bc2dab5d8ed`) and forwards validated reports over

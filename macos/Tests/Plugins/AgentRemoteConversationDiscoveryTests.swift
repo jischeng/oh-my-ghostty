@@ -1011,6 +1011,98 @@ struct AgentRemoteConversationDiscoveryTests {
     }
 
     @MainActor
+    @Test func lateRemoteTTYRestartsSpeculativeDiscoveryForReadyPane() async throws {
+        let settings = OhMyGhosttySettings.shared
+        let savedHooks = settings.agentStatusHooksEnabled
+        settings.agentStatusHooksEnabled = true
+        defer { settings.agentStatusHooksEnabled = savedHooks }
+
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let tab = try fixture.tab()
+        let surface = try #require(tab.surfaceTree.first)
+        let conversation = try #require(AgentConversationID("late-tty-session"))
+        tab.remoteConversationDiscoverer = { request in
+            guard request.remoteTTY == "/dev/pts/9" else { return nil }
+            return .init(agent: .codex, conversationID: conversation, workingDirectory: "/srv/app")
+        }
+        surface.pendingSSHLaunchReplay = .init(
+            version: 1, ssh: "/usr/bin/ssh", forwardEnv: true, terminfo: true, cache: true,
+            args: ["devbox"], localWorkingDirectory: "/tmp"
+        )
+        surface.contextSignal = .init(
+            action: .start, id: "omg-ssh-late-tty",
+            metadata: "type=remote;targethost=devbox;cwd=/srv/app"
+        )
+        let firstProbe = try #require(tab.remoteConversationDiscoveryTasks[surface.id])
+        await firstProbe.value
+        #expect(tab.agentResumeDescriptor(for: surface) == nil)
+
+        surface.contextSignal = .init(
+            action: .start, id: "omg-ssh-late-tty",
+            metadata: "type=remote;targethost=devbox;cwd=/srv/app;tty=/dev/pts/9"
+        )
+        let secondProbe = try #require(tab.remoteConversationDiscoveryTasks[surface.id])
+        await secondProbe.value
+        #expect(tab.agentResumeDescriptor(for: surface)?.conversationID == conversation)
+    }
+
+    @MainActor
+    @Test(arguments: [false, true])
+    func inFlightProbeCannotBindAfterSSHConnectionOrTTYChanges(changesConnection: Bool) async throws {
+        let settings = OhMyGhosttySettings.shared
+        let savedHooks = settings.agentStatusHooksEnabled
+        settings.agentStatusHooksEnabled = true
+        defer { settings.agentStatusHooksEnabled = savedHooks }
+
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let tab = try fixture.tab()
+        let surface = try #require(tab.surfaceTree.first)
+        let stale = try #require(AgentConversationID("stale-ssh-session"))
+        let (started, markStarted) = AsyncStream<Void>.makeStream()
+        let (release, unblock) = AsyncStream<Void>.makeStream()
+        defer { unblock.finish() }
+        tab.remoteConversationDiscoverer = { request in
+            #expect(request.remoteTTY == "/dev/pts/9")
+            markStarted.yield(())
+            markStarted.finish()
+            for await _ in release { break }
+            return .init(agent: .codex, conversationID: stale, workingDirectory: "/srv/old")
+        }
+        let replay = SSHReplayDescriptor(
+            version: 1, ssh: "/usr/bin/ssh", forwardEnv: true, terminfo: true, cache: true,
+            args: ["devbox"], localWorkingDirectory: "/tmp"
+        )
+        surface.pendingSSHLaunchReplay = replay
+        surface.contextSignal = .init(
+            action: .start, id: "omg-ssh-first",
+            metadata: "type=remote;targethost=devbox;cwd=/srv/app;tty=/dev/pts/9"
+        )
+        let firstProbe = try #require(tab.remoteConversationDiscoveryTasks[surface.id])
+        var startedIterator = started.makeAsyncIterator()
+        _ = await startedIterator.next()
+
+        let current = try #require(AgentConversationID("current-ssh-session-\(UUID().uuidString)"))
+        let tty = changesConnection ? "/dev/pts/9" : "/dev/pts/10"
+        tab.remoteConversationDiscoverer = { request in
+            #expect(request.remoteTTY == tty)
+            return .init(agent: .codex, conversationID: current, workingDirectory: "/srv/app")
+        }
+        surface.pendingSSHLaunchReplay = replay
+        surface.contextSignal = .init(
+            action: .start, id: changesConnection ? "omg-ssh-second" : "omg-ssh-first",
+            metadata: "type=remote;targethost=devbox;cwd=/srv/app;tty=\(tty)"
+        )
+        let currentProbe = try #require(tab.remoteConversationDiscoveryTasks[surface.id])
+        unblock.finish()
+        await firstProbe.value
+        #expect(tab.agentResumeDescriptor(for: surface)?.conversationID != stale)
+        await currentProbe.value
+        #expect(tab.agentResumeDescriptor(for: surface)?.conversationID == current)
+    }
+
+    @MainActor
     @Test func enterGuardsShellPanesSupportsResumeConversationSwitchFastSSHRaceAndDetachedWorkspaces() async throws {
         let settings = OhMyGhosttySettings.shared
         let savedHooks = settings.agentStatusHooksEnabled

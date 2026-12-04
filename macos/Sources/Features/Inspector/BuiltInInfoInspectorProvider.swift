@@ -64,6 +64,9 @@ final class BuiltInInfoInspectorProvider {
     private let agentSessionRetryInterval: Duration
     private var agentSessions: [AgentSessionKey: AgentSessionLookup] = [:]
     private var agentDescriptorObservers: [UUID: AnyCancellable] = [:]
+    /// Surfaces whose Antigravity startup banner has already been captured so we
+    /// only inspect each newly opened Antigravity pane once.
+    private var capturedAntigravityBannerSurfaces: Set<UUID> = []
 
     init(
         registry: InspectorRegistry,
@@ -351,11 +354,20 @@ final class BuiltInInfoInspectorProvider {
         guard let surfaceID = context.surfaceID else { return nil }
         for controller in TerminalController.all {
             guard let view = controller.surfaceTree.first(where: { $0.id == surfaceID }) else { continue }
-            return agentInfo(
+            let info = agentInfo(
                 descriptor: controller.agentResumeDescriptor(for: view),
                 activity: controller.agentActivity(for: view),
                 session: session
             )
+            if let info, info.agent == .antigravity,
+               !capturedAntigravityBannerSurfaces.contains(surfaceID) {
+                let text = view.cachedVisibleContents.get()
+                if let banner = AgentQuotaProviders.parseAntigravityBanner(from: text) {
+                    capturedAntigravityBannerSurfaces.insert(surfaceID)
+                    AgentQuotaStore.shared.applyObservedBanner(banner, remoteHost: info.remoteHost)
+                }
+            }
+            return info
         }
         return nil
     }

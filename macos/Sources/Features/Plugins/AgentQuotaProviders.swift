@@ -355,6 +355,67 @@ enum AgentQuotaProviders {
         return nil
     }
 
+    struct AntigravityBannerInfo: Equatable, Sendable {
+        let email: String
+        let planLabel: String
+    }
+
+    /// Parses the startup banner rendered by `agy` in a terminal viewport, e.g.:
+    /// ```
+    /// Antigravity CLI 1.5.24
+    /// user@example.com (Google AI Ultra)
+    /// ```
+    /// Returns nil silently if the banner has scrolled away or uses an unknown format.
+    static func parseAntigravityBanner(from text: String) -> AntigravityBannerInfo? {
+        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        var latest: AntigravityBannerInfo?
+        for index in lines.indices where lines[index].hasPrefix("Antigravity CLI") {
+            let searchEnd = min(lines.count, index + 4)
+            for candidateIndex in (index + 1)..<searchEnd {
+                let line = lines[candidateIndex]
+                guard !line.isEmpty else { continue }
+                if let parsed = parseBannerAccountLine(line) {
+                    latest = parsed
+                    break
+                }
+            }
+        }
+        return latest
+    }
+
+    private static func parseBannerAccountLine(_ line: String) -> AntigravityBannerInfo? {
+        guard let openParen = line.firstIndex(of: "("),
+              let closeParen = line.lastIndex(of: ")"),
+              openParen < closeParen else {
+            return nil
+        }
+        let email = line[..<openParen].trimmingCharacters(in: .whitespaces)
+        guard email.contains("@"), !email.contains(where: \.isWhitespace) else {
+            return nil
+        }
+        let rawPlan = line[line.index(after: openParen)..<closeParen]
+            .trimmingCharacters(in: .whitespaces)
+        guard !rawPlan.isEmpty else { return nil }
+        return AntigravityBannerInfo(
+            email: email,
+            planLabel: formatAntigravityPlanLabel(rawPlan)
+        )
+    }
+
+    static func formatAntigravityPlanLabel(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return trimmed }
+        let stripped: String
+        if trimmed.lowercased().hasPrefix("google ai ") {
+            stripped = String(trimmed.dropFirst("google ai ".count))
+                .trimmingCharacters(in: .whitespaces)
+        } else {
+            stripped = trimmed
+        }
+        return formatPlanLabel(stripped.isEmpty ? trimmed : stripped)
+    }
+
     static func antigravityReport(
         from data: Data,
         accountEmail: String? = nil,

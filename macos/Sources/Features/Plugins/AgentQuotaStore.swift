@@ -172,6 +172,8 @@ final class AgentQuotaStore: ObservableObject {
     private var hostAccounts: [AgentQuotaKey: String] = [:]
     /// Latest successful quota report per `(agent, normalizedEmail)`, shared across hosts.
     private var accountReports: [AgentQuotaAccountKey: AgentQuotaReport] = [:]
+    /// Latest observed subscription plan label per `(agent, normalizedEmail)` (e.g. from `agy` banner).
+    private var accountPlans: [AgentQuotaAccountKey: String] = [:]
 
     static var defaultCacheURL: URL {
         AgentQuotaClaudeStatusLine.supportDirectory
@@ -349,6 +351,57 @@ final class AgentQuotaStore: ObservableObject {
         startFetch(for: key, sessionPath: sessionPath, conversationID: conversationID, manual: true)
     }
 
+    /// Records the account email and subscription plan observed from an active
+    /// `agy` terminal startup banner. Updates cached plan labels for that
+    /// account across all matching hosts (so a tier change or downgrade is
+    /// reflected when a new session opens), and silently does nothing when no
+    /// banner is observed.
+    func applyObservedBanner(
+        _ banner: AgentQuotaProviders.AntigravityBannerInfo,
+        remoteHost: String?
+    ) {
+        guard let accountID = Self.normalizedAccountID(banner.email) else { return }
+        let key = AgentQuotaKey(agent: .antigravity, remoteHost: remoteHost)
+        let accountKey = AgentQuotaAccountKey(agent: .antigravity, accountID: accountID)
+        hostAccounts[key] = accountID
+        accountPlans[accountKey] = banner.planLabel
+
+        var didMutate = false
+        if var shared = accountReports[accountKey] {
+            if shared.planLabel != banner.planLabel || shared.accountLabel == nil {
+                shared.planLabel = banner.planLabel
+                if shared.accountLabel == nil {
+                    shared.accountLabel = banner.email
+                }
+                accountReports[accountKey] = shared
+                didMutate = true
+            }
+            for (otherKey, otherAccountID) in hostAccounts
+            where otherKey.agent == .antigravity && otherAccountID == accountID {
+                if reports[otherKey] != shared {
+                    reports[otherKey] = shared
+                    if let readAt = shared.readAt {
+                        lastAttempt[otherKey] = readAt
+                    }
+                    didMutate = true
+                }
+            }
+        } else if var existing = reports[key], existing.availability.isAvailable {
+            if existing.planLabel != banner.planLabel || existing.accountLabel == nil {
+                existing.planLabel = banner.planLabel
+                if existing.accountLabel == nil {
+                    existing.accountLabel = banner.email
+                }
+                reports[key] = existing
+                accountReports[accountKey] = existing
+                didMutate = true
+            }
+        }
+        if didMutate {
+            saveDiskCache()
+        }
+    }
+
     /// Re-checks Claude status-line state after enabling/disabling it in Settings
     /// or from the Info pane button.
     func reloadClaudeState(remoteHost: String? = nil) {
@@ -445,9 +498,15 @@ final class AgentQuotaStore: ObservableObject {
                let previousAccount = self.reports[key]?.accountLabel {
                 result.accountLabel = previousAccount
             }
-            self.reports[key] = result
             if result.availability.isAvailable {
                 if let accountID = Self.normalizedAccountID(result.accountLabel) {
+                    let accountKey = AgentQuotaAccountKey(agent: key.agent, accountID: accountID)
+                    if result.planLabel == nil, let knownPlan = self.accountPlans[accountKey] {
+                        result.planLabel = knownPlan
+                    } else if let plan = result.planLabel, !plan.isEmpty {
+                        self.accountPlans[accountKey] = plan
+                    }
+                    self.reports[key] = result
                     self.hostAccounts[key] = accountID
                     let localKey = AgentQuotaKey(agent: key.agent, remoteHost: nil)
                     if key.remoteHost != nil,
@@ -455,15 +514,18 @@ final class AgentQuotaStore: ObservableObject {
                        let localEmail = Self.normalizedAccountID(self.localAccountEmailResolver(key.agent)) {
                         self.hostAccounts[localKey] = localEmail
                     }
-                    let accountKey = AgentQuotaAccountKey(agent: key.agent, accountID: accountID)
                     self.accountReports[accountKey] = result
                     for (otherKey, otherAccountID) in self.hostAccounts
                     where otherKey != key && otherKey.agent == key.agent && otherAccountID == accountID {
                         self.reports[otherKey] = result
                         self.lastAttempt[otherKey] = timestamp
                     }
+                } else {
+                    self.reports[key] = result
                 }
                 self.saveDiskCache()
+            } else {
+                self.reports[key] = result
             }
             self.refreshing.remove(key)
             self.inFlight.removeValue(forKey: key)
@@ -492,6 +554,9 @@ final class AgentQuotaStore: ObservableObject {
                 let candidateDate = report.readAt ?? .distantPast
                 if accountReports[accountKey] == nil || candidateDate >= existingDate {
                     accountReports[accountKey] = report
+                    if let plan = report.planLabel, !plan.isEmpty {
+                        accountPlans[accountKey] = plan
+                    }
                 }
             }
         }

@@ -118,6 +118,18 @@ struct AgentQuotaProviderTests {
         I1204 13:36:01.000000 1 server_oauth.go:226] OAuth: authenticated successfully as latest@example.com
         """
         #expect(AgentQuotaProviders.parseAntigravityEmail(fromLogText: logSample) == "latest@example.com")
+
+        let bannerSample = """
+        Antigravity CLI 1.5.24
+        cheng.s.j5439@gmail.com (Google AI Ultra)
+        Gemini 4 Neon (Medium)
+        ~/code/test/oh-my-ghostty
+        """
+        #expect(
+            AgentQuotaProviders.parseAntigravityBanner(from: bannerSample)
+                == .init(email: "cheng.s.j5439@gmail.com", planLabel: "Ultra")
+        )
+        #expect(AgentQuotaProviders.parseAntigravityBanner(from: "just normal shell output") == nil)
     }
 
     @Test func claudeReportParsesStatusLineSnapshot() {
@@ -389,6 +401,47 @@ struct AgentQuotaStoreTests {
         #expect(store.report(for: .antigravity, remoteHost: nil).availability == .available)
         #expect(store.report(for: .antigravity, remoteHost: nil).windows.first?.usedPercent == 15)
         #expect(await recorder.calls.count == 1)
+    }
+
+    @Test func observedAntigravityBannerPopulatesAndUpdatesPlanAcrossHosts() async {
+        let currentDate = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = AgentQuotaStore(
+            fetcher: { agent, _, _, _, _, now in
+                AgentQuotaReport(
+                    agent: agent,
+                    availability: .available,
+                    source: .cli,
+                    accountLabel: "user@example.com",
+                    windows: [.init(id: "5h", label: "Gemini · 5h", kind: .session, usedPercent: 20)],
+                    readAt: now
+                )
+            },
+            now: { currentDate },
+            antigravityManualOnly: { true },
+            localAccountEmailResolver: { _ in nil }
+        )
+
+        // Local manual fetch returns quota without planLabel.
+        store.refreshManually(for: .antigravity, sessionPath: nil, remoteHost: nil)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(store.report(for: .antigravity, remoteHost: nil).planLabel == nil)
+
+        // New SSH Antigravity pane observes startup banner -> updates plan to Ultra and shares quota.
+        store.applyObservedBanner(
+            .init(email: "user@example.com", planLabel: "Ultra"),
+            remoteHost: "cloud"
+        )
+        #expect(store.report(for: .antigravity, remoteHost: nil).planLabel == "Ultra")
+        #expect(store.report(for: .antigravity, remoteHost: "cloud").planLabel == "Ultra")
+        #expect(store.report(for: .antigravity, remoteHost: "cloud").windows.first?.usedPercent == 20)
+
+        // Later session observes a downgraded tier -> overwrites stale Ultra label across hosts.
+        store.applyObservedBanner(
+            .init(email: "user@example.com", planLabel: "Pro"),
+            remoteHost: nil
+        )
+        #expect(store.report(for: .antigravity, remoteHost: nil).planLabel == "Pro")
+        #expect(store.report(for: .antigravity, remoteHost: "cloud").planLabel == "Pro")
     }
 }
 

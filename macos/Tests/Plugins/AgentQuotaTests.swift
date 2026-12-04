@@ -98,15 +98,26 @@ struct AgentQuotaProviderTests {
           }
         }
         """
-        let report = AgentQuotaProviders.antigravityReport(from: Data(payload.utf8), now: now)
+        let report = AgentQuotaProviders.antigravityReport(
+            from: Data(payload.utf8),
+            accountEmail: "agy@example.com",
+            now: now
+        )
         #expect(report.availability == .available)
         #expect(report.source == .cli)
+        #expect(report.accountLabel == "agy@example.com")
         #expect(report.windows.count == 2)
         #expect(report.windows[0].label == "Gemini · 5h")
         #expect(report.windows[0].usedPercent == 25.0)
         #expect(report.windows[0].remainingPercent == 75.0)
         #expect(report.windows[1].isEnabled == false)
         #expect(report.windows[1].usedPercent == nil)
+
+        let logSample = """
+        I1204 13:35:37.209620 1 server_oauth.go:221] applyAuthResult: email=first@example.com, authMethod=consumer
+        I1204 13:36:01.000000 1 server_oauth.go:226] OAuth: authenticated successfully as latest@example.com
+        """
+        #expect(AgentQuotaProviders.parseAntigravityEmail(fromLogText: logSample) == "latest@example.com")
     }
 
     @Test func claudeReportParsesStatusLineSnapshot() {
@@ -283,6 +294,68 @@ struct AgentQuotaStoreTests {
         #expect(reloaded.report(for: .codex, remoteHost: nil).windows.first?.usedPercent == 10.0)
         #expect(reloaded.report(for: .codex, remoteHost: "user@dev-box").windows.first?.usedPercent == 42.0)
     }
+
+    @Test func sameAccountSharesCacheAcrossLocalAndSSHWhileDifferentAccountsStayIsolated() async {
+        let recorder = CallRecorder()
+        var currentDate = Date(timeIntervalSince1970: 1_800_000_000)
+        var usedByFetch = 0.0
+        var workBoxAccount = "work@company.com"
+
+        let store = AgentQuotaStore(
+            fetcher: { agent, sessionPath, conversationID, remoteHost, manual, now in
+                await recorder.record(agent, sessionPath, conversationID, remoteHost, manual)
+                usedByFetch += 10.0
+                let email: String = if remoteHost == "work-box" {
+                    workBoxAccount
+                } else {
+                    "Shared@Example.com"
+                }
+                return AgentQuotaReport(
+                    agent: agent,
+                    availability: .available,
+                    source: .cli,
+                    planLabel: "Plus",
+                    accountLabel: email,
+                    windows: [.init(id: "primary", label: "5-hour", kind: .session, usedPercent: usedByFetch)],
+                    readAt: now
+                )
+            },
+            now: { currentDate }
+        )
+
+        // First discovery binds local, dev-box (same email), and work-box (different email).
+        store.inspectIfNeeded(for: .codex, sessionPath: nil, remoteHost: nil)
+        store.inspectIfNeeded(for: .codex, sessionPath: nil, remoteHost: "dev-box")
+        store.inspectIfNeeded(for: .codex, sessionPath: nil, remoteHost: "work-box")
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(await recorder.calls.count == 3)
+
+        // Advance past 15m cache, refresh only local Mac -> dev-box gets updated automatically,
+        // and inspecting dev-box does NOT trigger another SSH fetch.
+        currentDate = currentDate.addingTimeInterval(15 * 60 + 5)
+        store.inspectIfNeeded(for: .codex, sessionPath: nil, remoteHost: nil)
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(await recorder.calls.count == 4)
+
+        let updatedLocal = store.report(for: .codex, remoteHost: nil)
+        let syncedRemote = store.report(for: .codex, remoteHost: "dev-box")
+        let isolatedWork = store.report(for: .codex, remoteHost: "work-box")
+        #expect(syncedRemote.windows.first?.usedPercent == updatedLocal.windows.first?.usedPercent)
+        #expect(isolatedWork.windows.first?.usedPercent != updatedLocal.windows.first?.usedPercent)
+
+        store.inspectIfNeeded(for: .codex, sessionPath: nil, remoteHost: "dev-box")
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(await recorder.calls.count == 4)
+
+        // Switching work-box to the shared account and manually refreshing merges it into the shared group.
+        workBoxAccount = "shared@example.com"
+        store.refreshManually(for: .codex, sessionPath: nil, remoteHost: "work-box")
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(await recorder.calls.count == 5)
+        let latestPercent = store.report(for: .codex, remoteHost: "work-box").windows.first?.usedPercent
+        #expect(store.report(for: .codex, remoteHost: nil).windows.first?.usedPercent == latestPercent)
+        #expect(store.report(for: .codex, remoteHost: "dev-box").windows.first?.usedPercent == latestPercent)
+    }
 }
 
 struct AgentQuotaRemoteTests {
@@ -364,6 +437,20 @@ struct AgentQuotaRemoteTests {
             runner: { _ in #"{"omg_error":"agy is not installed"}"# }
         )
         #expect(agyMissing.availability == .unavailable("agy is not installed"))
+
+        let agyUsageJSON = #"{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini models","buckets":[{"id":"g-5h","window":"5h","remaining_fraction":0.8}]}]}}}"#
+        let encodedAgy = Data(agyUsageJSON.utf8).base64EncodedString()
+        let agyOK = await AgentQuotaRemote.read(
+            .antigravity,
+            conversationID: nil,
+            remoteHost: "dev-box",
+            manual: true,
+            now: now,
+            runner: { _ in #"{"omg_agy_data":"\#(encodedAgy)","account_email":"remote-agy@example.com"}"# }
+        )
+        #expect(agyOK.availability == .available)
+        #expect(agyOK.accountLabel == "remote-agy@example.com")
+        #expect(agyOK.windows.first?.remainingPercent == 80.0)
 
         let outcome = try await AgentQuotaRemote.consumeCodexResetCredit(
             remoteHost: "dev-box",

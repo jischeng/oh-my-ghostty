@@ -165,15 +165,29 @@ enum AgentQuotaRemote {
         let script = antigravityReadScript()
         do {
             let output = try await runCommand(script)
-            let data = Data(output.utf8)
-            if let root = decodeLastJSONObject(from: data),
-               let error = root["omg_error"] as? String, !error.isEmpty {
-                return .unavailable(.antigravity, error)
-            }
-            return AgentQuotaProviders.antigravityReport(from: data, now: now)
+            return parseAntigravityRemoteResponse(from: Data(output.utf8), now: now)
         } catch {
             return .unavailable(.antigravity, "Unable to read Antigravity quota from remote host")
         }
+    }
+
+    static func parseAntigravityRemoteResponse(from data: Data, now: Date) -> AgentQuotaReport {
+        if let root = decodeLastJSONObject(from: data) {
+            if let error = root["omg_error"] as? String, !error.isEmpty {
+                return .unavailable(.antigravity, error)
+            }
+            if let encoded = root["omg_agy_data"] as? String,
+               let usageData = Data(base64Encoded: encoded) {
+                let accountEmail = (root["account_email"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return AgentQuotaProviders.antigravityReport(
+                    from: usageData,
+                    accountEmail: accountEmail?.isEmpty == false ? accountEmail : nil,
+                    now: now
+                )
+            }
+        }
+        return AgentQuotaProviders.antigravityReport(from: data, now: now)
     }
 
     // MARK: - Claude
@@ -517,13 +531,58 @@ enum AgentQuotaRemote {
         fi
         if command -v python3 >/dev/null 2>&1; then
           python3 - "$_omg_bin" <<'OMG_AGY_QUOTA_PY'
-        import json, subprocess, sys
+        import base64, glob, json, os, re, subprocess, sys
+
+        def detect_email():
+            home = os.path.expanduser("~")
+            cli_dir = os.path.join(home, ".gemini", "antigravity-cli")
+            candidates = [os.path.join(cli_dir, "cli.log")]
+            log_files = glob.glob(os.path.join(cli_dir, "log", "cli-*.log"))
+            log_files.sort(key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)
+            candidates.extend(log_files[:5])
+            patterns = (
+                re.compile(r"applyAuthResult:\\s*email=([^,\\s]+@[^,\\s]+)"),
+                re.compile(r"authenticated successfully as\\s+([^\\s]+@[^\\s]+)"),
+            )
+            for path in candidates:
+                if not os.path.isfile(path):
+                    continue
+                try:
+                    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                        text = f.read(128 * 1024)
+                except OSError:
+                    continue
+                for line in reversed(text.splitlines()):
+                    for pat in patterns:
+                        m = pat.search(line)
+                        if m:
+                            return m.group(1).strip()
+            for storage in (
+                os.path.join(home, "Library", "Application Support", "Antigravity", "app_storage.json"),
+                os.path.join(home, ".config", "Antigravity", "app_storage.json"),
+            ):
+                if not os.path.isfile(storage):
+                    continue
+                try:
+                    with open(storage, "r", encoding="utf-8") as f:
+                        obj = json.load(f)
+                    val = obj.get("agy.onboarding.lastLoginUsername") if isinstance(obj, dict) else None
+                    if isinstance(val, str) and "@" in val.strip():
+                        return val.strip()
+                except Exception:
+                    continue
+            return None
+
         try:
             res = subprocess.run([sys.argv[1], "usage", "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=25)
             if res.returncode != 0:
                 print(json.dumps({"omg_error": "agy exited with %d" % res.returncode}))
             else:
-                sys.stdout.buffer.write(res.stdout)
+                payload = {"omg_agy_data": base64.b64encode(res.stdout).decode("ascii")}
+                email = detect_email()
+                if email:
+                    payload["account_email"] = email
+                print(json.dumps(payload))
         except subprocess.TimeoutExpired:
             print(json.dumps({"omg_error": "agy timed out"}))
         except Exception as exc:

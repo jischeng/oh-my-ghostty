@@ -118,17 +118,24 @@ struct AgentQuotaKey: Hashable, Sendable {
     }
 }
 
-/// On-demand, per-agent (and per-host) quota cache for the Inspector Info pane.
+/// Identifies one shared quota bucket for a specific vendor account email
+/// across local and SSH hosts.
+struct AgentQuotaAccountKey: Hashable, Sendable {
+    let agent: SupportedAgent
+    let accountID: String
+}
+
+/// On-demand, per-agent (and per-host/account) quota cache for the Inspector Info pane.
 ///
 /// Safety and stability rules:
 /// - Never polls on a timer.
 /// - Never reads vendor OAuth tokens or calls vendor HTTP endpoints.
-/// - Local and remote SSH hosts keep independent cache entries so remote
-///   subscriptions never collide with local ones.
+/// - Local and remote SSH hosts keep independent host entries, and automatically
+///   share cached quota reports whenever their detected account emails match.
 /// - Antigravity is strictly manual-trigger only (never invoked automatically)
 ///   and cached for 15 minutes after a successful manual check.
-/// - Codex prefers the session JSONL transcript and only runs a one-shot
-///   `codex app-server` when needed or manually refreshed.
+/// - Codex prefers one-shot `codex app-server` (with transcript fallback) so
+///   account email, plan, and reset credits are populated alongside rate limits.
 /// - Claude reads passively from its `statusLine` cache file (local or remote).
 @MainActor
 final class AgentQuotaStore: ObservableObject {
@@ -158,6 +165,10 @@ final class AgentQuotaStore: ObservableObject {
     private let cacheURL: URL?
     private var lastAttempt: [AgentQuotaKey: Date] = [:]
     private var inFlight: [AgentQuotaKey: Task<Void, Never>] = [:]
+    /// Maps each host slot to its last detected normalized account email.
+    private var hostAccounts: [AgentQuotaKey: String] = [:]
+    /// Latest successful quota report per `(agent, normalizedEmail)`, shared across hosts.
+    private var accountReports: [AgentQuotaAccountKey: AgentQuotaReport] = [:]
 
     static var defaultCacheURL: URL {
         AgentQuotaClaudeStatusLine.supportDirectory
@@ -207,6 +218,19 @@ final class AgentQuotaStore: ObservableObject {
         supportedAgents.contains(agent)
     }
 
+    /// Normalizes a vendor account label into a cross-host sharing key when it
+    /// represents an email address. Non-email display labels (e.g. model names)
+    /// return nil so unrelated hosts are never merged.
+    static func normalizedAccountID(_ label: String?) -> String? {
+        guard let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !trimmed.isEmpty,
+              trimmed.contains("@"),
+              !trimmed.contains(where: \.isWhitespace) else {
+            return nil
+        }
+        return trimmed
+    }
+
     func report(for agent: SupportedAgent, remoteHost: String? = nil) -> AgentQuotaReport {
         let key = AgentQuotaKey(agent: agent, remoteHost: remoteHost)
         if let existing = reports[key] {
@@ -219,7 +243,12 @@ final class AgentQuotaStore: ObservableObject {
     }
 
     func isRefreshing(_ agent: SupportedAgent, remoteHost: String? = nil) -> Bool {
-        refreshing.contains(AgentQuotaKey(agent: agent, remoteHost: remoteHost))
+        let key = AgentQuotaKey(agent: agent, remoteHost: remoteHost)
+        if refreshing.contains(key) { return true }
+        if let accountID = hostAccounts[key] {
+            return refreshing.contains { $0.agent == agent && hostAccounts[$0] == accountID }
+        }
+        return false
     }
 
     func isConsumingCodexReset(remoteHost: String? = nil) -> Bool {
@@ -229,12 +258,12 @@ final class AgentQuotaStore: ObservableObject {
     /// Called when the Info pane displays a supported Agent (and periodically
     /// while the Info pane remains visible).
     ///
-    /// Shared across all tabs, workspaces, and windows for the same host:
-    /// reads hit the shared memory/disk cache first and refresh at most once
-    /// every 15 minutes (60 seconds for remote Claude status-line reads), with
-    /// in-flight deduplication so multiple open panes never trigger duplicate
-    /// CLI or SSH calls. Antigravity stays manual-only when
-    /// `antigravityManualQuota` is enabled.
+    /// Shared across all tabs, workspaces, windows, and machines signed into
+    /// the same account: reads hit the shared memory/disk cache first and
+    /// refresh at most once every 15 minutes (60 seconds for remote Claude
+    /// status-line reads), with in-flight deduplication so multiple open panes
+    /// or hosts never trigger duplicate CLI or SSH calls. Antigravity stays
+    /// manual-only when `antigravityManualQuota` is enabled.
     func inspectIfNeeded(
         for agent: SupportedAgent,
         sessionPath: String?,
@@ -243,6 +272,23 @@ final class AgentQuotaStore: ObservableObject {
     ) {
         guard Self.supports(agent) else { return }
         let key = AgentQuotaKey(agent: agent, remoteHost: remoteHost)
+        let currentTime = now()
+        let successInterval = (agent == .claude && key.remoteHost != nil)
+            ? remoteClaudeCacheInterval
+            : cacheInterval
+
+        // If this host is known to use an account that already has a fresh
+        // report from another host (e.g. local Mac <-> SSH box), reuse it.
+        if let accountID = hostAccounts[key],
+           let shared = accountReports[.init(agent: agent, accountID: accountID)],
+           let sharedReadAt = shared.readAt,
+           currentTime.timeIntervalSince(sharedReadAt) < successInterval {
+            if reports[key] != shared {
+                reports[key] = shared
+            }
+            lastAttempt[key] = sharedReadAt
+            return
+        }
 
         if agent == .antigravity && antigravityManualOnly() {
             if reports[key] == nil {
@@ -257,11 +303,7 @@ final class AgentQuotaStore: ObservableObject {
             return
         }
 
-        let currentTime = now()
         if let existing = reports[key], let last = lastAttempt[key] {
-            let successInterval = (agent == .claude && key.remoteHost != nil)
-                ? remoteClaudeCacheInterval
-                : cacheInterval
             let interval = existing.availability.isAvailable ? successInterval : failureRetryInterval
             if currentTime.timeIntervalSince(last) < interval {
                 return
@@ -355,6 +397,10 @@ final class AgentQuotaStore: ObservableObject {
         manual: Bool
     ) {
         if inFlight[key] != nil { return }
+        if !manual, let accountID = hostAccounts[key],
+           inFlight.keys.contains(where: { $0.agent == key.agent && hostAccounts[$0] == accountID }) {
+            return
+        }
         refreshing.insert(key)
         let timestamp = now()
         lastAttempt[key] = timestamp
@@ -376,6 +422,16 @@ final class AgentQuotaStore: ObservableObject {
             }
             self.reports[key] = result
             if result.availability.isAvailable {
+                if let accountID = Self.normalizedAccountID(result.accountLabel) {
+                    self.hostAccounts[key] = accountID
+                    let accountKey = AgentQuotaAccountKey(agent: key.agent, accountID: accountID)
+                    self.accountReports[accountKey] = result
+                    for (otherKey, otherAccountID) in self.hostAccounts
+                    where otherKey != key && otherKey.agent == key.agent && otherAccountID == accountID {
+                        self.reports[otherKey] = result
+                        self.lastAttempt[otherKey] = timestamp
+                    }
+                }
                 self.saveDiskCache()
             }
             self.refreshing.remove(key)
@@ -397,6 +453,24 @@ final class AgentQuotaStore: ObservableObject {
             reports[key] = report
             if let readAt = report.readAt {
                 lastAttempt[key] = readAt
+            }
+            if let accountID = Self.normalizedAccountID(report.accountLabel) {
+                hostAccounts[key] = accountID
+                let accountKey = AgentQuotaAccountKey(agent: key.agent, accountID: accountID)
+                let existingDate = accountReports[accountKey]?.readAt ?? .distantPast
+                let candidateDate = report.readAt ?? .distantPast
+                if accountReports[accountKey] == nil || candidateDate >= existingDate {
+                    accountReports[accountKey] = report
+                }
+            }
+        }
+        for (key, accountID) in hostAccounts {
+            let accountKey = AgentQuotaAccountKey(agent: key.agent, accountID: accountID)
+            if let latest = accountReports[accountKey] {
+                reports[key] = latest
+                if let readAt = latest.readAt {
+                    lastAttempt[key] = readAt
+                }
             }
         }
     }

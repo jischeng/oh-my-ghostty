@@ -257,10 +257,109 @@ enum AgentQuotaProviders {
             environment: environment,
             timeout: 25
         )
-        return antigravityReport(from: data, now: now)
+        return antigravityReport(
+            from: data,
+            accountEmail: localAntigravityAccountEmail(environment: environment),
+            now: now
+        )
     }
 
-    static func antigravityReport(from data: Data, now: Date) -> AgentQuotaReport {
+    /// Reads the currently signed-in Antigravity email from non-secret local
+    /// CLI log or desktop app storage (never reads OAuth tokens).
+    static func localAntigravityAccountEmail(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> String? {
+        let cliDir = homeDirectory
+            .appendingPathComponent(".gemini", isDirectory: true)
+            .appendingPathComponent("antigravity-cli", isDirectory: true)
+        if let email = antigravityEmailFromLogs(in: cliDir) {
+            return email
+        }
+        let appStorageCandidates = [
+            homeDirectory
+                .appendingPathComponent("Library/Application Support/Antigravity/app_storage.json"),
+            homeDirectory
+                .appendingPathComponent(".config/Antigravity/app_storage.json"),
+        ]
+        for url in appStorageCandidates {
+            if let email = antigravityEmailFromAppStorage(at: url) {
+                return email
+            }
+        }
+        return nil
+    }
+
+    static func antigravityEmailFromAppStorage(at url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let email = root["agy.onboarding.lastLoginUsername"] as? String else {
+            return nil
+        }
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.contains("@") ? trimmed : nil
+    }
+
+    static func antigravityEmailFromLogs(in cliDirectory: URL) -> String? {
+        var candidates: [URL] = [cliDirectory.appendingPathComponent("cli.log")]
+        let logDir = cliDirectory.appendingPathComponent("log", isDirectory: true)
+        if let entries = try? FileManager.default.contentsOfDirectory(
+            at: logDir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            let cliLogs = entries
+                .filter { $0.lastPathComponent.hasPrefix("cli-") && $0.pathExtension == "log" }
+                .sorted { lhs, rhs in
+                    let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    return lDate > rDate
+                }
+            candidates.append(contentsOf: cliLogs.prefix(5))
+        }
+        for url in candidates {
+            guard let text = readPrefixString(at: url, maxBytes: 128 * 1024),
+                  let email = parseAntigravityEmail(fromLogText: text) else {
+                continue
+            }
+            return email
+        }
+        return nil
+    }
+
+    static func parseAntigravityEmail(fromLogText text: String) -> String? {
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true).reversed() {
+            if let marker = line.range(of: "applyAuthResult: email=") {
+                let tail = line[marker.upperBound...]
+                let candidate = String(tail.prefix { $0 != "," && !$0.isWhitespace })
+                if candidate.contains("@") { return candidate }
+            }
+            if let marker = line.range(of: "authenticated successfully as ") {
+                let tail = line[marker.upperBound...]
+                let candidate = String(tail.prefix { !$0.isWhitespace })
+                if candidate.contains("@") { return candidate }
+            }
+        }
+        return nil
+    }
+
+    private static func readPrefixString(at url: URL, maxBytes: Int) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: maxBytes), !data.isEmpty else { return nil }
+        for trailing in 0...3 where data.count > trailing {
+            if let text = String(bytes: data.dropLast(trailing), encoding: .utf8) {
+                return text
+            }
+        }
+        return nil
+    }
+
+    static func antigravityReport(
+        from data: Data,
+        accountEmail: String? = nil,
+        now: Date
+    ) -> AgentQuotaReport {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return .unavailable(.antigravity, "agy returned no JSON")
         }
@@ -314,16 +413,18 @@ enum AgentQuotaProviders {
         let account = (payload["email"] as? String)
             ?? (payload["account"] as? String)
             ?? (root["email"] as? String)
+            ?? accountEmail
         let rawPlan = (payload["tier"] as? String)
             ?? (payload["plan"] as? String)
             ?? (root["tier"] as? String)
             ?? (root["plan"] as? String)
+        let normalizedAccount = account?.trimmingCharacters(in: .whitespacesAndNewlines)
         return AgentQuotaReport(
             agent: .antigravity,
             availability: .available,
             source: .cli,
             planLabel: rawPlan.map(formatPlanLabel),
-            accountLabel: account?.trimmingCharacters(in: .whitespacesAndNewlines),
+            accountLabel: normalizedAccount?.isEmpty == false ? normalizedAccount : nil,
             windows: windows,
             readAt: now
         )

@@ -152,6 +152,8 @@ final class AgentQuotaStore: ObservableObject {
         _ now: Date
     ) async -> AgentQuotaReport
 
+    typealias LocalAccountEmailResolver = @MainActor (_ agent: SupportedAgent) -> String?
+
     @Published private(set) var reports: [AgentQuotaKey: AgentQuotaReport] = [:]
     @Published private(set) var refreshing: Set<AgentQuotaKey> = []
     @Published private(set) var consumingCodexResetHosts: Set<AgentQuotaKey> = []
@@ -162,6 +164,7 @@ final class AgentQuotaStore: ObservableObject {
     private let remoteClaudeCacheInterval: TimeInterval
     private let failureRetryInterval: TimeInterval
     private let antigravityManualOnly: () -> Bool
+    private let localAccountEmailResolver: LocalAccountEmailResolver
     private let cacheURL: URL?
     private var lastAttempt: [AgentQuotaKey: Date] = [:]
     private var inFlight: [AgentQuotaKey: Task<Void, Never>] = [:]
@@ -182,6 +185,7 @@ final class AgentQuotaStore: ObservableObject {
         remoteClaudeCacheInterval: TimeInterval = 60,
         failureRetryInterval: TimeInterval = 60,
         antigravityManualOnly: (() -> Bool)? = nil,
+        localAccountEmailResolver: LocalAccountEmailResolver? = nil,
         cacheURL: URL? = nil
     ) {
         let reader = AgentQuotaReader()
@@ -210,8 +214,20 @@ final class AgentQuotaStore: ObservableObject {
         self.remoteClaudeCacheInterval = remoteClaudeCacheInterval
         self.failureRetryInterval = failureRetryInterval
         self.antigravityManualOnly = antigravityManualOnly ?? { OhMyGhosttySettings.shared.antigravityManualQuota }
+        self.localAccountEmailResolver = localAccountEmailResolver ?? Self.defaultLocalAccountEmail
         self.cacheURL = cacheURL ?? (usesDefaultFetcher ? Self.defaultCacheURL : nil)
         loadDiskCache()
+    }
+
+    private static func defaultLocalAccountEmail(for agent: SupportedAgent) -> String? {
+        switch agent {
+        case .antigravity:
+            AgentQuotaProviders.localAntigravityAccountEmail()
+        case .claude:
+            AgentQuotaProviders.localClaudeAccountEmail()
+        default:
+            nil
+        }
     }
 
     static func supports(_ agent: SupportedAgent) -> Bool {
@@ -276,6 +292,15 @@ final class AgentQuotaStore: ObservableObject {
         let successInterval = (agent == .claude && key.remoteHost != nil)
             ? remoteClaudeCacheInterval
             : cacheInterval
+
+        // For local panes that haven't fetched yet, passively read the non-secret
+        // local account email so a fresh report already fetched on an SSH host
+        // with the same account is reused immediately (zero CLI/network calls).
+        if key.remoteHost == nil,
+           hostAccounts[key] == nil,
+           let localEmail = Self.normalizedAccountID(localAccountEmailResolver(agent)) {
+            hostAccounts[key] = localEmail
+        }
 
         // If this host is known to use an account that already has a fresh
         // report from another host (e.g. local Mac <-> SSH box), reuse it.
@@ -424,6 +449,12 @@ final class AgentQuotaStore: ObservableObject {
             if result.availability.isAvailable {
                 if let accountID = Self.normalizedAccountID(result.accountLabel) {
                     self.hostAccounts[key] = accountID
+                    let localKey = AgentQuotaKey(agent: key.agent, remoteHost: nil)
+                    if key.remoteHost != nil,
+                       self.hostAccounts[localKey] == nil,
+                       let localEmail = Self.normalizedAccountID(self.localAccountEmailResolver(key.agent)) {
+                        self.hostAccounts[localKey] = localEmail
+                    }
                     let accountKey = AgentQuotaAccountKey(agent: key.agent, accountID: accountID)
                     self.accountReports[accountKey] = result
                     for (otherKey, otherAccountID) in self.hostAccounts

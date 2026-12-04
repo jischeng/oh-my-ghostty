@@ -356,6 +356,40 @@ struct AgentQuotaStoreTests {
         #expect(store.report(for: .codex, remoteHost: nil).windows.first?.usedPercent == latestPercent)
         #expect(store.report(for: .codex, remoteHost: "dev-box").windows.first?.usedPercent == latestPercent)
     }
+
+    @Test func remoteAntigravityManualFetchImmediatelySharesWithLocalMatchingAccount() async {
+        let recorder = CallRecorder()
+        let currentDate = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = AgentQuotaStore(
+            fetcher: { agent, sessionPath, conversationID, remoteHost, manual, now in
+                await recorder.record(agent, sessionPath, conversationID, remoteHost, manual)
+                return AgentQuotaReport(
+                    agent: agent,
+                    availability: .available,
+                    source: .cli,
+                    accountLabel: "user@example.com",
+                    windows: [.init(id: "5h", label: "Gemini · 5h", kind: .session, usedPercent: 15)],
+                    readAt: now
+                )
+            },
+            now: { currentDate },
+            antigravityManualOnly: { true },
+            localAccountEmailResolver: { agent in
+                agent == .antigravity ? "USER@example.com" : nil
+            }
+        )
+
+        // User triggers manual check on SSH host first.
+        store.refreshManually(for: .antigravity, sessionPath: nil, remoteHost: "cloud")
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(await recorder.calls.count == 1)
+
+        // Local Mac immediately sees the shared report without requiring a second manual click.
+        store.inspectIfNeeded(for: .antigravity, sessionPath: nil, remoteHost: nil)
+        #expect(store.report(for: .antigravity, remoteHost: nil).availability == .available)
+        #expect(store.report(for: .antigravity, remoteHost: nil).windows.first?.usedPercent == 15)
+        #expect(await recorder.calls.count == 1)
+    }
 }
 
 struct AgentQuotaRemoteTests {

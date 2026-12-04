@@ -5,6 +5,7 @@ import SwiftUI
 import Combine
 import GhosttyKit
 import ObjectiveC
+import OSLog
 
 /// Resolves transaction identities without retaining a controller or window.
 struct VerticalTabStableResolver {
@@ -5168,12 +5169,30 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
     }
 
+    private static let lifecycleLogger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "oh-my-ghostty",
+        category: "tab-lifecycle"
+    )
+
+    var requiresCloseTabConfirmation: Bool {
+        if surfaceTree.contains(where: { $0.needsConfirmQuit }) { return true }
+        guard ghostty.config.confirmCloseSurface else { return false }
+        if surfaceTree.contains(where: { !$0.processExited && $0.runtimeInlineSession != nil }) {
+            return true
+        }
+        return agentActivities.values.contains(where: { TabInboxModel.isContinue($0.state) })
+    }
+
     func closeTabImmediately(registerRedo: Bool = true) {
         guard let window = window else { return }
         guard EditorWorkspaceStore.shared.prepareToClose(tabIDs: [tabSessionID], window: window, retry: { [weak self] in
             self?.closeTabImmediately(registerRedo: registerRedo)
         }) else { return }
         let wasWorkspaceParked = workspacePresentationIsParked
+        let hasInlineSSH = surfaceTree.contains(where: { $0.runtimeInlineSession != nil })
+        Self.lifecycleLogger.notice(
+            "tab.closeImmediately tab=\(self.tabSessionID.uuidString, privacy: .public) ws=\(self.workspaceID.uuidString, privacy: .public) parked=\(wasWorkspaceParked, privacy: .public) panes=\(self.surfaceTree.count, privacy: .public) hasInlineSSH=\(hasInlineSSH, privacy: .public)"
+        )
         var activeWindows = workspaceTabWindows
         if !wasWorkspaceParked, activeWindows.count <= 1,
            workspaceCoordinator.usesRetainedNativeTabs(in: windowSessionID),
@@ -5999,7 +6018,11 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         guard let window = window else { return }
         guard window.attachedSheet == nil else { return }
 
-        guard surfaceTree.contains(where: { $0.needsConfirmQuit }) else {
+        let needsConfirm = requiresCloseTabConfirmation
+        Self.lifecycleLogger.notice(
+            "tab.closeRequested tab=\(self.tabSessionID.uuidString, privacy: .public) ws=\(self.workspaceID.uuidString, privacy: .public) parked=\(self.workspacePresentationIsParked, privacy: .public) needsConfirm=\(needsConfirm, privacy: .public)"
+        )
+        guard needsConfirm else {
             closeTabImmediately()
             return
         }

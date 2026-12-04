@@ -107,6 +107,12 @@ extension TerminalController {
         }
     }
 
+    /// Stamps recency when the user explicitly moves a tab into another
+    /// workspace so it surfaces at the top of the destination's Inbox view.
+    func noteWorkspaceMove(at now: Date = Date()) {
+        stampTabInteraction(at: now)
+    }
+
     private func stampTabInteraction(at date: Date) {
         recordTabInteraction(at: date)
         // Saved with the tab, like its creation date, at the next natural

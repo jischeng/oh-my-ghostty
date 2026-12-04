@@ -306,6 +306,16 @@ extension Ghostty {
             return v
         }
 
+        /// Returns false only when `confirm-close-surface` is explicitly set to `false`.
+        var confirmCloseSurface: Bool {
+            guard let config = self.config else { return true }
+            var v: UnsafePointer<Int8>?
+            let key = "confirm-close-surface"
+            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))),
+                  let ptr = v else { return true }
+            return String(cString: ptr) != "false"
+        }
+
         var dragHandle: DragHandle {
             let defaultValue = DragHandle.auto
             guard let config = self.config else { return defaultValue }

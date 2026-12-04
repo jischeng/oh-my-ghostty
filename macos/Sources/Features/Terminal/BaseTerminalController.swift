@@ -2,6 +2,7 @@ import Cocoa
 import SwiftUI
 import Combine
 import GhosttyKit
+import OSLog
 
 extension Notification.Name {
     /// Posted on the main actor when a tab's manual override, surface manual
@@ -869,12 +870,27 @@ class BaseTerminalController: NSWindowController,
         window.zoom(nil)
     }
 
+    private static let lifecycleLogger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "oh-my-ghostty",
+        category: "tab-lifecycle"
+    )
+
     @objc private func ghosttyDidCloseSurface(_ notification: Notification) {
         guard let target = notification.object as? Ghostty.SurfaceView else { return }
         guard let node = surfaceTree.root?.node(view: target) else { return }
+        let processAlive = (notification.userInfo?["process_alive"] as? Bool) ?? false
+        if let terminal = self as? TerminalController {
+            Self.lifecycleLogger.notice(
+                "surface.didClose tab=\(terminal.tabSessionID.uuidString, privacy: .public) surface=\(target.id.uuidString, privacy: .public) ws=\(terminal.workspaceID.uuidString, privacy: .public) parked=\(terminal.workspacePresentationIsParked, privacy: .public) processAlive=\(processAlive, privacy: .public) hasInlineSSH=\(target.runtimeInlineSession != nil, privacy: .public)"
+            )
+        } else {
+            Self.lifecycleLogger.notice(
+                "surface.didClose surface=\(target.id.uuidString, privacy: .public) processAlive=\(processAlive, privacy: .public)"
+            )
+        }
         closeSurface(
             node,
-            withConfirmation: (notification.userInfo?["process_alive"] as? Bool) ?? false)
+            withConfirmation: processAlive)
     }
 
     @objc private func ghosttyDidNewSplit(_ notification: Notification) {

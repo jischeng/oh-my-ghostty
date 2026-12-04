@@ -935,6 +935,10 @@ struct VerticalTabInboxSidebarTests {
         #expect(menuTitles.contains(strings.moveTabToNewWindow))
         #expect(menuTitles.contains(strings.closeOtherTabs))
         #expect(menuTitles.contains(strings.closeTab))
+        let moveNewWindowIdx = try #require(menu.items.firstIndex { $0.title == strings.moveTabToNewWindow })
+        let closeOtherIdx = try #require(menu.items.firstIndex { $0.title == strings.closeOtherTabs })
+        #expect(closeOtherIdx == moveNewWindowIdx + 2)
+        #expect(menu.items[moveNewWindowIdx + 1].isSeparatorItem)
     }
 
     @Test func inboxSplitPaneIconsMaintainCrispSeparationWhileNormalTabsStayDefault() throws {

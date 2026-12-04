@@ -76,6 +76,7 @@ enum NativeTabContextMenu {
                 guard let window = tab?.window else { return }
                 NSApp.sendAction(NSSelectorFromString("moveTabToNewWindow:"), to: window, from: nil)
             },
+            .separator,
             .action(
                 strings.closeOtherTabs,
                 enabled: host.tabControllers.count > 1

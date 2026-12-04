@@ -877,9 +877,13 @@ struct TerminalWorkspaceIntegrationTests {
         #expect(target.surfaceTree.first === targetSurface)
 
         // Moving a live tab into the parked target must keep both sessions,
-        // leave the source's remaining tab selected, and restore target order.
+        // leave the source's remaining tab selected, bump its recency for Inbox
+        // visibility, and restore target order.
+        let staleInteraction = Date().addingTimeInterval(-3600)
+        second.recordTabInteraction(at: staleInteraction)
         #expect(coordinator.move(second, to: work))
         #expect(second.workspaceID == work)
+        #expect(second.tabLastInteractionAt > staleInteraction)
         #expect(second.surfaceTree.first === secondSurface)
         #expect(coordinator.switchWorkspace(to: work, from: first) === target)
         #expect(target.workspaceTabWindows == [targetWindow, secondWindow])

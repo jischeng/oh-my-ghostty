@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import GhosttyKit
+import OSLog
 
 @MainActor
 enum TerminalWorkspacePresentation {
@@ -15,6 +16,10 @@ enum TerminalWorkspacePresentation {
 @MainActor
 final class TerminalWorkspaceCoordinator: ObservableObject {
     static let shared = TerminalWorkspaceCoordinator()
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "oh-my-ghostty",
+        category: "workspaces"
+    )
     @Published private(set) var revision = 0
     @Published private(set) var operationError: String?
     private var registry: [UUID: Weak<TerminalController>] = [:]
@@ -507,7 +512,7 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
         let sourceWorkspace = controller.workspaceID
         let sourceGroup = controller.workspaceGroupID
         var focus: TerminalController? = liveControllers.first { $0.window?.isKeyWindow == true }
-        return perform(hosts: [host], focus: focus, desiredFocus: { focus }, change: { state in
+        let moved = perform(hosts: [host], focus: focus, desiredFocus: { focus }, change: { state in
             self.restoreMissing(workspace: id, host: host, app: controller.ghostty, parent: nil)
             state = self.draft ?? state
             guard state.move(controller.tabSessionID, to: id) else { return false }
@@ -525,6 +530,14 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
             }
             return true
         })
+        if moved {
+            controller.noteWorkspaceMove()
+            sessions.capture()
+        }
+        Self.logger.notice(
+            "workspace.move tab=\(controller.tabSessionID.uuidString, privacy: .public) from=\(sourceWorkspace.uuidString, privacy: .public) to=\(id.uuidString, privacy: .public) host=\(host.uuidString, privacy: .public) succeeded=\(moved, privacy: .public) parked=\(controller.workspacePresentationIsParked, privacy: .public) error=\(self.operationError ?? "none", privacy: .public)"
+        )
+        return moved
     }
 
     @discardableResult

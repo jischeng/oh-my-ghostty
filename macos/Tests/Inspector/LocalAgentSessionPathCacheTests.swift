@@ -204,7 +204,7 @@ struct LocalAgentSessionPathCacheTests {
             rootURLs: [.claude: root],
             usesCache: false
         )
-        #expect(resolved == transcript.path)
+        #expect(canonicalPath(resolved) == canonicalPath(transcript.path))
     }
 
     @Test func namedTranscriptLookupFindsCodexRollout() async throws {
@@ -227,7 +227,7 @@ struct LocalAgentSessionPathCacheTests {
             rootURLs: [.codex: root],
             usesCache: false
         )
-        #expect(resolved == target.path)
+        #expect(canonicalPath(resolved) == canonicalPath(target.path))
     }
 
     @Test func sharedPathCacheInvalidatesWhenCachedFileDisappears() async throws {
@@ -253,7 +253,7 @@ struct LocalAgentSessionPathCacheTests {
             rootURLs: [.claude: root],
             usesCache: true
         )
-        #expect(hit == oldFile.path)
+        #expect(canonicalPath(hit) == canonicalPath(oldFile.path))
 
         // Remove the old file and create the new one: cache invalidates and refreshes.
         try FileManager.default.removeItem(at: oldFile)
@@ -266,8 +266,15 @@ struct LocalAgentSessionPathCacheTests {
             rootURLs: [.claude: root],
             usesCache: true
         )
-        #expect(refreshed == newFile.path)
-        #expect(AgentHistoryStore.cachedLocalSessionPath(agent: .claude, conversationID: id) == newFile.path)
+        #expect(canonicalPath(refreshed) == canonicalPath(newFile.path))
+        #expect(
+            canonicalPath(AgentHistoryStore.cachedLocalSessionPath(agent: .claude, conversationID: id))
+                == canonicalPath(newFile.path)
+        )
+    }
+
+    private func canonicalPath(_ path: String?) -> String? {
+        path.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
     }
 
     private func waitUntil(

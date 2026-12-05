@@ -188,7 +188,7 @@ struct LocalAgentSessionPathCacheTests {
     }
 
     @Test func directStoreLookupFindsClaudeTranscriptWithoutHeaderParsing() async throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("omg-claude-direct-\(UUID().uuidString)")
         let bucket = root.appendingPathComponent("-Users-test-project")
         try FileManager.default.createDirectory(at: bucket, withIntermediateDirectories: true)
@@ -208,7 +208,7 @@ struct LocalAgentSessionPathCacheTests {
     }
 
     @Test func namedTranscriptLookupFindsCodexRollout() async throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("omg-codex-named-\(UUID().uuidString)")
         let dayDir = root.appendingPathComponent("2026/12/05")
         try FileManager.default.createDirectory(at: dayDir, withIntermediateDirectories: true)
@@ -231,7 +231,7 @@ struct LocalAgentSessionPathCacheTests {
     }
 
     @Test func sharedPathCacheInvalidatesWhenCachedFileDisappears() async throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("omg-cache-invalidate-\(UUID().uuidString)")
         let bucketA = root.appendingPathComponent("project-a")
         let bucketB = root.appendingPathComponent("project-b")

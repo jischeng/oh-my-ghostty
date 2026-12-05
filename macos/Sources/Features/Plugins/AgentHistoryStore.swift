@@ -77,7 +77,7 @@ struct AgentHistoryTranscript: Equatable, Sendable {
 enum AgentHistoryStore {
     static let maximumSessions = 10_000
 
-    private static let maximumFiles = 200_000
+    static let maximumFiles = 200_000
     private static let maximumHeaderCandidates = 20_000
     private static let maximumHeaderBytes = 2 * 1_024 * 1_024
     /// Raw bytes read from one local transcript. Tool output dominates a
@@ -90,11 +90,11 @@ enum AgentHistoryStore {
     private static let maximumTranscriptCharacters = 4_000_000
     private static let maximumMessageCharacters = 48_000
 
-    private enum Format {
+    enum Format {
         case jsonl
     }
 
-    private struct Source {
+    struct Source {
         let agent: SupportedAgent
         let root: URL
         let format: Format
@@ -169,12 +169,16 @@ enum AgentHistoryStore {
                 }
                 sessionsByID[session.id] = session
             }
-            return Array(sessionsByID.values.sorted { lhs, rhs in
+            let sessions = Array(sessionsByID.values.sorted { lhs, rhs in
                 if lhs.updatedAt != rhs.updatedAt {
                     return lhs.updatedAt > rhs.updatedAt
                 }
                 return lhs.id < rhs.id
             }.prefix(maximumSessions))
+            if cacheURL == nil {
+                cacheLocalSessionPaths(sessions)
+            }
+            return sessions
         }
         return await withTaskCancellationHandler(
             operation: { await diskTask.value },
@@ -241,7 +245,7 @@ enum AgentHistoryStore {
     nonisolated private static let maximumRemoteTitleSeedSessions = 64
     /// Transcripts one lookup parses. A conversation has one file, or a live
     /// one and an archive; the recent window of a busy store holds a few more.
-    nonisolated private static let maximumConversationCandidates = 64
+    nonisolated static let maximumConversationCandidates = 64
 
     /// How a lookup of one conversation ended. Logged, so that a missing tab
     /// title can be traced to its cause.
@@ -329,10 +333,16 @@ enum AgentHistoryStore {
     ) -> ConversationMatch {
         if agent == .antigravity {
             let stored = antigravitySessions(rootURL: rootURLs[agent], conversationID: conversationID).first
+            if rootURLs.isEmpty, let stored {
+                cacheLocalSessionPath(stored.sourcePath, agent: agent, conversationID: conversationID)
+            }
             return .init(session: stored, lookup: stored == nil ? .missing : .database)
         }
         if usesDatabaseHistory(agent) {
             let stored = databaseSession(agent: agent, conversationID: conversationID, rootURL: rootURLs[agent])
+            if rootURLs.isEmpty, let stored {
+                cacheLocalSessionPath(stored.sourcePath, agent: agent, conversationID: conversationID)
+            }
             return .init(session: stored, lookup: stored == nil ? .missing : .database)
         }
         let stores = sources(for: agent, rootURL: rootURLs[agent])
@@ -404,6 +414,9 @@ enum AgentHistoryStore {
                     index: candidate.source.root.deletingLastPathComponent()
                         .appendingPathComponent("session_index.jsonl")
                 )
+            }
+            if rootURLs.isEmpty {
+                cacheLocalSessionPath(found.sourcePath, agent: agent, conversationID: conversationID)
             }
             return .init(session: found, lookup: lookup)
         }
@@ -959,10 +972,14 @@ enum AgentHistoryStore {
         ) {
             sessionsByID[session.id] = session
         }
-        return Array(sessionsByID.values.filter { session in updatedAfter.map { session.updatedAt >= $0 } ?? true }.sorted { lhs, rhs in
+        let result = Array(sessionsByID.values.filter { session in updatedAfter.map { session.updatedAt >= $0 } ?? true }.sorted { lhs, rhs in
             if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
             return lhs.id < rhs.id
         }.prefix(maximumSessions))
+        if rootURLs.isEmpty {
+            cacheLocalSessionPaths(result)
+        }
+        return result
     }
 
     struct AntigravityRootResolution: Equatable, Sendable {
@@ -1139,7 +1156,7 @@ enum AgentHistoryStore {
         return sessions
     }
 
-    nonisolated private static func sources(
+    nonisolated static func sources(
         for agent: SupportedAgent,
         rootURL: URL?
     ) -> [Source] {
@@ -1565,7 +1582,7 @@ enum AgentHistoryStore {
         return values
     }
 
-    nonisolated private static func relativePath(_ rawPath: String) -> String? {
+    nonisolated static func relativePath(_ rawPath: String) -> String? {
         if rawPath.hasPrefix("~/") {
             return String(rawPath.dropFirst(2))
         } else if rawPath.hasPrefix("~") {
@@ -1594,7 +1611,7 @@ enum AgentHistoryStore {
         return nil
     }()
 
-    nonisolated private static func decompressedHeader(
+    nonisolated static func decompressedHeader(
         at url: URL,
         maximumBytes: Int
     ) -> Data {
@@ -1650,7 +1667,7 @@ enum AgentHistoryStore {
 
     /// Codex archives older rollouts as `rollout-….jsonl.zst`. They hold the
     /// same JSONL records, so only the transport differs.
-    nonisolated private static func isTranscript(_ url: URL) -> Bool {
+    nonisolated static func isTranscript(_ url: URL) -> Bool {
         let name = url.lastPathComponent.lowercased()
         return name.hasSuffix(".jsonl") || name.hasSuffix(".jsonl.zst")
     }
@@ -2120,7 +2137,7 @@ enum AgentHistoryStore {
         return nil
     }
 
-    nonisolated private static func stringValue(
+    nonisolated static func stringValue(
         at keyPath: String,
         in object: [String: Any]
     ) -> String? {
@@ -2133,7 +2150,7 @@ enum AgentHistoryStore {
         return current as? String
     }
 
-    nonisolated private static func id(
+    nonisolated static func id(
         from relativePath: String,
         pattern: String
     ) -> String? {
@@ -2159,7 +2176,7 @@ enum AgentHistoryStore {
         return target.isEmpty ? nil : target
     }
 
-    nonisolated private static func relativePath(
+    nonisolated static func relativePath(
         of url: URL,
         under root: URL
     ) -> String {

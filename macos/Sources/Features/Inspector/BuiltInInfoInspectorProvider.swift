@@ -32,6 +32,10 @@ final class BuiltInInfoInspectorProvider {
     typealias AddressCopier = SSHPortForwardService.AddressCopier
     /// Locates a local conversation's transcript file, or nil if none exists yet.
     typealias AgentSessionResolver = @Sendable (SupportedAgent, AgentConversationID) async -> String?
+    /// Pure in-memory lookup for a previously located local transcript path.
+    typealias AgentSessionCachedPath = @MainActor (SupportedAgent, AgentConversationID) -> String?
+    /// Background check verifying a cached local transcript path still exists.
+    typealias AgentSessionPathValidator = @Sendable (String) async -> Bool
 
     private struct AgentSessionKey: Hashable {
         let agent: SupportedAgent
@@ -48,7 +52,7 @@ final class BuiltInInfoInspectorProvider {
     /// An Agent writes its transcript on the first message, after it has
     /// attached to the pane, and nothing else republishes Info at that point.
     /// A few timed retries cover that gap without polling indefinitely.
-    static let agentSessionTimedRetries = 6
+    static let agentSessionTimedRetries = 8
 
     private let registry: InspectorRegistry
     private let portForwards: SSHPortForwardService
@@ -61,8 +65,12 @@ final class BuiltInInfoInspectorProvider {
     private let agentHistory = PaneAgentHistoryService()
     private static let agentHistoryNavigationEnabled = false
     private let agentSessionResolver: AgentSessionResolver
+    private let agentSessionCachedPath: AgentSessionCachedPath
+    private let agentSessionPathValidator: AgentSessionPathValidator
+    private let usesSharedAgentSessionCache: Bool
     private let agentSessionRetryInterval: Duration
     private var agentSessions: [AgentSessionKey: AgentSessionLookup] = [:]
+    private var validatingAgentSessions: Set<AgentSessionKey> = []
     private var agentDescriptorObservers: [UUID: AnyCancellable] = [:]
     /// Surfaces whose Antigravity startup banner has already been captured so we
     /// only inspect each newly opened Antigravity pane once.
@@ -80,10 +88,10 @@ final class BuiltInInfoInspectorProvider {
         copyAddress: @escaping AddressCopier = SSHPortForwardService.copyToPasteboard,
         historyService: TerminalHistoryService? = nil,
         liveSessions: (() -> [PaneSessionContext])? = nil,
-        agentSessionRetryInterval: Duration = .seconds(15),
-        agentSessionResolver: @escaping AgentSessionResolver = { agent, conversationID in
-            await AgentHistoryStore.session(agent: agent, conversationID: conversationID)?.sourcePath
-        }
+        agentSessionRetryInterval: Duration = .seconds(3),
+        agentSessionCachedPath: AgentSessionCachedPath? = nil,
+        agentSessionPathValidator: AgentSessionPathValidator? = nil,
+        agentSessionResolver: AgentSessionResolver? = nil
     ) {
         self.registry = registry
         self.portForwards = SSHPortForwardService(
@@ -97,7 +105,22 @@ final class BuiltInInfoInspectorProvider {
             copyAddress: copyAddress
         )
         self.historyService = historyService ?? .shared
-        self.agentSessionResolver = agentSessionResolver
+        let usesDefaultResolver = agentSessionResolver == nil
+        self.usesSharedAgentSessionCache = usesDefaultResolver
+        self.agentSessionResolver = agentSessionResolver ?? { agent, conversationID in
+            await AgentHistoryStore.localSessionPath(agent: agent, conversationID: conversationID)
+        }
+        self.agentSessionCachedPath = agentSessionCachedPath ?? { agent, conversationID in
+            usesDefaultResolver
+                ? AgentHistoryStore.cachedLocalSessionPath(agent: agent, conversationID: conversationID)
+                : nil
+        }
+        self.agentSessionPathValidator = agentSessionPathValidator ?? { path in
+            guard usesDefaultResolver else { return true }
+            return await Task.detached(priority: .utility) {
+                FileManager.default.fileExists(atPath: path)
+            }.value
+        }
         self.agentSessionRetryInterval = agentSessionRetryInterval
         portForwards.liveSessions = liveSessions ?? {
             TerminalController.all.flatMap(\.paneSessionContexts.values)
@@ -180,6 +203,7 @@ final class BuiltInInfoInspectorProvider {
             shutdown()
             presentedContexts.removeAll()
             agentDescriptorObservers.removeAll()
+            validatingAgentSessions.removeAll()
             registry.unregister(source: .coreFeature(Self.featureID))
             isRegistered = false
         }
@@ -222,6 +246,7 @@ final class BuiltInInfoInspectorProvider {
             observeAgentDescriptors(for: context)
             portForwards.presentedSessionsDidChange()
             publish(context)
+            revalidatePresentedAgentSession(for: context)
         case .disappeared(let context):
             presentedContexts.removeValue(forKey: context.tabID)
             agentDescriptorObservers.removeValue(forKey: context.tabID)
@@ -453,6 +478,17 @@ final class BuiltInInfoInspectorProvider {
         }
     }
 
+    /// Drops any cached transcript path for `(agent, conversationID)` so the next
+    /// presentation or lookup resolves fresh state from disk.
+    func invalidateAgentSessionPath(agent: SupportedAgent, conversationID: AgentConversationID) {
+        let key = AgentSessionKey(agent: agent, conversationID: conversationID)
+        agentSessions.removeValue(forKey: key)
+        validatingAgentSessions.remove(key)
+        if usesSharedAgentSessionCache {
+            AgentHistoryStore.invalidateCachedLocalSessionPath(agent: agent, conversationID: conversationID)
+        }
+    }
+
     /// Returns the cached transcript path, locating it in the background.
     private func agentSessionPath(agent: SupportedAgent, conversationID: AgentConversationID) -> String? {
         let key = AgentSessionKey(agent: agent, conversationID: conversationID)
@@ -467,28 +503,83 @@ final class BuiltInInfoInspectorProvider {
         case .missing(_, let previous):
             attempt = previous + 1
         case nil:
+            if let cached = agentSessionCachedPath(agent, conversationID) {
+                agentSessions[key] = .resolved(cached)
+                revalidateAgentSessionPath(cached, for: key)
+                return cached
+            }
             attempt = 1
         }
+        startAgentSessionLookup(for: key, attempt: attempt)
+        return nil
+    }
+
+    private func startAgentSessionLookup(
+        for key: AgentSessionKey,
+        attempt: Int,
+        publishOnMissing: Bool = false
+    ) {
         agentSessions[key] = .pending(attempt: attempt)
         let resolver = agentSessionResolver
         let retryInterval = agentSessionRetryInterval
-        Task { [weak self] in
-            let path = await resolver(agent, conversationID)
+        Task(priority: .userInitiated) { [weak self] in
+            let path = await resolver(key.agent, key.conversationID)
             guard let self else { return }
-            guard path == nil else {
-                agentSessions[key] = path.map(AgentSessionLookup.resolved)
+            if let path {
+                agentSessions[key] = .resolved(path)
                 publishPresentedContexts()
                 return
             }
             agentSessions[key] = .missing(.now, attempt: attempt)
+            if publishOnMissing {
+                publishPresentedContexts()
+            }
             guard attempt <= Self.agentSessionTimedRetries else { return }
-            // Each wait doubles, so six lookups span about a quarter of an
-            // hour by default. Republishing asks again only while a presented
+            // Each wait doubles, covering several minutes without polling
+            // indefinitely. Republishing asks again only while a presented
             // pane still shows this conversation; otherwise the retries stop.
             try? await Task.sleep(for: retryInterval * (1 << (attempt - 1)))
             publishPresentedContexts()
         }
-        return nil
+    }
+
+    private func revalidatePresentedAgentSession(for context: InspectorPaneContext) {
+        guard let surfaceID = context.surfaceID else { return }
+        for controller in TerminalController.all {
+            guard let view = controller.surfaceTree.first(where: { $0.id == surfaceID }),
+                  let descriptor = controller.agentResumeDescriptor(for: view) else { continue }
+            let session = controller.paneSessionContext(for: view) ?? context.session
+            guard let binding = PaneAgentHistoryService.Binding.current(descriptor: descriptor, session: session),
+                  binding.remoteHost == nil else { return }
+            let key = AgentSessionKey(agent: binding.agent, conversationID: binding.conversationID)
+            if case .resolved(let path) = agentSessions[key] {
+                revalidateAgentSessionPath(path, for: key)
+            }
+            return
+        }
+    }
+
+    /// Revalidates a cached transcript path off the main thread without blocking
+    /// or clearing the UI. If the file moved or disappeared, invalidates and
+    /// re-resolves cleanly.
+    private func revalidateAgentSessionPath(_ path: String, for key: AgentSessionKey) {
+        guard validatingAgentSessions.insert(key).inserted else { return }
+        let validator = agentSessionPathValidator
+        Task { [weak self] in
+            let exists = await validator(path)
+            guard let self else { return }
+            validatingAgentSessions.remove(key)
+            guard !exists,
+                  case .resolved(let current) = agentSessions[key],
+                  current == path else { return }
+            if usesSharedAgentSessionCache {
+                AgentHistoryStore.invalidateCachedLocalSessionPath(
+                    agent: key.agent,
+                    conversationID: key.conversationID
+                )
+            }
+            startAgentSessionLookup(for: key, attempt: 1, publishOnMissing: true)
+        }
     }
 
     private func publish(_ context: InspectorPaneContext) {

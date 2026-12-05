@@ -518,4 +518,73 @@ struct SettingsControlsTests {
         #expect(own?.conflictingMenuItemTitle(in: menu) == "Toggle Sidebar")
         #expect(own?.conflictingMenuItemTitle(in: menu, excluding: #selector(AppDelegate.toggleSidebar(_:))) == nil)
     }
+
+    @Test func disableGhosttyCmdEnterUnbindsSuperEnterThroughTheRealCore() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("settings.json")
+        let overlay = root.appendingPathComponent("appearance.ghostty")
+        let baseline = root.appendingPathComponent("user.ghostty")
+        // Remove the alternate Ctrl+Cmd+F binding in the test baseline so Cmd+Enter
+        // is the only remaining trigger for toggle_fullscreen.
+        try "keybind = ctrl+super+f=unbind\n".write(to: baseline, atomically: true, encoding: .utf8)
+
+        let descriptor = try #require(OhMyGhosttySettings.descriptors.first {
+            $0.id == "keyboard.disableGhosttyCmdEnter"
+        })
+        #expect(descriptor.type == .boolean)
+        #expect(descriptor.defaultValue == "false")
+        #expect(descriptor.category == "keyboard")
+
+        let settings = OhMyGhosttySettings(fileURL: url)
+        #expect(!settings.disableGhosttyCmdEnter)
+
+        let before = Ghostty.Config(at: baseline.path, overrideAt: overlay.path)
+        #expect(before.loaded && before.errors.isEmpty, "\(before.errors)")
+        let defaultShortcut = before.keyboardShortcut(for: "toggle_fullscreen")
+        #expect(defaultShortcut?.key == .return)
+        #expect(defaultShortcut?.modifiers == .command)
+
+        @MainActor final class ReloadFlag { var posted = false }
+        let reloadFlag = ReloadFlag()
+        let token = NotificationCenter.default.addObserver(
+            forName: OhMyGhosttySettings.appearanceDidChangeNotification,
+            object: settings,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { reloadFlag.posted = true }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        settings.disableGhosttyCmdEnter = true
+        let overlayText = try String(contentsOf: overlay, encoding: .utf8)
+        #expect(overlayText.contains("keybind = super+enter=unbind"))
+
+        let disabled = Ghostty.Config(at: baseline.path, overrideAt: overlay.path)
+        #expect(disabled.loaded && disabled.errors.isEmpty, "\(disabled.errors)")
+        #expect(disabled.keyboardShortcut(for: "toggle_fullscreen") == nil)
+
+        // Default Ctrl+Cmd+F fullscreen and Shift+Cmd+Enter split zoom remain intact.
+        let defaultWithOverlay = Ghostty.Config(at: overlay.path)
+        #expect(defaultWithOverlay.loaded && defaultWithOverlay.errors.isEmpty, "\(defaultWithOverlay.errors)")
+        #expect(defaultWithOverlay.keyboardShortcut(for: "toggle_fullscreen")?.modifiers == [.control, .command])
+        let splitZoom = defaultWithOverlay.keyboardShortcut(for: "toggle_split_zoom")
+        #expect(splitZoom?.key == .return)
+        #expect(splitZoom?.modifiers == [.shift, .command])
+
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(reloadFlag.posted)
+
+        let restored = OhMyGhosttySettings(fileURL: url)
+        #expect(restored.disableGhosttyCmdEnter)
+
+        restored.disableGhosttyCmdEnter = false
+        let reenabledOverlay = try String(contentsOf: overlay, encoding: .utf8)
+        #expect(!reenabledOverlay.contains("keybind = super+enter=unbind"))
+        let reenabled = Ghostty.Config(at: baseline.path, overrideAt: overlay.path)
+        #expect(reenabled.loaded && reenabled.errors.isEmpty, "\(reenabled.errors)")
+        #expect(reenabled.keyboardShortcut(for: "toggle_fullscreen")?.key == .return)
+        #expect(reenabled.keyboardShortcut(for: "toggle_fullscreen")?.modifiers == .command)
+    }
 }

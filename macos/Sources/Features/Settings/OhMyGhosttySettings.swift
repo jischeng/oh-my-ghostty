@@ -534,6 +534,11 @@ final class OhMyGhosttySettings: ObservableObject {
             description: "Modifier keys for the tab 1-9 shortcuts. Empty keeps the Ghostty keybinds.",
             requiresNewWindow: false, category: "keyboard"),
         .init(
+            id: "keyboard.disableGhosttyCmdEnter", type: .boolean, defaultValue: "false",
+            allowedValues: nil, minimum: nil, maximum: nil,
+            description: "Unbind Ghostty's default Cmd+Enter fullscreen shortcut.",
+            requiresNewWindow: false, category: "keyboard"),
+        .init(
             id: "keyboard.quickInputImportShortcut", type: .string, defaultValue: "auto",
             allowedValues: nil, minimum: nil, maximum: nil,
             description: "Agent draft import: auto selects the external-editor shortcut; empty disables; other values override it. Comma separates chords.",
@@ -1035,6 +1040,10 @@ final class OhMyGhosttySettings: ObservableObject {
     /// nil keeps whatever the Ghostty config binds for `goto_tab`.
     @Published var tabNumberModifiers: OMGNumberShortcutModifiers? {
         didSet { persistOptional("keyboard.tabNumberModifiers", tabNumberModifiers?.rawValue) }
+    }
+    /// When enabled, unbinds Ghostty's `super+enter` (`Cmd+Enter`) shortcut via the config overlay.
+    @Published var disableGhosttyCmdEnter = false {
+        didSet { persist("keyboard.disableGhosttyCmdEnter", disableGhosttyCmdEnter) }
     }
 
     func inspectorPanelShortcut(slot: Int) -> String {
@@ -1668,6 +1677,7 @@ final class OhMyGhosttySettings: ObservableObject {
             )
             tabNumberModifiers = (chosen["keyboard.tabNumberModifiers"] as? String)
                 .flatMap(OMGNumberShortcutModifiers.init(rawValue:))
+            disableGhosttyCmdEnter = boolValue("keyboard.disableGhosttyCmdEnter", fallback: false)
             quickInputImportShortcut = optionalStringValue("keyboard.quickInputImportShortcut") ?? "auto"
             quickInputControlJNewline = boolValue("keyboard.quickInputControlJNewline", fallback: false)
             quickInputHeight = numberValue(
@@ -1812,7 +1822,9 @@ final class OhMyGhosttySettings: ObservableObject {
         chosen[key] = value
         save()
         notifyRuntime(changedKey: key)
-        if key.hasPrefix("appearance.") { notifyAppearanceRuntime() }
+        if key.hasPrefix("appearance.") || key == "keyboard.disableGhosttyCmdEnter" {
+            notifyAppearanceRuntime()
+        }
     }
 
     private func persistOptional(_ key: String, _ value: Any?) {
@@ -1911,6 +1923,9 @@ final class OhMyGhosttySettings: ObservableObject {
                 }
             }
             lines.append(contentsOf: tabNumberModifiers?.tabKeybindLines ?? [])
+            if disableGhosttyCmdEnter {
+                lines.append("keybind = super+enter=unbind")
+            }
             let content = lines.joined(separator: "\n") + "\n"
             try OMGPrivateFileWriter.writeAtomically(Data(content.utf8), to: appearanceOverlayURL)
         } catch {

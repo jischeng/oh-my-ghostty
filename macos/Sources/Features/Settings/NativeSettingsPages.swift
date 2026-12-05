@@ -498,6 +498,12 @@ extension NativeSettingsController {
         }
         numberShortcuts(form)
         form.section(text("Terminal", "终端"))
+        toggle(
+            form,
+            strings.disableGhosttyCmdEnterLabel,
+            \.disableGhosttyCmdEnter,
+            help: strings.disableGhosttyCmdEnterCaption
+        )
         form.row(strings.keybindingsSection,
                  subtitle: text("Terminal keybindings are defined in the Ghostty config file.", "终端快捷键在 Ghostty 配置文件中定义。"),
                  control: SettingsActionButton(strings.openFileButton) { (NSApp.delegate as? AppDelegate)?.ghostty.openConfig() })

@@ -621,6 +621,15 @@ struct SettingsStrings: Equatable, Sendable {
         )
     }
     var keybindingsSection: String { t("Ghostty Keybindings", "Ghostty 快捷键") }
+    var disableGhosttyCmdEnterLabel: String {
+        t("Disable Ghostty ⌘↩ Fullscreen Shortcut", "禁用 Ghostty ⌘↩ 全屏快捷键")
+    }
+    var disableGhosttyCmdEnterCaption: String {
+        t(
+            "Unbinds Ghostty's default Command-Return fullscreen toggle so accidental presses do not enter fullscreen. ⌃⌘F still toggles fullscreen.",
+            "解除 Ghostty 默认的 Command+Enter 切换全屏绑定，避免误触进入全屏。⌃⌘F 仍可切换全屏。"
+        )
+    }
     var keybindingsCaption: String {
         t(
             "Other keyboard shortcuts are defined by Ghostty configuration. Position labels are configured once in Tabs.",

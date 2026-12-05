@@ -110,23 +110,31 @@ extension TerminalController {
     }
 
     func importRemoteQuickInputDraft(
-        for surface: Ghostty.SurfaceView, context: PaneSessionContext, setting: String
+        for surface: Ghostty.SurfaceView,
+        context: PaneSessionContext,
+        setting: String,
+        automatic: Bool = false
     ) {
         let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
+        func reportStatus(_ message: String) {
+            if !automatic {
+                quickInputModel.setStatusMessage(message)
+            }
+        }
         guard !setting.isEmpty else {
-            quickInputModel.setStatusMessage(strings.t(
+            reportStatus(strings.t(
                 "Agent draft import is disabled in Settings.",
                 "已在设置中禁用 Agent 草稿导入。"
             ))
             return
         }
         guard !surface.blocksProgrammaticInput else {
-            quickInputModel.setStatusMessage(strings.quickInputPasswordLockedMessage)
+            reportStatus(strings.quickInputPasswordLockedMessage)
             return
         }
         guard case .sshReady(let ssh, _) = context.state,
               let connection = try? GitSSHConnection(session: context) else {
-            quickInputModel.setStatusMessage(strings.t(
+            reportStatus(strings.t(
                 "SSH session is not ready for draft import.",
                 "SSH 会话尚未就绪，暂无法导入草稿。"
             ))
@@ -141,10 +149,16 @@ extension TerminalController {
             ?? agentResumeDescriptor(for: surface)?.agent
         let hasAgentActivity = agentActivity(for: surface) != nil
         let request = UUID().uuidString
+        quickInputModel.draftImportGeneration &+= 1
+        let generation = quickInputModel.draftImportGeneration
+        quickInputModel.isAutomaticDraftImport = automatic
         quickInputDraftImportTask = Task { @MainActor [weak self, weak surface] in
             var target: QuickInputRemoteDraftBridge.Target?
             defer {
-                self?.quickInputDraftImportTask = nil
+                if self?.quickInputModel.draftImportGeneration == generation {
+                    self?.quickInputModel.isAutomaticDraftImport = false
+                    self?.quickInputDraftImportTask = nil
+                }
             }
             @MainActor func isStillTargetingSurface() -> Bool {
                 guard !Task.isCancelled, let self, let surface,
@@ -168,7 +182,7 @@ extension TerminalController {
                         probeForegroundAgent: true
                     )
                 } catch CocoaError.featureUnsupported {
-                    if isStillTargetingSurface() {
+                    if !automatic, isStillTargetingSurface() {
                         let currentStrings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
                         self.quickInputModel.setStatusMessage(currentStrings.t(
                             "This SSH session has no draft bridge. Connect through OMG SSH to import remote drafts.",
@@ -183,7 +197,7 @@ extension TerminalController {
                 guard let keys = QuickInputDraftBridge.importKeys(
                     setting: setting, agent: foregroundAgent ?? agent, hasAgentActivity: hasAgentActivity
                 ) else {
-                    if isStillTargetingSurface() {
+                    if !automatic, isStillTargetingSurface() {
                         let currentStrings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
                         self.quickInputModel.setStatusMessage(setting == "auto"
                             ? currentStrings.t(
@@ -219,15 +233,26 @@ extension TerminalController {
                     )
                     return
                 }
+                if automatic {
+                    guard !self.quickInputModel.isEditingQueuedItem,
+                          self.quickInputModel.draft.isEmpty else {
+                        await QuickInputRemoteDraftBridge.finish(
+                            connection: connection, session: resolved.session, request: request, root: resolved.root
+                        )
+                        return
+                    }
+                }
                 self.quickInputModel.importAgentDraft(
                     text,
                     shortcut: QuickInputDraftBridge.shortcut(setting: setting, agent: foregroundAgent ?? agent),
                     processID: importForegroundPID
                 )
-                let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
-                self.quickInputModel.setStatusMessage(strings.quickInputDraftImported)
+                if !automatic || !text.isEmpty {
+                    let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
+                    self.quickInputModel.setStatusMessage(strings.quickInputDraftImported)
+                }
             } catch {
-                if !Task.isCancelled, let self, let surface, self.quickInputModel.isPresented,
+                if !automatic, !Task.isCancelled, let self, let surface, self.quickInputModel.isPresented,
                    self.quickInputModel.targetSurfaceID == surface.id {
                     let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
                     let legacy = (error as NSError).domain == "OMGRemoteDraft" && (error as NSError).code == 1

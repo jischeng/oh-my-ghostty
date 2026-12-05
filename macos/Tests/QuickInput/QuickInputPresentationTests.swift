@@ -187,6 +187,56 @@ struct QuickInputPresentationTests {
         #expect(committedColor == updatedForeground)
     }
 
+    @Test func editorScrollViewConfiguresAppKitScrollingAndAvoidsRedundantRedraws() throws {
+        let fontA = QuickInputTypography.font(family: "Menlo", size: 13)
+        let fontB = QuickInputTypography.font(family: "Menlo", size: 13)
+        #expect(fontA === fontB)
+
+        let root = AgentQuickInputTextEditor(
+            text: .constant("Line 1\nLine 2\nLine 3"),
+            placeholder: "Type here…",
+            isPresented: true,
+            focusRequestID: 0,
+            font: fontA,
+            textColor: .white,
+            onPasteImage: nil,
+            onSend: {},
+            onQueue: {},
+            onCancel: {}
+        )
+        let host = NSHostingView(rootView: root)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 520, height: 120),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        host.layoutSubtreeIfNeeded()
+        host.display()
+
+        func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+            (view as? T) ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first
+        }
+        let scrollView = try #require(find(NSScrollView.self, in: host))
+        let editor = try #require(find(ComposerTextView.self, in: host))
+
+        #expect(!scrollView.drawsBackground)
+        #expect(!scrollView.contentView.drawsBackground)
+        #expect(!scrollView.contentView.copiesOnScroll)
+        #expect(editor.layoutManager?.allowsNonContiguousLayout == true)
+        #expect(!editor.isContinuousSpellCheckingEnabled)
+        #expect(!editor.isGrammarCheckingEnabled)
+        #expect(!editor.isAutomaticDataDetectionEnabled)
+        #expect(!editor.isAutomaticLinkDetectionEnabled)
+        #expect(!editor.isAutomaticTextReplacementEnabled)
+        #expect(!editor.isAutomaticTextCompletionEnabled)
+
+        editor.needsDisplay = false
+        editor.placeholder = "Type here…"
+        #expect(!editor.needsDisplay)
+        editor.placeholder = "Different placeholder"
+        #expect(!editor.needsDisplay, "Non-empty editor does not draw placeholder and should not redraw")
+    }
+
     private func capture(_ host: NSView, name: String) throws {
         host.layoutSubtreeIfNeeded()
         let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))

@@ -166,6 +166,57 @@ struct QuickInputHistoryNavigationTests {
         #expect(editor.selectedRange() == NSRange(location: 0, length: 0))
     }
 
+    @Test func navigatingUpFromEmptyInputPreservesForegroundColorFontAndParagraphStyle() throws {
+        let model = AgentQuickInputModel(dockHeight: 252)
+        model.present(for: UUID())
+        let pane = try #require(model.targetSurfaceID)
+        model.recordSentText("older white entry", for: pane)
+        model.recordSentText("latest white entry", for: pane)
+
+        let foreground = NSColor(srgbRed: 0.94, green: 0.95, blue: 0.97, alpha: 1)
+        let font = QuickInputTypography.font(family: "Menlo", size: 13)
+        let editor = ComposerTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
+        editor.isRichText = false
+        editor.allowsUndo = true
+        let coordinator = AgentQuickInputTextEditor.Coordinator(text: Binding(
+            get: { model.draft }, set: { model.draft = $0 }
+        ))
+        coordinator.editor = editor
+        editor.delegate = coordinator
+        coordinator.applyTypography(to: editor, font: font, textColor: foreground, force: true)
+        editor.onHistoryCaretMoved = model.historyCaretMoved
+        editor.onNavigateHistory = { direction, current, boundary, repeated in
+            model.navigateHistory(direction, current: current, scope: .tab,
+                                  atBoundary: boundary, isRepeat: repeated)
+        }
+        let window = NSWindow(contentRect: editor.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = editor
+        defer { window.contentView = nil; window.close() }
+        #expect(window.makeFirstResponder(editor))
+        #expect(editor.string.isEmpty)
+
+        // Two Up presses from an empty input recall the previous history entry.
+        editor.keyDown(with: try event(126))
+        editor.keyDown(with: try event(126))
+        #expect(editor.string == "latest white entry")
+        let storage = try #require(editor.textStorage)
+        let restoredColor = storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        let restoredFont = storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        let restoredParagraph = storage.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        #expect(restoredColor == foreground)
+        #expect(restoredFont == font)
+        #expect(restoredParagraph?.lineSpacing == AgentQuickInputMetrics.editorLineSpacing)
+        #expect((editor.typingAttributes[.foregroundColor] as? NSColor) == foreground)
+        #expect((editor.typingAttributes[.font] as? NSFont) == font)
+
+        // Navigating back down to the empty draft preserves typingAttributes too.
+        editor.keyDown(with: try event(125))
+        #expect(editor.string.isEmpty)
+        #expect((editor.typingAttributes[.foregroundColor] as? NSColor) == foreground)
+        #expect((editor.typingAttributes[.font] as? NSFont) == font)
+    }
+
     @Test func nativeNavigationPreservesIMEAndModifiedArrowBehavior() throws {
         let editor = ComposerTextView()
         var calls = 0

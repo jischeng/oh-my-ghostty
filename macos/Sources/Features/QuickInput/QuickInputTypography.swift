@@ -3,7 +3,23 @@ import AppKit
 // Resolve an actual Regular face instead of relying on a family's default face
 // or a numeric NSFontManager weight. Keep the terminal's family and point size.
 enum QuickInputTypography {
+    private struct CacheKey: Hashable {
+        let family: String?
+        let sizeBits: UInt64
+    }
+
+    private static let cacheLock = NSLock()
+    private nonisolated(unsafe) static var fontCache: [CacheKey: NSFont] = [:]
+
     static func font(family: String?, size: CGFloat) -> NSFont {
+        let key = CacheKey(family: family, sizeBits: Double(size).bitPattern)
+        cacheLock.lock()
+        if let cached = fontCache[key] {
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+
         let manager = NSFontManager.shared
         let base = family.flatMap { family -> NSFont? in
             let regularName = manager.availableMembers(ofFontFamily: family)?.first { member in
@@ -23,6 +39,14 @@ enum QuickInputTypography {
         }
         let regular = manager.convert(base, toNotHaveTrait: [.boldFontMask, .italicFontMask])
         let descriptor = regular.fontDescriptor.addingAttributes(attributes)
-        return NSFont(descriptor: descriptor, size: size) ?? base
+        let resolved = NSFont(descriptor: descriptor, size: size) ?? base
+
+        cacheLock.lock()
+        if fontCache.count > 64 {
+            fontCache.removeAll(keepingCapacity: true)
+        }
+        fontCache[key] = resolved
+        cacheLock.unlock()
+        return resolved
     }
 }

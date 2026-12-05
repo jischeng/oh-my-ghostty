@@ -88,10 +88,14 @@ extension TerminalController {
             return
         }
         guard let surface = focusedSurface ?? surfaceTree.first else { return }
-        // Opening Quick Input must never inject external-editor keystrokes or
-        // freeze the live terminal surface. CLI draft import runs only when the
-        // user explicitly requests it.
         presentQuickInput(for: surface, requestFocus: true)
+    }
+
+    func cancelQuickInputDraftImport() {
+        quickInputModel.draftImportGeneration &+= 1
+        quickInputModel.isAutomaticDraftImport = false
+        quickInputDraftImportTask?.cancel()
+        quickInputDraftImportTask = nil
     }
 
     func isQuickInputPasswordLocked(for surfaceID: UUID?) -> Bool {
@@ -103,18 +107,35 @@ extension TerminalController {
         return surface.blocksProgrammaticInput
     }
 
-    func importQuickInputDraftFromTerminal(for surfaceID: UUID? = nil) {
+    func importQuickInputDraftFromTerminal(
+        for surfaceID: UUID? = nil,
+        automatic: Bool = false
+    ) {
         let resolvedID = surfaceID ?? quickInputModel.targetSurfaceID ?? (focusedSurface ?? surfaceTree.first)?.id
         guard let resolvedID,
               let surface = surfaceTree.first(where: { $0.id == resolvedID }) else { return }
         if !quickInputModel.isPresented || quickInputModel.targetSurfaceID != surface.id {
-            presentQuickInput(for: surface, requestFocus: true)
+            presentQuickInput(for: surface, requestFocus: true, autoImportDraft: false)
+        }
+        if automatic {
+            guard !quickInputModel.isEditingQueuedItem,
+                  quickInputModel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return
+            }
         }
         let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
+        func reportStatus(_ message: String) {
+            if !automatic {
+                quickInputModel.setStatusMessage(message)
+            }
+        }
         guard !ProgrammaticInputGuard.isGlobalSecureInputActive,
               !surface.blocksProgrammaticInput else {
-            quickInputModel.setStatusMessage(strings.quickInputPasswordLockedMessage)
+            reportStatus(strings.quickInputPasswordLockedMessage)
             return
+        }
+        if !automatic, quickInputDraftImportTask != nil, quickInputModel.isAutomaticDraftImport {
+            cancelQuickInputDraftImport()
         }
         guard quickInputDraftImportTask == nil, quickInputSubmissionTasks[surface.id] == nil else { return }
         let currentContext = paneSessionContext(for: surface)
@@ -131,7 +152,7 @@ extension TerminalController {
             isSSHConnecting: sshConnecting,
             hasPendingSSHRecovery: pendingSSHRecovery(for: surface) != nil
         ) else {
-            quickInputModel.setStatusMessage(strings.t(
+            reportStatus(strings.t(
                 "The target terminal is not ready for draft import.",
                 "目标终端尚未就绪，暂无法导入草稿。"
             ))
@@ -139,14 +160,19 @@ extension TerminalController {
         }
         let setting = OhMyGhosttySettings.shared.quickInputImportShortcut
         guard !setting.isEmpty else {
-            quickInputModel.setStatusMessage(strings.t(
+            reportStatus(strings.t(
                 "Agent draft import is disabled in Settings.",
                 "已在设置中禁用 Agent 草稿导入。"
             ))
             return
         }
         if let context = currentContext, context.isSSHSession {
-            importRemoteQuickInputDraft(for: surface, context: context, setting: setting)
+            importRemoteQuickInputDraft(
+                for: surface,
+                context: context,
+                setting: setting,
+                automatic: automatic
+            )
             return
         }
         let foregroundCommands = surface.surfaceModel?.foregroundPID.flatMap {
@@ -155,7 +181,7 @@ extension TerminalController {
         // Also cover plain SSH before the asynchronous session poll catches up.
         if let foregroundCommands,
            ForegroundSSHProcessDetector.observe(in: foregroundCommands) != .none {
-            quickInputModel.setStatusMessage(strings.t(
+            reportStatus(strings.t(
                 "This SSH session has no draft bridge. Connect through OMG SSH to import remote drafts.",
                 "此 SSH 会话没有草稿桥接。请通过 OMG SSH 连接后再导入远程草稿。"
             ))
@@ -170,13 +196,13 @@ extension TerminalController {
             ?? agentActivities[surface.id].flatMap { SupportedAgent(rawValue: $0.source) }
             ?? agentResumeDescriptor(for: surface)?.agent
         guard !surface.blocksProgrammaticInput else {
-            quickInputModel.setStatusMessage(strings.quickInputPasswordLockedMessage)
+            reportStatus(strings.quickInputPasswordLockedMessage)
             return
         }
         guard let keys = QuickInputDraftBridge.importKeys(
             setting: setting, agent: agent, hasAgentActivity: agentActivities[surface.id] != nil
         ) else {
-            quickInputModel.setStatusMessage(setting == "auto"
+            reportStatus(setting == "auto"
                 ? strings.t(
                     "No active Agent detected in this terminal.",
                     "当前终端未检测到运行中的 Agent。"
@@ -188,27 +214,37 @@ extension TerminalController {
             return
         }
         guard let terminal = surface.surfaceModel else {
-            quickInputModel.setStatusMessage(strings.t(
+            reportStatus(strings.t(
                 "The target terminal is no longer available.",
                 "目标终端已不可用。"
             ))
             return
         }
         guard let request = try? QuickInputDraftBridge.shared.begin(surfaceID: surface.id) else {
-            quickInputModel.setStatusMessage(strings.t(
+            reportStatus(strings.t(
                 "Draft bridge is not configured for this terminal. Open a new terminal and ensure Python 3 is available.",
                 "当前终端未配置草稿桥接。请新建终端并确认 Python 3 可用。"
             ))
             return
         }
         let importForegroundPID = terminal.foregroundPID
+        quickInputModel.draftImportGeneration &+= 1
+        let generation = quickInputModel.draftImportGeneration
+        quickInputModel.isAutomaticDraftImport = automatic
+        let pollCount = automatic ? 40 : 200
         quickInputDraftImportTask = Task { @MainActor [weak self, weak surface] in
             defer {
                 QuickInputDraftBridge.shared.finish(request)
-                self?.quickInputDraftImportTask = nil
+                if self?.quickInputModel.draftImportGeneration == generation {
+                    self?.quickInputModel.isAutomaticDraftImport = false
+                    self?.quickInputDraftImportTask = nil
+                }
             }
             do {
-                let received = try await QuickInputDraftBridge.shared.awaitResponse(request) {
+                let received = try await QuickInputDraftBridge.shared.awaitResponse(
+                    request,
+                    pollCount: pollCount
+                ) {
                     guard !Task.isCancelled,
                           let self, let surface,
                           !surface.blocksProgrammaticInput,
@@ -221,20 +257,30 @@ extension TerminalController {
                 if let text = received {
                     guard let self, let surface, !surface.blocksProgrammaticInput,
                           terminal.foregroundPID == importForegroundPID else { return }
+                    if automatic {
+                        guard self.quickInputModel.isPresented,
+                              self.quickInputModel.targetSurfaceID == surface.id,
+                              !self.quickInputModel.isEditingQueuedItem,
+                              self.quickInputModel.draft.isEmpty else {
+                            return
+                        }
+                    }
                     self.quickInputModel.importAgentDraft(
                         text,
                         shortcut: QuickInputDraftBridge.shortcut(setting: setting, agent: agent),
                         processID: importForegroundPID
                     )
-                    let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
-                    self.quickInputModel.setStatusMessage(strings.quickInputDraftImported)
+                    if !automatic || !text.isEmpty {
+                        let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
+                        self.quickInputModel.setStatusMessage(strings.quickInputDraftImported)
+                    }
                     return
                 }
             } catch is CancellationError {
                 return
             } catch {}
 
-            guard let self, let surface, self.quickInputModel.isPresented,
+            guard !automatic, let self, let surface, self.quickInputModel.isPresented,
                   self.quickInputModel.targetSurfaceID == surface.id else { return }
             let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
             self.quickInputModel.setStatusMessage(strings.t(
@@ -247,8 +293,12 @@ extension TerminalController {
 
     func presentQuickInput(
         for surface: Ghostty.SurfaceView,
-        requestFocus: Bool
+        requestFocus: Bool,
+        autoImportDraft: Bool = true
     ) {
+        let shouldAutoImport = autoImportDraft
+            && requestFocus
+            && (!quickInputModel.isPresented || quickInputModel.targetSurfaceID != surface.id)
         quickInputLastTerminalSurfaceID = surface.id
         quickInputModel.updateHistoryLocation(
             QuickInputHistoryLocation.from(paneSessionContext(for: surface)),
@@ -257,6 +307,11 @@ extension TerminalController {
         quickInputModel.present(for: surface.id, requestFocus: requestFocus)
         // The composer transfers first responder once its native view is ready.
         // Manually resigning here creates an intermediate unfocused pane frame.
+        if shouldAutoImport,
+           !quickInputModel.isEditingQueuedItem,
+           quickInputModel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            importQuickInputDraftFromTerminal(for: surface.id, automatic: true)
+        }
     }
 
     func presentQuickInput(forSurfaceID surfaceID: UUID) {
@@ -367,7 +422,7 @@ extension TerminalController {
     }
 
     func dismissQuickInput() {
-        quickInputDraftImportTask?.cancel()
+        cancelQuickInputDraftImport()
         let surfaceID = quickInputModel.targetSurfaceID
         quickInputModel.dismiss()
         restoreTerminalFocus(surfaceID: surfaceID)
@@ -605,6 +660,9 @@ extension TerminalController {
             return false
         }
 
+        if quickInputDraftImportTask != nil, quickInputModel.isAutomaticDraftImport {
+            cancelQuickInputDraftImport()
+        }
         guard quickInputDraftImportTask == nil else {
             quickInputModel.setStatusMessage(strings.t(
                 "Wait for the agent draft to finish importing.",

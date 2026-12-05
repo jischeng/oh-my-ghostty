@@ -515,17 +515,36 @@ private struct QuickInputHistoryEntryCapsule: View {
         return "\(headerParts.joined(separator: " · "))\n\n\(capped)"
     }
 
-    private static func formatter(isToday: Bool) -> DateFormatter {
+    private static let todayFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.dateFormat = isToday ? "HH:mm" : "MM/dd HH:mm"
+        formatter.dateFormat = "HH:mm"
         return formatter
+    }()
+
+    private static let olderFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM/dd HH:mm"
+        return formatter
+    }()
+
+    @MainActor
+    private static var cachedTooltipFormatters: [String: DateFormatter] = [:]
+
+    private static func formatter(isToday: Bool) -> DateFormatter {
+        isToday ? todayFormatter : olderFormatter
     }
 
+    @MainActor
     private static func tooltipFormatter(locale: Locale) -> DateFormatter {
+        let identifier = locale.identifier
+        if let cached = cachedTooltipFormatters[identifier] {
+            return cached
+        }
         let formatter = DateFormatter()
         formatter.locale = locale
         formatter.dateStyle = .short
         formatter.timeStyle = .short
+        cachedTooltipFormatters[identifier] = formatter
         return formatter
     }
 

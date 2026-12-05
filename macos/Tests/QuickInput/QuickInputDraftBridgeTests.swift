@@ -136,13 +136,6 @@ struct QuickInputDraftBridgeTests {
         controller.quickInputModel.dismiss()
         controller.toggleQuickInput()
         #expect(controller.quickInputModel.isPresented)
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("keys").path),
-                "Opening Quick Input by default must not send Ctrl+G automatically")
-        #expect(controller.quickInputModel.draft.isEmpty)
-        #expect(surface.layer?.opacity == 1)
-
-        controller.importQuickInputDraftFromTerminal(for: surface.id)
         for _ in 0..<50 {
             if !controller.quickInputModel.draft.isEmpty { break }
             try await Task.sleep(for: .milliseconds(100))
@@ -150,6 +143,73 @@ struct QuickInputDraftBridgeTests {
         #expect(controller.quickInputModel.draft == "中文 agent draft\nsecond line")
         #expect(surface.layer?.opacity == 1)
         #expect(try String(contentsOf: root.appendingPathComponent("keys"), encoding: .utf8).contains("\u{1b}[103;5u"))
+
+        // Reopening with an existing non-empty draft must not clobber it or re-trigger Ctrl+G.
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("keys"))
+        controller.quickInputModel.draft = "existing user draft"
+        controller.dismissQuickInput()
+        controller.toggleQuickInput()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("keys").path))
+        #expect(controller.quickInputModel.draft == "existing user draft")
+    }
+
+    @Test func autoImportOnOpenSilentlySkipsPlainShellWithoutErrorStatus() async throws {
+        let app = try #require(NSApp.delegate as? AppDelegate)
+        let settings = OhMyGhosttySettings.shared
+        let previous = settings.quickInputImportShortcut
+        settings.quickInputImportShortcut = "auto"
+        defer { settings.quickInputImportShortcut = previous }
+        var configuration = Ghostty.SurfaceConfiguration()
+        configuration.command = "/bin/sleep 30"
+        configuration.workingDirectory = "/tmp"
+        let controller = TerminalController(app.ghostty, withBaseConfig: configuration, tabLayout: .vertical)
+        defer {
+            controller.dismissQuickInput()
+            controller.window?.delegate = nil
+            controller.window?.close()
+        }
+        controller.quickInputModel.dismiss()
+        controller.toggleQuickInput()
+        #expect(controller.quickInputModel.isPresented)
+        #expect(controller.quickInputDraftImportTask == nil)
+        #expect(controller.quickInputModel.statusMessage == nil)
+    }
+
+    @Test func submittingCancelsInFlightAutomaticDraftImport() async throws {
+        let app = try #require(NSApp.delegate as? AppDelegate)
+        let settings = OhMyGhosttySettings.shared
+        let previous = settings.quickInputImportShortcut
+        settings.quickInputImportShortcut = "auto"
+        defer { settings.quickInputImportShortcut = previous }
+        var configuration = Ghostty.SurfaceConfiguration()
+        configuration.command = "/bin/sleep 30"
+        configuration.workingDirectory = "/tmp"
+        let controller = TerminalController(app.ghostty, withBaseConfig: configuration, tabLayout: .vertical)
+        defer {
+            controller.dismissQuickInput()
+            controller.window?.delegate = nil
+            controller.window?.close()
+        }
+        let surface = try #require(controller.focusedSurface)
+        controller.adoptAgentResumeDescriptor(
+            AgentResumeDescriptor(agent: .pi, scope: .local, workingDirectory: "/tmp"), for: surface
+        )
+        controller.quickInputModel.dismiss()
+        controller.toggleQuickInput()
+        #expect(controller.quickInputModel.isPresented)
+        #expect(controller.quickInputDraftImportTask != nil)
+        #expect(controller.quickInputModel.isAutomaticDraftImport)
+
+        controller.quickInputModel.draft = "immediate send"
+        let submitted = controller.submitQuickInputText(
+            "immediate send",
+            to: surface.id,
+            restoreFocus: false
+        )
+        #expect(submitted)
+        #expect(controller.quickInputDraftImportTask == nil)
+        #expect(!controller.quickInputModel.isAutomaticDraftImport)
     }
 
     @Test(arguments: [false, true])

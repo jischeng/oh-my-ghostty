@@ -32,6 +32,8 @@ struct AgentQuickInputTextEditor: NSViewRepresentable {
         let scrollView = NSScrollView()
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = false
+        scrollView.contentView.drawsBackground = false
+        scrollView.contentView.copiesOnScroll = false
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
 
@@ -44,6 +46,14 @@ struct AgentQuickInputTextEditor: NSViewRepresentable {
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isAutomaticSpellingCorrectionEnabled = false
+        editor.isContinuousSpellCheckingEnabled = false
+        editor.isGrammarCheckingEnabled = false
+        editor.isAutomaticDataDetectionEnabled = false
+        editor.isAutomaticLinkDetectionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.isAutomaticTextCompletionEnabled = false
+        editor.usesFindBar = false
+        editor.isIncrementalSearchingEnabled = false
         editor.isHorizontallyResizable = false
         editor.isVerticallyResizable = true
         editor.autoresizingMask = [.width]
@@ -54,6 +64,7 @@ struct AgentQuickInputTextEditor: NSViewRepresentable {
             width: 0,
             height: CGFloat.greatestFiniteMagnitude
         )
+        editor.layoutManager?.allowsNonContiguousLayout = true
         editor.string = text
         configureTypography(for: editor, coordinator: context.coordinator, force: true)
         editor.onPasteImage = onPasteImage
@@ -301,7 +312,12 @@ final class ComposerTextView: NSTextView, TerminalCompanionResponder {
     var controlJNewlineEnabled: () -> Bool = { OhMyGhosttySettings.shared.quickInputControlJNewline }
     var pasteboard = NSPasteboard.general
     var placeholder = "" {
-        didSet { needsDisplay = true }
+        didSet {
+            guard placeholder != oldValue else { return }
+            if string.isEmpty {
+                needsDisplay = true
+            }
+        }
     }
     var onPasteImage: ((URL, @escaping (String) -> Void) -> Void)?
     var onSend: (() -> Void)?
@@ -344,13 +360,34 @@ final class ComposerTextView: NSTextView, TerminalCompanionResponder {
         return result
     }
 
+    private func restoredTextAttributes() -> [NSAttributedString.Key: Any] {
+        var attributes = typingAttributes
+        if let font {
+            attributes[.font] = font
+        }
+        if let textColor {
+            attributes[.foregroundColor] = textColor
+        }
+        if let defaultParagraphStyle {
+            attributes[.paragraphStyle] = defaultParagraphStyle
+        }
+        return attributes
+    }
+
     func restoreHistorySnapshot(
         _ snapshot: QuickInputDraftSnapshot,
         resetUndo: Bool = false
     ) {
+        let attributes = restoredTextAttributes()
         isRestoringHistory = true
         if resetUndo {
             string = snapshot.text
+            if let storage = textStorage, storage.length > 0 {
+                storage.setAttributes(
+                    attributes,
+                    range: NSRange(location: 0, length: storage.length)
+                )
+            }
             resetLocalUndoManager()
         } else {
             let fullRange = NSRange(location: 0, length: (string as NSString).length)
@@ -361,15 +398,31 @@ final class ComposerTextView: NSTextView, TerminalCompanionResponder {
             }
             if allowsUndo,
                shouldChangeText(in: fullRange, replacementString: snapshot.text) {
-                textStorage?.replaceCharacters(in: fullRange, with: snapshot.text)
+                if let storage = textStorage {
+                    storage.replaceCharacters(
+                        in: fullRange,
+                        with: NSAttributedString(string: snapshot.text, attributes: attributes)
+                    )
+                } else {
+                    string = snapshot.text
+                }
                 didChangeText()
             } else {
                 string = snapshot.text
+                if let storage = textStorage, storage.length > 0 {
+                    storage.setAttributes(
+                        attributes,
+                        range: NSRange(location: 0, length: storage.length)
+                    )
+                }
             }
         }
         let length = (string as NSString).length
         let location = min(snapshot.selection.location, length)
         setSelectedRange(NSRange(location: location, length: min(snapshot.selection.length, length - location)))
+        if !hasMarkedText() {
+            typingAttributes = attributes
+        }
         scrollRangeToVisible(selectedRange())
         isRestoringHistory = false
     }

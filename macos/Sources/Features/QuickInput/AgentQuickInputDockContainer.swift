@@ -202,6 +202,8 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         private var layoutMode: LayoutMode = .floating
         private weak var surfacePresentation: SurfacePresentation?
         private let floatingAccessoryViews = NSHashTable<NSView>.weakObjects()
+        private var lastOverlayShadowVisible: Bool?
+        private var lastOverlayShadowFrame: NSRect = .null
 
         deinit {
             if let mouseDownMonitor {
@@ -487,6 +489,16 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         }
 
         private func configureOverlayLayers(composerVisible: Bool) {
+            let effectiveVisible = composerVisible && !composerHost.bounds.isEmpty
+            let targetFrame = effectiveVisible ? composerHost.frame : .zero
+            if lastOverlayShadowVisible == effectiveVisible,
+               lastOverlayShadowFrame == targetFrame,
+               composerShadowLayer.superlayer != nil {
+                return
+            }
+            lastOverlayShadowVisible = effectiveVisible
+            lastOverlayShadowFrame = targetFrame
+
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             defer { CATransaction.commit() }
@@ -508,7 +520,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                 containerLayer.insertSublayer(composerShadowLayer, below: composerLayer)
             }
 
-            if composerVisible, !composerHost.bounds.isEmpty {
+            if effectiveVisible {
                 let pad: CGFloat = 44
                 composerShadowLayer.frame = composerHost.frame.insetBy(dx: -pad, dy: -pad)
                 let localCard = CGRect(
@@ -738,6 +750,7 @@ struct QuickInputTabOverlayFrameProbe: NSViewRepresentable {
         var isActive: Bool = false
         var onFrameChange: ((NSRect) -> Void)?
         private var lastReportedFrame: NSRect?
+        private var isReportScheduled = false
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -759,10 +772,15 @@ struct QuickInputTabOverlayFrameProbe: NSViewRepresentable {
         func scheduleReport() {
             guard isActive else {
                 lastReportedFrame = nil
+                isReportScheduled = false
                 return
             }
+            guard !isReportScheduled else { return }
+            isReportScheduled = true
             DispatchQueue.main.async { [weak self] in
-                self?.reportFrameIfNeeded()
+                guard let self else { return }
+                self.isReportScheduled = false
+                self.reportFrameIfNeeded()
             }
         }
 

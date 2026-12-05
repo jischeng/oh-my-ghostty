@@ -445,6 +445,8 @@ final class AgentQuickInputModel: ObservableObject {
 
     private var draftBeforeEditing: String?
     private var lastEditorBridgeImportAt: [UUID: ContinuousClock.Instant] = [:]
+    var isAutomaticDraftImport = false
+    var draftImportGeneration: UInt64 = 0
     private var isApplyingState = false
     private var pendingDockHeight: CGFloat?
     private var dockResizeWorkItem: DispatchWorkItem?
@@ -1977,12 +1979,21 @@ struct QuickInputOuterShadowView: NSViewRepresentable {
     }
 
     final class HostView: NSView {
+        private struct ShadowGeometryKey: Equatable {
+            let size: CGSize
+            let cornerRadius: CGFloat
+            let opacity: Float
+            let radius: CGFloat
+            let offsetY: CGFloat
+        }
+
         let shadowLayer = CALayer()
         private let maskShape = CAShapeLayer()
         private var cornerRadius: CGFloat = 0
         private var shadowOpacityValue: Float = 0
         private var shadowRadiusValue: CGFloat = 3.5
         private var shadowOffsetYValue: CGFloat = 1.5
+        private var lastAppliedKey: ShadowGeometryKey?
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
@@ -2028,6 +2039,16 @@ struct QuickInputOuterShadowView: NSViewRepresentable {
         }
 
         private func updateShadowLayer() {
+            let key = ShadowGeometryKey(
+                size: bounds.size,
+                cornerRadius: cornerRadius,
+                opacity: shadowOpacityValue,
+                radius: shadowRadiusValue,
+                offsetY: shadowOffsetYValue
+            )
+            guard lastAppliedKey != key else { return }
+            lastAppliedKey = key
+
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             defer { CATransaction.commit() }
@@ -2172,19 +2193,31 @@ final class QuickInputBackdropContainerView: NSView {
     }
 
     private func reconcileBackdrop() {
-        layer?.cornerRadius = cornerRadius
+        if layer?.cornerRadius != cornerRadius {
+            layer?.cornerRadius = cornerRadius
+        }
         let suppress = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ||
             MissionControlPresentationMonitor.shared.shouldSuppressBehindWindowBlur(for: window)
         if suppress {
-            effectView?.removeFromSuperview()
-            effectView = nil
-            let solid = fallbackSolidColor.withAlphaComponent(1)
-            layer?.isOpaque = true
-            layer?.backgroundColor = solid.cgColor
+            if effectView != nil {
+                effectView?.removeFromSuperview()
+                effectView = nil
+            }
+            let solid = fallbackSolidColor.withAlphaComponent(1).cgColor
+            if layer?.isOpaque != true {
+                layer?.isOpaque = true
+            }
+            if layer?.backgroundColor != solid {
+                layer?.backgroundColor = solid
+            }
             return
         }
-        layer?.isOpaque = false
-        layer?.backgroundColor = nil
+        if layer?.isOpaque != false {
+            layer?.isOpaque = false
+        }
+        if layer?.backgroundColor != nil {
+            layer?.backgroundColor = nil
+        }
         let effect: NSVisualEffectView
         if let existing = effectView {
             effect = existing
@@ -2195,12 +2228,27 @@ final class QuickInputBackdropContainerView: NSView {
             effectView = created
             effect = created
         }
-        effect.frame = bounds
-        effect.blendingMode = .withinWindow
-        effect.state = .active
-        effect.material = materialOverride ?? (isLight ? .selection : .hudWindow)
-        effect.appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
-        effect.alphaValue = CGFloat(min(max(backdropOpacity, 0), 1))
+        if effect.frame != bounds {
+            effect.frame = bounds
+        }
+        if effect.blendingMode != .withinWindow {
+            effect.blendingMode = .withinWindow
+        }
+        if effect.state != .active {
+            effect.state = .active
+        }
+        let desiredMaterial = materialOverride ?? (isLight ? .selection : .hudWindow)
+        if effect.material != desiredMaterial {
+            effect.material = desiredMaterial
+        }
+        let desiredAppearanceName: NSAppearance.Name = isLight ? .aqua : .darkAqua
+        if effect.appearance?.name != desiredAppearanceName {
+            effect.appearance = NSAppearance(named: desiredAppearanceName)
+        }
+        let desiredAlpha = CGFloat(min(max(backdropOpacity, 0), 1))
+        if abs(effect.alphaValue - desiredAlpha) > 0.001 {
+            effect.alphaValue = desiredAlpha
+        }
     }
 }
 
@@ -2453,6 +2501,8 @@ struct QuickInputScrollViewConfigurator: NSViewRepresentable {
         private var endObserver: NSObjectProtocol?
         private var boundsObserver: NSObjectProtocol?
         private var lastReportedTopRows = -1
+        private var pendingTopRows: Int?
+        private var isLiveScrolling = false
 
         deinit {
             detachObservers()
@@ -2496,8 +2546,10 @@ struct QuickInputScrollViewConfigurator: NSViewRepresentable {
                 object: scrollView,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor in
-                    self?.onLiveScrollChanged?(true)
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.isLiveScrolling = true
+                    self.onLiveScrollChanged?(true)
                 }
             }
             endObserver = center.addObserver(
@@ -2505,8 +2557,17 @@ struct QuickInputScrollViewConfigurator: NSViewRepresentable {
                 object: scrollView,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor in
-                    self?.onLiveScrollChanged?(false)
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.isLiveScrolling = false
+                    self.onLiveScrollChanged?(false)
+                    if let pending = self.pendingTopRows, pending != self.lastReportedTopRows {
+                        self.lastReportedTopRows = pending
+                        self.pendingTopRows = nil
+                        self.onTopScrolledRowsChanged?(pending)
+                    } else {
+                        self.pendingTopRows = nil
+                    }
                 }
             }
             scrollView.contentView.postsBoundsChangedNotifications = true
@@ -2515,10 +2576,14 @@ struct QuickInputScrollViewConfigurator: NSViewRepresentable {
                 object: scrollView.contentView,
                 queue: .main
             ) { [weak self, weak clipView = scrollView.contentView] _ in
-                guard let clipView else { return }
-                let rows = max(0, Int(round(clipView.bounds.minY / QuickInputCapsuleStackViewport.stepStride)))
-                Task { @MainActor in
-                    guard let self, rows != self.lastReportedTopRows else { return }
+                MainActor.assumeIsolated {
+                    guard let self, let clipView else { return }
+                    let rows = max(0, Int(round(clipView.bounds.minY / QuickInputCapsuleStackViewport.stepStride)))
+                    if self.isLiveScrolling {
+                        self.pendingTopRows = rows
+                        return
+                    }
+                    guard rows != self.lastReportedTopRows else { return }
                     self.lastReportedTopRows = rows
                     self.onTopScrolledRowsChanged?(rows)
                 }
@@ -2547,6 +2612,8 @@ struct QuickInputScrollViewConfigurator: NSViewRepresentable {
                 self.boundsObserver = nil
             }
             lastReportedTopRows = -1
+            pendingTopRows = nil
+            isLiveScrolling = false
         }
     }
 }

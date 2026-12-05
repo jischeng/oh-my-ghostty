@@ -556,11 +556,16 @@ final class InspectorRegistry: ObservableObject {
         let next = paneID.map { PresentedPane(paneID: $0, context: context) }
         guard presentedPanes[hostID] != next else { return }
         if let previous = presentedPanes[hostID], let next,
-           [BuiltInGitInspectorProvider.paneID, BuiltInFilesInspectorProvider.paneID].contains(next.paneID),
+           [
+               BuiltInGitInspectorProvider.paneID,
+               BuiltInFilesInspectorProvider.paneID,
+               BuiltInInfoInspectorProvider.paneID,
+           ].contains(next.paneID),
            previous.paneID == next.paneID,
            previous.context.hasSameLocation(as: context) {
             // Retain current metadata for the eventual disappearance without
-            // cancelling repository/file work for terminal title updates.
+            // cancelling repository/file work or churning Info state for
+            // terminal title updates.
             presentedPanes[hostID] = next
             return
         }

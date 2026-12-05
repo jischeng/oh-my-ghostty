@@ -97,9 +97,13 @@ final class SSHPortForwardService {
     private var processRefreshTask: Task<Void, Never>?
     private var processRefreshDemand: Set<ProcessProbe> = []
     private var processRefreshGeneration = UUID()
+    private var lastProcessProbeAt: [ProcessProbe: ContinuousClock.Instant] = [:]
 
-    /// Sessions of the panes whose forwards are on screen. They keep plain
-    /// `ssh` forwards alive and decide which listeners are worth probing.
+    /// All live terminal pane sessions across tabs and windows. They keep
+    /// plain `ssh` forwards alive across tab switches and Inspector toggles.
+    var liveSessions: () -> [PaneSessionContext] = { [] }
+    /// Sessions of the panes whose forwards are on screen. They decide which
+    /// listeners are worth probing.
     var presentedSessions: () -> [PaneSessionContext] = { [] }
     /// Called when a presented list may differ from what was last read.
     var onChange: () -> Void = {}
@@ -147,6 +151,7 @@ final class SSHPortForwardService {
         processRefreshTask = nil
         processRefreshDemand.removeAll()
         processRefreshGeneration = UUID()
+        lastProcessProbeAt.removeAll()
         for forward in running { forward.stop() }
     }
 
@@ -350,10 +355,16 @@ final class SSHPortForwardService {
             var failures: [String: Int] = [:]
             var roundsUntilRetry: [String: Int] = [:]
             while !Task.isCancelled {
+                var nextWait = interval
                 for alias in groups.keys.sorted() {
                     guard !Task.isCancelled, let probes = groups[alias] else { return }
                     if let rounds = roundsUntilRetry[alias], rounds > 0 {
                         roundsUntilRetry[alias] = rounds - 1
+                        continue
+                    }
+                    if let remaining = self?.remainingProbeFreshness(for: probes, interval: interval),
+                       remaining > .zero {
+                        if remaining < nextWait { nextWait = remaining }
                         continue
                     }
                     do {
@@ -370,17 +381,40 @@ final class SSHPortForwardService {
                         roundsUntilRetry[alias] = (1 << count) - 1
                     }
                 }
-                do { try await Task.sleep(for: interval) } catch { return }
+                do { try await Task.sleep(for: nextWait) } catch { return }
             }
         }
     }
 
+    private func remainingProbeFreshness(
+        for probes: [ProcessProbe],
+        interval: Duration
+    ) -> Duration? {
+        guard !probes.isEmpty, interval > .zero else { return nil }
+        let now = ContinuousClock.now
+        var oldest: ContinuousClock.Instant?
+        for probe in probes {
+            guard let probedAt = lastProcessProbeAt[probe] else { return nil }
+            if let current = oldest {
+                if probedAt < current { oldest = probedAt }
+            } else {
+                oldest = probedAt
+            }
+        }
+        guard let oldest else { return nil }
+        let elapsed = now - oldest
+        guard elapsed < interval else { return nil }
+        return interval - elapsed
+    }
+
     private func applyProcessNames(_ names: [Int: String], probes: [ProcessProbe], generation: UUID) {
         guard generation == processRefreshGeneration else { return }
+        let now = ContinuousClock.now
         var changed = false
         for probe in probes {
             guard var runtime = runtimeForwards[probe.id], runtime.token == probe.token,
                   runtime.status == .active else { continue }
+            lastProcessProbeAt[probe] = now
             let name = names[probe.port]
             if runtime.processName != name {
                 runtime.processName = name
@@ -393,6 +427,7 @@ final class SSHPortForwardService {
 
     private func stopRuntimeForward(id: String) {
         guard let runtime = runtimeForwards.removeValue(forKey: id) else { return }
+        lastProcessProbeAt = lastProcessProbeAt.filter { $0.key.id != id }
         runtime.stop()
         reconcileProcessRefresh()
     }
@@ -407,6 +442,7 @@ final class SSHPortForwardService {
         if case .failed = runtime.status {
             return
         }
+        lastProcessProbeAt = lastProcessProbeAt.filter { $0.key.id != id }
         runtime.status = .failed(Self.sshFailureDescription(
             status: status,
             errorOutput: errorOutput,
@@ -493,7 +529,7 @@ final class SSHPortForwardService {
     /// Identities and aliases of SSH panes that are ready right now.
     private func livePaneIdentities() -> [String: String] {
         var result: [String: String] = [:]
-        for session in presentedSessions() {
+        for session in liveSessions() + presentedSessions() {
             guard case .sshReady(let ssh, _) = session.state else { continue }
             result[Self.forwardingIdentity(for: ssh)] = ssh.alias
         }

@@ -79,6 +79,7 @@ final class BuiltInInfoInspectorProvider {
         openURL: @escaping URLOpener = { NSWorkspace.shared.open($0) },
         copyAddress: @escaping AddressCopier = SSHPortForwardService.copyToPasteboard,
         historyService: TerminalHistoryService? = nil,
+        liveSessions: (() -> [PaneSessionContext])? = nil,
         agentSessionRetryInterval: Duration = .seconds(15),
         agentSessionResolver: @escaping AgentSessionResolver = { agent, conversationID in
             await AgentHistoryStore.session(agent: agent, conversationID: conversationID)?.sourcePath
@@ -98,6 +99,9 @@ final class BuiltInInfoInspectorProvider {
         self.historyService = historyService ?? .shared
         self.agentSessionResolver = agentSessionResolver
         self.agentSessionRetryInterval = agentSessionRetryInterval
+        portForwards.liveSessions = liveSessions ?? {
+            TerminalController.all.flatMap(\.paneSessionContexts.values)
+        }
         portForwards.presentedSessions = { [weak self] in
             self?.presentedContexts.values.map(\.session) ?? []
         }
@@ -216,13 +220,14 @@ final class BuiltInInfoInspectorProvider {
             presentedContexts[context.tabID] = context
             agentHistory.retain(surfaces: Set(presentedContexts.values.compactMap(\.surfaceID)))
             observeAgentDescriptors(for: context)
+            portForwards.presentedSessionsDidChange()
             publish(context)
         case .disappeared(let context):
             presentedContexts.removeValue(forKey: context.tabID)
             agentDescriptorObservers.removeValue(forKey: context.tabID)
             agentHistory.retain(surfaces: Set(presentedContexts.values.compactMap(\.surfaceID)))
+            portForwards.presentedSessionsDidChange()
         }
-        portForwards.presentedSessionsDidChange()
     }
 
     private func handle(_ action: InspectorPaneAction) {

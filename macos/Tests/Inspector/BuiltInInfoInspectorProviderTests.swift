@@ -327,6 +327,181 @@ struct BuiltInInfoInspectorProviderTests {
         #expect(provider.content(for: "ssh-destination:cloud", alias: "cloud").items.count == 1)
     }
 
+    @Test func switchingTabsInSamePlainSSHSessionReusesActiveForwardsWithoutReprobing() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let registry = InspectorRegistry()
+        let first = plainSSHContext(alias: "cloud", connectionID: "omg-ssh-foreground-1")
+        let second = plainSSHContext(alias: "cloud", connectionID: "omg-ssh-foreground-2")
+        var livePaneSessions: [PaneSessionContext] = [first.session, second.session]
+        var launches = 0
+        var stops = 0
+        var readinessChecks = 0
+        var probeCalls = 0
+        let provider = BuiltInInfoInspectorProvider(
+            registry: registry,
+            persistenceURL: root.appendingPathComponent("port-forwards.json"),
+            processLauncher: { _, _, _, _, _ in
+                launches += 1
+                return { stops += 1 }
+            },
+            localPortAllocator: { $0 },
+            forwardReadiness: { _ in
+                readinessChecks += 1
+                return true
+            },
+            remoteProcessBatchResolver: { _, ports in
+                probeCalls += 1
+                return Dictionary(uniqueKeysWithValues: ports.map { ($0, "node") })
+            },
+            processRefreshInterval: .seconds(60),
+            liveSessions: { livePaneSessions }
+        )
+        try provider.setEnabled(true)
+        defer { provider.shutdown() }
+
+        registry.presentationDidChange(to: BuiltInInfoInspectorProvider.paneID, context: first)
+        registry.performAction(
+            paneID: BuiltInInfoInspectorProvider.paneID,
+            action: .init(context: first, kind: .createPortForward(target: "8080"))
+        )
+        for _ in 0..<100 where provider.content(for: "ssh-destination:cloud", alias: "cloud").items.first?.processName != "node" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(launches == 1)
+        #expect(stops == 0)
+        #expect(readinessChecks == 1)
+        #expect(probeCalls == 1)
+
+        // Switching from tab 1 to tab 2 on the same SSH host hides tab 1 before
+        // showing tab 2. The forward must stay active without flashing `.starting`
+        // or re-probing remote processes within the refresh interval.
+        registry.presentationDidChange(to: nil, context: first)
+        registry.presentationDidChange(to: BuiltInInfoInspectorProvider.paneID, context: second)
+        guard case .info(let secondInfo) = registry.content(
+            for: BuiltInInfoInspectorProvider.paneID,
+            context: second
+        ) else {
+            Issue.record("Expected Info content immediately on tab switch")
+            return
+        }
+        #expect(secondInfo.portForwards.items == [
+            .init(
+                id: "ssh-destination:cloud|127.0.0.1|8080",
+                remoteHost: PortForwardTarget.loopbackHost,
+                remotePort: 8_080,
+                localPort: 8_080,
+                processName: "node",
+                status: .active
+            ),
+        ])
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(launches == 1)
+        #expect(stops == 0)
+        #expect(readinessChecks == 1)
+        #expect(probeCalls == 1)
+
+        // Title-only changes on the same tab do not churn lifecycle or re-probe.
+        let retitled = InspectorPaneContext(
+            tabID: second.tabID,
+            surfaceID: second.surfaceID,
+            title: "vim",
+            workingDirectory: second.workingDirectory,
+            workspace: second.workspace,
+            session: second.session
+        )
+        registry.presentationDidChange(to: BuiltInInfoInspectorProvider.paneID, context: retitled)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(launches == 1)
+        #expect(stops == 0)
+        #expect(probeCalls == 1)
+
+        // When all plain SSH panes for that destination disconnect, forwards stop
+        // and cached probe freshness is invalidated for the next connection.
+        registry.presentationDidChange(to: nil, context: retitled)
+        livePaneSessions = []
+        provider.synchronizeConnections(.init())
+        #expect(stops == 1)
+
+        livePaneSessions = [first.session]
+        registry.presentationDidChange(to: BuiltInInfoInspectorProvider.paneID, context: first)
+        for _ in 0..<100 where probeCalls < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(launches == 2)
+        #expect(readinessChecks == 2)
+        #expect(probeCalls == 2)
+    }
+
+    @Test func switchingTabsInRegisteredSSHSessionSkipsRedundantProbeUntilInvalidated() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let registry = InspectorRegistry()
+        var probedBatches: [[Int]] = []
+        var processName = "node"
+        let provider = BuiltInInfoInspectorProvider(
+            registry: registry,
+            persistenceURL: root.appendingPathComponent("port-forwards.json"),
+            processLauncher: { _, _, _, _, _ in {} },
+            localPortAllocator: { $0 },
+            forwardReadiness: { _ in true },
+            remoteProcessBatchResolver: { _, ports in
+                probedBatches.append(ports)
+                return Dictionary(uniqueKeysWithValues: ports.map { ($0, processName) })
+            },
+            processRefreshInterval: .milliseconds(200)
+        )
+        try provider.setEnabled(true)
+        defer { provider.shutdown() }
+
+        let serverID = "hostkey-SHA256:tabswitch="
+        let first = sshContext(alias: "cloud", serverID: serverID, connectionID: "omg-ssh-1")
+        let second = sshContext(alias: "cloud", serverID: serverID, connectionID: "omg-ssh-2")
+        provider.synchronizeConnections(.init(connected: [serverID], readyAliases: [serverID: "cloud"]))
+        registry.presentationDidChange(to: BuiltInInfoInspectorProvider.paneID, context: first)
+        registry.performAction(
+            paneID: BuiltInInfoInspectorProvider.paneID,
+            action: .init(context: first, kind: .createPortForward(target: "8080"))
+        )
+        for _ in 0..<100 where provider.content(for: serverID, alias: "cloud").items.first?.processName != "node" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(probedBatches == [[8_080]])
+
+        // Switch tabs within the refresh interval: immediate cached display, no extra probe.
+        registry.presentationDidChange(to: nil, context: first)
+        registry.presentationDidChange(to: BuiltInInfoInspectorProvider.paneID, context: second)
+        guard case .info(let info) = registry.content(
+            for: BuiltInInfoInspectorProvider.paneID,
+            context: second
+        ) else {
+            Issue.record("Expected cached Info content on tab switch")
+            return
+        }
+        #expect(info.portForwards.items.first?.status == .active)
+        #expect(info.portForwards.items.first?.processName == "node")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(probedBatches == [[8_080]])
+
+        // Adding a new forward probes immediately because the new port is uncached.
+        registry.performAction(
+            paneID: BuiltInInfoInspectorProvider.paneID,
+            action: .init(context: second, kind: .createPortForward(target: "8081"))
+        )
+        for _ in 0..<100 where probedBatches.count < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(probedBatches == [[8_080], [8_080, 8_081]])
+
+        // Once the refresh interval elapses, periodic refresh updates changed listener names.
+        processName = "python"
+        for _ in 0..<100 where !provider.content(for: serverID, alias: "cloud").items.allSatisfy({ $0.processName == "python" }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(probedBatches.count >= 3)
+        #expect(provider.content(for: serverID, alias: "cloud").items.allSatisfy { $0.processName == "python" })
+    }
+
     @Test func batchesPortsAndSharesDemandAcrossInfoPresentations() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

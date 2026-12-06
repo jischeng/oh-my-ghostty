@@ -180,6 +180,11 @@ fi
 
 rm -rf "$target_app"
 ditto "$source_app" "$target_app"
+# Xcode incremental builds leave the outer .app directory mtime stale, which
+# causes macOS IconServices/LaunchServices to keep serving cached app icons
+# after ditto replaces the bundle.
+touch "$target_app"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$target_app" >/dev/null 2>&1 || true
 
 codesign --verify --deep --strict "$target_app"
 bash "$dev_tool" python3 dist/macos/check-session-runtime.py \

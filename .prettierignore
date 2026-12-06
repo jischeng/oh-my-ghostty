@@ -16,6 +16,7 @@ macos/
 
 # produced by Icon Composer on macOS
 images/Ghostty.icon/icon.json
+images/omg/OMG.icon/icon.json
 
 # website dev run
 website/.next

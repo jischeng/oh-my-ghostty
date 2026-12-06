@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import UserNotifications
 
 extension NativeSettingsController {
     func build(_ tab: OhMyGhosttySettingsTab, into form: NativeSettingsForm) {
@@ -68,7 +69,10 @@ extension NativeSettingsController {
         }
 
         form.section(strings.notificationsSection)
-        core("desktop-notifications", in: form)
+        addSystemNotificationPermissionRow(to: form)
+        for field in CoreSetting.all where field.group == .notifications {
+            core(field.key, in: form)
+        }
         toggle(form, strings.notifyTaskCompleteLabel, \.notifyTaskComplete)
         toggle(form, strings.notifyAttentionLabel, \.notifyAttention)
         toggle(form, strings.notificationSoundLabel, \.notificationSound)
@@ -97,6 +101,98 @@ extension NativeSettingsController {
         )
         toggle(form, strings.notificationDockBounceLabel, \.notificationDockBounce)
         toggle(form, strings.notificationAgentStatusIconLabel, \.notificationAgentStatusIcon)
+    }
+
+    private func addSystemNotificationPermissionRow(to form: NativeSettingsForm) {
+        let copy = strings
+        let statusLabel = NSTextField(wrappingLabelWithString: copy.systemNotificationStatusNotRequested)
+        statusLabel.font = .systemFont(ofSize: 11)
+        statusLabel.textColor = .secondaryLabelColor
+
+        let requestButton = SettingsActionButton(copy.systemNotificationRequestButton) {}
+        let testButton = SettingsActionButton(copy.systemNotificationTestButton) {}
+        let openSettingsButton = SettingsActionButton(copy.systemNotificationOpenSettingsButton) {
+            OMGSystemNotifications.openSystemNotificationSettings()
+        }
+
+        let applyStatus: @MainActor (UNAuthorizationStatus, String?) -> Void = { [weak statusLabel, weak requestButton] status, feedback in
+            let statusText: String
+            let color: NSColor
+            switch status {
+            case .authorized, .provisional:
+                statusText = copy.systemNotificationStatusAllowed
+                color = .systemGreen
+                requestButton?.isHidden = true
+            case .denied:
+                statusText = copy.systemNotificationStatusDenied
+                color = .systemOrange
+                requestButton?.isHidden = true
+            case .notDetermined:
+                statusText = copy.systemNotificationStatusNotRequested
+                color = .secondaryLabelColor
+                requestButton?.isHidden = false
+            @unknown default:
+                statusText = copy.systemNotificationStatusNotRequested
+                color = .secondaryLabelColor
+                requestButton?.isHidden = false
+            }
+            if let feedback, !feedback.isEmpty {
+                statusLabel?.stringValue = "\(statusText) · \(feedback)"
+            } else {
+                statusLabel?.stringValue = statusText
+            }
+            statusLabel?.textColor = color
+        }
+
+        let refreshStatus: (String?) -> Void = { feedback in
+            Task { @MainActor in
+                let status = await OMGSystemNotifications.authorizationStatus()
+                applyStatus(status, feedback)
+            }
+        }
+
+        requestButton.invoke = {
+            Task { @MainActor in
+                let granted = await OMGSystemNotifications.ensureAuthorized()
+                let status = await OMGSystemNotifications.authorizationStatus()
+                applyStatus(status, granted ? nil : copy.systemNotificationTestDeniedCaption)
+            }
+        }
+
+        testButton.invoke = { [weak settings] in
+            Task { @MainActor in
+                let playSound = settings?.notificationSound ?? true
+                let result = await OMGSystemNotifications.sendTestNotification(
+                    title: copy.systemNotificationTestTitle,
+                    body: copy.systemNotificationTestBody,
+                    playSound: playSound
+                )
+                let status = await OMGSystemNotifications.authorizationStatus()
+                switch result {
+                case .sent:
+                    applyStatus(status, copy.systemNotificationTestSentCaption)
+                case .denied:
+                    applyStatus(status, copy.systemNotificationTestDeniedCaption)
+                case .failed(let message):
+                    applyStatus(status, message)
+                }
+            }
+        }
+
+        let controls = NSStackView(views: [requestButton, testButton, openSettingsButton])
+        controls.orientation = .horizontal
+        controls.spacing = 6
+        if let row = form.row(copy.systemNotificationPermissionLabel, control: controls) {
+            row.labels.addArrangedSubview(statusLabel)
+            statusLabel.widthAnchor.constraint(equalTo: row.labels.widthAnchor).isActive = true
+        }
+        form.refreshers.append { refreshStatus(nil) }
+        form.retained.append(
+            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+                .receive(on: RunLoop.main)
+                .sink { _ in refreshStatus(nil) }
+        )
+        refreshStatus(nil)
     }
 
     private func tabsPage(_ form: NativeSettingsForm) {

@@ -982,7 +982,7 @@ class AppDelegate: NSObject,
     }
 
     private func requestBadgeAuthorizationAndSet(_ center: UNUserNotificationCenter) {
-        center.requestAuthorization(options: [.badge]) { granted, error in
+        center.requestAuthorization(options: OMGSystemNotifications.authorizationOptions) { granted, error in
             if let error = error {
                 Self.logger.warning("Error requesting badge authorization: \(error, privacy: .public)")
                 return
@@ -1292,7 +1292,7 @@ class AppDelegate: NSObject,
         withCompletionHandler: (UNNotificationPresentationOptions) -> Void
     ) {
         let shouldPresent = ghostty.shouldPresentNotification(notification: willPresent)
-        let options: UNNotificationPresentationOptions = shouldPresent ? [.banner, .sound] : []
+        let options = OMGSystemNotifications.presentationOptions(shouldPresent: shouldPresent)
         withCompletionHandler(options)
     }
 

@@ -585,6 +585,10 @@ extension Ghostty {
         func shouldPresentNotification(notification: UNNotification) -> Bool {
             let userInfo = notification.request.content.userInfo
 
+            if OMGSystemNotifications.isAppLevelNotification(userInfo) {
+                return true
+            }
+
             // We always require the notification to be attached to a surface.
             guard let uuidString = userInfo["surface"] as? String,
                   let uuid = UUID(uuidString: uuidString),
@@ -1744,15 +1748,9 @@ extension Ghostty {
             title: String,
             body: String,
             requireFocus: Bool = true) {
-            let center = UNUserNotificationCenter.current()
-            center.requestAuthorization(options: [.alert, .sound]) { _, error in
-                if let error = error {
-                    Ghostty.logger.error("Error while requesting notification authorization: \(error, privacy: .public)")
-                }
-            }
-
-            center.getNotificationSettings { settings in
-                guard settings.authorizationStatus == .authorized else { return }
+            Task { @MainActor [weak surfaceView] in
+                guard await OMGSystemNotifications.ensureAuthorized(),
+                      let surfaceView else { return }
                 surfaceView.showUserNotification(
                     title: title,
                     body: body,
@@ -2684,6 +2682,15 @@ extension Ghostty {
         /// Handle a received user notification. This is called when a user notification is clicked or dismissed by the user
         func handleUserNotification(response: UNNotificationResponse) {
             let userInfo = response.notification.request.content.userInfo
+            if OMGSystemNotifications.isAppLevelNotification(userInfo) {
+                if response.actionIdentifier == UNNotificationDefaultActionIdentifier ||
+                    response.actionIdentifier == Ghostty.userNotificationActionShow {
+                    DispatchQueue.main.async {
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
+                }
+                return
+            }
             guard let uuidString = userInfo["surface"] as? String,
                   let uuid = UUID(uuidString: uuidString),
                   let surface = delegate?.findSurface(forUUID: uuid) else { return }

@@ -44,6 +44,16 @@ struct CoreSetting: Identifiable, Sendable {
     func valueTitle(_ value: String, strings: SettingsStrings) -> String {
         switch (key, value) {
         case ("confirm-close-surface", "true"): return strings.t("When a process is running", "有进程运行时")
+        case ("notify-on-command-finish", "never"): return strings.t("Never", "从不")
+        case ("notify-on-command-finish", "unfocused"): return strings.t("When unfocused", "仅未聚焦时")
+        case ("notify-on-command-finish-action", "bell"): return strings.t("Bell only", "仅响铃")
+        case ("notify-on-command-finish-action", "no-bell,notify"): return strings.t("System notification", "系统通知")
+        case ("notify-on-command-finish-action", "bell,notify"): return strings.t("Bell & notification", "响铃与通知")
+        case ("notify-on-command-finish-after", "5s"): return strings.t("5 seconds", "5 秒")
+        case ("notify-on-command-finish-after", "10s"): return strings.t("10 seconds", "10 秒")
+        case ("notify-on-command-finish-after", "30s"): return strings.t("30 seconds", "30 秒")
+        case ("notify-on-command-finish-after", "1m"): return strings.t("1 minute", "1 分钟")
+        case ("notify-on-command-finish-after", "5m"): return strings.t("5 minutes", "5 分钟")
         case (_, "true"): return strings.t("On", "开启")
         case (_, "false"), ("shell-integration", "none"): return strings.t("Off", "关闭")
         case (_, "always"): return strings.t("Always", "始终")
@@ -100,6 +110,18 @@ struct CoreSetting: Identifiable, Sendable {
         .init(key: "desktop-notifications", group: .notifications, english: "Allow Terminal Notifications", chinese: "允许终端应用通知",
               helpEnglish: "Allow terminal programs to send desktop notifications.",
               helpChinese: "允许终端程序发送桌面通知。"),
+        .init(key: "notify-on-command-finish", group: .notifications, english: "Notify on Slow Command Finish", chinese: "慢命令结束时通知",
+              helpEnglish: "Send a reminder when a long-running shell command finishes. Requires shell integration.",
+              helpChinese: "长时间运行的命令结束时发送提醒；需要启用 Shell 集成。",
+              values: ["never", "unfocused", "always"]),
+        .init(key: "notify-on-command-finish-action", group: .notifications, english: "Command Finish Alert Type", chinese: "慢命令结束提醒方式",
+              helpEnglish: "Choose whether slow command completion triggers a bell, a macOS notification, or both.",
+              helpChinese: "选择慢命令结束时触发响铃、macOS 系统通知，或两者同时触发。",
+              values: ["bell", "no-bell,notify", "bell,notify"]),
+        .init(key: "notify-on-command-finish-after", group: .notifications, english: "Slow Command Threshold", chinese: "慢命令耗时阈值",
+              helpEnglish: "Minimum duration a command must run before triggering a completion notification.",
+              helpChinese: "命令至少运行多长时间后才触发结束提醒。",
+              values: ["5s", "10s", "30s", "1m", "5m"]),
         .init(key: "cursor-style-blink", group: .cursor, english: "Blinking Cursor", chinese: "光标闪烁",
               helpEnglish: "Terminal applications may override the cursor's blinking state.", helpChinese: "终端应用可以覆盖光标的闪烁状态。"),
         .init(key: "window-inherit-font-size", group: .cursor, english: "Inherit Font Size", chinese: "继承字体大小",

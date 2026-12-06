@@ -34,6 +34,16 @@ enum AgentActivityNotification {
         return .init(requestBannerSound: false, customTone: tone)
     }
 
+    static func shouldPlayCustomSound(
+        appActive: Bool,
+        windowIsKey: Bool,
+        surfaceFocused: Bool,
+        soundSettingEnabled: Bool
+    ) -> Bool {
+        guard soundSettingEnabled else { return false }
+        return !(appActive && windowIsKey && surfaceFocused)
+    }
+
     @MainActor
     static func makeSystemSound(for tone: AgentNotificationSoundTone) -> NSSound? {
         guard let path = tone.systemSoundPath else { return nil }
@@ -73,19 +83,18 @@ enum AgentActivityNotification {
         let body = next.message ?? ""
         let plan = soundPlan(enabled: settings.notificationSound, tone: settings.notificationSoundTone)
         Task { @MainActor [weak surface] in
-            do {
-                let center = UNUserNotificationCenter.current()
-                let granted = try await center.requestAuthorization(options: [.alert, .sound])
-                guard granted, let surface else { return }
-                surface.showUserNotification(title: title, body: body, playSound: plan.requestBannerSound)
-                if let customTone = plan.customTone {
-                    let notifSettings = await center.notificationSettings()
-                    if notifSettings.soundSetting == .enabled {
-                        previewSound(customTone)
-                    }
+            guard await OMGSystemNotifications.ensureAuthorized(), let surface else { return }
+            surface.showUserNotification(title: title, body: body, playSound: plan.requestBannerSound)
+            if let customTone = plan.customTone {
+                let notifSettings = await UNUserNotificationCenter.current().notificationSettings()
+                if shouldPlayCustomSound(
+                    appActive: NSApp.isActive,
+                    windowIsKey: surface.window?.isKeyWindow ?? false,
+                    surfaceFocused: surface.focused,
+                    soundSettingEnabled: notifSettings.soundSetting == .enabled
+                ) {
+                    previewSound(customTone)
                 }
-            } catch {
-                Ghostty.logger.error("Agent notification authorization failed")
             }
         }
     }

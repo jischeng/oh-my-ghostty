@@ -884,6 +884,26 @@ struct SettingsStrings: Equatable, Sendable {
     }
 
     var notificationsSection: String { t("Notifications", "通知") }
+    var systemNotificationPermissionLabel: String { t("macOS Notification Center", "macOS 通知中心权限") }
+    var systemNotificationStatusAllowed: String { t("Allowed", "已允许") }
+    var systemNotificationStatusDenied: String { t("Denied in System Settings", "已在系统设置中关闭") }
+    var systemNotificationStatusNotRequested: String { t("Not requested yet", "尚未请求") }
+    var systemNotificationRequestButton: String { t("Allow Notifications", "请求权限") }
+    var systemNotificationOpenSettingsButton: String { t("System Settings…", "系统设置…") }
+    var systemNotificationTestButton: String { t("Send Test", "发送测试") }
+    var systemNotificationTestTitle: String { t("Oh My Ghostty", "Oh My Ghostty") }
+    var systemNotificationTestBody: String {
+        t("System notifications are working. Notifications stay in macOS Notification Center.",
+          "系统通知已生效，通知将保留在 macOS 右上角通知中心。")
+    }
+    var systemNotificationTestSentCaption: String {
+        t("Test notification sent. Check the top-right Notification Center.",
+          "已发送测试通知，请查看右上角通知中心。")
+    }
+    var systemNotificationTestDeniedCaption: String {
+        t("Notifications are blocked by macOS. Enable them in System Settings → Notifications.",
+          "macOS 已拦截通知，请在“系统设置 → 通知”中为 OMG 开启。")
+    }
     var notifyTaskCompleteLabel: String { t("Notify When Task Completes", "任务完成时发送通知") }
     var notifyAttentionLabel: String { t("Notify When Input Is Needed", "等待确认或输入时发送通知") }
     var notificationSoundLabel: String { t("Play Sound", "播放提示音") }

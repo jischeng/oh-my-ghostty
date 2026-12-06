@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Testing
+import UserNotifications
 @testable import Ghostty
 
 @Suite(.serialized) @MainActor
@@ -23,6 +24,30 @@ struct AgentProgramStatusTests {
             completionEnabled: true, attentionEnabled: false) == nil)
         #expect(AgentActivityNotification.kind(previous: activity(.done), next: activity(.idle),
             completionEnabled: true, attentionEnabled: true) == nil)
+    }
+
+    @Test func systemNotificationPresentationIncludesListAndCustomSoundRespectsFocus() {
+        #expect(OMGSystemNotifications.authorizationOptions == [.alert, .sound, .badge])
+        #expect(OMGSystemNotifications.presentationOptions(shouldPresent: true) == [.banner, .list, .sound])
+        #expect(OMGSystemNotifications.presentationOptions(shouldPresent: false) == [])
+        #expect(OMGSystemNotifications.isAppLevelNotification([OMGSystemNotifications.appLevelKey: true]))
+        #expect(!OMGSystemNotifications.isAppLevelNotification([:]))
+
+        #expect(!AgentActivityNotification.shouldPlayCustomSound(
+            appActive: true, windowIsKey: true, surfaceFocused: true, soundSettingEnabled: true
+        ))
+        #expect(AgentActivityNotification.shouldPlayCustomSound(
+            appActive: false, windowIsKey: true, surfaceFocused: true, soundSettingEnabled: true
+        ))
+        #expect(AgentActivityNotification.shouldPlayCustomSound(
+            appActive: true, windowIsKey: false, surfaceFocused: true, soundSettingEnabled: true
+        ))
+        #expect(AgentActivityNotification.shouldPlayCustomSound(
+            appActive: true, windowIsKey: true, surfaceFocused: false, soundSettingEnabled: true
+        ))
+        #expect(!AgentActivityNotification.shouldPlayCustomSound(
+            appActive: false, windowIsKey: false, surfaceFocused: false, soundSettingEnabled: false
+        ))
     }
 
     @Test func codexNativeReportsReplaceStateAndOptionalFields() throws {

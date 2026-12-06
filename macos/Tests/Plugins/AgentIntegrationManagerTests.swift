@@ -791,17 +791,22 @@ def execute(command, payload, remote=False, terminal=True, runtime_bin=None):
 for remote in (False, True):
     response, sequence = execute(commands["pre"], {"conversationId": "test-123"}, remote)
     assert response == {}
+    assert "end=omg-agent-antigravity-" in sequence and "omg_context=_bg" in sequence
     assert "omg_state=working" in sequence
     assert "omg_event=prompt" in sequence
     assert "omg_scope=" + ("remote" if remote else "local") in sequence
     assert "omg_conversation=test-123" in sequence
     response, sequence = execute(commands["stop"], {"conversationId": "test-123", "fullyIdle": True}, remote)
     assert response == {"decision": "allow"}
+    assert "end=omg-agent-antigravity-" in sequence and "omg_context=_bg" in sequence
     assert "omg_state=done" in sequence
+    assert "omg_phase=background" not in sequence
     _, sequence = execute(commands["stop"], {"fullyIdle": False}, remote)
     assert "omg_state=done" in sequence
+    assert "omg_context=_bg;omg_phase=background" in sequence
     _, sequence = execute(commands["stop"], {"terminationReason": "error"}, remote)
     assert "omg_state=error" in sequence
+    assert "omg_phase=background" not in sequence
     _, sequence = execute(commands["stop"], {"terminationReason": "ERROR"}, remote)
     assert "omg_state=error" in sequence
     _, sequence = execute(commands["stop"], {"terminationReason": "TERMINAL_STEP_TYPE", "fullyIdle": True}, remote)
@@ -812,20 +817,52 @@ response, sequence = execute(commands["pre"], {}, terminal=False)
 assert response == {} and not sequence
 # Verify socket-first reporting via OMG_RUNTIME_BIN (no PTY sequence when exit 0, PTY fallback when exit 1).
 helper_path = os.path.join(os.environ["HOME"], "mock-omgd")
-capture_path = os.path.join(os.environ["HOME"], "mock-omgd.json")
+capture_path = os.path.join(os.environ["HOME"], "mock-omgd.jsonl")
 with open(helper_path, "w") as f:
-    f.write("#!/usr/bin/python3\nimport json, os, sys\nopen(%r, 'w').write(json.dumps(sys.argv[1:]))\nsys.exit(0)\n" % capture_path)
+    f.write("#!/usr/bin/python3\nimport json, os, sys\nopen(%r, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\nsys.exit(0)\n" % capture_path)
 os.chmod(helper_path, 0o700)
+def read_captures():
+    lines = [json.loads(line) for line in open(capture_path).read().splitlines() if line.strip()]
+    os.remove(capture_path)
+    return lines
 response, sequence = execute(commands["stop"], {"conversationId": "test-123", "fullyIdle": False, "cwd": "/tmp"}, runtime_bin=helper_path)
 assert response == {"decision": "allow"} and sequence == ""
-recorded = json.loads(open(capture_path).read())
-assert recorded[:5] == ["report", "antigravity", "done", "test-123", "/tmp"] and "--pid" in recorded
+recorded = read_captures()
+assert len(recorded) == 2, recorded
+assert recorded[0][:5] == ["report", "antigravity", "done", "test-123", "/tmp"] and "--pid" in recorded[0]
+assert recorded[1][:5] == ["report", "antigravity", "working", "test-123", "/tmp"]
+assert "--id" in recorded[1] and recorded[1][recorded[1].index("--id") + 1] == "_bg"
+assert "--phase" in recorded[1] and recorded[1][recorded[1].index("--phase") + 1] == "background"
 for special_conv, encoded_conv in [("-agy-dash", "-agy-dash"), ("agy:dir/1~2", "agy%3Adir%2F1~2")]:
     response, sequence = execute(commands["stop"], {"conversationId": special_conv, "fullyIdle": True, "cwd": "/tmp"}, runtime_bin=helper_path)
     assert response == {"decision": "allow"} and sequence == ""
-    assert json.loads(open(capture_path).read())[:5] == ["report", "antigravity", "done", "-", "/tmp"]
+    calls = read_captures()
+    assert len(calls) == 2 and calls[0][:3] == ["report", "antigravity", "end"] and "--id" in calls[0]
+    assert calls[1][:5] == ["report", "antigravity", "done", "-", "/tmp"]
     response, sequence = execute(commands["stop"], {"conversationId": special_conv, "fullyIdle": True})
     assert f"omg_conversation={encoded_conv}" in sequence
+# Verify presence-lock fallback when a brand-new subagent fires PreInvocation before
+# conversation_summaries.db has been flushed: subagent must be tagged background, root stays root.
+app_dir = os.path.join(os.environ["HOME"], ".gemini", "antigravity-cli")
+os.makedirs(os.path.join(app_dir, "presence"), exist_ok=True)
+os.makedirs(os.path.join(app_dir, "conversations"), exist_ok=True)
+os.makedirs(os.path.join(app_dir, "brain", "sub-unflushed"), exist_ok=True)
+open(os.path.join(app_dir, "presence", "root-fresh.lock"), "w").close()
+open(os.path.join(app_dir, "conversations", "root-fresh.db"), "w").close()
+response, sequence = execute(commands["pre"], {"conversationId": "sub-unflushed", "cwd": "/tmp"}, runtime_bin=helper_path)
+assert response == {} and sequence == ""
+sub_calls = read_captures()
+assert len(sub_calls) == 1, sub_calls
+assert sub_calls[0][:5] == ["report", "antigravity", "working", "-", "/tmp"]
+assert "--id" in sub_calls[0] and sub_calls[0][sub_calls[0].index("--id") + 1] == "sub-unflushed"
+assert "--phase" in sub_calls[0] and sub_calls[0][sub_calls[0].index("--phase") + 1] == "background"
+response, sequence = execute(commands["pre"], {"conversationId": "root-fresh", "cwd": "/tmp"}, runtime_bin=helper_path)
+assert response == {} and sequence == ""
+root_calls = read_captures()
+assert len(root_calls) == 2, root_calls
+assert root_calls[0][:3] == ["report", "antigravity", "end"] and "_bg" in root_calls[0]
+assert root_calls[1][:5] == ["report", "antigravity", "working", "root-fresh", "/tmp"]
+assert "--event" in root_calls[1] and "--phase" not in root_calls[1]
 # Simulate agy spawning `/bin/sh -c <hook>` in a separate child process group (`process_group=0`)
 # within the same PTY session: emitted `omg-agent-antigravity-<pgid>` must carry agy's pgid, not sh's!
 master, slave = pty.openpty()

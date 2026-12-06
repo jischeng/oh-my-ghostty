@@ -426,7 +426,7 @@ enum AgentHookRemoteAction: String {
 
 struct AgentHookInstaller {
     static let marker = "_omg_agent_status"
-    static let hookVersion = 18
+    static let hookVersion = 19
     static let detectorMarkerVersion = 1
     static let didChangeNotification = Notification.Name(
         "com.oh-my-ghostty.agentIntegrationDidChange"
@@ -2309,6 +2309,7 @@ try:
     valid_id = lambda value: bool(re.fullmatch(r"[A-Za-z0-9._][A-Za-z0-9._-]{0,127}", value))
     root_conv = raw_conv
     is_child = False
+    found_in_db = False
     if valid_id(raw_conv):
         app_dir = os.environ.get("ANTIGRAVITY_APP_DATA_DIR") or os.path.expanduser("~/.gemini/antigravity-cli")
         if os.path.basename(app_dir.rstrip("/")) == "conversations":
@@ -2324,6 +2325,7 @@ try:
                         for _ in range(8):
                             row = conn.execute("SELECT parent_conversation_id, nesting_depth FROM conversation_summaries WHERE conversation_id = ? LIMIT 1", (cur_id,)).fetchone()
                             if not row: break
+                            found_in_db = True
                             parent_id = str(row[0] or "").strip()[:128]
                             depth = int(row[1] or 0)
                             if not parent_id and depth <= 0: break
@@ -2337,12 +2339,34 @@ try:
                     break
                 except sqlite3.Error:
                     pass
+        if not is_child and not found_in_db:
+            presence_dir = os.path.join(app_dir, "presence")
+            has_conv_store = (
+                os.path.isfile(os.path.join(app_dir, "conversations", raw_conv + ".db"))
+                or os.path.isdir(os.path.join(app_dir, "brain", raw_conv))
+            )
+            if has_conv_store and os.path.isdir(presence_dir) and not os.path.isfile(os.path.join(presence_dir, raw_conv + ".lock")):
+                is_child = True
     sub_id = raw_conv if (is_child and valid_id(raw_conv)) else ""
     eff_conv = root_conv if (not is_child or root_conv != raw_conv) else ""
     report_conv = eff_conv if valid_id(eff_conv) else "-"
     conversation = urllib.parse.quote(eff_conv, safe="._~-")
     if sub_id and sys.argv[1] == "done":
         state = "end"
+    bg_pending = (not sub_id) and sys.argv[1] == "done" and state == "done" and (payload.get("fullyIdle") is False)
+    clear_bg = (not sub_id) and (
+        (sys.argv[1] == "done" and not bg_pending)
+        or (is_prompt and state == "working")
+    )
+    if sub_id:
+        events = [(state, sub_id, "background" if state != "end" else "", False)]
+    else:
+        events = []
+        if clear_bg:
+            events.append(("end", "_bg", "", False))
+        events.append((state, "", "", is_prompt and state == "working"))
+        if bg_pending:
+            events.append(("working", "_bg", "background", False))
     reported = False
     runtime_bin = os.environ.get("OMG_RUNTIME_BIN")
     if runtime_bin:
@@ -2350,32 +2374,38 @@ try:
         if not isinstance(cwd, str) or not cwd.startswith("/"):
             try: cwd = os.getcwd()
             except OSError: cwd = "/"
-        cmd = [runtime_bin, "report", "antigravity", state, report_conv, cwd, "--pid", str(owner)]
-        if sub_id:
-            cmd.extend(["--id", sub_id])
-            if state != "end":
-                cmd.extend(["--phase", "background"])
-        else:
-            if attention_kind: cmd.extend(["--attention", attention_kind])
-            if is_prompt and state == "working": cmd.extend(["--event", "prompt"])
-        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-        reported = res.returncode == 0
+        reported = True
+        for ev_state, ev_sub, ev_phase, ev_prompt in events:
+            cmd = [runtime_bin, "report", "antigravity", ev_state, report_conv, cwd, "--pid", str(owner)]
+            if ev_sub:
+                cmd.extend(["--id", ev_sub])
+                if ev_phase:
+                    cmd.extend(["--phase", ev_phase])
+            else:
+                if attention_kind: cmd.extend(["--attention", attention_kind])
+                if ev_prompt: cmd.extend(["--event", "prompt"])
+            res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+            if res.returncode != 0:
+                reported = False
+                break
     if not reported:
         pgid = os.getpgid(owner)
         scope = "remote" if (os.environ.get("SSH_CONNECTION") or os.environ.get("OMG_RUNTIME_REMOTE")) else "local"
-        if sub_id and state == "end":
-            sequence = "\033]3008;end=omg-agent-antigravity-%d;omg_context=%s\007" % (pgid, urllib.parse.quote(sub_id, safe="._~-"))
-        else:
-            event_tag = ";omg_event=prompt" if (is_prompt and state == "working" and not sub_id) else ""
-            sub_tag = (";omg_context=%s;omg_phase=background" % urllib.parse.quote(sub_id, safe="._~-")) if sub_id else ""
-            conv_tag = (";omg_conversation=%s" % conversation) if (not is_child or valid_id(eff_conv)) else ""
-            sequence = "\033]3008;start=omg-agent-antigravity-%d;type=app;omg_agent=antigravity;omg_scope=%s;omg_liveness=pgid;omg_state=%s%s%s%s%s\007" % (pgid, scope, state, attention, event_tag, sub_tag, conv_tag)
+        sequences = []
+        for ev_state, ev_sub, ev_phase, ev_prompt in events:
+            if ev_sub and ev_state == "end":
+                sequences.append("\033]3008;end=omg-agent-antigravity-%d;omg_context=%s\007" % (pgid, urllib.parse.quote(ev_sub, safe="._~-")))
+            else:
+                event_tag = ";omg_event=prompt" if ev_prompt else ""
+                sub_tag = (";omg_context=%s;omg_phase=%s" % (urllib.parse.quote(ev_sub, safe="._~-"), ev_phase)) if ev_sub else ""
+                conv_tag = (";omg_conversation=%s" % conversation) if (not is_child or valid_id(eff_conv)) else ""
+                sequences.append("\033]3008;start=omg-agent-antigravity-%d;type=app;omg_agent=antigravity;omg_scope=%s;omg_liveness=pgid;omg_state=%s%s%s%s%s\007" % (pgid, scope, ev_state, attention, event_tag, sub_tag, conv_tag))
         try:
             fd = os.open("/dev/tty", os.O_WRONLY | os.O_NOCTTY)
         except OSError:
             if not owner_tty: raise OSError("No controlling terminal")
             fd = os.open("/dev/" + owner_tty, os.O_WRONLY | os.O_NOCTTY)
-        try: os.write(fd, sequence.encode())
+        try: os.write(fd, "".join(sequences).encode())
         finally: os.close(fd)
 except (ValueError, OSError, TypeError, AttributeError, subprocess.SubprocessError):
     pass

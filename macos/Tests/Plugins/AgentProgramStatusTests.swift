@@ -695,5 +695,49 @@ struct AgentProgramStatusTests {
         )
         #expect(resumedFg?.state == .working)
         #expect(resumedFg?.phase == nil)
+
+        // 3. Antigravity root `Stop(fullyIdle: false)` emits root `done` + `_bg` background sentinel,
+        //    which surfaces purple even without any child subagent hook arriving yet, and clears on
+        //    root `PreInvocation` or `Stop(fullyIdle: true)`.
+        var bgReducer = AgentContextSignalReducer()
+        _ = bgReducer.consume(.init(
+            action: .start,
+            id: "omg-agent-antigravity-4242",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=done"
+        ))
+        _ = bgReducer.consume(.init(
+            action: .start,
+            id: "omg-agent-antigravity-4242",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=_bg;omg_phase=background"
+        ))
+        #expect(bgReducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity") == true)
+        let bgFromFullyIdleFalse = AgentProgramStatus.preferredActivity(
+            program: agyWorking,
+            fallback: bgReducer.currentActivity,
+            hasStoppedRootHook: bgReducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity")
+        )
+        #expect(bgFromFullyIdleFalse?.state == .working)
+        #expect(bgFromFullyIdleFalse?.phase == .background)
+
+        // Clearing `_bg` on root `Stop(fullyIdle: true)` restores root `done`.
+        _ = bgReducer.consume(.init(
+            action: .end,
+            id: "omg-agent-antigravity-4242",
+            metadata: "omg_context=_bg"
+        ))
+        _ = bgReducer.consume(.init(
+            action: .start,
+            id: "omg-agent-antigravity-4242",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=done"
+        ))
+        #expect(bgReducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity") == false)
+        let agyDone = makeActivity(source: "antigravity", state: .done)
+        let finishedRoot = AgentProgramStatus.preferredActivity(
+            program: agyDone,
+            fallback: bgReducer.currentActivity,
+            hasStoppedRootHook: bgReducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity")
+        )
+        #expect(finishedRoot?.state == .done)
+        #expect(finishedRoot?.phase == nil)
     }
 }

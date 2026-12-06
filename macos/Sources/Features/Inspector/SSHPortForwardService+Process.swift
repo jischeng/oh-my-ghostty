@@ -109,6 +109,25 @@ extension SSHPortForwardService {
         return error.localizedDescription
     }
 
+    /// Returns whether an SSH forwarding exit is likely transient (network drop,
+    /// sleep/wake, jump host switch) and worth automatic reconnection.
+    static func isRecoverableFailure(
+        status: Int32,
+        errorOutput: String
+    ) -> Bool {
+        let lower = errorOutput.lowercased()
+        if lower.contains("address already in use") || lower.contains("cannot listen to port") {
+            return false
+        }
+        if lower.contains("permission denied") {
+            return false
+        }
+        if lower.contains("host key verification failed") {
+            return false
+        }
+        return status != 0 || !lower.isEmpty
+    }
+
     static func sshFailureDescription(
         status: Int32,
         errorOutput: String,

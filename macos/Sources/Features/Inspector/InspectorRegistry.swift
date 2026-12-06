@@ -198,6 +198,7 @@ enum InspectorPaneActionKind: Equatable, Sendable {
     case createPortForward(target: String)
     case openPortForward(id: String)
     case copyPortForward(id: String)
+    case retryPortForward(id: String)
     case removePortForward(id: String)
     case refreshAgentHistory
     case setAgentHistoryTimeRange(AgentHistoryTimeFilter)

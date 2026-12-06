@@ -84,6 +84,8 @@ final class BuiltInInfoInspectorProvider {
         forwardReadiness: @escaping ForwardReadiness = SSHPortForwardService.waitUntilForwardReady,
         remoteProcessBatchResolver: @escaping RemoteProcessBatchResolver = SSHPortForwardService.resolveRemoteProcesses,
         processRefreshInterval: Duration = .seconds(30),
+        reconnectDelays: [Duration] = SSHPortForwardService.defaultReconnectDelays,
+        enableSystemRecoveryMonitors: Bool = true,
         openURL: @escaping URLOpener = { NSWorkspace.shared.open($0) },
         copyAddress: @escaping AddressCopier = SSHPortForwardService.copyToPasteboard,
         historyService: TerminalHistoryService? = nil,
@@ -101,6 +103,8 @@ final class BuiltInInfoInspectorProvider {
             forwardReadiness: forwardReadiness,
             remoteProcessBatchResolver: remoteProcessBatchResolver,
             processRefreshInterval: processRefreshInterval,
+            reconnectDelays: reconnectDelays,
+            enableSystemRecoveryMonitors: enableSystemRecoveryMonitors,
             openURL: openURL,
             copyAddress: copyAddress
         )
@@ -238,6 +242,10 @@ final class BuiltInInfoInspectorProvider {
         portForwards.content(for: serverID, alias: alias)
     }
 
+    func recoverPortForwards() {
+        portForwards.recoverTransientFailures()
+    }
+
     private func handle(_ event: InspectorPaneLifecycleEvent) {
         switch event {
         case .appeared(let context):
@@ -265,6 +273,9 @@ final class BuiltInInfoInspectorProvider {
 
         case .copyPortForward(let id):
             portForwards.copy(id: id)
+
+        case .retryPortForward(let id):
+            portForwards.retry(id: id)
 
         case .removePortForward(let id):
             portForwards.remove(id: id)

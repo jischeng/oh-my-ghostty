@@ -95,7 +95,9 @@ struct InfoStrings: Equatable, Sendable {
     var openInBrowser: String { t("Open in Browser", "在浏览器中打开") }
     var copyForwardedAddress: String { t("Copy Forwarded Address", "复制转发地址") }
     var stopForwarding: String { t("Stop Forwarding", "停止转发") }
+    var retryForwarding: String { t("Retry Forwarding", "重新连接") }
     var startingForward: String { t("Starting port forwarding…", "正在启动端口转发…") }
+    var reconnectingForward: String { t("Reconnecting…", "正在重连…") }
 
     func remotePortAccessibility(_ port: Int, detail: String) -> String {
         t(
@@ -164,8 +166,8 @@ struct InfoStrings: Equatable, Sendable {
 
     func sshExited(status: Int32) -> String {
         t(
-            "SSH port forwarding exited with status \(status).",
-            "SSH 端口转发已退出，状态码为 \(status)。"
+            "Disconnected (exit \(status))",
+            "连接已断开（退出码 \(status)）"
         )
     }
 

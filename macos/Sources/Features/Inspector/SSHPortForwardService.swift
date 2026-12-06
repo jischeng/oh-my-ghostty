@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Network
 import OSLog
 
 /// Owns SSH local port forwards: the persisted intent, the app-owned `ssh -L`
@@ -82,7 +83,18 @@ final class SSHPortForwardService {
         let stop: () -> Void
         var processName: String?
         var status: InspectorPortForwardStatus
+        var hasBeenActive = false
+        var isRecoverableFailure = false
     }
+
+    static let defaultReconnectDelays: [Duration] = [
+        .seconds(1),
+        .seconds(2),
+        .seconds(4),
+        .seconds(8),
+        .seconds(15),
+        .seconds(30),
+    ]
 
     private let persistenceURL: URL
     private let processLauncher: ProcessLauncher
@@ -90,10 +102,17 @@ final class SSHPortForwardService {
     private let forwardReadiness: ForwardReadiness
     private let remoteProcessResolver: RemoteProcessBatchResolver
     private let processRefreshInterval: Duration
+    private let reconnectDelays: [Duration]
     private let openURL: URLOpener
     private let copyAddress: AddressCopier
     private var desiredForwards: Set<DesiredForward>
     private var runtimeForwards: [String: RuntimeForward] = [:]
+    private var lastConnections = ConnectionServers()
+    private var reconnectAttempts: [String: Int] = [:]
+    private var reconnectTasks: [String: Task<Void, Never>] = [:]
+    private var wakeObserver: NSObjectProtocol?
+    private var pathMonitor: NWPathMonitor?
+    private var lastNetworkSignature: String?
     private var processRefreshTask: Task<Void, Never>?
     private var processRefreshDemand: Set<ProcessProbe> = []
     private var processRefreshGeneration = UUID()
@@ -115,6 +134,8 @@ final class SSHPortForwardService {
         forwardReadiness: @escaping ForwardReadiness = SSHPortForwardService.waitUntilForwardReady,
         remoteProcessBatchResolver: @escaping RemoteProcessBatchResolver = SSHPortForwardService.resolveRemoteProcesses,
         processRefreshInterval: Duration = .seconds(30),
+        reconnectDelays: [Duration] = SSHPortForwardService.defaultReconnectDelays,
+        enableSystemRecoveryMonitors: Bool = true,
         openURL: @escaping URLOpener = { NSWorkspace.shared.open($0) },
         copyAddress: @escaping AddressCopier = SSHPortForwardService.copyToPasteboard
     ) {
@@ -135,18 +156,37 @@ final class SSHPortForwardService {
         self.forwardReadiness = forwardReadiness
         self.remoteProcessResolver = remoteProcessBatchResolver
         self.processRefreshInterval = processRefreshInterval
+        self.reconnectDelays = reconnectDelays
         self.openURL = openURL
         self.copyAddress = copyAddress
         self.desiredForwards = Self.loadDesiredForwards(from: resolvedPersistenceURL)
+        if enableSystemRecoveryMonitors {
+            startSystemRecoveryMonitors()
+        }
     }
 
     deinit {
         processRefreshTask?.cancel()
+        for task in reconnectTasks.values { task.cancel() }
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+        pathMonitor?.cancel()
     }
 
     func shutdown() {
         let running = runtimeForwards.values
         runtimeForwards.removeAll()
+        for task in reconnectTasks.values { task.cancel() }
+        reconnectTasks.removeAll()
+        reconnectAttempts.removeAll()
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        lastNetworkSignature = nil
         processRefreshTask?.cancel()
         processRefreshTask = nil
         processRefreshDemand.removeAll()
@@ -158,6 +198,7 @@ final class SSHPortForwardService {
     /// Reconciles registered-server forwards with the connections that are
     /// ready now: stale ones stop, persisted ones for a ready server start.
     func synchronizeConnections(_ next: ConnectionServers) {
+        lastConnections = next
         let paneIdentities = livePaneIdentities()
         // Registry connections still own registered forwards; plain panes keep
         // only their destination identities alive.
@@ -170,10 +211,16 @@ final class SSHPortForwardService {
         }
         for id in staleIDs { stopRuntimeForward(id: id) }
 
-        for desired in desiredForwards where runtimeForwards[desired.id] == nil {
+        for desired in desiredForwards {
             guard let alias = next.readyAliases[desired.serverID]
                 ?? (desired.serverID.hasPrefix(Self.paneIdentityPrefix)
                     ? paneIdentities[desired.serverID] : nil) else { continue }
+            if let existing = runtimeForwards[desired.id] {
+                if case .failed = existing.status, existing.isRecoverableFailure, existing.alias != alias {
+                    restartRuntimeForward(desired, alias: alias)
+                }
+                continue
+            }
             startRuntimeForward(desired, alias: alias)
         }
         reconcileProcessRefresh()
@@ -257,6 +304,39 @@ final class SSHPortForwardService {
         copyAddress("localhost:\(runtime.localPort)")
     }
 
+    func retry(id: String) {
+        guard let desired = desiredForwards.first(where: { $0.id == id }) else { return }
+        guard let alias = currentAlias(for: desired.serverID) ?? runtimeForwards[id]?.alias else { return }
+        restartRuntimeForward(desired, alias: alias)
+        onChange()
+    }
+
+    /// Re-attempts any forwarding entries that are currently reconnecting or
+    /// failed due to a transient error (e.g. after wake or a network change).
+    func recoverTransientFailures() {
+        var restarted = false
+        for desired in desiredForwards {
+            guard let runtime = runtimeForwards[desired.id] else { continue }
+            let shouldRecover: Bool
+            switch runtime.status {
+            case .reconnecting:
+                shouldRecover = true
+            case .failed:
+                shouldRecover = runtime.isRecoverableFailure
+            case .starting, .active:
+                shouldRecover = false
+            }
+            guard shouldRecover,
+                  let alias = currentAlias(for: desired.serverID) else { continue }
+            restartRuntimeForward(desired, alias: alias)
+            restarted = true
+        }
+        if restarted {
+            reconcileProcessRefresh()
+            onChange()
+        }
+    }
+
     func remove(id: String) {
         guard let desired = desiredForwards.first(where: { $0.id == id }) else { return }
         desiredForwards.remove(desired)
@@ -301,16 +381,21 @@ final class SSHPortForwardService {
                       runtime.token == token,
                       runtime.status == .starting else { return }
                 guard ready else {
-                    runtime.status = .failed(
-                        InfoStrings.current.listenerTimeout(localPort: localPort)
-                    )
-                    runtimeForwards[desired.id] = runtime
                     runtime.stop()
-                    onChange()
+                    handleForwardFailure(
+                        id: desired.id,
+                        token: token,
+                        message: InfoStrings.current.listenerTimeout(localPort: localPort),
+                        recoverable: true
+                    )
                     return
                 }
                 runtime.status = .active
+                runtime.hasBeenActive = true
+                runtime.isRecoverableFailure = false
                 runtimeForwards[desired.id] = runtime
+                reconnectAttempts.removeValue(forKey: desired.id)
+                reconnectTasks.removeValue(forKey: desired.id)?.cancel()
                 onChange()
                 reconcileProcessRefresh()
             }
@@ -426,10 +511,17 @@ final class SSHPortForwardService {
     }
 
     private func stopRuntimeForward(id: String) {
+        reconnectTasks.removeValue(forKey: id)?.cancel()
+        reconnectAttempts.removeValue(forKey: id)
         guard let runtime = runtimeForwards.removeValue(forKey: id) else { return }
         lastProcessProbeAt = lastProcessProbeAt.filter { $0.key.id != id }
         runtime.stop()
         reconcileProcessRefresh()
+    }
+
+    private func restartRuntimeForward(_ desired: DesiredForward, alias: String) {
+        stopRuntimeForward(id: desired.id)
+        startRuntimeForward(desired, alias: alias)
     }
 
     private func processDidTerminate(
@@ -438,19 +530,130 @@ final class SSHPortForwardService {
         status: Int32,
         errorOutput: String
     ) {
-        guard var runtime = runtimeForwards[id], runtime.token == token else { return }
-        if case .failed = runtime.status {
-            return
-        }
-        lastProcessProbeAt = lastProcessProbeAt.filter { $0.key.id != id }
-        runtime.status = .failed(Self.sshFailureDescription(
+        guard let runtime = runtimeForwards[id], runtime.token == token else { return }
+        let message = Self.sshFailureDescription(
             status: status,
             errorOutput: errorOutput,
             localPort: runtime.localPort
-        ))
+        )
+        let recoverable = Self.isRecoverableFailure(
+            status: status,
+            errorOutput: errorOutput
+        )
+        handleForwardFailure(
+            id: id,
+            token: token,
+            message: message,
+            recoverable: recoverable
+        )
+    }
+
+    private func handleForwardFailure(
+        id: String,
+        token: UUID,
+        message: String,
+        recoverable: Bool
+    ) {
+        guard var runtime = runtimeForwards[id], runtime.token == token else { return }
+        switch runtime.status {
+        case .failed, .reconnecting:
+            return
+        case .starting, .active:
+            break
+        }
+        lastProcessProbeAt = lastProcessProbeAt.filter { $0.key.id != id }
+
+        if recoverable, desiredForwards.contains(runtime.desired),
+           currentAlias(for: runtime.desired.serverID) != nil {
+            if runtime.hasBeenActive {
+                reconnectAttempts[id] = 0
+            }
+            let attempt = reconnectAttempts[id] ?? 0
+            if attempt < reconnectDelays.count {
+                let delay = reconnectDelays[attempt]
+                reconnectAttempts[id] = attempt + 1
+                runtime.status = .reconnecting(message)
+                runtime.isRecoverableFailure = true
+                runtimeForwards[id] = runtime
+                scheduleReconnect(desired: runtime.desired, token: token, delay: delay)
+                reconcileProcessRefresh()
+                onChange()
+                return
+            }
+        }
+
+        runtime.status = .failed(message)
+        runtime.isRecoverableFailure = recoverable
         runtimeForwards[id] = runtime
         reconcileProcessRefresh()
         onChange()
+    }
+
+    private func scheduleReconnect(
+        desired: DesiredForward,
+        token: UUID,
+        delay: Duration
+    ) {
+        reconnectTasks.removeValue(forKey: desired.id)?.cancel()
+        reconnectTasks[desired.id] = Task { [weak self] in
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            guard let runtime = self.runtimeForwards[desired.id],
+                  runtime.token == token,
+                  case .reconnecting = runtime.status,
+                  self.desiredForwards.contains(desired),
+                  let alias = self.currentAlias(for: desired.serverID) else {
+                self.reconnectTasks.removeValue(forKey: desired.id)
+                return
+            }
+            self.reconnectTasks.removeValue(forKey: desired.id)
+            self.runtimeForwards.removeValue(forKey: desired.id)
+            self.startRuntimeForward(desired, alias: alias)
+            self.reconcileProcessRefresh()
+            self.onChange()
+        }
+    }
+
+    private func currentAlias(for serverID: String) -> String? {
+        if let alias = lastConnections.readyAliases[serverID] {
+            return alias
+        }
+        if serverID.hasPrefix(Self.paneIdentityPrefix) {
+            return livePaneIdentities()[serverID]
+        }
+        return nil
+    }
+
+    private func startSystemRecoveryMonitors() {
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.recoverTransientFailures()
+            }
+        }
+
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let interfaces = path.availableInterfaces.map(\.name).sorted().joined(separator: ",")
+            let signature = "\(path.status)|\(interfaces)|\(path.isExpensive)"
+            let satisfied = path.status == .satisfied
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let previous = self.lastNetworkSignature
+                self.lastNetworkSignature = signature
+                guard previous != nil, previous != signature, satisfied else { return }
+                self.recoverTransientFailures()
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "com.oh-my-ghostty.ssh-port-forward-network"))
+        pathMonitor = monitor
     }
 
     private func persistDesiredForwards() {

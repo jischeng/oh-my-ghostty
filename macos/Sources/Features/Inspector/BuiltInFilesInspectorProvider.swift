@@ -456,7 +456,7 @@ final class BuiltInFilesInspectorProvider {
             create(name: name, directory: true, parent: parent, context: context)
 
         case .createPortForward, .openPortForward, .copyPortForward,
-             .removePortForward, .refreshAgentHistory, .setAgentHistoryTimeRange,
+             .retryPortForward, .removePortForward, .refreshAgentHistory, .setAgentHistoryTimeRange,
              .selectAgentHistorySession, .clearAgentHistorySelection,
              .resumeAgentHistorySession, .forkAgentHistorySession,
              .jumpToHistoryItem,

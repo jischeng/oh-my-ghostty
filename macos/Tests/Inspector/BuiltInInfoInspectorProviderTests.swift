@@ -1034,6 +1034,129 @@ struct BuiltInInfoInspectorProviderTests {
         ))
     }
 
+    @Test func transientDisconnectAutomaticallyReconnects() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("omg-ssh-reconnect-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var launches = 0
+        var terminations: [(Int32, String) -> Void] = []
+        let registry = InspectorRegistry()
+        let provider = BuiltInInfoInspectorProvider(
+            registry: registry,
+            persistenceURL: root.appendingPathComponent("port-forwards.json"),
+            processLauncher: { _, _, _, _, termination in
+                launches += 1
+                terminations.append(termination)
+                return {}
+            },
+            localPortAllocator: { $0 },
+            forwardReadiness: { _ in true },
+            remoteProcessBatchResolver: { _, _ in [:] },
+            reconnectDelays: [.milliseconds(30)],
+            enableSystemRecoveryMonitors: false,
+            openURL: { _ in },
+            copyAddress: { _ in }
+        )
+        try provider.setEnabled(true)
+        defer { provider.shutdown() }
+
+        let serverID = "hostkey-SHA256:reconnect="
+        let context = sshContext(alias: "cloud", serverID: serverID, connectionID: "omg-ssh-reconnect")
+        provider.synchronizeConnections(.init(connected: [serverID], readyAliases: [serverID: "cloud"]))
+        registry.performAction(
+            paneID: BuiltInInfoInspectorProvider.paneID,
+            action: .init(context: context, kind: .createPortForward(target: "5004"))
+        )
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(launches == 1)
+        #expect(provider.content(for: serverID, alias: "cloud").items.first?.status == .active)
+
+        // Simulate network switch dropping the SSH process with exit status 255.
+        terminations[0](255, "")
+        await Task.yield()
+        if case .reconnecting = provider.content(for: serverID, alias: "cloud").items.first?.status {
+            // Expected transient reconnecting state before backoff fires.
+        } else {
+            Issue.record("Expected reconnecting status after transient exit")
+        }
+
+        // After the short backoff delay, the forward automatically relaunches and becomes active.
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(launches == 2)
+        #expect(provider.content(for: serverID, alias: "cloud").items.first?.status == .active)
+    }
+
+    @Test func exhaustedReconnectRecoversOnSystemEventOrManualRetry() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("omg-ssh-recover-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var launches = 0
+        var shouldSucceed = false
+        var terminations: [(Int32, String) -> Void] = []
+        let registry = InspectorRegistry()
+        let provider = BuiltInInfoInspectorProvider(
+            registry: registry,
+            persistenceURL: root.appendingPathComponent("port-forwards.json"),
+            processLauncher: { _, _, _, _, termination in
+                launches += 1
+                terminations.append(termination)
+                return {}
+            },
+            localPortAllocator: { $0 },
+            forwardReadiness: { _ in shouldSucceed },
+            remoteProcessBatchResolver: { _, _ in [:] },
+            reconnectDelays: [.milliseconds(20)],
+            enableSystemRecoveryMonitors: false,
+            openURL: { _ in },
+            copyAddress: { _ in }
+        )
+        try provider.setEnabled(true)
+        defer { provider.shutdown() }
+
+        let serverID = "hostkey-SHA256:recover="
+        let context = sshContext(alias: "cloud", serverID: serverID, connectionID: "omg-ssh-recover")
+        provider.synchronizeConnections(.init(connected: [serverID], readyAliases: [serverID: "cloud"]))
+        registry.performAction(
+            paneID: BuiltInInfoInspectorProvider.paneID,
+            action: .init(context: context, kind: .createPortForward(target: "18443"))
+        )
+
+        // Initial launch + 1 automatic retry both fail readiness, landing in .failed.
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(launches == 2)
+        guard case .failed = provider.content(for: serverID, alias: "cloud").items.first?.status else {
+            Issue.record("Expected failed status after exhausting automatic retries")
+            return
+        }
+
+        // Network/wake recovery automatically restarts the failed transient forward.
+        shouldSucceed = true
+        provider.recoverPortForwards()
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(launches == 3)
+        #expect(provider.content(for: serverID, alias: "cloud").items.first?.status == .active)
+
+        // Non-recoverable failure lands in .failed immediately, and manual retry restarts it.
+        terminations.last?(255, "Permission denied (publickey).")
+        await Task.yield()
+        guard case .failed = provider.content(for: serverID, alias: "cloud").items.first?.status else {
+            Issue.record("Expected immediate failure for authentication error")
+            return
+        }
+        registry.performAction(
+            paneID: BuiltInInfoInspectorProvider.paneID,
+            action: .init(
+                context: context,
+                kind: .retryPortForward(id: "\(serverID)|127.0.0.1|18443")
+            )
+        )
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(launches == 4)
+        #expect(provider.content(for: serverID, alias: "cloud").items.first?.status == .active)
+    }
+
     private func sshContext(
         alias: String,
         serverID: String,

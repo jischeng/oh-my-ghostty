@@ -754,7 +754,9 @@ private struct InspectorTerminalHistoryListView: View {
 }
 
 private struct InspectorPortForwardListView: View {
-    private static let actionsWidth: CGFloat = 70
+    private static let activeActionsWidth: CGFloat = 70
+    private static let retryActionsWidth: CGFloat = 46
+    private static let passiveRetryWidth: CGFloat = 24
 
     let forwards: InspectorPortForwardList
     let perform: (InspectorPaneActionKind) -> Void
@@ -770,7 +772,7 @@ private struct InspectorPortForwardListView: View {
     /// Whether a row carries a second line (progress, process or failure).
     static func hasDetail(_ item: InspectorPortForwardItem) -> Bool {
         switch item.status {
-        case .starting, .failed: true
+        case .starting, .reconnecting, .failed: true
         case .active: item.processName != nil
         }
     }
@@ -837,6 +839,15 @@ private struct InspectorPortForwardListView: View {
 
     private func portRow(_ item: InspectorPortForwardItem, targetWidth: CGFloat) -> some View {
         let hovered = hoveredID == item.id
+        let isActive = item.status == .active
+        let isFailed = isFailedStatus(item.status)
+        let trailingInset: CGFloat = if hovered {
+            isActive ? Self.activeActionsWidth : Self.retryActionsWidth
+        } else if isFailed {
+            Self.passiveRetryWidth
+        } else {
+            0
+        }
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 Circle()
@@ -845,6 +856,7 @@ private struct InspectorPortForwardListView: View {
                     .frame(width: 8)
                 Text(remoteTarget(item))
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(isActive ? .primary : .secondary)
                     .frame(width: targetWidth, alignment: .leading)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -854,56 +866,28 @@ private struct InspectorPortForwardListView: View {
                     .foregroundStyle(.tertiary)
                 Text(localAddress(item))
                     .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(isActive ? .secondary : .tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(strings.forwardedAddressColumn)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     // Actions take the address's trailing room only while
                     // they are visible, so narrow panes keep the full value.
-                    .padding(.trailing, hovered ? Self.actionsWidth : 0)
+                    .padding(.trailing, trailingInset)
             }
             .frame(height: InfoLayout.rowHeight - 2)
 
             if let detail = detailTitle(item) {
-                Text(detail)
-                    .font(.system(size: 11))
-                    .foregroundStyle(detailColor(item.status))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(detail)
+                detailRow(item, text: detail)
                     .padding(.leading, 16)
                     .frame(height: InfoLayout.detailHeight - 2, alignment: .top)
             }
         }
         .padding(.vertical, 1)
         .overlay(alignment: .topTrailing) {
-            HStack(spacing: 1) {
-                InspectorHoverIconButton(
-                    systemImage: "safari",
-                    help: strings.openInBrowser,
-                    enabled: item.status == .active
-                ) {
-                    perform(.openPortForward(id: item.id))
-                }
-                InspectorHoverIconButton(
-                    systemImage: "doc.on.doc",
-                    help: strings.copyForwardedAddress,
-                    enabled: item.status == .active
-                ) {
-                    perform(.copyPortForward(id: item.id))
-                }
-                InspectorHoverIconButton(
-                    systemImage: "xmark",
-                    help: strings.stopForwarding
-                ) {
-                    perform(.removePortForward(id: item.id))
-                }
-            }
-            .frame(height: InfoLayout.rowHeight)
-            .padding(.trailing, -4)
-            .opacity(hovered ? 1 : 0)
-            .allowsHitTesting(hovered)
+            rowActions(for: item, hovered: hovered)
+                .frame(height: InfoLayout.rowHeight)
+                .padding(.trailing, -4)
         }
         .modifier(InfoRowBackground(hovered: hovered))
         .onHover { inside in
@@ -914,6 +898,123 @@ private struct InspectorPortForwardListView: View {
             item.remotePort,
             detail: detailTitle(item) ?? localAddress(item)
         ))
+    }
+
+    @ViewBuilder
+    private func detailRow(_ item: InspectorPortForwardItem, text: String) -> some View {
+        switch item.status {
+        case .reconnecting(let reason):
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Color.orange.opacity(0.85))
+                Text(text)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .help(reason)
+        case .failed(let message):
+            HStack(spacing: 4) {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Color.red.opacity(0.75))
+                Text(text)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .help(message)
+        case .starting, .active:
+            Text(text)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(text)
+        }
+    }
+
+    @ViewBuilder
+    private func rowActions(for item: InspectorPortForwardItem, hovered: Bool) -> some View {
+        switch item.status {
+        case .active:
+            HStack(spacing: 1) {
+                InspectorHoverIconButton(
+                    systemImage: "safari",
+                    help: strings.openInBrowser
+                ) {
+                    perform(.openPortForward(id: item.id))
+                }
+                InspectorHoverIconButton(
+                    systemImage: "doc.on.doc",
+                    help: strings.copyForwardedAddress
+                ) {
+                    perform(.copyPortForward(id: item.id))
+                }
+                InspectorHoverIconButton(
+                    systemImage: "xmark",
+                    help: strings.stopForwarding
+                ) {
+                    perform(.removePortForward(id: item.id))
+                }
+            }
+            .opacity(hovered ? 1 : 0)
+            .allowsHitTesting(hovered)
+        case .failed:
+            HStack(spacing: 1) {
+                InspectorHoverIconButton(
+                    systemImage: "arrow.clockwise",
+                    help: strings.retryForwarding
+                ) {
+                    perform(.retryPortForward(id: item.id))
+                }
+                .opacity(hovered ? 1 : 0.55)
+                if hovered {
+                    InspectorHoverIconButton(
+                        systemImage: "xmark",
+                        help: strings.stopForwarding
+                    ) {
+                        perform(.removePortForward(id: item.id))
+                    }
+                }
+            }
+        case .reconnecting:
+            HStack(spacing: 1) {
+                InspectorHoverIconButton(
+                    systemImage: "arrow.clockwise",
+                    help: strings.retryForwarding
+                ) {
+                    perform(.retryPortForward(id: item.id))
+                }
+                InspectorHoverIconButton(
+                    systemImage: "xmark",
+                    help: strings.stopForwarding
+                ) {
+                    perform(.removePortForward(id: item.id))
+                }
+            }
+            .opacity(hovered ? 1 : 0)
+            .allowsHitTesting(hovered)
+        case .starting:
+            HStack(spacing: 1) {
+                InspectorHoverIconButton(
+                    systemImage: "xmark",
+                    help: strings.stopForwarding
+                ) {
+                    perform(.removePortForward(id: item.id))
+                }
+            }
+            .opacity(hovered ? 1 : 0)
+            .allowsHitTesting(hovered)
+        }
+    }
+
+    private func isFailedStatus(_ status: InspectorPortForwardStatus) -> Bool {
+        if case .failed = status { return true }
+        return false
     }
 
     private var forwardedCount: Int {
@@ -945,6 +1046,7 @@ private struct InspectorPortForwardListView: View {
         switch item.status {
         case .starting: strings.startingForward
         case .active: item.processName
+        case .reconnecting: strings.reconnectingForward
         case .failed(let message): message
         }
     }
@@ -953,12 +1055,8 @@ private struct InspectorPortForwardListView: View {
         switch status {
         case .starting: .secondary
         case .active: .green
-        case .failed: .red
+        case .reconnecting: .orange
+        case .failed: Color.red.opacity(0.82)
         }
-    }
-
-    private func detailColor(_ status: InspectorPortForwardStatus) -> Color {
-        if case .failed = status { return .red }
-        return .secondary
     }
 }

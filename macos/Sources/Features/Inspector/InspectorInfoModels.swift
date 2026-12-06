@@ -3,6 +3,7 @@ import Foundation
 enum InspectorPortForwardStatus: Equatable, Sendable {
     case starting
     case active
+    case reconnecting(String)
     case failed(String)
 }
 

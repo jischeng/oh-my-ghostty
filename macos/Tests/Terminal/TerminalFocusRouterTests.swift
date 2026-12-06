@@ -140,6 +140,37 @@ struct TerminalFocusRouterTests {
         ) == nil)
     }
 
+    @Test func dockAttentionPolicyTruthTable() {
+        #expect(!DockAttentionPolicy.shouldBounceDockIcon(
+            bellFeatures: [],
+            dockBounceEnabled: false
+        ))
+        #expect(!DockAttentionPolicy.shouldBounceDockIcon(
+            bellFeatures: [],
+            dockBounceEnabled: true
+        ))
+        #expect(!DockAttentionPolicy.shouldBounceDockIcon(
+            bellFeatures: [.attention],
+            dockBounceEnabled: false
+        ))
+        #expect(DockAttentionPolicy.shouldBounceDockIcon(
+            bellFeatures: [.attention],
+            dockBounceEnabled: true
+        ))
+        #expect(!DockAttentionPolicy.shouldBounceDockIcon(
+            bellFeatures: .defaultValue,
+            dockBounceEnabled: false
+        ))
+        #expect(DockAttentionPolicy.shouldBounceDockIcon(
+            bellFeatures: .defaultValue,
+            dockBounceEnabled: true
+        ))
+        #expect(!DockAttentionPolicy.shouldBounceDockIcon(
+            bellFeatures: [.system, .audio, .title, .border],
+            dockBounceEnabled: true
+        ))
+    }
+
     @Test func dockBadgeCountsUnacknowledgedAttentionAndClearsOnAcknowledge() throws {
         #expect(DockBadgePolicy.badgeLabel(
             bellCount: 0,

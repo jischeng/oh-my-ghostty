@@ -229,6 +229,10 @@ class AppDelegate: NSObject,
     private var signals: [DispatchSourceSignal] = []
 
     private let appIconUpdater = AppIconUpdater()
+    @MainActor private lazy var agentAppIconController = AgentAppIconController(
+        macosIconProvider: { [weak self] in self?.ghostty.config.macosIcon ?? .official },
+        tabActivitiesProvider: { [weak self] in self?.tabActivities }
+    )
 
     @MainActor private lazy var menuShortcutManager = Ghostty.MenuShortcutManager()
 
@@ -443,6 +447,10 @@ class AppDelegate: NSObject,
             name: .omgDockAttentionDidChange,
             object: nil
         )
+        MainActor.assumeIsolated {
+            agentAppIconController.startObserving()
+            agentAppIconController.sync()
+        }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(ghosttyNewWindow(_:)),
@@ -560,6 +568,13 @@ class AppDelegate: NSObject,
         if wasActiveBefore || TerminalWorkspaceSessionStore.shared.ownsRestoration {
             TerminalWorkspaceCoordinator.shared.ensureVisibleWorkspace()
         }
+        MainActor.assumeIsolated {
+            TerminalFocusRouter.acknowledgeVisibleFocusedSurface(
+                in: NSApp.keyWindow,
+                tabActivities: tabActivities
+            )
+            agentAppIconController.sync()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -642,6 +657,7 @@ class AppDelegate: NSObject,
                 ShellScrollbackRestoreStore.discardPendingSnapshots()
             }
             TerminalWorkspaceCoordinator.shared.closeBackgroundTabsForTermination()
+            agentAppIconController.resetToDefault()
         }
         builtInInfoInspector.shutdown()
         // We have no notifications we want to persist after death,
@@ -891,17 +907,11 @@ class AppDelegate: NSObject,
     @objc private func windowDidBecomeKey(_ notification: Notification) {
         let keyWindow = notification.object as? NSWindow
         syncFloatOnTopMenu(keyWindow)
-        if let controller = keyWindow?.windowController as? TerminalController,
-           let surface = controller.focusedSurface,
-           controller.surfaceTree.contains(surface),
-           controller.isSurfaceEffectivelyVisible(surface) {
-            MainActor.assumeIsolated {
-                TerminalFocusRouter.acknowledgeDockAttention(
-                    for: surface,
-                    in: controller,
-                    tabActivities: tabActivities
-                )
-            }
+        MainActor.assumeIsolated {
+            TerminalFocusRouter.acknowledgeVisibleFocusedSurface(
+                in: keyWindow,
+                tabActivities: tabActivities
+            )
         }
     }
 
@@ -940,7 +950,12 @@ class AppDelegate: NSObject,
             }
         }
 
-        if ghostty.config.bellFeatures.contains(.attention) {
+        if MainActor.assumeIsolated({
+            DockAttentionPolicy.shouldBounceDockIcon(
+                bellFeatures: ghostty.config.bellFeatures,
+                dockBounceEnabled: OhMyGhosttySettings.shared.notificationDockBounce
+            )
+        }) {
             // Bounce the dock icon if we're not focused.
             NSApp.requestUserAttention(.informationalRequest)
         }
@@ -957,6 +972,9 @@ class AppDelegate: NSObject,
             return
         }
         setDockBadge()
+        MainActor.assumeIsolated {
+            agentAppIconController.sync()
+        }
         if !OMGApplicationEnvironment.isRunningTests,
            MainActor.assumeIsolated({ computeDockBadgeLabel() != nil }) {
             syncDockBadge()
@@ -1209,6 +1227,9 @@ class AppDelegate: NSObject,
     private func updateAppIcon(from config: Ghostty.Config) {
         Task.detached {
             await self.appIconUpdater.update(icon: AppIcon(config: config))
+        }
+        MainActor.assumeIsolated {
+            agentAppIconController.sync()
         }
     }
 

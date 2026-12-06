@@ -47,7 +47,7 @@ enum SettingsSearchCatalog {
             item(.general, \.quitSection, ["general.quitWithoutConfirmation"], "exit quit confirmation 退出 确认",
                  anchor: strings.quitWithoutConfirmationLabel),
             item(.general, \.notificationsSection, ["notifications."],
-                 "notification sound tone permission task complete attention 通知 声音 提示音 音色 任务 完成 等待"),
+                 "notification sound tone permission task complete attention dock bounce agent status logo app icon 通知 声音 提示音 音色 任务 完成 等待 弹跳 程序坞 状态 图标"),
             item(.terminal, \.sessionRecoverySection, ["sessions.startup"], "startup restore scrollback 启动 恢复 滚屏"),
             item(.terminal, \.newSessionInheritanceSection, ["sessions.newTab", "sessions.newSplit"],
                  "inherit directory ssh agent resume 继承 目录 会话 新建标签 新建分屏"),

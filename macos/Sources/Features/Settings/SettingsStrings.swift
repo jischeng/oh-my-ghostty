@@ -891,6 +891,8 @@ struct SettingsStrings: Equatable, Sendable {
     func notificationSoundToneTitle(_ tone: AgentNotificationSoundTone) -> String {
         tone == .systemDefault ? t("System Default", "系统默认") : tone.rawValue
     }
+    var notificationDockBounceLabel: String { t("Bounce Dock Icon on Bell", "响铃时弹跳程序坞图标") }
+    var notificationAgentStatusIconLabel: String { t("Dynamic Agent Status App Icon", "根据 Agent 状态切换应用图标") }
 
     // MARK: AI providers, task models and conversation titles
 

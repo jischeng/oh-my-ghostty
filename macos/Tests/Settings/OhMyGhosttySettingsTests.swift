@@ -168,6 +168,54 @@ struct OhMyGhosttySettingsTests {
         #expect(zh.notificationSoundToneTitle(.sosumi) == "Sosumi")
     }
 
+    @Test func dockBounceAndAgentStatusIconSettingsDefaultPersistAndLocalize() throws {
+        let (settings, url) = temporarySettings()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+
+        #expect(!settings.notificationDockBounce)
+        #expect(settings.notificationAgentStatusIcon)
+
+        let dockBounceDescriptor = OhMyGhosttySettings.descriptors.first {
+            $0.id == "notifications.dockBounce"
+        }
+        #expect(dockBounceDescriptor?.type == .boolean)
+        #expect(dockBounceDescriptor?.defaultValue == "false")
+        #expect(dockBounceDescriptor?.category == "plugins")
+
+        let agentIconDescriptor = OhMyGhosttySettings.descriptors.first {
+            $0.id == "notifications.agentStatusIcon"
+        }
+        #expect(agentIconDescriptor?.type == .boolean)
+        #expect(agentIconDescriptor?.defaultValue == "true")
+        #expect(agentIconDescriptor?.category == "plugins")
+
+        settings.notificationDockBounce = true
+        settings.notificationAgentStatusIcon = false
+
+        let data = try Data(contentsOf: url)
+        let object = try #require(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+        #expect(object["notifications.dockBounce"] as? Bool == true)
+        #expect(object["notifications.agentStatusIcon"] as? Bool == false)
+
+        let restored = OhMyGhosttySettings(fileURL: url)
+        #expect(restored.notificationDockBounce)
+        #expect(!restored.notificationAgentStatusIcon)
+
+        try Data(#"{}"#.utf8).write(to: url)
+        settings.reloadFromDisk()
+        #expect(!settings.notificationDockBounce)
+        #expect(settings.notificationAgentStatusIcon)
+
+        let en = SettingsStrings(language: .english, preferredLanguages: [])
+        let zh = SettingsStrings(language: .simplifiedChinese, preferredLanguages: [])
+        #expect(en.notificationDockBounceLabel == "Bounce Dock Icon on Bell")
+        #expect(zh.notificationDockBounceLabel == "响铃时弹跳程序坞图标")
+        #expect(en.notificationAgentStatusIconLabel == "Dynamic Agent Status App Icon")
+        #expect(zh.notificationAgentStatusIconLabel == "根据 Agent 状态切换应用图标")
+    }
+
     @Test func quickInputControlJNewlineDefaultsOffAndPersists() {
         let (settings, url) = temporarySettings()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

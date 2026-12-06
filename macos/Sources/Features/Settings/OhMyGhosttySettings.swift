@@ -461,6 +461,16 @@ final class OhMyGhosttySettings: ObservableObject {
             description: "Sound tone played for enabled agent notifications.",
             requiresNewWindow: false, category: "plugins"),
         .init(
+            id: "notifications.dockBounce", type: .boolean, defaultValue: "false",
+            allowedValues: nil, minimum: nil, maximum: nil,
+            description: "Bounce the Dock icon when a terminal bell requests attention.",
+            requiresNewWindow: false, category: "plugins"),
+        .init(
+            id: "notifications.agentStatusIcon", type: .boolean, defaultValue: "true",
+            allowedValues: nil, minimum: nil, maximum: nil,
+            description: "Update the app icon to reflect unread agent status.",
+            requiresNewWindow: false, category: "plugins"),
+        .init(
             id: "agents.statusHooks", type: .boolean, defaultValue: "true",
             allowedValues: nil, minimum: nil, maximum: nil,
             description: "Accept normalized activity events from agent adapters.",
@@ -931,6 +941,12 @@ final class OhMyGhosttySettings: ObservableObject {
     }
     @Published var notificationSoundTone: AgentNotificationSoundTone = .systemDefault {
         didSet { persist("notifications.soundTone", notificationSoundTone.rawValue) }
+    }
+    @Published var notificationDockBounce = false {
+        didSet { persist("notifications.dockBounce", notificationDockBounce) }
+    }
+    @Published var notificationAgentStatusIcon = true {
+        didSet { persist("notifications.agentStatusIcon", notificationAgentStatusIcon) }
     }
     @Published var agentStatusHooksEnabled = true {
         didSet { persist("agents.statusHooks", agentStatusHooksEnabled) }
@@ -1633,6 +1649,8 @@ final class OhMyGhosttySettings: ObservableObject {
             notifyAttention = boolValue("notifications.attention", fallback: true)
             notificationSound = boolValue("notifications.sound", fallback: false)
             notificationSoundTone = enumValue("notifications.soundTone", fallback: .systemDefault)
+            notificationDockBounce = boolValue("notifications.dockBounce", fallback: false)
+            notificationAgentStatusIcon = boolValue("notifications.agentStatusIcon", fallback: true)
             agentStatusHooksEnabled = boolValue("agents.statusHooks", fallback: true)
             antigravityManualQuota = boolValue("agents.antigravityManualQuota", fallback: true)
             openQuickInputOnAgentStart = boolValue(

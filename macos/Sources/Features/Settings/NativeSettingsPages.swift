@@ -95,6 +95,8 @@ extension NativeSettingsController {
                 .receive(on: RunLoop.main)
                 .sink { _ in syncToneControl() }
         )
+        toggle(form, strings.notificationDockBounceLabel, \.notificationDockBounce)
+        toggle(form, strings.notificationAgentStatusIconLabel, \.notificationAgentStatusIcon)
     }
 
     private func tabsPage(_ form: NativeSettingsForm) {

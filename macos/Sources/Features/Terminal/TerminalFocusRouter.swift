@@ -6,6 +6,15 @@ extension Notification.Name {
     static let omgDockAttentionDidChange = Notification.Name("OMGDockAttentionDidChange")
 }
 
+struct DockAttentionPolicy {
+    static func shouldBounceDockIcon(
+        bellFeatures: Ghostty.Config.BellFeatures,
+        dockBounceEnabled: Bool
+    ) -> Bool {
+        dockBounceEnabled && bellFeatures.contains(.attention)
+    }
+}
+
 struct DockBadgePolicy {
     static func isAttentionState(_ state: TabActivityState) -> Bool {
         state == .needsAttention || state == .error
@@ -228,6 +237,24 @@ enum TerminalFocusRouter {
 
     // MARK: - Dock Attention State
 
+    static func acknowledgeVisibleFocusedSurface(
+        in window: NSWindow?,
+        tabActivities: TabActivityStore? = nil
+    ) {
+        guard let controller = window?.windowController as? TerminalController,
+              let surface = controller.focusedSurface,
+              controller.surfaceTree.contains(surface),
+              controller.isSurfaceEffectivelyVisible(surface) else {
+            return
+        }
+        controller.acknowledgeTerminalAgentState(for: surface)
+        acknowledgeDockAttention(
+            for: surface,
+            in: controller,
+            tabActivities: tabActivities
+        )
+    }
+
     static func acknowledgeDockAttention(
         for surface: Ghostty.SurfaceView,
         in controller: BaseTerminalController? = nil,
@@ -239,7 +266,7 @@ enum TerminalFocusRouter {
 
         let surfaceActivity = (resolvedController as? TerminalController)?.agentActivity(for: surface)
             ?? store?.activity(for: surface.id)
-        if let surfaceActivity, DockBadgePolicy.isAttentionState(surfaceActivity.state) {
+        if let surfaceActivity, AgentAppIconPolicy.isStatusIconState(surfaceActivity.state) {
             if acknowledgedDockActivities[surface.id] != surfaceActivity {
                 acknowledgedDockActivities[surface.id] = surfaceActivity
                 didChange = true
@@ -248,7 +275,7 @@ enum TerminalFocusRouter {
 
         if let terminalController = resolvedController as? TerminalController,
            let tabActivity = store?.activity(for: terminalController.tabSessionID),
-           DockBadgePolicy.isAttentionState(tabActivity.state) {
+           AgentAppIconPolicy.isStatusIconState(tabActivity.state) {
             if acknowledgedDockActivities[terminalController.tabSessionID] != tabActivity {
                 acknowledgedDockActivities[terminalController.tabSessionID] = tabActivity
                 didChange = true
@@ -266,7 +293,7 @@ enum TerminalFocusRouter {
         for id in allIDs {
             let old = previous[id]
             let now = current[id]
-            if let now, DockBadgePolicy.isAttentionState(now.state) {
+            if let now, AgentAppIconPolicy.isStatusIconState(now.state) {
                 if acknowledgedDockActivities[id] != nil && acknowledgedDockActivities[id] != now {
                     acknowledgedDockActivities.removeValue(forKey: id)
                 }
@@ -277,7 +304,7 @@ enum TerminalFocusRouter {
                 if acknowledgedDockActivities.removeValue(forKey: id) != nil {
                     needsUpdate = true
                 }
-                if let old, DockBadgePolicy.isAttentionState(old.state) {
+                if let old, AgentAppIconPolicy.isStatusIconState(old.state) {
                     needsUpdate = true
                 }
             }
@@ -285,6 +312,35 @@ enum TerminalFocusRouter {
         if needsUpdate {
             NotificationCenter.default.post(name: .omgDockAttentionDidChange, object: nil)
         }
+    }
+
+    static func unacknowledgedStatusIconStates(
+        controllers: [TerminalController],
+        tabActivities: TabActivityStore?
+    ) -> [TabActivityState] {
+        var activeByID: [UUID: TabActivity] = [:]
+        for controller in controllers {
+            var tabHasSurfaceStatus = false
+            for surface in controller.surfaceTree {
+                let activity = controller.agentActivity(for: surface)
+                    ?? tabActivities?.activity(for: surface.id)
+                if let activity, AgentAppIconPolicy.isStatusIconState(activity.state) {
+                    activeByID[surface.id] = activity
+                    tabHasSurfaceStatus = true
+                }
+            }
+            if !tabHasSurfaceStatus,
+               let tabActivity = tabActivities?.activity(for: controller.tabSessionID),
+               AgentAppIconPolicy.isStatusIconState(tabActivity.state) {
+                activeByID[controller.tabSessionID] = tabActivity
+            }
+        }
+
+        var states: [TabActivityState] = []
+        for (id, activity) in activeByID where acknowledgedDockActivities[id] != activity {
+            states.append(activity.state)
+        }
+        return states
     }
 
     static func unacknowledgedAttentionCount(

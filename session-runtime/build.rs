@@ -151,6 +151,7 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
     } else {
         println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path");
+        println!("cargo:rustc-link-arg=-Wl,-headerpad_max_install_names");
     }
     // Development tests use the build directory; packaged artifacts find their
     // sibling library first and never depend on the checkout being present.

@@ -775,6 +775,7 @@ fn view_loop(
     let mut sync_hold_started: Option<Instant> = None;
     let mut pending_activity: Option<&'static str> = None;
     let mut activity_hydrated = false;
+    let mut activity_ack = InlineActivityAck::default();
     let mut size = dimensions();
     let mut screen = Screen::new(
         u16::from_be_bytes([size[0], size[1]]),
@@ -825,6 +826,7 @@ fn view_loop(
                     pending_repaint = None;
                     pending_password = Some(false);
                     pending_output.clear();
+                    activity_ack.reset_connection();
                     let is_session_gone =
                         status["state"] == "session_gone" || status["session_gone"] == true;
                     if is_session_gone {
@@ -897,6 +899,7 @@ fn view_loop(
                         ));
                     }
                     remote_size = parse_remote_dimensions(&info);
+                    activity_ack.set_supported(info["activity_acknowledge"] == true);
                     initial_output = info["initial_output"]
                         .as_str()
                         .filter(|s| s.len() <= 12 * 1024)
@@ -980,6 +983,7 @@ fn view_loop(
                     writer = false;
                     activity_hydrated = false;
                     pending_activity = None;
+                    activity_ack.reset_snapshot();
                     sequence = Some(frame.seq);
                     last_seen_seq = Some(frame.seq);
                     Frame::new(b'A', frame.seq, &generation.to_be_bytes()).send(socket)?;
@@ -1095,10 +1099,9 @@ fn view_loop(
                     if sequence != Some(frame.seq) {
                         return Err(io::Error::other("activity snapshot sequence mismatch"));
                     }
-                    screen
-                        .vt
-                        .activity_mut()
-                        .replace(crate::activity::Snapshot::decode(&frame.data)?);
+                    let snapshot = crate::activity::Snapshot::decode(&frame.data)?;
+                    activity_ack.observe_snapshot(&snapshot);
+                    screen.vt.activity_mut().replace(snapshot);
                     let mode = if activity_hydrated { "live" } else { "restore" };
                     activity_hydrated = true;
                     pending_activity = Some(mode);
@@ -1223,7 +1226,7 @@ fn view_loop(
                     &mut session_gone_hint_shown,
                 )?
             } else {
-                drain_ready_stdin(socket, generation, ready, writer)?
+                drain_ready_stdin(socket, generation, ready, writer, &mut activity_ack)?
             };
             if let Some(code) = stdin_exit {
                 if code == 0 {
@@ -1296,7 +1299,7 @@ fn view_loop(
                         &mut session_gone_hint_shown,
                     )?
                 } else {
-                    drain_ready_stdin(socket, generation, ready, writer)?
+                    drain_ready_stdin(socket, generation, ready, writer, &mut activity_ack)?
                 };
                 if let Some(code) = stdin_exit {
                     if code == 0 {
@@ -1414,11 +1417,57 @@ fn drain_session_gone_stdin_with(
     Ok(None)
 }
 
+#[derive(Default)]
+struct InlineActivityAck {
+    supported: bool,
+    revision: u64,
+    has_terminal: bool,
+    acked_revision: u64,
+    input_classifier: crate::activity::State,
+}
+
+impl InlineActivityAck {
+    fn reset_connection(&mut self) {
+        self.supported = false;
+        self.reset_snapshot();
+    }
+
+    fn reset_snapshot(&mut self) {
+        self.revision = 0;
+        self.has_terminal = false;
+        self.acked_revision = 0;
+    }
+
+    fn set_supported(&mut self, supported: bool) {
+        self.supported = supported;
+    }
+
+    fn observe_snapshot(&mut self, snapshot: &crate::activity::Snapshot) {
+        self.revision = snapshot.revision;
+        self.has_terminal = snapshot.clone().acknowledge();
+    }
+
+    fn acknowledge_on_input(&mut self, chunk: &[u8]) -> Option<u64> {
+        let outcome = self.input_classifier.consume_input_detailed(chunk);
+        if !outcome.user_interaction
+            || !self.supported
+            || !self.has_terminal
+            || self.revision == 0
+            || self.revision <= self.acked_revision
+        {
+            return None;
+        }
+        self.acked_revision = self.revision;
+        Some(self.revision)
+    }
+}
+
 fn drain_ready_stdin(
     socket: &mut UnixStream,
     generation: u64,
     ready: bool,
     writer: bool,
+    activity_ack: &mut InlineActivityAck,
 ) -> io::Result<Option<i32>> {
     let mut sent_takeover = false;
     drain_ready_stdin_with(
@@ -1439,6 +1488,9 @@ fn drain_ready_stdin(
             if !writer && !sent_takeover {
                 sent_takeover = true;
                 Frame::new(b'W', generation, b"inline-takeover/1").send(socket)?;
+            }
+            if let Some(up_to) = activity_ack.acknowledge_on_input(chunk) {
+                Frame::new(crate::ACKNOWLEDGE, generation, &up_to.to_be_bytes()).send(socket)?;
             }
             Frame::new(b'I', generation, chunk).send(socket)
         },
@@ -2247,5 +2299,47 @@ mod tests {
             filter.feed_byte(0x03),
             Some(SessionGoneAction::ExitInterrupt)
         );
+    }
+
+    #[test]
+    fn inline_activity_ack_sends_watermarked_ack_only_on_user_input() {
+        let mut state = crate::activity::State::default();
+        state.consume(false, "omg-program-status", "state=done:app=antigravity");
+        let done_snap = state.snapshot();
+        assert!(done_snap.revision > 0);
+
+        let mut ack = InlineActivityAck::default();
+        ack.observe_snapshot(&done_snap);
+        // Unsupported remote host never emits ACKNOWLEDGE.
+        assert_eq!(ack.acknowledge_on_input(b"a"), None);
+
+        ack.set_supported(true);
+        // Focus, SGR mouse, and query replies are NOT genuine user input.
+        assert_eq!(ack.acknowledge_on_input(b"\x1b[I"), None);
+        assert_eq!(ack.acknowledge_on_input(b"\x1b[O"), None);
+        assert_eq!(ack.acknowledge_on_input(b"\x1b[<0;12;8M"), None);
+        assert_eq!(ack.acknowledge_on_input(b"\x1b[12;34R"), None);
+
+        // Genuine keystroke emits watermarked revision once.
+        assert_eq!(ack.acknowledge_on_input(b"a"), Some(done_snap.revision));
+        assert_eq!(ack.acknowledge_on_input(b"b"), None);
+
+        // After remote transitions to idle, no ack is emitted.
+        state.acknowledge();
+        let idle_snap = state.snapshot();
+        ack.observe_snapshot(&idle_snap);
+        assert_eq!(ack.acknowledge_on_input(b"c"), None);
+
+        // New done turn at a higher revision can be acknowledged again.
+        state.consume(false, "omg-program-status", "state=working:app=antigravity");
+        state.consume(false, "omg-program-status", "state=done:app=antigravity");
+        let done_snap2 = state.snapshot();
+        ack.observe_snapshot(&done_snap2);
+        assert_eq!(ack.acknowledge_on_input(b"\r"), Some(done_snap2.revision));
+
+        // Resetting connection clears support until next INFO frame.
+        ack.reset_connection();
+        ack.observe_snapshot(&done_snap2);
+        assert_eq!(ack.acknowledge_on_input(b"x"), None);
     }
 }

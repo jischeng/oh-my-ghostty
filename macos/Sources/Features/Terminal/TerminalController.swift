@@ -524,6 +524,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     private var hermesPollDates: [UUID: Date] = [:]
     private var hermesPaneContexts: [UUID: String] = [:]
     var antigravityRootURLForTesting: URL?
+    var onAcknowledgeRuntimeActivityForTesting: ((UUID) -> Void)?
 
     var focusedPaneSessionContext: PaneSessionContext? {
         paneSessionContext(for: focusedSurface ?? surfaceTree.first)
@@ -2290,6 +2291,11 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         )
     }
 
+    private func acknowledgeRuntimeActivity(for surface: Ghostty.SurfaceView) {
+        surface.acknowledgeRuntimeActivity()
+        onAcknowledgeRuntimeActivityForTesting?(surface.id)
+    }
+
     private func setAcknowledgedAgentStatus(
         _ next: AcknowledgedAgentStatus?,
         for surfaceID: UUID
@@ -2376,7 +2382,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             }
         }
         guard acknowledgedProgram || acknowledgedReducerUpdate != nil else { return }
-        surface.acknowledgeRuntimeActivity()
+        acknowledgeRuntimeActivity(for: surface)
         updateAcknowledgedAgentStatus(for: surface.id) { ack in
             if acknowledgedProgram, let programCandidate {
                 ack.program = programCandidate
@@ -2541,22 +2547,30 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                         updateAgentResumeDescriptor(item, for: id)
                     }
                 }
+                var shouldSyncRuntimeAcknowledgement = false
                 if var ack = surface.acknowledgedAgentStatus {
                     if let progAck = ack.program {
                         if progAck.matches(status.acknowledgmentCandidate) {
-                            _ = status.acknowledge()
+                            if status.acknowledge() {
+                                shouldSyncRuntimeAcknowledgement = true
+                            }
                         } else if !status.records.isEmpty {
                             ack.program = nil
                         }
                     }
                     if let redAck = ack.reducer {
                         if redAck.matches(reducer.acknowledgmentCandidate) {
-                            _ = reducer.acknowledgeTerminalState()
+                            if reducer.acknowledgeTerminalState() != nil {
+                                shouldSyncRuntimeAcknowledgement = true
+                            }
                         } else if reducer.currentActivity != nil {
                             ack.reducer = nil
                         }
                     }
                     setAcknowledgedAgentStatus(ack, for: id)
+                }
+                if shouldSyncRuntimeAcknowledgement {
+                    acknowledgeRuntimeActivity(for: surface)
                 }
                 agentReducers[id] = reducer
                 agentProgramStatuses[id] = (status.records.isEmpty || status.activity == nil) ? nil : status
@@ -2650,6 +2664,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             if reducer.acknowledgeTerminalState(liveProcessGroupID: livePGID) != nil {
                 agentReducers[surface.id] = reducer
                 acknowledgedReducer = candidate
+                acknowledgeRuntimeActivity(for: surface)
             }
         }
         status.isRemote = paneSessionContexts[surface.id]?.isSSHSession == true ||

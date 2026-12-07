@@ -2395,6 +2395,38 @@ impl State {
             }
         }
 
+        // When a Tier 1 root record transitions from `done`/`error` to `idle`,
+        // acknowledge stale same-agent Tier 2/3 `done`/`error` hook records so
+        // `omgd` never retains a phantom `done` hook underneath Tier 1 `idle`.
+        if !in_sync_batch && tier1 && !is_background && new_state == Some("idle") {
+            let prev_was_terminal = records.iter().any(|r| {
+                r.signal.id == id
+                    && r.key == raw_key
+                    && matches!(signal_effective_state(&r.signal), Some("done" | "error"))
+            });
+            if prev_was_terminal {
+                let incoming_agent = if native {
+                    field(&effective_metadata, ':', "app").and_then(crate::agents::normalize_id)
+                } else {
+                    parsed_tap.as_ref().map(|parsed| parsed.agent.clone())
+                };
+                if let Some(inc) = incoming_agent.as_deref() {
+                    for r in records.iter_mut() {
+                        let r_tier1 = r.signal.id == "omg-program-status" || r.signal.id == TAP;
+                        if r_tier1 {
+                            continue;
+                        }
+                        let existing = field(&r.signal.metadata, ';', "omg_agent")
+                            .and_then(crate::agents::normalize_id);
+                        if existing.as_deref() == Some(inc) && acknowledge_signal(&mut r.signal) {
+                            r.terminal_revision = 0;
+                            r.interrupted = false;
+                        }
+                    }
+                }
+            }
+        }
+
         let remote = if tier1 {
             self_remote
         } else {
@@ -5261,5 +5293,78 @@ mod tests {
         let agy_fg2 = agy.activity().presentation().unwrap();
         assert_eq!(agy_fg2.state, "working");
         assert!(!agy_fg2.background);
+    }
+
+    #[test]
+    fn tier1_done_to_idle_acknowledges_same_agent_tier2_done_hook() {
+        let mut vt = Vt::new(80, 24).unwrap();
+        // Antigravity finishes a turn: Stop hook reports `done` and OSC 7501 reports `done`.
+        vt.write(b"\x1b]7501;state=working:app=antigravity\x07");
+        vt.activity_mut().consume_report(
+            "antigravity",
+            "done",
+            34038,
+            false,
+            true,
+            Some("conv-1"),
+            Some("/tmp"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        vt.write(b"\x1b]7501;state=done:app=antigravity:msg=b2s=\x07");
+
+        // User interacts and agy self-transitions OSC 7501 `done -> idle`.
+        vt.write(b"\x1b]7501;state=idle:app=antigravity\x07");
+        let snap = vt.activity().snapshot();
+        let hook = snap
+            .records
+            .iter()
+            .find(|r| r.id.starts_with("omg-agent-antigravity-"))
+            .expect("antigravity hook record retained");
+        assert!(
+            hook.metadata.contains("omg_state=idle"),
+            "expected same-agent Tier 2 hook to be acknowledged to idle, got: {}",
+            hook.metadata
+        );
+        assert!(
+            !snap.clone().acknowledge(),
+            "no unacknowledged done/error records should remain"
+        );
+
+        // Contrast: `working -> idle` must NOT swallow a Tier 2 StopFailure `error`.
+        let mut claude = Vt::new(80, 24).unwrap();
+        claude.write(b"\x1b]7501;state=working:app=claude-code\x07");
+        claude.activity_mut().consume_report(
+            "claude",
+            "error",
+            34039,
+            false,
+            true,
+            Some("conv-err"),
+            Some("/tmp"),
+            None,
+            None,
+            None,
+            Some("Stop failed"),
+            None,
+            None,
+        );
+        claude.write(b"\x1b]7501;state=idle:app=claude-code\x07");
+        let claude_hook = claude
+            .activity()
+            .snapshot()
+            .records
+            .into_iter()
+            .find(|r| r.id.starts_with("omg-agent-claude-"))
+            .expect("claude error hook retained");
+        assert!(
+            claude_hook.metadata.contains("omg_state=error"),
+            "working -> idle must not wipe Tier 2 error hook: {}",
+            claude_hook.metadata
+        );
     }
 }

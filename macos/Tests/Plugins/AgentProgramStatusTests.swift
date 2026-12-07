@@ -765,4 +765,74 @@ struct AgentProgramStatusTests {
         #expect(finishedRoot?.state == .done)
         #expect(finishedRoot?.phase == nil)
     }
+
+    @Test func runtimeSnapshotMatchingPersistedAckResyncsRuntimeAcknowledgement() throws {
+        let enabled = OhMyGhosttySettings.shared.agentStatusHooksEnabled
+        OhMyGhosttySettings.shared.agentStatusHooksEnabled = true
+        defer { OhMyGhosttySettings.shared.agentStatusHooksEnabled = enabled }
+
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let coordinator = TerminalWorkspaceCoordinator(store: TerminalWorkspaceStore(fileURL: nil))
+        var config = Ghostty.SurfaceConfiguration()
+        config.command = "/bin/sleep 60"
+        let controller = TerminalController(app, withBaseConfig: config, workspaceCoordinator: coordinator)
+        _ = controller.window
+        defer { controller.window?.delegate = nil; controller.window?.close() }
+        let surface = try #require(controller.surfaceTree.first)
+        let pid = ProcessInfo.processInfo.processIdentifier
+
+        var ackCalls = 0
+        controller.onAcknowledgeRuntimeActivityForTesting = { id in
+            if id == surface.id { ackCalls += 1 }
+        }
+
+        // 1. Live `done` acknowledged by user sets `acknowledgedAgentStatus` and calls runtime ack.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=done:app=antigravity"
+        )
+        controller.acknowledgeTerminalAgentState(for: surface)
+        #expect(ackCalls == 1)
+        #expect(surface.acknowledgedAgentStatus?.program != nil)
+
+        // 2. If a replayed `'G'` (`omg-agent-sync`) snapshot still carries `state=done`
+        //    (for example after an `'O'`/`'G'` revision race), matching `acknowledgedAgentStatus`
+        //    keeps the pane `.idle` AND re-syncs runtime acknowledgement to clear `omgd`.
+        surface.contextSignal = .init(action: .start, id: "omg-agent-sync", metadata: "begin;mode=live")
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=done:app=antigravity"
+        )
+        surface.contextSignal = .init(action: .start, id: "omg-agent-sync", metadata: "end;mode=live")
+        #expect(controller.agentActivities[surface.id]?.state == .idle)
+        #expect(ackCalls == 2)
+
+        // 3. When OSC 7501 transitions `done -> idle` with a stale Tier 2 hook `done`,
+        //    clearing the Tier 2 reducer also syncs runtime acknowledgement to `omgd`.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=working:app=antigravity"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pid;omg_state=done"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=done:app=antigravity"
+        )
+        let callsBeforeSelfIdle = ackCalls
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=idle:app=antigravity"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .idle)
+        #expect(ackCalls == callsBeforeSelfIdle + 1)
+    }
 }

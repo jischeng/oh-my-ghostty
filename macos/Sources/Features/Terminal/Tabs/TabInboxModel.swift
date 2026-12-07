@@ -35,6 +35,8 @@ struct TabInboxItem: Equatable {
     var lastAgentActivityAt: Date?
     /// When the user last acknowledged/handled a finished or waiting agent response.
     var lastAcknowledgedAgentAt: Date?
+    /// Whether any pane in the tab has an unsent Quick Input draft or queued item.
+    var hasQuickInputContent: Bool = false
 }
 
 /// One group of inbox rows, by identity only: what the sidebar keeps of the
@@ -88,25 +90,29 @@ enum TabInboxModel {
         return state != .idle
     }
 
-    /// A tab belongs in Continue while an agent is active/waiting OR its
-    /// Continue anchor (recency or last handled agent response) is within
-    /// `activeWindow`.
+    /// A tab belongs in Continue while an agent is active/waiting, while Quick Input
+    /// holds an unsent draft or queued item, OR its Continue anchor (recency or last
+    /// handled agent response) is within `activeWindow`.
     static func isContinue(
         _ item: TabInboxItem,
         now: Date,
         activeWindow: TimeInterval = TabInboxModel.continueActiveWindow
     ) -> Bool {
-        isContinue(item.state) || now.timeIntervalSince(continueAnchor(item)) < activeWindow
+        isContinue(item.state)
+            || item.hasQuickInputContent
+            || now.timeIntervalSince(continueAnchor(item)) < activeWindow
     }
 
-    /// Order inside Continue: tabs waiting for the user come first.
-    static func continueRank(_ state: TabActivityState?) -> Int {
+    /// Order inside Continue: tabs waiting for the user come first, followed by
+    /// working agents, then tabs with unsent Quick Input content, then other
+    /// recently active tabs.
+    static func continueRank(_ state: TabActivityState?, hasQuickInputContent: Bool = false) -> Int {
         switch state {
         case .needsAttention: 0
         case .error: 1
         case .done: 2
         case .working: 3
-        case .idle, nil: 4
+        case .idle, nil: hasQuickInputContent ? 4 : 5
         }
     }
 
@@ -218,8 +224,14 @@ enum TabInboxModel {
         // then continueAnchor descending, then native index ascending.
         if let active = result[.continue] {
             result[.continue] = active.sorted { lhs, rhs in
-                let lhsRank = continueRank(items[lhs].state)
-                let rhsRank = continueRank(items[rhs].state)
+                let lhsRank = continueRank(
+                    items[lhs].state,
+                    hasQuickInputContent: items[lhs].hasQuickInputContent
+                )
+                let rhsRank = continueRank(
+                    items[rhs].state,
+                    hasQuickInputContent: items[rhs].hasQuickInputContent
+                )
                 if lhsRank != rhsRank { return lhsRank < rhsRank }
                 let lhsAnchor = continueAnchor(items[lhs])
                 let rhsAnchor = continueAnchor(items[rhs])
@@ -268,7 +280,8 @@ enum TabInboxModel {
             createdAt: controller.tabCreatedAt,
             lastInteractionAt: controller.tabLastInteractionAt,
             lastAgentActivityAt: controller.tabLastAgentActivityAt,
-            lastAcknowledgedAgentAt: controller.tabLastAcknowledgedAgentAt
+            lastAcknowledgedAgentAt: controller.tabLastAcknowledgedAgentAt,
+            hasQuickInputContent: controller.hasQuickInputContent
         )
     }
 

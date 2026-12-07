@@ -630,4 +630,66 @@ struct VerticalTabInboxModelTests {
         #expect(multiHostNamed.subtitle == "cloud › ~/deeproute/bi_board_server")
         #expect(multiHostNamed.subtitleIsRemote)
     }
+
+    @Test func quickInputContentKeepsTabInContinueBetweenWorkingAndRecentTabs() throws {
+        let now = try date(24, 12, 0)
+        let old = try date(20, 9, 0)
+        let items = [
+            // 0: idle & recently interacted (within 15m Continue window), no Quick Input
+            TabInboxItem(state: .idle, createdAt: old, lastInteractionAt: try date(24, 11, 58)),
+            // 1: old tab without agent, but has Quick Input content -> must stay in Continue ahead of 0
+            TabInboxItem(state: nil, createdAt: old, lastInteractionAt: old, hasQuickInputContent: true),
+            // 2: working agent, older interaction -> must rank ahead of Quick Input-only tab
+            TabInboxItem(state: .working, createdAt: old, lastInteractionAt: try date(24, 11, 0)),
+            // 3: idle tab with Quick Input content and newer interaction than 1 -> ahead of 1, behind 2
+            TabInboxItem(state: .idle, createdAt: old, lastInteractionAt: try date(24, 10, 0), hasQuickInputContent: true),
+            // 4: old tab without Quick Input content -> stays in Earlier
+            TabInboxItem(state: nil, createdAt: old, lastInteractionAt: old, hasQuickInputContent: false),
+        ]
+
+        let sections = arrangement(items, .recentlyUsed, now: now)
+        #expect(sections[.continue] == [2, 3, 1, 0])
+        #expect(sections[.earlier] == [4])
+        #expect(TabInboxModel.continueRank(.working, hasQuickInputContent: false)
+            < TabInboxModel.continueRank(.idle, hasQuickInputContent: true))
+        #expect(TabInboxModel.continueRank(.idle, hasQuickInputContent: true)
+            < TabInboxModel.continueRank(.idle, hasQuickInputContent: false))
+    }
+
+    @Test @MainActor func quickInputDraftAndQueuePlaceControllerInContinueSection() throws {
+        let delegate = try #require(NSApp.delegate as? AppDelegate)
+        let old = try date(20, 9, 0)
+        let now = try date(24, 12, 0)
+        var config = Ghostty.SurfaceConfiguration()
+        config.command = "/bin/sleep 30"
+        let controller = TerminalController(delegate.ghostty, withBaseConfig: config, tabLayout: .vertical, tabCreatedAt: old)
+        defer {
+            controller.window?.delegate = nil
+            controller.window?.close()
+        }
+        let surface = try #require(controller.surfaceTree.first)
+
+        #expect(!controller.hasQuickInputContent)
+        #expect(TabInboxModel.groups(tabs: [controller], grouping: .date, ordering: .recentlyUsed, now: now).map(\.id)
+            == ["inbox:earlier"])
+
+        controller.quickInputModel.present(for: surface.id, requestFocus: false)
+        controller.quickInputModel.draft = "half-written prompt"
+        #expect(controller.hasQuickInputContent)
+        #expect(TabInboxModel.groups(tabs: [controller], grouping: .date, ordering: .recentlyUsed, now: now).map(\.id)
+            == ["inbox:continue"])
+
+        // Enqueuing clears draft but leaves a queued item -> still in Continue.
+        let queued = try #require(controller.quickInputModel.enqueueDraft())
+        #expect(controller.quickInputModel.draft.isEmpty)
+        #expect(controller.hasQuickInputContent)
+        #expect(TabInboxModel.groups(tabs: [controller], grouping: .date, ordering: .recentlyUsed, now: now).map(\.id)
+            == ["inbox:continue"])
+
+        // Removing the queued item returns the idle old tab to Earlier.
+        controller.quickInputModel.removeQueuedItem(queued.id, for: surface.id)
+        #expect(!controller.hasQuickInputContent)
+        #expect(TabInboxModel.groups(tabs: [controller], grouping: .date, ordering: .recentlyUsed, now: now).map(\.id)
+            == ["inbox:earlier"])
+    }
 }

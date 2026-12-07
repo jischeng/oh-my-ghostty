@@ -312,6 +312,11 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
             tab.$agentActivities.map { Set($0.values.map(\.state)) }.removeDuplicates().dropFirst()
                 .sink { [weak self] _ in self?.scheduleRefresh() }
                 .store(in: &metadataSubscriptions)
+            tab.quickInputModel.hasContentPublisher.dropFirst()
+                .sink { [weak self] _ in
+                    if self?.isInbox == true { self?.scheduleRefresh() }
+                }
+                .store(in: &metadataSubscriptions)
             tab.$surfaceTree.dropFirst().sink { [weak self] _ in
                 self?.tabIDs = []
                 self?.scheduleRefresh()

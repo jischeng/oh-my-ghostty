@@ -85,6 +85,9 @@ final class TerminalRestorableState: TerminalRestorable {
     var tabLastInteractionAt: Date? {
         internalState.tabLastInteractionAt
     }
+    var quickInputState: AgentQuickInputRestorableState? {
+        internalState.quickInputState
+    }
 
     /// Internal State we use to perform unit tests
     ///
@@ -113,6 +116,7 @@ final class TerminalRestorableState: TerminalRestorable {
            let restoredFocus = remapping.ids[focusedSurface] {
             state.focusedSurface = restoredFocus
         }
+        state.quickInputState?.remapPaneIDs(using: remapping.ids)
         self.internalState = state
     }
 
@@ -205,6 +209,7 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
             c.focusedSurface = restoredFocus
             restoreFocus(to: restoredFocus, inWindow: window)
         }
+        c.restoreQuickInputState(state.quickInputState)
 
         TerminalTabSelectionRestoration.shared.registerRestored(c)
         completionHandler(window, nil)

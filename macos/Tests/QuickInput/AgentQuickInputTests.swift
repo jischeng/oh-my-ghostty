@@ -2213,4 +2213,63 @@ struct AgentQuickInputTests {
         let secondSubmit = try #require(secondEvents.first { ($0["kind"] as? String) == "submitted" })
         #expect(secondSubmit["text"] as? String == "编辑器替换后的单行草稿")
     }
+
+    @Test @MainActor
+    func persistedStateRoundTripsDraftQueueAndAutoExpandsOnRestore() throws {
+        let paneA = UUID()
+        let paneB = UUID()
+        let model = AgentQuickInputModel(historyStore: QuickInputHistoryStore(fileURL: nil))
+
+        #expect(model.persistedState(validPaneIDs: [paneA, paneB]) == nil)
+        #expect(!model.hasContent)
+
+        // Whitespace-only drafts do not count as content.
+        model.present(for: paneA, requestFocus: false)
+        model.draft = "   \n  "
+        #expect(!model.hasContent)
+        model.dismiss(preservingDraft: true)
+        #expect(model.persistedState(validPaneIDs: [paneA, paneB]) == nil)
+
+        // Save a queued item and draft on paneA, plus a draft on paneB.
+        model.present(for: paneA, requestFocus: false)
+        model.draft = "queued prompt"
+        let queued = try #require(model.enqueueDraft())
+        model.draft = "unsent draft A"
+        model.present(for: paneB, requestFocus: false)
+        model.draft = "unsent draft B"
+        // Editing a queued item should persist the original draft, not duplicate the queued text.
+        model.editQueuedItem(queued.id, for: paneA)
+        model.draft = "editing queued text"
+        model.dismiss(preservingDraft: true)
+        model.dismiss(preservingDraft: true)
+
+        #expect(!model.isPresented)
+        #expect(model.hasContent)
+
+        let saved = try #require(model.persistedState(validPaneIDs: [paneA, paneB]))
+        let encoded = try JSONEncoder().encode(saved)
+        var decoded = try JSONDecoder().decode(AgentQuickInputRestorableState.self, from: encoded)
+        #expect(!decoded.isPresented)
+        #expect(decoded.panes[paneA.uuidString]?.draft == "unsent draft A")
+        #expect(decoded.panes[paneA.uuidString]?.queue == [queued])
+        #expect(decoded.panes[paneB.uuidString]?.draft == "unsent draft B")
+
+        // Remap pane IDs as restore-tabs does on restart.
+        let newPaneA = UUID()
+        let newPaneB = UUID()
+        decoded.remapPaneIDs(using: [
+            paneA.uuidString: newPaneA.uuidString,
+            paneB.uuidString: newPaneB.uuidString,
+        ])
+
+        let restored = AgentQuickInputModel(historyStore: QuickInputHistoryStore(fileURL: nil))
+        restored.restorePersistedState(decoded, validPaneIDs: [newPaneA, newPaneB], fallbackSurfaceID: newPaneB)
+        #expect(restored.isPresented)
+        #expect(restored.targetSurfaceID == newPaneA)
+        #expect(restored.draft == "unsent draft A")
+        #expect(restored.targetQueue == [queued])
+        #expect(restored.state(for: newPaneB)?.draft == "unsent draft B")
+        #expect(restored.focusRequestSurfaceID == nil)
+        #expect(restored.hasContent)
+    }
 }

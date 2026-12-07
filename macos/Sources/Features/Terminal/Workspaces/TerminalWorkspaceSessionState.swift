@@ -156,6 +156,8 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
     var tabCreatedAt: Date?
     /// Absent in state saved before the inbox ordered tabs by interaction.
     var tabLastInteractionAt: Date?
+    /// Absent in state saved before Quick Input persistence.
+    var quickInputState: AgentQuickInputRestorableState?
     static let paneIDsPreRemappedKey = CodingUserInfoKey(
         rawValue: "omg.workspace.pane-ids-pre-remapped"
     )!
@@ -173,6 +175,7 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
         tabSessionID = controller.tabSessionID.uuidString
         tabCreatedAt = controller.tabCreatedAt
         tabLastInteractionAt = controller.tabLastInteractionAt
+        quickInputState = controller.persistedQuickInputState()
     }
 
     var paneIDs: [UUID]? {
@@ -186,6 +189,10 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
         if let focusedSurface, let id = UUID(uuidString: focusedSurface), let replacement = replacements[id] {
             self.focusedSurface = replacement.pane.uuidString
         }
+        let paneMapping = Dictionary(uniqueKeysWithValues: replacements.map {
+            ($0.key.uuidString, $0.value.pane.uuidString)
+        })
+        quickInputState?.remapPaneIDs(using: paneMapping)
     }
 
     mutating func remapPaneIDsForRestoreTabs() {
@@ -194,6 +201,7 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
         if let focusedSurface {
             self.focusedSurface = mapping[focusedSurface]
         }
+        quickInputState?.remapPaneIDs(using: mapping)
     }
 
     @MainActor

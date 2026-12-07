@@ -67,7 +67,7 @@ extension TerminalController {
     }
 
     private static func sshReplayCommand(_ descriptor: SSHResumeDescriptor) -> String? {
-        guard let executable = Bundle.main.executablePath else { return nil }
+        guard let executable = OMGControlCLIExecutable.path() else { return nil }
         return descriptor.command(executablePath: executable)
     }
 }

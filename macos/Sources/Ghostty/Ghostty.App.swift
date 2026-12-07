@@ -1773,9 +1773,18 @@ extension Ghostty {
                 guard let surface = target.target.surface else { return }
                 guard let surfaceView = self.surfaceView(from: surface) else { return }
 
-                // History refresh is independent of desktop notification preferences.
+                // History refresh and control-plane notifications are independent
+                // of desktop notification preferences.
+                let finishedPaneID = surfaceView.id
+                let finishedExitCode = Int(v.exit_code)
+                let finishedDurationNs = v.duration
                 DispatchQueue.main.async {
-                    NotificationCenter.default.post(name: .terminalHistoryDidChange, object: surfaceView.id)
+                    NotificationCenter.default.post(name: .terminalHistoryDidChange, object: finishedPaneID)
+                    OMGControlService.shared.notifyCommandFinished(
+                        paneID: finishedPaneID,
+                        exitCode: finishedExitCode,
+                        durationNs: finishedDurationNs
+                    )
                 }
 
                 // Determine if we even care about command finish notifications
@@ -1997,6 +2006,19 @@ extension Ghostty {
             case GHOSTTY_TARGET_SURFACE:
                 guard let surface = target.target.surface else { return false }
                 guard let surfaceView = self.surfaceView(from: surface) else { return false }
+                // Notify the control plane before the visibility / runtime gate so
+                // background tabs and <1ms commands are never dropped.
+                let exitedPaneID = surfaceView.id
+                let exitedCode = Int(v.exit_code)
+                let exitedRuntimeMs = v.timetime_ms
+                DispatchQueue.main.async {
+                    OMGControlService.shared.notifyChildExited(
+                        paneID: exitedPaneID,
+                        exitCode: exitedCode,
+                        runtimeMs: exitedRuntimeMs,
+                        surfaceView: surfaceView
+                    )
+                }
                 // We handle this when the window is visible and timetime_ms is greater than 0,
                 // which will rule out exit codes on launch
                 guard surfaceView.window != nil, v.timetime_ms > 0 else { return false }

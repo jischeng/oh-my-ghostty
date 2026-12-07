@@ -350,7 +350,7 @@ extension TerminalController {
         from source: Ghostty.SurfaceView,
         ghosttyConfig: Ghostty.Config? = nil
     ) -> InheritedSessionLaunch? {
-        guard level.inheritsAgent, let executablePath = Bundle.main.executablePath else { return nil }
+        guard level.inheritsAgent, let executablePath = OMGControlCLIExecutable.path() else { return nil }
         let resume = agentResumeDescriptor(for: source)
         guard let agent = resume?.agent
                 ?? agentActivity(for: source).flatMap({ SupportedAgent(rawValue: $0.source) }) else { return nil }

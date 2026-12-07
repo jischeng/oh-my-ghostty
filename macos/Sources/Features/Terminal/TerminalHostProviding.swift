@@ -98,7 +98,7 @@ extension TerminalController: TerminalHostProviding {
             configuration.workingDirectory = path
         case .sshReady(let ssh, _):
             guard let replay = ssh.replay ?? SSHReplayStore.load(connectionID: ssh.connectionID),
-                  let executable = Bundle.main.executableURL?.path,
+                  let executable = OMGControlCLIExecutable.path(),
                   let command = replay.command(executablePath: executable, remoteWorkingDirectory: path) else {
                 throw WorkspaceFilesystemError.operationFailed("This SSH session cannot be opened in another pane.")
             }

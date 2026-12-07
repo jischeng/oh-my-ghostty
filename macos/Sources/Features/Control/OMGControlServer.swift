@@ -91,7 +91,7 @@ final class OMGControlServer: @unchecked Sendable {
 
     typealias Handler = @Sendable (Data, OMGControlConnection) -> Void
 
-    static let maximumConnections = 64
+    static let maximumConnections = 256
     private static let logger = Logger(subsystem: "com.jischeng.omg", category: "control")
 
     private let queue = DispatchQueue(label: "com.jischeng.omg.control")
@@ -99,6 +99,14 @@ final class OMGControlServer: @unchecked Sendable {
     private var acceptSource: DispatchSourceRead?
     private var connections: [ObjectIdentifier: OMGControlConnection] = [:]
     private var boundPath: String?
+
+    var activeConnectionCount: Int {
+        queue.sync { connections.count }
+    }
+
+    var listeningPath: String? {
+        queue.sync { boundPath }
+    }
 
     deinit {
         if let boundPath { unlink(boundPath) }
@@ -122,7 +130,7 @@ final class OMGControlServer: @unchecked Sendable {
                     bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
                 }
             }
-            guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 16) == 0,
+            guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 64) == 0,
                   fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
                 let code = errno
                 close(fd)

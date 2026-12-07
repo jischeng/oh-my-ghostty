@@ -3,37 +3,38 @@ import Cocoa
 import GhosttyKit
 
 SessionRuntimeHostLauncher.runIfRequested()
-OMGControlCLI.runIfRequested()
+if CommandLine.arguments.count == 2, CommandLine.arguments[1] == "--version" {
+    let info = Ghostty.info
+    let mode: String = switch info.mode {
+    case GHOSTTY_BUILD_MODE_DEBUG: ".debug"
+    case GHOSTTY_BUILD_MODE_RELEASE_SAFE: ".safe"
+    case GHOSTTY_BUILD_MODE_RELEASE_FAST: ".fast"
+    case GHOSTTY_BUILD_MODE_RELEASE_SMALL: ".small"
+    default: ".unknown"
+    }
+    FileHandle.standardOutput.write(Data("OMG \(info.version)\n  - build mode : \(mode)\n".utf8))
+    exit(0)
+}
 _ = OMGApplicationEnvironment.initialBundleURL
 _ = OMGApplicationEnvironment.initialBundleIdentifier
 
-// Initialize Ghostty global state. We do this once right away because the
-// CLI APIs require it and it lets us ensure it is done immediately for the
-// rest of the app.
-if ghostty_init(UInt(CommandLine.argc), CommandLine.unsafeArgv) != GHOSTTY_SUCCESS {
-    Ghostty.logger.critical("ghostty_init failed")
-
-    // We also write to stderr if this is executed from the CLI or zig run
-    switch Ghostty.launchSource {
-    case .cli, .zig_run:
-        let stderrHandle = FileHandle.standardError
-        stderrHandle.write(
-            "OMG failed to initialize! If you're executing OMG from the command line\n" +
-            "then this is usually because an invalid action or multiple actions were specified.\n" +
-            "Actions start with the `+` character.\n\n" +
-            "View all available actions by running `ghostty +help`.\n")
-        exit(1)
-
-    case .app:
-        // For the app we exit immediately. We should handle this case more
-        // gracefully in the future.
+// Narrow internal delegation hook for `+ssh` invoked by the standalone Rust
+// `omg` CLI when full Zig SSH terminfo/remote-agent bootstrap is required.
+if CommandLine.arguments.dropFirst().first == "+ssh" {
+    if ghostty_init(UInt(CommandLine.argc), CommandLine.unsafeArgv) != GHOSTTY_SUCCESS {
         exit(1)
     }
+    ghostty_cli_try_action()
+    exit(1)
 }
 
-// This will run the CLI action and exit if one was specified. A CLI
-// action is a command starting with a `+`, such as `ghostty +boo`.
-ghostty_cli_try_action()
+// Initialize Ghostty global state for the GUI app with argv[0] only so CLI
+// flags are handled exclusively by the standalone `omg` CLI binary.
+var argv0: UnsafeMutablePointer<CChar>? = CommandLine.unsafeArgv[0]
+if withUnsafeMutablePointer(to: &argv0, { ghostty_init(1, $0) }) != GHOSTTY_SUCCESS {
+    Ghostty.logger.critical("ghostty_init failed")
+    exit(1)
+}
 
 // CLI actions above remain usable while the GUI runs. Only the PTY GUI owns
 // the profile lock, before AppDelegate can load or save workspace state.

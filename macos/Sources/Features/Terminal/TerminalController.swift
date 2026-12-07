@@ -3269,7 +3269,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             result.waitAfterCommand = false
             if let replay = activeReplay,
                replay.transferTarget != nil,
-               let executable = Bundle.main.executablePath,
+               let executable = OMGControlCLIExecutable.path(),
                let command = replay.command(
                 executablePath: executable,
                 remoteWorkingDirectory: remoteDir,
@@ -3355,7 +3355,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             inherited: config,
             session: session,
             replay: nil,
-            executablePath: Bundle.main.executableURL?.path,
+            executablePath: OMGControlCLIExecutable.path(),
             inheritsWorkingDirectory: shouldInherit
         )
         if split == nil,

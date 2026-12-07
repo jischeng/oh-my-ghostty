@@ -745,7 +745,10 @@ extension Ghostty {
                 Task { @MainActor in DevMemoryDiagnostics.surfaceDestroyed() }
             }
             let historySurfaceID = id
-            Task { @MainActor in TerminalHistoryService.shared.removeSurface(historySurfaceID) }
+            Task { @MainActor in
+                TerminalHistoryService.shared.removeSurface(historySurfaceID)
+                OMGControlService.shared.notifyPaneClosed(paneID: historySurfaceID)
+            }
 
             // Resolve clipboard callback state while surfaceModel is still
             // alive. The request's weak SurfaceView reference is already nil

@@ -1,16 +1,71 @@
 import Foundation
 
 /// Wire contract of OMG's local control plane, shared by the app's listener
-/// and the `omg +edit` / `omg +view` client: JSON-RPC 2.0 over a Unix stream
-/// socket, one JSON object per line.
+/// and the standalone `omg` CLI: JSON-RPC 2.0 over a Unix stream socket, one
+/// JSON object per line (NDJSON).
 enum OMGControlProtocol {
     static let version = "2.0"
-    /// A frame is one request or response line, excluding its newline.
+    static let protocolVersion = 1
+    /// A frame is one request, response, or notification line, excluding its newline.
     static let maximumFrameBytes = 1 << 20
+    /// Maximum text payload returned by `pane.read` / `pane.wait` so the
+    /// JSON-escaped envelope always fits inside `maximumFrameBytes`.
+    static let maximumReadBytes = 768 * 1_024
 
-    enum Method: String, Sendable {
+    enum Method: String, Codable, CaseIterable, Sendable {
+        case ping
+        case doctor
+
+        case workspaceList = "workspace.list"
+        case workspaceSwitch = "workspace.switch"
+        case workspaceNew = "workspace.new"
+
+        case windowList = "window.list"
+        case windowNew = "window.new"
+        case windowFocus = "window.focus"
+        case windowClose = "window.close"
+
+        case tabList = "tab.list"
+        case tabNew = "tab.new"
+        case tabFocus = "tab.focus"
+        case tabClose = "tab.close"
+
+        case paneList = "pane.list"
+        case paneSplit = "pane.split"
+        case paneFocus = "pane.focus"
+        case paneClose = "pane.close"
+        case paneZoom = "pane.zoom"
+        case paneSend = "pane.send"
+        case paneRead = "pane.read"
+        case paneWait = "pane.wait"
+        case paneEvents = "pane.events"
+
+        case run
+
+        case quickTerminalToggle = "quick_terminal.toggle"
+        case quickTerminalShow = "quick_terminal.show"
+        case quickTerminalHide = "quick_terminal.hide"
+
         case editorOpen = "editor.open"
         case viewerOpen = "viewer.open"
+    }
+}
+
+/// Resolves the standalone `omg` CLI binary inside the app bundle
+/// (`Contents/Resources/bin/omg`), falling back to `Bundle.main.executablePath`
+/// when running outside a packaged bundle (e.g., unit tests).
+enum OMGControlCLIExecutable {
+    static func path(bundle: Bundle = .main, fileManager: FileManager = .default) -> String? {
+        if let resourceURL = bundle.resourceURL {
+            let bundledCLI = resourceURL
+                .appendingPathComponent("bin", isDirectory: true)
+                .appendingPathComponent("omg")
+                .path
+            if fileManager.isExecutableFile(atPath: bundledCLI) {
+                return bundledCLI
+            }
+        }
+        return bundle.executablePath
     }
 }
 
@@ -63,7 +118,7 @@ enum OMGControlSocketPath {
 }
 
 /// A JSON-RPC request ID: clients may send a number or a string.
-enum OMGControlID: Codable, Equatable, Sendable {
+enum OMGControlID: Codable, Equatable, Hashable, Sendable {
     case number(Int)
     case string(String)
 
@@ -85,38 +140,76 @@ enum OMGControlID: Codable, Equatable, Sendable {
     }
 }
 
-/// Parameters of `editor.open` and `viewer.open`.
-struct OMGControlOpenParams: Codable, Equatable, Sendable {
-    /// A file path, optionally with a `:line[:column]` suffix; relative paths
-    /// resolve against `cwd`. `viewer.open` also accepts an http(s) URL.
-    var path: String
-    /// The caller's absolute working directory.
-    var cwd: String
-    /// `OMG_PANE_ID` of the calling pane, when the caller runs inside one.
-    var pane: String?
-    /// `OH_MY_GHOSTTY_SESSION` of the calling tab; the fallback for `pane`.
-    var tab: String?
-    /// `current`, `tab`, `right`, `down`, `left`, or `up`. nil follows the
-    /// user's editor open-destination setting.
-    var destination: String?
-    /// Reply only once the opened document is closed.
-    var wait: Bool?
-}
+/// Arbitrary JSON value for JSON-RPC params, results, notifications, and error data.
+enum OMGControlJSON: Codable, Equatable, Sendable {
+    case null
+    case bool(Bool)
+    case int(Int)
+    case double(Double)
+    case string(String)
+    case array([OMGControlJSON])
+    case object([String: OMGControlJSON])
 
-struct OMGControlRequest: Codable, Equatable, Sendable {
-    var jsonrpc = OMGControlProtocol.version
-    var id: OMGControlID
-    var method: String
-    var params: OMGControlOpenParams
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let bool = try? container.decode(Bool.self) {
+            self = .bool(bool)
+        } else if let int = try? container.decode(Int.self) {
+            self = .int(int)
+        } else if let double = try? container.decode(Double.self) {
+            self = .double(double)
+        } else if let string = try? container.decode(String.self) {
+            self = .string(string)
+        } else if let array = try? container.decode([OMGControlJSON].self) {
+            self = .array(array)
+        } else if let object = try? container.decode([String: OMGControlJSON].self) {
+            self = .object(object)
+        } else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unsupported JSON value")
+        }
+    }
 
-    func frame() throws -> Data {
-        try OMGControlFrame.encode(self)
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .null: try container.encodeNil()
+        case .bool(let value): try container.encode(value)
+        case .int(let value): try container.encode(value)
+        case .double(let value): try container.encode(value)
+        case .string(let value): try container.encode(value)
+        case .array(let value): try container.encode(value)
+        case .object(let value): try container.encode(value)
+        }
+    }
+
+    static func from<T: Encodable>(_ value: T) throws -> OMGControlJSON {
+        let data = try JSONEncoder().encode(value)
+        return try JSONDecoder().decode(OMGControlJSON.self, from: data)
+    }
+
+    func decode<T: Decodable>(_ type: T.Type) throws -> T {
+        let data = try JSONEncoder().encode(self)
+        return try JSONDecoder().decode(type, from: data)
+    }
+
+    subscript(key: String) -> OMGControlJSON? {
+        guard case .object(let dict) = self else { return nil }
+        return dict[key]
     }
 }
 
 struct OMGControlError: Codable, Equatable, Sendable, Error {
     let code: Int
     let message: String
+    let data: OMGControlJSON?
+
+    init(code: Int, message: String, data: OMGControlJSON? = nil) {
+        self.code = code
+        self.message = message
+        self.data = data
+    }
 
     static func parseError(_ message: String = "Invalid JSON") -> Self { .init(code: -32_700, message: message) }
     static func invalidRequest(_ message: String) -> Self { .init(code: -32_600, message: message) }
@@ -124,19 +217,65 @@ struct OMGControlError: Codable, Equatable, Sendable, Error {
         .init(code: -32_601, message: "Unknown method `\(method)`")
     }
     static func invalidParams(_ message: String) -> Self { .init(code: -32_602, message: message) }
+    static func internalError(_ message: String = "Internal error") -> Self { .init(code: -32_603, message: message) }
     /// The request was valid but OMG could not carry it out.
-    static func failed(_ message: String) -> Self { .init(code: -32_000, message: message) }
+    static func failed(_ message: String, data: OMGControlJSON? = nil) -> Self {
+        .init(code: -32_000, message: message, data: data)
+    }
+    static func notFound(_ message: String) -> Self { .init(code: -32_001, message: message) }
+    /// Rejected because secure input (`blocksProgrammaticInput`) or `readonly` is active.
+    static func blocked(_ message: String) -> Self { .init(code: -32_002, message: message) }
+    /// Wait timed out (CLI maps to exit code 124).
+    static func timeout(_ message: String, data: OMGControlJSON? = nil) -> Self {
+        .init(code: -32_003, message: message, data: data)
+    }
+    /// Target pane was manually closed before the waited event occurred.
+    static func paneClosed(_ message: String = "Pane closed") -> Self { .init(code: -32_004, message: message) }
+    /// No terminal window or host is available.
+    static func unavailable(_ message: String) -> Self { .init(code: -32_005, message: message) }
+}
+
+struct OMGControlRequest: Codable, Equatable, Sendable {
+    var jsonrpc = OMGControlProtocol.version
+    var id: OMGControlID
+    var method: String
+    var params: OMGControlJSON?
+
+    var typedMethod: OMGControlProtocol.Method? {
+        OMGControlProtocol.Method(rawValue: method)
+    }
+
+    func decodeParams<T: Decodable>(_ type: T.Type) throws -> T {
+        let payload = params ?? .object([:])
+        do {
+            return try payload.decode(type)
+        } catch {
+            throw OMGControlError.invalidParams("Invalid params for `\(method)`: \(error.localizedDescription)")
+        }
+    }
+
+    func frame() throws -> Data {
+        try OMGControlFrame.encode(self)
+    }
 }
 
 struct OMGControlResponse: Codable, Equatable, Sendable, Error {
     var jsonrpc = OMGControlProtocol.version
     /// nil only when the request's own ID could not be read.
     var id: OMGControlID?
-    var result: [String: String]?
+    var result: OMGControlJSON?
     var error: OMGControlError?
 
-    static func success(_ id: OMGControlID, _ result: [String: String]) -> Self {
+    static func success(_ id: OMGControlID, _ result: OMGControlJSON) -> Self {
         .init(id: id, result: result, error: nil)
+    }
+
+    static func success<T: Encodable>(_ id: OMGControlID, _ value: T) -> Self {
+        do {
+            return .init(id: id, result: try OMGControlJSON.from(value), error: nil)
+        } catch {
+            return .failure(id, .internalError("Failed to encode response: \(error.localizedDescription)"))
+        }
     }
 
     static func failure(_ id: OMGControlID?, _ error: OMGControlError) -> Self {
@@ -147,6 +286,22 @@ struct OMGControlResponse: Codable, Equatable, Sendable, Error {
         (try? OMGControlFrame.encode(self)) ?? Data(
             #"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"Internal error"}}"#.utf8
         )
+    }
+}
+
+/// Server-push JSON-RPC 2.0 notification (no `id` field), e.g. `pane.event`.
+struct OMGControlNotification: Codable, Equatable, Sendable {
+    var jsonrpc = OMGControlProtocol.version
+    var method: String
+    var params: OMGControlJSON
+
+    static func paneEvent(_ payload: OMGControlPaneEventPayload) -> Self? {
+        guard let params = try? OMGControlJSON.from(payload) else { return nil }
+        return .init(method: "pane.event", params: params)
+    }
+
+    func frame() throws -> Data {
+        try OMGControlFrame.encode(self)
     }
 }
 
@@ -163,13 +318,13 @@ enum OMGControlFrame {
         return data
     }
 
-    /// The method named by a request frame plus enough to answer it, or the
-    /// error response to send back.
+    /// Decodes a request frame envelope and validates the method name.
     static func decodeRequest(_ frame: Data) -> Result<OMGControlRequest, OMGControlResponse> {
         struct Envelope: Decodable {
             let jsonrpc: String?
             let id: OMGControlID?
             let method: String?
+            let params: OMGControlJSON?
         }
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: frame) else {
             return .failure(.failure(nil, .parseError()))
@@ -186,11 +341,19 @@ enum OMGControlFrame {
         guard OMGControlProtocol.Method(rawValue: method) != nil else {
             return .failure(.failure(id, .methodNotFound(method)))
         }
-        do {
-            return .success(try JSONDecoder().decode(OMGControlRequest.self, from: frame))
-        } catch {
-            return .failure(.failure(id, .invalidParams("Expected params with `path` and `cwd` strings")))
+        if let params = envelope.params {
+            switch params {
+            case .object, .null:
+                break
+            default:
+                return .failure(.failure(id, .invalidParams("`params` must be a JSON object")))
+            }
         }
+        return .success(OMGControlRequest(
+            id: id,
+            method: method,
+            params: envelope.params == .null ? nil : envelope.params
+        ))
     }
 }
 
@@ -213,7 +376,7 @@ struct OMGControlLineFramer {
     }
 }
 
-/// POSIX plumbing shared by the listener and the client.
+/// POSIX plumbing shared by the listener and test clients.
 enum OMGControlSocket {
     static func address(path: String) -> sockaddr_un? {
         var address = sockaddr_un()
@@ -266,5 +429,469 @@ enum OMGControlSocket {
             }
             return true
         }
+    }
+}
+
+// MARK: - Shared DTOs
+
+struct OMGControlWorkspaceInfo: Codable, Equatable, Sendable {
+    var id: String
+    var name: String
+    var isActive: Bool
+    var windowCount: Int
+    var tabCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case isActive = "is_active"
+        case windowCount = "window_count"
+        case tabCount = "tab_count"
+    }
+}
+
+struct OMGControlWindowInfo: Codable, Equatable, Sendable {
+    var id: String
+    var title: String
+    var workspaceID: String?
+    var workspaceName: String?
+    var isFocused: Bool
+    var isFullscreen: Bool
+    var isParked: Bool
+    var tabCount: Int
+    var activeTabID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title
+        case workspaceID = "workspace_id"
+        case workspaceName = "workspace_name"
+        case isFocused = "is_focused"
+        case isFullscreen = "is_fullscreen"
+        case isParked = "is_parked"
+        case tabCount = "tab_count"
+        case activeTabID = "active_tab_id"
+    }
+}
+
+struct OMGControlTabInfo: Codable, Equatable, Sendable {
+    var id: String
+    var windowID: String?
+    var workspaceID: String?
+    var workspaceName: String?
+    var title: String
+    var index: Int
+    var isSelected: Bool
+    var isFocused: Bool
+    var isParked: Bool
+    var paneCount: Int
+    var activePaneID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, index
+        case windowID = "window_id"
+        case workspaceID = "workspace_id"
+        case workspaceName = "workspace_name"
+        case isSelected = "is_selected"
+        case isFocused = "is_focused"
+        case isParked = "is_parked"
+        case paneCount = "pane_count"
+        case activePaneID = "active_pane_id"
+    }
+}
+
+struct OMGControlPaneInfo: Codable, Equatable, Sendable {
+    var id: String
+    var tabID: String
+    var windowID: String?
+    var workspaceID: String?
+    var workspaceName: String?
+    var title: String
+    var cwd: String?
+    var isFocused: Bool
+    var isZoomed: Bool
+    var isReadonly: Bool
+    var isParked: Bool
+    var processExited: Bool
+    var blocksProgrammaticInput: Bool
+    var cols: Int?
+    var rows: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, cwd, cols, rows
+        case tabID = "tab_id"
+        case windowID = "window_id"
+        case workspaceID = "workspace_id"
+        case workspaceName = "workspace_name"
+        case isFocused = "is_focused"
+        case isZoomed = "is_zoomed"
+        case isReadonly = "is_readonly"
+        case isParked = "is_parked"
+        case processExited = "process_exited"
+        case blocksProgrammaticInput = "blocks_programmatic_input"
+    }
+}
+
+struct OMGControlPaneEventPayload: Codable, Equatable, Sendable {
+    var event: String
+    var paneID: String
+    var tabID: String?
+    var timestampMs: Int64
+    var exitCode: Int?
+    var signal: Int?
+    var title: String?
+    var cwd: String?
+
+    enum CodingKeys: String, CodingKey {
+        case event, signal, title, cwd
+        case paneID = "pane_id"
+        case tabID = "tab_id"
+        case timestampMs = "timestamp_ms"
+        case exitCode = "exit_code"
+    }
+}
+
+// MARK: - Per-Method Params
+
+struct OMGControlWorkspaceSwitchParams: Codable, Equatable, Sendable {
+    var workspace: String
+}
+
+struct OMGControlWorkspaceNewParams: Codable, Equatable, Sendable {
+    var name: String?
+    var `switch`: Bool?
+}
+
+struct OMGControlWindowListParams: Codable, Equatable, Sendable {
+    var workspace: String?
+    var allWorkspaces: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case workspace
+        case allWorkspaces = "all_workspaces"
+    }
+}
+
+struct OMGControlWindowNewParams: Codable, Equatable, Sendable {
+    var cwd: String?
+    var title: String?
+    var workspace: String?
+    var command: [String]?
+    var env: [String: String]?
+    var focus: Bool?
+}
+
+struct OMGControlWindowTargetParams: Codable, Equatable, Sendable {
+    var window: String?
+    var callerPane: String?
+    var callerTab: String?
+    var force: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case window, force
+        case callerPane = "caller_pane"
+        case callerTab = "caller_tab"
+    }
+}
+
+struct OMGControlTabListParams: Codable, Equatable, Sendable {
+    var window: String?
+    var workspace: String?
+    var allWorkspaces: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case window, workspace
+        case allWorkspaces = "all_workspaces"
+    }
+}
+
+struct OMGControlTabNewParams: Codable, Equatable, Sendable {
+    var window: String?
+    var workspace: String?
+    var cwd: String?
+    var title: String?
+    var command: [String]?
+    var env: [String: String]?
+    var focus: Bool?
+    var callerPane: String?
+    var callerTab: String?
+
+    enum CodingKeys: String, CodingKey {
+        case window, workspace, cwd, title, command, env, focus
+        case callerPane = "caller_pane"
+        case callerTab = "caller_tab"
+    }
+}
+
+struct OMGControlTabTargetParams: Codable, Equatable, Sendable {
+    var tab: String?
+    var callerPane: String?
+    var callerTab: String?
+    var force: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case tab, force
+        case callerPane = "caller_pane"
+        case callerTab = "caller_tab"
+    }
+}
+
+struct OMGControlPaneListParams: Codable, Equatable, Sendable {
+    var tab: String?
+    var window: String?
+    var workspace: String?
+    var allWorkspaces: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case tab, window, workspace
+        case allWorkspaces = "all_workspaces"
+    }
+}
+
+struct OMGControlPaneSplitParams: Codable, Equatable, Sendable {
+    var pane: String?
+    var callerPane: String?
+    var callerTab: String?
+    var direction: String?
+    var ratio: Double?
+    var focus: Bool?
+    var cwd: String?
+    var command: [String]?
+    var env: [String: String]?
+    var persist: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case pane, direction, ratio, focus, cwd, command, env, persist
+        case callerPane = "caller_pane"
+        case callerTab = "caller_tab"
+    }
+}
+
+struct OMGControlPaneTargetParams: Codable, Equatable, Sendable {
+    var pane: String?
+    var callerPane: String?
+    var callerTab: String?
+    var force: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case pane, force
+        case callerPane = "caller_pane"
+        case callerTab = "caller_tab"
+    }
+}
+
+struct OMGControlPaneZoomParams: Codable, Equatable, Sendable {
+    var pane: String?
+    var callerPane: String?
+    var callerTab: String?
+    var state: String?
+
+    enum CodingKeys: String, CodingKey {
+        case pane, state
+        case callerPane = "caller_pane"
+        case callerTab = "caller_tab"
+    }
+}
+
+struct OMGControlPaneSendParams: Codable, Equatable, Sendable {
+    var pane: String?
+    var callerPane: String?
+    var callerTab: String?
+    var text: String?
+    var keys: [String]?
+    var enter: Bool?
+    var bracketedPaste: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case pane, text, keys, enter
+        case callerPane = "caller_pane"
+        case callerTab = "caller_tab"
+        case bracketedPaste = "bracketed_paste"
+    }
+}
+
+struct OMGControlPaneReadParams: Codable, Equatable, Sendable {
+    var pane: String?
+    var callerPane: String?
+    var callerTab: String?
+    var scope: String?
+    var lines: Int?
+    var maxBytes: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case pane, scope, lines
+        case callerPane = "caller_pane"
+        case callerTab = "caller_tab"
+        case maxBytes = "max_bytes"
+    }
+}
+
+struct OMGControlPaneWaitParams: Codable, Equatable, Sendable {
+    var pane: String?
+    var callerPane: String?
+    var callerTab: String?
+    var timeoutMs: Int?
+    var until: String?
+    var output: Bool?
+    var lines: Int?
+    var maxBytes: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case pane, until, output, lines
+        case callerPane = "caller_pane"
+        case callerTab = "caller_tab"
+        case timeoutMs = "timeout_ms"
+        case maxBytes = "max_bytes"
+    }
+}
+
+struct OMGControlPaneEventsParams: Codable, Equatable, Sendable {
+    var pane: String?
+    var events: [String]?
+}
+
+struct OMGControlRunParams: Codable, Equatable, Sendable {
+    var command: [String]
+    var placement: String?
+    var pane: String?
+    var callerPane: String?
+    var callerTab: String?
+    var window: String?
+    var workspace: String?
+    var cwd: String?
+    var env: [String: String]?
+    var ratio: Double?
+    var focus: Bool?
+    var wait: Bool?
+    var output: Bool?
+    var timeoutMs: Int?
+    var keepOpen: Bool?
+    var closeOnExit: Bool?
+    var persist: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case command, placement, pane, window, workspace, cwd, env, ratio, focus, wait, output, persist
+        case callerPane = "caller_pane"
+        case callerTab = "caller_tab"
+        case timeoutMs = "timeout_ms"
+        case keepOpen = "keep_open"
+        case closeOnExit = "close_on_exit"
+    }
+}
+
+/// Parameters of `editor.open` and `viewer.open`.
+struct OMGControlOpenParams: Codable, Equatable, Sendable {
+    /// A file path, optionally with a `:line[:column]` suffix; relative paths
+    /// resolve against `cwd`. `viewer.open` also accepts an http(s) URL.
+    var path: String
+    /// The caller's absolute working directory.
+    var cwd: String
+    /// `OMG_PANE_ID` of the calling pane, when the caller runs inside one.
+    var pane: String?
+    /// `OH_MY_GHOSTTY_SESSION` of the calling tab; the fallback for `pane`.
+    var tab: String?
+    /// Alternative anchor fields matching the v1 control-plane schema.
+    var callerPane: String?
+    var callerTab: String?
+    /// `current`, `tab`, `right`, `down`, `left`, or `up`. nil follows the
+    /// user's editor open-destination setting.
+    var destination: String?
+    /// Reply only once the opened document is closed.
+    var wait: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case path, cwd, pane, tab, destination, wait
+        case callerPane = "caller_pane"
+        case callerTab = "caller_tab"
+    }
+}
+
+// MARK: - Per-Method Results
+
+struct OMGControlPingResult: Codable, Equatable, Sendable {
+    var ok: Bool
+    var protocolVersion: Int
+    var channel: String
+    var pid: Int32
+
+    enum CodingKeys: String, CodingKey {
+        case ok, channel, pid
+        case protocolVersion = "protocol_version"
+    }
+}
+
+struct OMGControlDoctorResult: Codable, Equatable, Sendable {
+    var ok: Bool
+    var protocolVersion: Int
+    var channel: String
+    var appVersion: String
+    var ghosttyVersion: String
+    var buildMode: String
+    var pid: Int32
+    var socketPath: String
+    var workspaceCount: Int
+    var windowCount: Int
+    var tabCount: Int
+    var paneCount: Int
+    var activeConnections: Int
+
+    enum CodingKeys: String, CodingKey {
+        case ok, channel, pid
+        case protocolVersion = "protocol_version"
+        case appVersion = "app_version"
+        case ghosttyVersion = "ghostty_version"
+        case buildMode = "build_mode"
+        case socketPath = "socket_path"
+        case workspaceCount = "workspace_count"
+        case windowCount = "window_count"
+        case tabCount = "tab_count"
+        case paneCount = "pane_count"
+        case activeConnections = "active_connections"
+    }
+}
+
+struct OMGControlPaneReadResult: Codable, Equatable, Sendable {
+    var paneID: String
+    var scope: String
+    var text: String
+    var truncated: Bool
+    var cols: Int
+    var rows: Int
+
+    enum CodingKeys: String, CodingKey {
+        case scope, text, truncated, cols, rows
+        case paneID = "pane_id"
+    }
+}
+
+struct OMGControlPaneWaitResult: Codable, Equatable, Sendable {
+    var paneID: String
+    var reason: String
+    var exitCode: Int?
+    var signal: Int?
+    var output: String?
+    var truncated: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case reason, signal, output, truncated
+        case paneID = "pane_id"
+        case exitCode = "exit_code"
+    }
+}
+
+struct OMGControlRunWaitResult: Codable, Equatable, Sendable {
+    var paneID: String
+    var tabID: String
+    var windowID: String?
+    var reason: String
+    var exitCode: Int?
+    var signal: Int?
+    var output: String?
+    var truncated: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case reason, signal, output, truncated
+        case paneID = "pane_id"
+        case tabID = "tab_id"
+        case windowID = "window_id"
+        case exitCode = "exit_code"
     }
 }

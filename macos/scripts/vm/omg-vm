@@ -10,7 +10,7 @@ usage() {
 Usage: omg-vm COMMAND
 
 Commands:
-  up                 Start the retained VM headless and wait for its GUI session
+  up                 Start the retained VM headless and muted, waiting for its GUI session
   status             Show Tart state and guest IP
   deploy [APP]       Deploy this checkout's Debug OMG.app to the guest
   run                Launch OMG Dev in the guest Aqua session
@@ -63,7 +63,7 @@ vm_up() {
         : >"$OMG_VM_LOG"
         launchctl submit -l "$OMG_VM_LABEL" \
             -o "$OMG_VM_LOG" -e "$OMG_VM_LOG" \
-            -- "$OMG_TART" run --no-graphics "${share_args[@]}" "$OMG_VM_NAME"
+            -- "$OMG_TART" run --no-graphics --no-audio "${share_args[@]}" "$OMG_VM_NAME"
 
         for attempt in $(seq 1 120); do
             state="$(omg_vm_state)"

@@ -35,8 +35,9 @@ macos/scripts/vm/omg-vm logs
 macos/scripts/vm/omg-vm down
 ```
 
-- `up` starts the VM headless through launchd, waits for SSH and the Aqua
-  session, and re-applies the recorded display mode.
+- `up` starts the VM headless and muted (`--no-graphics --no-audio`) through
+  launchd, waits for SSH and the Aqua session, and re-applies the recorded
+  display mode.
 - `deploy` copies `macos/build/Debug/OMG.app` (bundle
   `com.jischeng.omg.debug`) and verifies its signature.
 - `provision` writes the guest TCC rows for Accessibility, Screen Capture, Post
@@ -59,6 +60,10 @@ macos/scripts/vm/omg-vm down
 - Always `down` when the work is finished, unless the next step needs the VM.
 - Capture screenshots inside the guest; do not open a host VM window and do not
   use `--vnc-experimental` (it produced black frames).
+- Always keep Tart audio disabled (`--no-audio`). Prefer `omg-vm up`, which
+  passes `--no-audio` by default; if you ever invoke `tart run` manually, pass
+  `--no-audio` so guest alerts and virtual microphone IO do not leak to the host
+  or force Bluetooth headsets into HFP call mode.
 
 ## Limits
 

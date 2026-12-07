@@ -6,10 +6,12 @@ VM is used for `macos/build.nu --action test` (`omg-vm xctest`), GUI launch,
 keyboard input, shell and screenshot checks. Its disk is kept when stopped, so
 the macOS image is downloaded once and only the VM process is started on demand.
 
-The VM runs with `--no-graphics`: Tart does not open a host window, while the
-guest keeps its virtual display. Screenshots are taken with `screencapture`
-inside the guest and copied out over SSH, so acceptance never touches the host
-desktop or steals its focus.
+The VM runs with `--no-graphics --no-audio`: Tart does not open a host window
+or pass virtual audio/microphone IO through to the host (preventing guest alert
+beeps and Bluetooth headset HFP call-mode switches), while the guest keeps its
+virtual display. Screenshots are taken with `screencapture` inside the guest and
+copied out over SSH, so acceptance never touches the host desktop or steals its
+focus.
 
 ## One-time host setup
 
@@ -19,7 +21,7 @@ tart clone ghcr.io/cirruslabs/macos-tahoe-base:latest omg-test
 tart set omg-test --cpu 8 --memory 16384 --display 1512x982
 ```
 
-Boot the VM once with `tart run omg-test`, sign in as `admin`, enable automatic
+Boot the VM once with `tart run --no-audio omg-test`, sign in as `admin`, enable automatic
 login for that user, and keep System Integrity Protection disabled (the base
 image ships with it disabled). Automatic login is required because the app and
 the screenshot commands run inside the guest's Aqua session over SSH.

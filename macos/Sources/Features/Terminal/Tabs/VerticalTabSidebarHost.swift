@@ -105,13 +105,17 @@ final class VerticalTabSidebarHost {
             let moved = hostingView.superview !== destination
             if moved {
                 // Reparenting a hosting view crosses two native window backing
-                // stores. Layout alone does not paint the incoming store; keep
-                // the handoff atomic until its first display is prepared.
-                NSDisableScreenUpdates()
-                defer { NSEnableScreenUpdates() }
+                // stores. When visible, keep the handoff atomic until its first
+                // display is prepared; when hidden (collapsed), simply move the
+                // host so it stays retained without flushing off-screen pixels.
+                let visibleHandoff = !destination.isHiddenOrHasHiddenAncestor
+                if visibleHandoff { NSDisableScreenUpdates() }
+                defer { if visibleHandoff { NSEnableScreenUpdates() } }
                 outgoingContainer?.discardLastFrame()
                 outgoingContainer = hostingView.superview as? VerticalTabSidebarContainer
-                outgoingContainer?.retainLastFrame(of: hostingView)
+                if visibleHandoff {
+                    outgoingContainer?.retainLastFrame(of: hostingView)
+                }
                 hostingView.removeFromSuperview()
                 hostingView.configure(content)
                 destination.install(hostingView)
@@ -217,12 +221,14 @@ final class VerticalTabSidebarContainer: NSView {
         host.frame = bounds
         host.autoresizingMask = [.width, .height]
         addSubview(host)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0
-            context.allowsImplicitAnimation = false
-            host.layoutSubtreeIfNeeded()
-            host.needsDisplay = true
-            host.displayIfNeeded()
+        if !isHiddenOrHasHiddenAncestor {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                context.allowsImplicitAnimation = false
+                host.layoutSubtreeIfNeeded()
+                host.needsDisplay = true
+                host.displayIfNeeded()
+            }
         }
         // Keep the fallback until the incoming host has actually displayed,
         // rather than exposing an empty backing store during layout.

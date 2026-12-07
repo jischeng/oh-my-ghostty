@@ -26,6 +26,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
     var composerAccessoryOrigin: CGPoint?
     var activeComposerFooterRect: NSRect?
     var onOutsideAccessoryMouseDown: (() -> Void)?
+    var onOverlayBoundsSizeChange: ((CGSize) -> Void)?
     var isPinned: Bool = false
     var layoutMode: LayoutMode = .floating
     var surfacePresentation: SurfacePresentation?
@@ -43,6 +44,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             composerAccessoryOrigin: composerAccessoryOrigin,
             activeComposerFooterRect: activeComposerFooterRect,
             onOutsideAccessoryMouseDown: onOutsideAccessoryMouseDown,
+            onOverlayBoundsSizeChange: onOverlayBoundsSizeChange,
             isPinned: isPinned,
             layoutMode: layoutMode,
             surfacePresentation: surfacePresentation
@@ -196,6 +198,8 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         private var requestedComposerAccessoryOrigin: CGPoint?
         private var activeComposerFooterRect: NSRect?
         private var onOutsideAccessoryMouseDown: (() -> Void)?
+        private var onOverlayBoundsSizeChange: ((CGSize) -> Void)?
+        private var lastReportedOverlayBoundsSize: CGSize = .zero
         private var mouseDownMonitor: Any?
         private(set) var isPinned: Bool = false
         private(set) var isDocked: Bool = false
@@ -204,8 +208,23 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         private let floatingAccessoryViews = NSHashTable<NSView>.weakObjects()
         private var lastOverlayShadowVisible: Bool?
         private var lastOverlayShadowFrame: NSRect = .null
+        private var hasAppliedInitialLayout = false
+        private var presentedComposerHeight: CGFloat = 0
+        private var composerAnimStartHeight: CGFloat = 0
+        private var composerAnimTargetHeight: CGFloat = 0
+        private var composerAnimFullHeight: CGFloat = 0
+        private var composerAnimProgress: CGFloat = 1
+        private var isFloatingComposerTransition = false
+        private var floatingTransitionExpanding = false
+        private let transitionAnimator = ShellLayoutTransitionAnimator()
+        private weak var activeResizeTransactionWindow: NSWindow?
+        var animationsEnabledOverride: Bool?
+        var isAnimatingTransition: Bool { transitionAnimator.isRunning }
 
         deinit {
+            if let activeWindow = activeResizeTransactionWindow {
+                TerminalSurfaceResizeInteraction.end(in: activeWindow)
+            }
             if let mouseDownMonitor {
                 NSEvent.removeMonitor(mouseDownMonitor)
             }
@@ -213,6 +232,9 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            if window == nil {
+                cancelTransitionIfNeeded()
+            }
             updateMouseDownMonitor()
         }
 
@@ -313,6 +335,17 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+        private var shouldAnimateTransitions: Bool {
+            if let override = animationsEnabledOverride { return override }
+            guard !OMGApplicationEnvironment.isRunningTests else { return false }
+            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return false }
+            return window != nil && bounds.width > 0 && bounds.height > 0
+        }
+
+        func stepTransitionForTesting(now: CFTimeInterval) {
+            transitionAnimator.step(now: now)
+        }
+
         func update(
             content: AnyView,
             composer: AnyView,
@@ -323,20 +356,41 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             composerAccessoryOrigin: CGPoint? = nil,
             activeComposerFooterRect: NSRect? = nil,
             onOutsideAccessoryMouseDown: (() -> Void)? = nil,
+            onOverlayBoundsSizeChange: ((CGSize) -> Void)? = nil,
             isPinned: Bool = false,
             layoutMode: LayoutMode = .floating,
             surfacePresentation: SurfacePresentation? = nil
         ) {
-            requestedComposerHeight = max(0, composerHeight)
+            let previousRequestedComposerHeight = requestedComposerHeight
+            let nextRequestedComposerHeight = max(0, composerHeight)
+
+            requestedComposerHeight = nextRequestedComposerHeight
             requestedQueueHeight = max(0, queueHeight)
             requestedQueueWidth = queueWidth.map { max(0, $0) }
             requestedComposerAccessoryOrigin = composerAccessoryOrigin
             self.activeComposerFooterRect = activeComposerFooterRect
             self.onOutsideAccessoryMouseDown = onOutsideAccessoryMouseDown
+            self.onOverlayBoundsSizeChange = onOverlayBoundsSizeChange
             updateMouseDownMonitor()
             self.isPinned = isPinned
             self.layoutMode = layoutMode
             self.surfacePresentation = surfacePresentation
+
+            let didToggleComposer = hasAppliedInitialLayout
+                && ((previousRequestedComposerHeight == 0) != (nextRequestedComposerHeight == 0))
+
+            if didToggleComposer && shouldAnimateTransitions {
+                startComposerTransition(expanding: nextRequestedComposerHeight > 0)
+            } else if transitionAnimator.isRunning {
+                // Live height drag while visible: cancel transition and snap to dragged height.
+                if nextRequestedComposerHeight > 0 && previousRequestedComposerHeight > 0 {
+                    cancelTransitionIfNeeded()
+                }
+            } else {
+                presentedComposerHeight = resolvedDockedComposerHeight(for: nextRequestedComposerHeight)
+            }
+
+            hasAppliedInitialLayout = true
             applyAccessoryFrames()
             // Preserve the Surface and ComposerTextView instances, including
             // first responder, selection, marked text and scrollback state.
@@ -348,29 +402,161 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         override func layout() {
             applyAccessoryFrames()
             super.layout()
+            reportOverlayBoundsSizeIfNeeded()
         }
 
         override func setFrameSize(_ newSize: NSSize) {
             super.setFrameSize(newSize)
             applyAccessoryFrames()
+            reportOverlayBoundsSizeIfNeeded()
+        }
+
+        private func reportOverlayBoundsSizeIfNeeded() {
+            guard requestedQueueHeight > 0,
+                  let onOverlayBoundsSizeChange,
+                  bounds.width > 0, bounds.height > 0 else { return }
+            let size = bounds.size
+            guard abs(lastReportedOverlayBoundsSize.width - size.width) > 0.5
+                || abs(lastReportedOverlayBoundsSize.height - size.height) > 0.5 else { return }
+            lastReportedOverlayBoundsSize = size
+            DispatchQueue.main.async {
+                onOverlayBoundsSizeChange(size)
+            }
+        }
+
+        private func canDockInFlow(safeWidth: CGFloat, safeHeight: CGFloat) -> Bool {
+            layoutMode == .dockedOrFloatingFallback
+                && safeWidth > 0
+                && AgentQuickInputMetrics.shouldDockInFlow(availableHeight: safeHeight)
+        }
+
+        private func resolvedDockedComposerHeight(for requested: CGFloat) -> CGFloat {
+            guard requested > 0 else { return 0 }
+            let safeHeight = max(0, bounds.height)
+            let maxDockedHeight = max(
+                AgentQuickInputMetrics.minimumHeight,
+                safeHeight - AgentQuickInputMetrics.minimumTerminalHeight
+            )
+            return min(requested, maxDockedHeight)
+        }
+
+        private func startComposerTransition(expanding: Bool) {
+            let safeWidth = max(0, bounds.width)
+            let safeHeight = max(0, bounds.height)
+            let dockedFlow = canDockInFlow(safeWidth: safeWidth, safeHeight: safeHeight)
+
+            if dockedFlow {
+                let targetHeight = expanding ? resolvedDockedComposerHeight(for: requestedComposerHeight) : 0
+                composerAnimStartHeight = presentedComposerHeight
+                composerAnimTargetHeight = targetHeight
+                composerAnimFullHeight = max(
+                    composerAnimStartHeight,
+                    composerAnimTargetHeight,
+                    AgentQuickInputMetrics.minimumHeight
+                )
+                isFloatingComposerTransition = false
+                composerHost.alphaValue = 1
+
+                if activeResizeTransactionWindow == nil, let window {
+                    activeResizeTransactionWindow = window
+                    TerminalSurfaceResizeInteraction.begin(in: window)
+                }
+
+                transitionAnimator.start(
+                    in: self,
+                    duration: ShellLayoutTransitionAnimator.defaultDuration,
+                    onTick: { [weak self] eased in
+                        guard let self else { return }
+                        self.presentedComposerHeight =
+                            self.composerAnimStartHeight
+                            + (self.composerAnimTargetHeight - self.composerAnimStartHeight) * eased
+                        self.applyAccessoryFramesSynchronously()
+                    },
+                    onComplete: { [weak self] in
+                        guard let self else { return }
+                        self.presentedComposerHeight = self.resolvedDockedComposerHeight(
+                            for: self.requestedComposerHeight
+                        )
+                        self.applyAccessoryFramesSynchronously()
+                        self.endResizeTransactionIfNeeded()
+                    }
+                )
+            } else {
+                isFloatingComposerTransition = true
+                floatingTransitionExpanding = expanding
+                composerAnimProgress = expanding ? 0 : 1
+                composerAnimFullHeight = max(
+                    requestedComposerHeight,
+                    composerHost.frame.height,
+                    AgentQuickInputMetrics.minimumHeight
+                )
+                let startProgress: CGFloat = expanding ? 0 : 1
+                let targetProgress: CGFloat = expanding ? 1 : 0
+
+                transitionAnimator.start(
+                    in: self,
+                    duration: ShellLayoutTransitionAnimator.defaultDuration,
+                    onTick: { [weak self] eased in
+                        guard let self else { return }
+                        self.composerAnimProgress = startProgress + (targetProgress - startProgress) * eased
+                        self.applyAccessoryFramesSynchronously()
+                    },
+                    onComplete: { [weak self] in
+                        guard let self else { return }
+                        self.isFloatingComposerTransition = false
+                        self.composerAnimProgress = 1
+                        self.composerHost.alphaValue = 1
+                        self.applyAccessoryFramesSynchronously()
+                    }
+                )
+            }
+        }
+
+        private func cancelTransitionIfNeeded() {
+            guard transitionAnimator.isRunning || activeResizeTransactionWindow != nil else { return }
+            transitionAnimator.stop()
+            isFloatingComposerTransition = false
+            composerAnimProgress = 1
+            composerHost.alphaValue = 1
+            presentedComposerHeight = resolvedDockedComposerHeight(for: requestedComposerHeight)
+            endResizeTransactionIfNeeded()
+        }
+
+        private func endResizeTransactionIfNeeded() {
+            guard let window = activeResizeTransactionWindow else { return }
+            activeResizeTransactionWindow = nil
+            TerminalSurfaceResizeInteraction.end(in: window)
+        }
+
+        private func applyAccessoryFramesSynchronously() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            applyAccessoryFrames()
+            contentHost.layoutSubtreeIfNeeded()
+            CATransaction.commit()
         }
 
         private func applyAccessoryFrames() {
+            let previousDocked = isDocked
+            let previousComposerHidden = composerHost.isHidden
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0
                 context.allowsImplicitAnimation = false
                 let safeWidth = max(0, bounds.width)
                 let safeHeight = max(0, bounds.height)
 
-                let shouldDock = layoutMode == .dockedOrFloatingFallback
-                    && requestedComposerHeight > 0
-                    && safeWidth > 0
-                    && AgentQuickInputMetrics.shouldDockInFlow(availableHeight: safeHeight)
+                let isDockedAnimating = transitionAnimator.isRunning && !isFloatingComposerTransition
+                let effectiveRequestedDockedHeight = isDockedAnimating
+                    ? presentedComposerHeight
+                    : requestedComposerHeight
+                let shouldDock = canDockInFlow(safeWidth: safeWidth, safeHeight: safeHeight)
+                    && (effectiveRequestedDockedHeight > 0 || (isDockedAnimating && composerAnimStartHeight > 0))
                 isDocked = shouldDock
 
                 let contentFrame: NSRect
                 let composerFrame: NSRect
                 let nextComposerHeight: CGFloat
+                let composerVisible: Bool
 
                 let insetX = min(
                     AgentQuickInputMetrics.floatingHorizontalInset,
@@ -388,37 +574,68 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                         AgentQuickInputMetrics.minimumHeight,
                         safeHeight - AgentQuickInputMetrics.minimumTerminalHeight
                     )
-                    nextComposerHeight = min(requestedComposerHeight, maxDockedHeight)
-                    contentFrame = NSRect(
-                        x: 0,
-                        y: nextComposerHeight,
-                        width: safeWidth,
-                        height: max(0, safeHeight - nextComposerHeight)
-                    )
-                    composerFrame = NSRect(
-                        x: 0,
-                        y: 0,
-                        width: safeWidth,
-                        height: nextComposerHeight
-                    )
+                    if isDockedAnimating {
+                        nextComposerHeight = min(max(0, presentedComposerHeight), maxDockedHeight)
+                        let fullHeight = min(max(composerAnimFullHeight, nextComposerHeight), maxDockedHeight)
+                        contentFrame = NSRect(
+                            x: 0,
+                            y: nextComposerHeight,
+                            width: safeWidth,
+                            height: max(0, safeHeight - nextComposerHeight)
+                        )
+                        composerFrame = NSRect(
+                            x: 0,
+                            y: nextComposerHeight - fullHeight,
+                            width: safeWidth,
+                            height: fullHeight
+                        )
+                        composerVisible = nextComposerHeight > 0.5 || requestedComposerHeight > 0
+                    } else {
+                        nextComposerHeight = min(requestedComposerHeight, maxDockedHeight)
+                        presentedComposerHeight = nextComposerHeight
+                        contentFrame = NSRect(
+                            x: 0,
+                            y: nextComposerHeight,
+                            width: safeWidth,
+                            height: max(0, safeHeight - nextComposerHeight)
+                        )
+                        composerFrame = NSRect(
+                            x: 0,
+                            y: 0,
+                            width: safeWidth,
+                            height: nextComposerHeight
+                        )
+                        composerVisible = nextComposerHeight > 0
+                    }
+                    composerHost.alphaValue = 1
                     surfacePresentation?.setVisualDockContext(
                         outerSize: bounds.size,
                         dockedHeight: nextComposerHeight
                     )
                 } else {
                     contentFrame = NSRect(x: 0, y: 0, width: safeWidth, height: safeHeight)
+                    let floatingHeightSource = (isFloatingComposerTransition && !floatingTransitionExpanding)
+                        ? composerAnimFullHeight
+                        : requestedComposerHeight
                     nextComposerHeight = cardWidth > 0
-                        ? min(requestedComposerHeight, availableOverlay)
+                        ? min(floatingHeightSource, availableOverlay)
                         : 0
-                    let composerY = nextComposerHeight > 0
+                    let baseComposerY = nextComposerHeight > 0
                         ? min(AgentQuickInputMetrics.floatingBottomInset, max(0, safeHeight - nextComposerHeight))
+                        : 0
+                    let slideOffset: CGFloat = isFloatingComposerTransition
+                        ? (1 - composerAnimProgress) * 10
                         : 0
                     composerFrame = NSRect(
                         x: insetX,
-                        y: composerY,
+                        y: baseComposerY - slideOffset,
                         width: cardWidth,
                         height: nextComposerHeight
                     )
+                    composerHost.alphaValue = isFloatingComposerTransition ? composerAnimProgress : 1
+                    composerVisible = isFloatingComposerTransition
+                        ? (nextComposerHeight > 0 && composerAnimProgress > 0.01)
+                        : (nextComposerHeight > 0)
                     surfacePresentation?.setVisualDockContext(
                         outerSize: bounds.size,
                         dockedHeight: 0
@@ -478,13 +695,16 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                     (queueHost, queueFrame)
                 ]
                 for (host, frame) in frames where host.frame != frame { host.frame = frame }
-                if composerHost.isHidden != (nextComposerHeight == 0) {
-                    composerHost.isHidden = nextComposerHeight == 0
+                if composerHost.isHidden != !composerVisible {
+                    composerHost.isHidden = !composerVisible
                 }
                 if queueHost.isHidden != (nextQueueHeight == 0) {
                     queueHost.isHidden = nextQueueHeight == 0
                 }
-                configureOverlayLayers(composerVisible: nextComposerHeight > 0 && !shouldDock)
+                configureOverlayLayers(composerVisible: composerVisible && !shouldDock)
+            }
+            if previousDocked != isDocked || previousComposerHidden != composerHost.isHidden {
+                notifyEnclosingTerminalShellBackdrop()
             }
         }
 

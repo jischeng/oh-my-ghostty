@@ -1163,6 +1163,7 @@ struct AgentQuickInputDock<Content: View>: View {
     @State private var queueUnmountTask: Task<Void, Never>?
     @State private var isHistoryStackMounted = false
     @State private var historyUnmountTask: Task<Void, Never>?
+    @State private var overlayBoundsSize: CGSize = .zero
 
     init(
         controller: TerminalController,
@@ -1250,37 +1251,43 @@ struct AgentQuickInputDock<Content: View>: View {
 
     var body: some View {
         let queue = model.targetQueue
-        GeometryReader { geometry in
-            let availableWidth = geometry.size.width > 0
-                ? geometry.size.width
-                : (controller.window?.contentLayoutRect.width ?? 1_000)
-            let availableHeight = geometry.size.height > 0
-                ? geometry.size.height
-                : controller.quickInputAvailableHeight()
-            let maxStackHeight = max(80, availableHeight - 54)
-            let overlay = overlayConfiguration(
-                availableWidth: availableWidth,
-                availableHeight: availableHeight,
-                maxStackHeight: maxStackHeight,
-                queue: queue
-            )
+        let availableWidth = overlayBoundsSize.width > 0
+            ? overlayBoundsSize.width
+            : (controller.window?.contentLayoutRect.width ?? 1_000)
+        let availableHeight = overlayBoundsSize.height > 0
+            ? overlayBoundsSize.height
+            : controller.quickInputAvailableHeight()
+        let maxStackHeight = max(80, availableHeight - 54)
+        let overlay = overlayConfiguration(
+            availableWidth: availableWidth,
+            availableHeight: availableHeight,
+            maxStackHeight: maxStackHeight,
+            queue: queue
+        )
 
-            // Tab-level overlay hosts only unclipped History/Queue popovers and
-            // per-pane floating badge anchors; the composer itself is docked per pane.
-            AgentQuickInputDockContainer(
-                content: AnyView(content),
-                composer: AnyView(EmptyView()),
-                queue: overlay.view,
-                composerHeight: 0,
-                queueHeight: overlay.height,
-                queueWidth: overlay.width,
-                composerAccessoryOrigin: overlay.origin,
-                activeComposerFooterRect: model.composerFooterRectInTab,
-                onOutsideAccessoryMouseDown: { model.collapseAccessoryStacks() },
-                isPinned: model.isPinned,
-                layoutMode: .floating
-            )
-        }
+        // Tab-level overlay hosts only unclipped History/Queue popovers and
+        // per-pane floating badge anchors; the composer itself is docked per pane.
+        // Avoid wrapping in GeometryReader so outer AppKit frame changes flow
+        // synchronously into AgentQuickInputDockContainer on the same layout pass.
+        AgentQuickInputDockContainer(
+            content: AnyView(content),
+            composer: AnyView(EmptyView()),
+            queue: overlay.view,
+            composerHeight: 0,
+            queueHeight: overlay.height,
+            queueWidth: overlay.width,
+            composerAccessoryOrigin: overlay.origin,
+            activeComposerFooterRect: model.composerFooterRectInTab,
+            onOutsideAccessoryMouseDown: { model.collapseAccessoryStacks() },
+            onOverlayBoundsSizeChange: { size in
+                if abs(overlayBoundsSize.width - size.width) > 0.5
+                    || abs(overlayBoundsSize.height - size.height) > 0.5 {
+                    overlayBoundsSize = size
+                }
+            },
+            isPinned: model.isPinned,
+            layoutMode: .floating
+        )
         .onAppear {
             syncQueueStackMount(expanded: shouldShowQueueStack, immediateDismiss: true)
             syncHistoryStackMount(expanded: shouldShowHistoryStack, immediateDismiss: true)

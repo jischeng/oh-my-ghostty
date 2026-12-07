@@ -216,7 +216,7 @@ struct NativeTerminalShellTests {
         #expect(shell.trailingHost?.isHidden == true)
     }
 
-    @Test func accessoryTogglesRetainContentAndInspectorWhileReleasingTheSharedSidebar() throws {
+    @Test func accessoryTogglesRetainContentInspectorAndLeadingSidebar() throws {
         let shell = TerminalShellNativeView(frame: NSRect(x: 0, y: 0, width: 1000, height: 600))
         func update(_ left: Bool, _ right: Bool) {
             shell.update(leading: AnyView(Color.red), center: AnyView(Color.clear), trailing: AnyView(Color.blue),
@@ -237,7 +237,7 @@ struct NativeTerminalShellTests {
         #expect(left.isHidden && right.isHidden)
         update(true, true)
         #expect(shell.centerHost === center)
-        #expect(shell.leadingHost !== left)
+        #expect(shell.leadingHost === left)
         #expect(shell.trailingHost === right)
         shell.setFrameSize(NSSize(width: 700, height: 400))
         shell.layoutSubtreeIfNeeded()
@@ -249,6 +249,208 @@ struct NativeTerminalShellTests {
         shell.layoutSubtreeIfNeeded()
         #expect(center.frame.width >= 0)
         #expect(right.frame.width >= 0)
+    }
+
+    @Test func centerBackdropFillsExposedStripOnSidebarCollapseWithoutDoubleBlending() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate)
+        let surface = try makeTestSurface(app: app.ghostty)
+        let iosurface = try makeTestIOSurface()
+        let backingLayer = CALayer()
+        backingLayer.contents = iosurface
+        surface.layer = backingLayer
+        surface.wantsLayer = true
+
+        let shell = TerminalShellNativeView(frame: .init(x: 0, y: 0, width: 1_000, height: 600))
+        let fill = NSColor(displayP3Red: 26 / 217, green: 26 / 217, blue: 38 / 217, alpha: 217 / 255)
+        func update(_ left: Bool) {
+            shell.update(
+                leading: AnyView(Color.clear),
+                center: AnyView(Color.clear),
+                trailing: AnyView(Color.clear),
+                layout: .init(leadingWidth: 201, trailingWidth: 320,
+                              leadingVisible: left, trailingVisible: false),
+                background: fill,
+                fillsCenterUntilSurfaceReady: true,
+                trackedSurfaces: [surface]
+            )
+            shell.layoutSubtreeIfNeeded()
+        }
+
+        update(true)
+        // Surface initially fills the old centerHost bounds (799pt wide, starting at x=201 in shell).
+        surface.frame = NSRect(x: 0, y: 0, width: 799, height: 600)
+        shell.centerHost.addSubview(surface)
+        surface.notifyEnclosingTerminalShellBackdrop()
+        let initialPath = try #require(shell.chromeBackdrop.path)
+        #expect(initialPath.contains(.init(x: 100, y: 300)))
+        #expect(!initialPath.contains(.init(x: 500, y: 300)))
+
+        // Collapse left sidebar while surface still holds its previous frame (201..1000 in shell):
+        // the newly exposed 0..201 strip must be filled, while the ready surface must not double-blend.
+        surface.frame = NSRect(x: 201, y: 0, width: 799, height: 600)
+        update(false)
+        let collapsedPath = try #require(shell.chromeBackdrop.path)
+        #expect(collapsedPath.contains(.init(x: 100, y: 300)),
+                "Exposed strip after sidebar collapse must be covered by chromeBackdrop")
+        #expect(!collapsedPath.contains(.init(x: 600, y: 300)),
+                "Ready surface area must not be double-painted")
+
+        // Once the surface catches up to fill centerHost, chromeBackdrop hides completely.
+        surface.frame = NSRect(x: 0, y: 0, width: 1_000, height: 600)
+        shell.refreshCenterBackdrop()
+        #expect(shell.chromeBackdrop.isHidden)
+
+        // When a docked Quick Input composer covers the bottom 165pt and the ready surface
+        // fills dock.contentHost (the top 435pt), chromeBackdrop must not double-blend behind
+        // the docked composer.
+        let dock = AgentQuickInputDockContainer.Container(frame: NSRect(x: 0, y: 0, width: 1_000, height: 600))
+        dock.update(
+            content: AnyView(Color.clear),
+            composer: AnyView(Color.clear),
+            queue: AnyView(Color.clear),
+            composerHeight: 165,
+            queueHeight: 0,
+            layoutMode: .dockedOrFloatingFallback
+        )
+        dock.layoutSubtreeIfNeeded()
+        surface.removeFromSuperview()
+        surface.frame = dock.contentHost.bounds
+        dock.contentHost.addSubview(surface)
+        shell.centerHost.addSubview(dock)
+        shell.refreshCenterBackdrop()
+        #expect(shell.chromeBackdrop.isHidden)
+    }
+
+    @Test func nativeLeadingSidebarRetainsSharedHostAcrossCollapseAndUnregistersWhenDisabled() throws {
+        let delegate = try #require(NSApp.delegate as? AppDelegate)
+        var config = Ghostty.SurfaceConfiguration()
+        config.command = "/bin/sleep 60"
+        let controller = TerminalController(delegate.ghostty, withBaseConfig: config, tabLayout: .vertical)
+        let terminalWindow = try #require(controller.window)
+        defer { terminalWindow.delegate = nil; terminalWindow.close() }
+
+        controller.tabLayoutState = VerticalTabWindowLayoutState(isSidebarVisible: true)
+        controller.tabLayoutState.updateTabs([controller], selectedID: ObjectIdentifier(controller))
+        let host = controller.tabLayoutState.sidebarHost
+
+        let shell = TerminalShellNativeView(frame: .init(x: 0, y: 0, width: 1_000, height: 600))
+        terminalWindow.contentView = shell
+
+        let spec = NativeLeadingSidebarSpec(
+            configuration: NativeTabSidebarConfiguration(
+                controller: controller,
+                layoutState: controller.tabLayoutState,
+                statusStore: delegate.tabActivities,
+                backgroundColor: .black
+            ),
+            divider: AnyView(Color.clear)
+        )
+
+        func update(visible: Bool, nativeSpec: NativeLeadingSidebarSpec?) {
+            shell.update(
+                leading: AnyView(EmptyView()),
+                center: AnyView(Color.clear),
+                trailing: AnyView(Color.clear),
+                layout: .init(leadingWidth: 241, trailingWidth: 320,
+                              leadingVisible: visible, trailingVisible: false),
+                leadingSidebar: nativeSpec
+            )
+            shell.layoutSubtreeIfNeeded()
+        }
+
+        update(visible: true, nativeSpec: spec)
+        let container = try #require(shell.leadingSidebarContainer)
+        #expect(!container.isHidden)
+        #expect(host.mountCount == 1)
+        #expect(host.liveView?.superview === container)
+
+        // Collapse hides the container without destroying NativeTabSidebarHostingView.
+        update(visible: false, nativeSpec: spec)
+        #expect(shell.leadingSidebarContainer === container)
+        #expect(container.isHidden)
+        #expect(host.liveView != nil)
+        #expect(host.mountCount == 1)
+
+        // Re-expanding reuses the same live sidebar host with zero rebuilds.
+        update(visible: true, nativeSpec: spec)
+        #expect(shell.leadingSidebarContainer === container)
+        #expect(!container.isHidden)
+        #expect(host.mountCount == 1)
+        #expect(host.liveView?.superview === container)
+
+        // Switching out of vertical tabs (nativeSpec == nil) unregisters and tears down cleanly.
+        update(visible: false, nativeSpec: nil)
+        #expect(shell.leadingSidebarContainer == nil)
+    }
+
+    @Test func sidebarToggleAnimationUsesEaseOutAndResizeTransaction() throws {
+        let shell = TerminalShellNativeView(frame: .init(x: 0, y: 0, width: 1_000, height: 600))
+        shell.animationsEnabledOverride = true
+        let window = NSWindow(
+            contentRect: .init(x: 0, y: 0, width: 1_000, height: 600),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = shell
+        defer { window.contentView = nil; window.close() }
+
+        var beginCount = 0
+        var endCount = 0
+        let beginToken = NotificationCenter.default.addObserver(
+            forName: TerminalSurfaceResizeInteraction.didBegin,
+            object: window,
+            queue: nil
+        ) { _ in beginCount += 1 }
+        let endToken = NotificationCenter.default.addObserver(
+            forName: TerminalSurfaceResizeInteraction.didEnd,
+            object: window,
+            queue: nil
+        ) { _ in endCount += 1 }
+        defer {
+            NotificationCenter.default.removeObserver(beginToken)
+            NotificationCenter.default.removeObserver(endToken)
+        }
+
+        func update(_ left: Bool, _ right: Bool) {
+            shell.update(
+                leading: AnyView(Color.red),
+                center: AnyView(Color.clear),
+                trailing: AnyView(Color.blue),
+                layout: .init(leadingWidth: 201, trailingWidth: 320,
+                              leadingVisible: left, trailingVisible: right)
+            )
+            shell.layoutSubtreeIfNeeded()
+        }
+
+        // Initial mount snaps without animating or starting a resize transaction.
+        update(true, false)
+        #expect(!shell.isAnimatingTransition)
+        #expect(beginCount == 0)
+        #expect(endCount == 0)
+        #expect(shell.centerHost.frame.minX == 201)
+
+        // Collapsing left sidebar starts an ease-out animation wrapped in a resize transaction.
+        let startTime = CACurrentMediaTime()
+        update(false, false)
+        #expect(shell.isAnimatingTransition)
+        #expect(beginCount == 1)
+        #expect(endCount == 0)
+        #expect(shell.leadingHost?.isHidden == false)
+
+        // Halfway through 165ms, cubic ease-out has progressed ~87.5%.
+        shell.stepTransitionForTesting(now: startTime + 0.0825)
+        #expect(shell.isAnimatingTransition)
+        #expect(shell.centerHost.frame.minX > 0 && shell.centerHost.frame.minX < 60)
+
+        // Past 165ms, transition completes, hides sidebar, and commits resize transaction once.
+        shell.stepTransitionForTesting(now: startTime + 0.25)
+        #expect(!shell.isAnimatingTransition)
+        #expect(shell.centerHost.frame == NSRect(x: 0, y: 0, width: 1_000, height: 600))
+        #expect(shell.leadingHost?.isHidden == true)
+        #expect(beginCount == 1)
+        #expect(endCount == 1)
     }
 
     @Test func removedProviderEvictsCachedNativeContentWhileHidden() {

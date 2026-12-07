@@ -449,6 +449,23 @@ struct TerminalShellLayoutContainer<Content: View>: View {
     var body: some View {
         let leftVisible = showsTabSidebar && layoutState.isSidebarVisible
         let rightVisible = layoutState.isInspectorVisible && !inspectorRegistry.isEmpty
+        let leadingSidebarSpec: NativeLeadingSidebarSpec? = showsTabSidebar
+            ? NativeLeadingSidebarSpec(
+                configuration: NativeTabSidebarConfiguration(
+                    controller: controller,
+                    layoutState: layoutState,
+                    statusStore: statusStore,
+                    backgroundColor: NSColor(backgroundColor),
+                    backgroundOpacity: 0
+                ),
+                divider: AnyView(VerticalTabSidebarDivider(
+                    controller: controller,
+                    layoutState: layoutState,
+                    color: controller.sidebarDividerColor,
+                    background: .clear
+                ))
+            )
+            : nil
         NativeTerminalShell(
             leadingWidth: presentedSidebarWidth + TerminalShellStyle.dividerWidth,
             trailingWidth: preferredInspectorWidth,
@@ -462,16 +479,8 @@ struct TerminalShellLayoutContainer<Content: View>: View {
             isEditorCoveringSurface: { [weak controller] surfaceID in
                 controller?.editorWorkspaceStore.isEditorCovering(surfaceID: surfaceID) ?? false
             },
-            leading: AnyView(HStack(spacing: 0) {
-                SharedTerminalTabSidebar(
-                    controller: controller, layoutState: layoutState,
-                    statusStore: statusStore, backgroundColor: backgroundColor
-                )
-                VerticalTabSidebarDivider(
-                    controller: controller, layoutState: layoutState,
-                    color: controller.sidebarDividerColor, background: .clear
-                )
-            }),
+            leadingSidebar: leadingSidebarSpec,
+            leading: AnyView(EmptyView()),
             center: AnyView(AgentQuickInputDock(
                 controller: controller, model: controller.quickInputModel
             ) {

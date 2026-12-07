@@ -547,6 +547,90 @@ struct AgentQuickInputDockContainerTests {
         #expect(container.composerHost.isHidden)
     }
 
+    @Test func dockedQuickInputToggleAnimatesEaseOutWithResizeTransaction() {
+        let container = AgentQuickInputDockContainer.Container(
+            frame: NSRect(x: 0, y: 0, width: 800, height: 600)
+        )
+        container.animationsEnabledOverride = true
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = container
+        defer { window.contentView = nil; window.close() }
+
+        var beginCount = 0
+        var endCount = 0
+        let beginToken = NotificationCenter.default.addObserver(
+            forName: TerminalSurfaceResizeInteraction.didBegin,
+            object: window,
+            queue: nil
+        ) { _ in beginCount += 1 }
+        let endToken = NotificationCenter.default.addObserver(
+            forName: TerminalSurfaceResizeInteraction.didEnd,
+            object: window,
+            queue: nil
+        ) { _ in endCount += 1 }
+        defer {
+            NotificationCenter.default.removeObserver(beginToken)
+            NotificationCenter.default.removeObserver(endToken)
+        }
+
+        func update(height: CGFloat) {
+            container.update(
+                content: AnyView(Color.clear),
+                composer: AnyView(Color.clear),
+                queue: AnyView(Color.clear),
+                composerHeight: height,
+                queueHeight: 0,
+                layoutMode: .dockedOrFloatingFallback
+            )
+            container.layoutSubtreeIfNeeded()
+        }
+
+        // Initial mount snaps without animating.
+        update(height: 0)
+        #expect(!container.isAnimatingTransition)
+        #expect(beginCount == 0)
+        #expect(endCount == 0)
+
+        // Expanding docked Quick Input animates with ease-out and wraps in a resize transaction.
+        let openStart = CACurrentMediaTime()
+        update(height: 165)
+        #expect(container.isAnimatingTransition)
+        #expect(beginCount == 1)
+        #expect(endCount == 0)
+
+        container.stepTransitionForTesting(now: openStart + 0.0825)
+        #expect(container.isAnimatingTransition)
+        #expect(container.contentHost.frame.minY > 100 && container.contentHost.frame.minY < 165)
+        #expect(!container.composerHost.isHidden)
+
+        container.stepTransitionForTesting(now: openStart + 0.25)
+        #expect(!container.isAnimatingTransition)
+        #expect(container.contentHost.frame == NSRect(x: 0, y: 165, width: 800, height: 435))
+        #expect(container.composerHost.frame == NSRect(x: 0, y: 0, width: 800, height: 165))
+        #expect(beginCount == 1)
+        #expect(endCount == 1)
+
+        // Collapsing docked Quick Input animates back to full height and commits once.
+        let closeStart = CACurrentMediaTime()
+        update(height: 0)
+        #expect(container.isAnimatingTransition)
+        #expect(beginCount == 2)
+        #expect(endCount == 1)
+
+        container.stepTransitionForTesting(now: closeStart + 0.25)
+        #expect(!container.isAnimatingTransition)
+        #expect(container.contentHost.frame == NSRect(x: 0, y: 0, width: 800, height: 600))
+        #expect(container.composerHost.isHidden)
+        #expect(beginCount == 2)
+        #expect(endCount == 2)
+    }
+
     @Test func shortPaneFallsBackToFloatingOverlayWithoutShrinkingContentHost() {
         let container = AgentQuickInputDockContainer.Container(
             frame: NSRect(x: 0, y: 0, width: 800, height: 240)

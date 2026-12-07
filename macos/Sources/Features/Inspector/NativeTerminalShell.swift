@@ -2,6 +2,102 @@ import AppKit
 import Combine
 import SwiftUI
 
+/// Native specification for hosting `VerticalTabSidebarContainer` directly
+/// inside `TerminalShellNativeView` without a SwiftUI `NSViewRepresentable`
+/// wrapper, so collapsing hides the sidebar instead of tearing it down.
+struct NativeLeadingSidebarSpec {
+    let configuration: NativeTabSidebarConfiguration
+    let divider: AnyView
+}
+
+/// Display-synced cubic ease-out transition driver (165ms) used by
+/// `TerminalShellNativeView` and `AgentQuickInputDockContainer.Container` to
+/// smoothly animate sidebar, Inspector, and Quick Input layout changes.
+@MainActor
+final class ShellLayoutTransitionAnimator {
+    static let defaultDuration: TimeInterval = 0.165
+
+    private var startTime: CFTimeInterval = 0
+    private var duration: TimeInterval = defaultDuration
+    private var displayLinkObj: AnyObject?
+    private var fallbackTimer: Timer?
+    private var onTick: ((CGFloat) -> Void)?
+    private var onComplete: (() -> Void)?
+    private(set) var isRunning = false
+
+    static func cubicEaseOut(_ t: CGFloat) -> CGFloat {
+        let clamped = min(max(t, 0), 1)
+        let inv = 1 - clamped
+        return 1 - inv * inv * inv
+    }
+
+    func start(
+        in view: NSView,
+        duration: TimeInterval = defaultDuration,
+        onTick: @escaping (CGFloat) -> Void,
+        onComplete: @escaping () -> Void
+    ) {
+        stop()
+        self.duration = max(0.001, duration)
+        self.startTime = CACurrentMediaTime()
+        self.onTick = onTick
+        self.onComplete = onComplete
+        self.isRunning = true
+
+        if #available(macOS 14.0, *) {
+            let link = view.displayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+            link.add(to: .main, forMode: .common)
+            displayLinkObj = link
+        } else {
+            let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.step() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            fallbackTimer = timer
+        }
+    }
+
+    func stop() {
+        isRunning = false
+        if #available(macOS 14.0, *), let link = displayLinkObj as? CADisplayLink {
+            link.invalidate()
+        }
+        displayLinkObj = nil
+        fallbackTimer?.invalidate()
+        fallbackTimer = nil
+        onTick = nil
+        onComplete = nil
+    }
+
+    @available(macOS 14.0, *)
+    @objc private func handleDisplayLink(_ link: CADisplayLink) {
+        step()
+    }
+
+    func step(now: CFTimeInterval = CACurrentMediaTime()) {
+        guard isRunning else { return }
+        let elapsed = max(0, now - startTime)
+        let rawProgress = CGFloat(min(1, elapsed / duration))
+        let eased = Self.cubicEaseOut(rawProgress)
+        let tick = onTick
+        let complete = onComplete
+        if rawProgress >= 1 {
+            stop()
+            tick?(1)
+            complete?()
+        } else {
+            tick?(eased)
+        }
+    }
+
+    deinit {
+        if #available(macOS 14.0, *), let link = displayLinkObj as? CADisplayLink {
+            link.invalidate()
+        }
+        fallbackTimer?.invalidate()
+    }
+}
+
 /// Only this native container assigns the three shell frames. Hosted leaves
 /// cannot feed their fitting sizes back into the terminal's available geometry.
 struct NativeTerminalShell: NSViewControllerRepresentable {
@@ -15,6 +111,7 @@ struct NativeTerminalShell: NSViewControllerRepresentable {
     var fillsCenterUntilSurfaceReady = false
     var trackedSurfaces: [Ghostty.SurfaceView] = []
     var isEditorCoveringSurface: ((UUID) -> Bool)?
+    var leadingSidebar: NativeLeadingSidebarSpec?
     let leading: AnyView
     let center: AnyView
     let trailing: AnyView
@@ -28,6 +125,12 @@ struct NativeTerminalShell: NSViewControllerRepresentable {
             layoutState: layoutState,
             enabled: tracksLiveInspectorWidth
         )
+        let resolvedLeadingSidebar = leadingSidebar.map { spec in
+            NativeLeadingSidebarSpec(
+                configuration: spec.configuration,
+                divider: AnyView(spec.divider.environment(\.self, context.environment))
+            )
+        }
         controller.update(
             leading: AnyView(leading.environment(\.self, context.environment)),
             center: AnyView(center.environment(\.self, context.environment)),
@@ -37,7 +140,8 @@ struct NativeTerminalShell: NSViewControllerRepresentable {
             background: NSColor(chromeBackground),
             fillsCenterUntilSurfaceReady: fillsCenterUntilSurfaceReady,
             trackedSurfaces: trackedSurfaces,
-            isEditorCoveringSurface: isEditorCoveringSurface
+            isEditorCoveringSurface: isEditorCoveringSurface,
+            leadingSidebar: resolvedLeadingSidebar
         )
     }
 
@@ -83,13 +187,15 @@ final class TerminalShellController: NSViewController {
                 layout: TerminalShellGeometry, background: NSColor = .clear,
                 fillsCenterUntilSurfaceReady: Bool = false,
                 trackedSurfaces: [Ghostty.SurfaceView] = [],
-                isEditorCoveringSurface: ((UUID) -> Bool)? = nil) {
+                isEditorCoveringSurface: ((UUID) -> Bool)? = nil,
+                leadingSidebar: NativeLeadingSidebarSpec? = nil) {
         _ = view
         container.update(leading: leading, center: center, trailing: trailing,
                          layout: layout, background: background,
                          fillsCenterUntilSurfaceReady: fillsCenterUntilSurfaceReady,
                          trackedSurfaces: trackedSurfaces,
-                         isEditorCoveringSurface: isEditorCoveringSurface)
+                         isEditorCoveringSurface: isEditorCoveringSurface,
+                         leadingSidebar: leadingSidebar)
     }
 }
 
@@ -115,13 +221,27 @@ final class TerminalShellNativeView: NSView {
 
     let chromeBackdrop = CAShapeLayer()
     private(set) var leadingHost: NSHostingView<AnyView>?
+    private(set) var leadingSidebarContainer: VerticalTabSidebarContainer?
+    private(set) var leadingDividerHost: NSHostingView<AnyView>?
     private(set) var trailingHost: NSHostingView<AnyView>?
     let centerHost = NSHostingView(rootView: AnyView(EmptyView()))
     private(set) var rootViewUpdateCount = 0
+    private var usesNativeLeadingSidebar = false
     private var leadingWidth: CGFloat = 0
     private var trailingWidth: CGFloat = 0
     private var leadingVisible = false
     private var trailingVisible = false
+    private var presentedLeadingWidth: CGFloat = 0
+    private var presentedTrailingWidth: CGFloat = 0
+    private var leadingAnimStart: CGFloat = 0
+    private var leadingAnimTarget: CGFloat = 0
+    private var trailingAnimStart: CGFloat = 0
+    private var trailingAnimTarget: CGFloat = 0
+    private var hasAppliedInitialLayout = false
+    private let transitionAnimator = ShellLayoutTransitionAnimator()
+    private weak var activeResizeTransactionWindow: NSWindow?
+    var animationsEnabledOverride: Bool?
+    var isAnimatingTransition: Bool { transitionAnimator.isRunning }
     private var fillsCenterUntilSurfaceReady = false
     private var isEditorCoveringSurface: ((UUID) -> Bool)?
     private var surfaceObservations: [ObjectIdentifier: SurfaceObservation] = [:]
@@ -150,7 +270,10 @@ final class TerminalShellNativeView: NSView {
         if let windowObservation { NotificationCenter.default.removeObserver(windowObservation) }
         windowObservation = nil
         lastContentResponder = nil
-        guard let window else { return }
+        guard let window else {
+            cancelTransitionIfNeeded()
+            return
+        }
         windowObservation = NotificationCenter.default.addObserver(
             forName: NSWindow.didUpdateNotification, object: window, queue: .main
         ) { [weak self] _ in
@@ -159,6 +282,9 @@ final class TerminalShellNativeView: NSView {
     }
 
     deinit {
+        if let activeWindow = activeResizeTransactionWindow {
+            TerminalSurfaceResizeInteraction.end(in: activeWindow)
+        }
         if let windowObservation { NotificationCenter.default.removeObserver(windowObservation) }
         if let editorCoverageObservation { NotificationCenter.default.removeObserver(editorCoverageObservation) }
         surfaceObservations.values.forEach { $0.invalidate() }
@@ -169,6 +295,13 @@ final class TerminalShellNativeView: NSView {
         chromeBackdrop.contentsScale = window?.backingScaleFactor ?? 1
     }
 
+    private var shouldAnimateTransitions: Bool {
+        if let override = animationsEnabledOverride { return override }
+        guard !OMGApplicationEnvironment.isRunningTests else { return false }
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return false }
+        return window != nil && bounds.width > 0 && bounds.height > 0
+    }
+
     private func rememberContentResponder() {
         if let responder = window?.firstResponder as? NSView,
            responder.isDescendant(of: centerHost), !responder.isHiddenOrHasHiddenAncestor {
@@ -176,11 +309,26 @@ final class TerminalShellNativeView: NSView {
         }
     }
 
+    private func restoreContentResponderIfInside(_ view: NSView?) {
+        guard let view, let responder = window?.firstResponder as? NSView,
+              responder.isDescendant(of: view) else { return }
+        if let previous = lastContentResponder, previous.window === window,
+           previous.isDescendant(of: centerHost), !previous.isHiddenOrHasHiddenAncestor {
+            window?.makeFirstResponder(previous)
+        } else {
+            window?.makeFirstResponder(nil)
+        }
+    }
+
     func update(leading: AnyView, center: AnyView, trailing: AnyView,
                 layout: TerminalShellGeometry, background: NSColor = .clear,
                 fillsCenterUntilSurfaceReady: Bool = false,
                 trackedSurfaces: [Ghostty.SurfaceView] = [],
-                isEditorCoveringSurface: ((UUID) -> Bool)? = nil) {
+                isEditorCoveringSurface: ((UUID) -> Bool)? = nil,
+                leadingSidebar: NativeLeadingSidebarSpec? = nil) {
+        let previousLeadingVisible = self.leadingVisible
+        let previousTrailingVisible = self.trailingVisible
+
         self.leadingWidth = layout.leadingWidth
         self.trailingWidth = layout.trailingWidth
         self.leadingVisible = layout.leadingVisible
@@ -196,15 +344,32 @@ final class TerminalShellNativeView: NSView {
         rememberContentResponder()
         rootViewUpdateCount += 1
         centerHost.rootView = center
-        updateHost(&leadingHost, content: leading, visible: layout.leadingVisible)
-        updateHost(&trailingHost, content: trailing, visible: layout.trailingVisible)
-        // The existing tab-group sidebar owns one shared live list. Preserve
-        // its unregister-on-collapse contract until the separate tab migration.
-        if !layout.leadingVisible, let host = leadingHost {
-            host.rootView = AnyView(EmptyView())
-            host.removeFromSuperview()
-            leadingHost = nil
+
+        updateLeadingViews(
+            nativeSpec: leadingSidebar,
+            fallbackContent: leading,
+            visible: layout.leadingVisible
+        )
+        updateHost(&trailingHost, content: trailing, visible: layout.trailingVisible, hideImmediately: false)
+
+        let leadingToggled = hasAppliedInitialLayout && (previousLeadingVisible != layout.leadingVisible)
+        let trailingToggled = hasAppliedInitialLayout && (previousTrailingVisible != layout.trailingVisible)
+        let width = max(0, bounds.width)
+        let targetLeft = resolvedTargetLeadingWidth(totalWidth: width)
+        let targetRight = resolvedTargetTrailingWidth(totalWidth: width, leading: targetLeft)
+
+        if (leadingToggled || trailingToggled) && shouldAnimateTransitions {
+            startTransition(targetLeft: targetLeft, targetRight: targetRight)
+        } else if transitionAnimator.isRunning {
+            leadingAnimTarget = targetLeft
+            trailingAnimTarget = targetRight
+        } else {
+            presentedLeadingWidth = targetLeft
+            presentedTrailingWidth = targetRight
+            syncSidebarHiddenStates()
         }
+
+        hasAppliedInitialLayout = true
         needsLayout = true
     }
 
@@ -213,6 +378,10 @@ final class TerminalShellNativeView: NSView {
     func setTrailingWidth(_ width: CGFloat) {
         guard trailingWidth != width else { return }
         trailingWidth = width
+        if transitionAnimator.isRunning {
+            let totalWidth = max(0, bounds.width)
+            trailingAnimTarget = resolvedTargetTrailingWidth(totalWidth: totalWidth, leading: leadingAnimTarget)
+        }
         needsLayout = true
     }
 
@@ -221,6 +390,138 @@ final class TerminalShellNativeView: NSView {
     func refreshCenterBackdrop() {
         guard fillsCenterUntilSurfaceReady else { return }
         updateChromeBackdropPath()
+    }
+
+    /// Advances an active transition deterministically (used in unit tests).
+    func stepTransitionForTesting(now: CFTimeInterval) {
+        transitionAnimator.step(now: now)
+    }
+
+    private func startTransition(targetLeft: CGFloat, targetRight: CGFloat) {
+        leadingAnimStart = presentedLeadingWidth
+        leadingAnimTarget = targetLeft
+        trailingAnimStart = presentedTrailingWidth
+        trailingAnimTarget = targetRight
+
+        // Keep any visible or animating sidebar unhidden during the slide.
+        if leadingVisible || presentedLeadingWidth > 0 {
+            if usesNativeLeadingSidebar {
+                leadingSidebarContainer?.isHidden = false
+                leadingDividerHost?.isHidden = false
+            } else {
+                leadingHost?.isHidden = false
+            }
+        }
+        if trailingVisible || presentedTrailingWidth > 0 {
+            trailingHost?.isHidden = false
+        }
+
+        if activeResizeTransactionWindow == nil, let window {
+            activeResizeTransactionWindow = window
+            TerminalSurfaceResizeInteraction.begin(in: window)
+        }
+
+        transitionAnimator.start(
+            in: self,
+            duration: ShellLayoutTransitionAnimator.defaultDuration,
+            onTick: { [weak self] eased in
+                guard let self else { return }
+                self.presentedLeadingWidth =
+                    self.leadingAnimStart + (self.leadingAnimTarget - self.leadingAnimStart) * eased
+                self.presentedTrailingWidth =
+                    self.trailingAnimStart + (self.trailingAnimTarget - self.trailingAnimStart) * eased
+                self.applyLayoutSynchronously()
+            },
+            onComplete: { [weak self] in
+                guard let self else { return }
+                let width = max(0, self.bounds.width)
+                self.presentedLeadingWidth = self.resolvedTargetLeadingWidth(totalWidth: width)
+                self.presentedTrailingWidth = self.resolvedTargetTrailingWidth(
+                    totalWidth: width,
+                    leading: self.presentedLeadingWidth
+                )
+                self.syncSidebarHiddenStates()
+                self.applyLayoutSynchronously()
+                self.endResizeTransactionIfNeeded()
+            }
+        )
+    }
+
+    private func cancelTransitionIfNeeded() {
+        guard transitionAnimator.isRunning || activeResizeTransactionWindow != nil else { return }
+        transitionAnimator.stop()
+        let width = max(0, bounds.width)
+        presentedLeadingWidth = resolvedTargetLeadingWidth(totalWidth: width)
+        presentedTrailingWidth = resolvedTargetTrailingWidth(totalWidth: width, leading: presentedLeadingWidth)
+        syncSidebarHiddenStates()
+        endResizeTransactionIfNeeded()
+    }
+
+    private func endResizeTransactionIfNeeded() {
+        guard let window = activeResizeTransactionWindow else { return }
+        activeResizeTransactionWindow = nil
+        TerminalSurfaceResizeInteraction.end(in: window)
+    }
+
+    private func syncSidebarHiddenStates() {
+        let hideLeading = !leadingVisible && presentedLeadingWidth <= 0.5
+        let hideTrailing = !trailingVisible && presentedTrailingWidth <= 0.5
+        if usesNativeLeadingSidebar {
+            leadingSidebarContainer?.isHidden = hideLeading
+            leadingDividerHost?.isHidden = hideLeading
+        } else {
+            leadingHost?.isHidden = hideLeading
+        }
+        trailingHost?.isHidden = hideTrailing
+    }
+
+    private func updateLeadingViews(
+        nativeSpec: NativeLeadingSidebarSpec?,
+        fallbackContent: AnyView,
+        visible: Bool
+    ) {
+        if let spec = nativeSpec {
+            usesNativeLeadingSidebar = true
+            if let fallback = leadingHost {
+                fallback.rootView = AnyView(EmptyView())
+                fallback.removeFromSuperview()
+                leadingHost = nil
+            }
+            if leadingSidebarContainer == nil, visible {
+                let container = VerticalTabSidebarContainer(frame: .zero)
+                addSubview(container)
+                leadingSidebarContainer = container
+
+                let divider = NSHostingView(rootView: spec.divider)
+                divider.sizingOptions = []
+                addSubview(divider)
+                leadingDividerHost = divider
+            }
+            if let container = leadingSidebarContainer {
+                container.configure(
+                    controller: spec.configuration.controller,
+                    owner: spec.configuration.layoutState.sidebarHost,
+                    content: spec.configuration
+                )
+                leadingDividerHost?.rootView = spec.divider
+            }
+            if !visible {
+                restoreContentResponderIfInside(leadingSidebarContainer)
+                restoreContentResponderIfInside(leadingDividerHost)
+            }
+        } else {
+            usesNativeLeadingSidebar = false
+            if let container = leadingSidebarContainer {
+                container.owner?.unregister(container)
+                container.removeFromSuperview()
+                leadingSidebarContainer = nil
+            }
+            if let divider = leadingDividerHost {
+                divider.removeFromSuperview()
+                leadingDividerHost = nil
+            }
+            updateHost(&leadingHost, content: fallbackContent, visible: visible, hideImmediately: false)
+        }
     }
 
     private func syncEditorCoverageObservation(enabled: Bool) {
@@ -293,7 +594,12 @@ final class TerminalShellNativeView: NSView {
         }
     }
 
-    private func updateHost(_ host: inout NSHostingView<AnyView>?, content: AnyView, visible: Bool) {
+    private func updateHost(
+        _ host: inout NSHostingView<AnyView>?,
+        content: AnyView,
+        visible: Bool,
+        hideImmediately: Bool = true
+    ) {
         if host == nil, visible {
             let created = NSHostingView(rootView: content)
             created.sizingOptions = []
@@ -304,41 +610,95 @@ final class TerminalShellNativeView: NSView {
             // presenter can stop provider work while keeping the cached views.
             host?.rootView = content
         }
-        if !visible, let host, let responder = window?.firstResponder as? NSView,
-           responder.isDescendant(of: host) {
-            if let previous = lastContentResponder, previous.window === window,
-               previous.isDescendant(of: centerHost), !previous.isHiddenOrHasHiddenAncestor {
-                window?.makeFirstResponder(previous)
+        if !visible {
+            restoreContentResponderIfInside(host)
+        }
+        if hideImmediately {
+            host?.isHidden = !visible
+        }
+    }
+
+    private func resolvedTargetLeadingWidth(totalWidth: CGFloat) -> CGFloat {
+        leadingVisible ? min(max(0, leadingWidth), totalWidth) : 0
+    }
+
+    private func resolvedTargetTrailingWidth(totalWidth: CGFloat, leading: CGFloat) -> CGFloat {
+        trailingVisible ? min(
+            max(0, totalWidth - leading),
+            TerminalShellStyle.presentedInspectorWidth(
+                preferred: trailingWidth, totalWidth: totalWidth, leadingWidth: leading
+            ) + TerminalShellStyle.dividerWidth
+        ) : 0
+    }
+
+    private func currentLeftAndRightWidths() -> (left: CGFloat, right: CGFloat) {
+        let width = max(0, bounds.width)
+        if !transitionAnimator.isRunning {
+            presentedLeadingWidth = resolvedTargetLeadingWidth(totalWidth: width)
+            presentedTrailingWidth = resolvedTargetTrailingWidth(
+                totalWidth: width,
+                leading: presentedLeadingWidth
+            )
+        }
+        let left = min(max(0, presentedLeadingWidth), width)
+        let right = min(max(0, presentedTrailingWidth), max(0, width - left))
+        return (left, right)
+    }
+
+    @discardableResult
+    private func applyFrames() -> (left: CGFloat, right: CGFloat) {
+        let width = max(0, bounds.width)
+        let height = max(0, bounds.height)
+        let (left, right) = currentLeftAndRightWidths()
+        let fullLeading = min(max(0, leadingWidth), width)
+
+        if left > 0 || leadingVisible {
+            if usesNativeLeadingSidebar {
+                let dividerW = min(TerminalShellStyle.dividerWidth, fullLeading)
+                let sidebarW = max(0, fullLeading - dividerW)
+                let originX = left - fullLeading
+                setFrame(NSRect(x: originX, y: 0, width: sidebarW, height: height), on: leadingSidebarContainer)
+                setFrame(NSRect(x: originX + sidebarW, y: 0, width: dividerW, height: height), on: leadingDividerHost)
             } else {
-                window?.makeFirstResponder(nil)
+                let hostWidth = transitionAnimator.isRunning ? max(fullLeading, left) : left
+                setFrame(NSRect(x: left - hostWidth, y: 0, width: hostWidth, height: height), on: leadingHost)
             }
         }
-        host?.isHidden = !visible
+        setFrame(NSRect(x: left, y: 0, width: max(0, width - left - right), height: height), on: centerHost)
+        if right > 0 || trailingVisible {
+            let targetLeading = resolvedTargetLeadingWidth(totalWidth: width)
+            let fullTrailing = min(
+                max(0, width - targetLeading),
+                TerminalShellStyle.presentedInspectorWidth(
+                    preferred: trailingWidth, totalWidth: width, leadingWidth: targetLeading
+                ) + TerminalShellStyle.dividerWidth
+            )
+            let hostWidth = transitionAnimator.isRunning ? max(fullTrailing, right) : right
+            setFrame(NSRect(x: width - right, y: 0, width: hostWidth, height: height), on: trailingHost)
+        }
+        return (left, right)
+    }
+
+    private func applyLayoutSynchronously() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let (left, right) = applyFrames()
+        centerHost.layoutSubtreeIfNeeded()
+        updateChromeBackdropPath(left: left, right: right)
+        CATransaction.commit()
     }
 
     override func layout() {
+        // Assign shell frames BEFORE super.layout() so centerHost and its
+        // nested QuickInput / SurfaceScrollView subtree lay out synchronously
+        // at the new geometry in the same AppKit display pass.
+        let (left, right) = applyFrames()
         super.layout()
-        let width = max(0, bounds.width)
-        let left = leadingVisible ? min(max(0, leadingWidth), width) : 0
-        let right = trailingVisible ? min(width - left, TerminalShellStyle.presentedInspectorWidth(
-            preferred: trailingWidth, totalWidth: width, leadingWidth: left
-        ) + TerminalShellStyle.dividerWidth) : 0
-        if leadingVisible {
-            setFrame(NSRect(x: 0, y: 0, width: left, height: bounds.height), on: leadingHost)
-        }
-        setFrame(NSRect(x: left, y: 0, width: max(0, width - left - right), height: bounds.height), on: centerHost)
-        if trailingVisible {
-            setFrame(NSRect(x: width - right, y: 0, width: right, height: bounds.height), on: trailingHost)
-        }
         updateChromeBackdropPath(left: left, right: right)
     }
 
     private func updateChromeBackdropPath() {
-        let width = max(0, bounds.width)
-        let left = leadingVisible ? min(max(0, leadingWidth), width) : 0
-        let right = trailingVisible ? min(width - left, TerminalShellStyle.presentedInspectorWidth(
-            preferred: trailingWidth, totalWidth: width, leadingWidth: left
-        ) + TerminalShellStyle.dividerWidth) : 0
+        let (left, right) = currentLeftAndRightWidths()
         updateChromeBackdropPath(left: left, right: right)
     }
 
@@ -346,12 +706,13 @@ final class TerminalShellNativeView: NSView {
         let width = max(0, bounds.width)
         let centerRect = CGRect(x: left, y: 0, width: max(0, width - left - right), height: bounds.height)
         // One color/compositing owner for both sidebars. The center stays empty
-        // once a terminal surface presents its own IOSurface so translucent
-        // frames are never painted twice, while pre-first-frame panes receive
-        // a matching fallback fill to prevent transparent cold-startup flashes.
+        // once terminal surfaces (and any docked Quick Input composers) cover it
+        // so translucent frames are never painted twice, while uncovered strips
+        // (cold startup, unready splits, or sidebar collapse) receive a matching
+        // fallback fill to prevent transparent flashes.
         let path = CGMutablePath()
-        if leadingVisible && left > 0 { path.addRect(.init(x: 0, y: 0, width: left, height: bounds.height)) }
-        if trailingVisible && right > 0 {
+        if left > 0 { path.addRect(.init(x: 0, y: 0, width: left, height: bounds.height)) }
+        if right > 0 {
             path.addRect(.init(x: width - right, y: 0, width: right, height: bounds.height))
         }
         for rect in centerBackdropRects(in: centerRect) {
@@ -379,16 +740,78 @@ final class TerminalShellNativeView: NSView {
         guard !mounted.isEmpty else {
             return [centerRect]
         }
-        // Once surfaces are mounted, cover only those still waiting for their
-        // first IOSurface frame (and not already painted by an error/editor overlay).
-        var rects: [CGRect] = []
-        for surface in mounted where !isSurfaceCovered(surface) {
+        // Compute the complement of `centerRect` not covered by valid-sized
+        // ready surfaces or visible docked Quick Input composers so newly
+        // exposed strips (e.g. sidebar collapse) never flash transparent,
+        // while ready surfaces and docked composers are never double-blended.
+        var coveredRects: [CGRect] = []
+        for surface in mounted where isSurfaceCovered(surface) {
             let rect = surface.convert(surface.bounds, to: self).intersection(centerRect)
             if !rect.isNull && !rect.isEmpty {
-                rects.append(rect)
+                coveredRects.append(rect)
             }
         }
+        for rect in visibleDockedComposerRects(in: centerRect) {
+            coveredRects.append(rect)
+        }
+        return Self.subtractRects(coveredRects, from: centerRect)
+    }
+
+    private func visibleDockedComposerRects(in centerRect: CGRect) -> [CGRect] {
+        var rects: [CGRect] = []
+        func collect(from view: NSView) {
+            guard !view.isHidden else { return }
+            if let dock = view as? AgentQuickInputDockContainer.Container,
+               dock.isDocked,
+               !dock.composerHost.isHidden,
+               !dock.composerHost.bounds.isEmpty {
+                let rect = dock.composerHost.convert(dock.composerHost.bounds, to: self)
+                    .intersection(centerRect)
+                if !rect.isNull && !rect.isEmpty {
+                    rects.append(rect)
+                }
+            }
+            for subview in view.subviews {
+                collect(from: subview)
+            }
+        }
+        collect(from: centerHost)
         return rects
+    }
+
+    static func subtractRects(_ holes: [CGRect], from base: CGRect) -> [CGRect] {
+        guard !base.isNull, !base.isEmpty else { return [] }
+        var remaining = [base]
+        let minExtent: CGFloat = 0.5
+        for hole in holes where !hole.isNull && !hole.isEmpty {
+            var next: [CGRect] = []
+            for rect in remaining {
+                let cut = rect.intersection(hole)
+                if cut.isNull || cut.isEmpty {
+                    next.append(rect)
+                    continue
+                }
+                if cut.minY - rect.minY > minExtent {
+                    next.append(CGRect(x: rect.minX, y: rect.minY,
+                                       width: rect.width, height: cut.minY - rect.minY))
+                }
+                if rect.maxY - cut.maxY > minExtent {
+                    next.append(CGRect(x: rect.minX, y: cut.maxY,
+                                       width: rect.width, height: rect.maxY - cut.maxY))
+                }
+                if cut.minX - rect.minX > minExtent {
+                    next.append(CGRect(x: rect.minX, y: cut.minY,
+                                       width: cut.minX - rect.minX, height: cut.height))
+                }
+                if rect.maxX - cut.maxX > minExtent {
+                    next.append(CGRect(x: cut.maxX, y: cut.minY,
+                                       width: rect.maxX - cut.maxX, height: cut.height))
+                }
+            }
+            remaining = next
+            if remaining.isEmpty { break }
+        }
+        return remaining
     }
 
     private func isSurfaceCovered(_ surface: Ghostty.SurfaceView) -> Bool {

@@ -243,6 +243,7 @@ final class TerminalShellNativeView: NSView {
     private var trailingAnimStart: CGFloat = 0
     private var trailingAnimTarget: CGFloat = 0
     private var hasAppliedInitialLayout = false
+    private var wasSelectedInTabGroup = false
     private let transitionAnimator = ShellLayoutTransitionAnimator()
     private weak var activeResizeTransactionWindow: NSWindow?
     var animationsEnabledOverride: Bool?
@@ -276,13 +277,22 @@ final class TerminalShellNativeView: NSView {
         windowObservation = nil
         lastContentResponder = nil
         guard let window else {
+            wasSelectedInTabGroup = false
             cancelTransitionIfNeeded()
             return
         }
+        wasSelectedInTabGroup = window.isSelectedInTabGroup
         windowObservation = NotificationCenter.default.addObserver(
             forName: NSWindow.didUpdateNotification, object: window, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.rememberContentResponder() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let window = self.window, !window.isSelectedInTabGroup {
+                    self.wasSelectedInTabGroup = false
+                    self.cancelTransitionIfNeeded()
+                }
+                self.rememberContentResponder()
+            }
         }
     }
 
@@ -300,11 +310,20 @@ final class TerminalShellNativeView: NSView {
         chromeBackdrop.contentsScale = window?.backingScaleFactor ?? 1
     }
 
+    private var isSelectedInTabGroup: Bool {
+        window?.isSelectedInTabGroup ?? false
+    }
+
     private var shouldAnimateTransitions: Bool {
         if let override = animationsEnabledOverride { return override }
         guard !OMGApplicationEnvironment.isRunningTests else { return false }
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return false }
-        return window != nil && bounds.width > 0 && bounds.height > 0
+        guard let window, bounds.width > 0, bounds.height > 0 else { return false }
+        // Only animate sidebar toggles on a window that was already the active
+        // selected tab before this update. Background tabs and tabs just
+        // becoming selected must snap synchronously to the shared layout state
+        // so switching tabs never plays a catch-up slide/retract animation.
+        return window.isVisible && window.isSelectedInTabGroup && wasSelectedInTabGroup
     }
 
     private func rememberContentResponder() {
@@ -383,6 +402,7 @@ final class TerminalShellNativeView: NSView {
         }
 
         hasAppliedInitialLayout = true
+        wasSelectedInTabGroup = isSelectedInTabGroup
         needsLayout = true
     }
 
@@ -392,34 +412,44 @@ final class TerminalShellNativeView: NSView {
     func prepareLeadingSidebarForPresentation(
         leadingWidth: CGFloat,
         leadingVisible: Bool,
+        trailingWidth: CGFloat? = nil,
+        trailingVisible: Bool? = nil,
         background: NSColor,
         spec: NativeLeadingSidebarSpec
     ) {
+        cancelTransitionIfNeeded()
         self.leadingWidth = leadingWidth
         self.leadingVisible = leadingVisible
+        if let trailingWidth { self.trailingWidth = trailingWidth }
+        if let trailingVisible { self.trailingVisible = trailingVisible }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         chromeBackdrop.fillColor = background.cgColor
         CATransaction.commit()
 
         let width = max(0, bounds.width)
-        let targetLeft = resolvedTargetLeadingWidth(totalWidth: width)
-        if !transitionAnimator.isRunning {
-            presentedLeadingWidth = targetLeft
-        }
-        let leadingFrameWidth = transitionAnimator.isRunning
-            ? min(max(0, presentedLeadingWidth), width)
-            : targetLeft
+        let targetLeft = width > 0
+            ? resolvedTargetLeadingWidth(totalWidth: width)
+            : (leadingVisible ? max(0, leadingWidth) : 0)
+        let targetRight = width > 0
+            ? resolvedTargetTrailingWidth(totalWidth: width, leading: targetLeft)
+            : (self.trailingVisible ? max(0, self.trailingWidth) : 0)
+        presentedLeadingWidth = targetLeft
+        presentedTrailingWidth = targetRight
         updateLeadingViews(
             nativeSpec: spec,
             fallbackContent: AnyView(EmptyView()),
             visible: leadingVisible,
-            presentedLeadingWidth: leadingFrameWidth
+            presentedLeadingWidth: targetLeft
         )
-        if !transitionAnimator.isRunning {
-            syncSidebarHiddenStates()
+        syncSidebarHiddenStates()
+        hasAppliedInitialLayout = true
+        wasSelectedInTabGroup = isSelectedInTabGroup
+        if width > 0 {
+            applyLayoutSynchronously()
+        } else {
+            needsLayout = true
         }
-        applyLayoutSynchronously()
     }
 
     /// Updates the Inspector width directly in AppKit during a live resize drag

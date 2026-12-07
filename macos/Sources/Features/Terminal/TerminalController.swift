@@ -3562,6 +3562,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             controller.prepareLeadingSidebarForPresentation(in: tabGroup)
         }
         tabGroup?.selectedWindow = targetWindow
+        if targetWindow.styleMask.contains(.fullScreen) {
+            targetWindow.contentView?.superview?.layoutSubtreeIfNeeded()
+            controller.prepareLeadingSidebarForPresentation(in: tabGroup)
+        }
         controller.markTabActivated()
         // Key status alone does not guarantee native tab/front ordering.
         targetWindow.makeKeyAndOrderFront(nil)

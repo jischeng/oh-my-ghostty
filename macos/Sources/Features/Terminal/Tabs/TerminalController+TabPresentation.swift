@@ -136,9 +136,15 @@ extension TerminalController {
                 background: .clear
             ))
         )
+        let appDelegate = NSApp.delegate as? AppDelegate
+        let trailingVisible = sharedState.isInspectorVisible
+            && (appDelegate?.inspectorRegistry.isEmpty == false)
+        let trailingWidth = sharedState.effectiveInspectorWidth + TerminalShellStyle.dividerWidth
         shell.prepareLeadingSidebarForPresentation(
             leadingWidth: sharedState.sidebarWidth + TerminalShellStyle.dividerWidth,
             leadingVisible: sharedState.isSidebarVisible,
+            trailingWidth: trailingWidth,
+            trailingVisible: trailingVisible,
             background: NSColor(terminalChromeBackground),
             spec: spec
         )

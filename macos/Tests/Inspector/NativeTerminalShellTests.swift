@@ -621,4 +621,49 @@ struct NativeTerminalShellTests {
         #expect(terminal.tabLayoutState.sidebarHost.mountCount == 1)
         #expect(hostingView.sidebar.refreshCount == 1)
     }
+
+    @Test func backgroundTabDoesNotAnimateSidebarTransitionWhenSelected() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate)
+        var configuration = Ghostty.SurfaceConfiguration()
+        configuration.command = "sleep 30"
+        let first = TerminalController(app.ghostty, withBaseConfig: configuration, tabLayout: .vertical)
+        let second = TerminalController(app.ghostty, withBaseConfig: configuration, tabLayout: .vertical)
+        let firstWindow = try #require(first.window)
+        let secondWindow = try #require(second.window)
+        defer {
+            firstWindow.delegate = nil; firstWindow.close()
+            secondWindow.delegate = nil; secondWindow.close()
+        }
+
+        firstWindow.setContentSize(NSSize(width: 1_000, height: 600))
+        secondWindow.setContentSize(NSSize(width: 1_000, height: 600))
+        firstWindow.addTabbedWindowSafely(secondWindow, ordered: .above)
+        firstWindow.tabGroup?.selectedWindow = firstWindow
+
+        let shell = TerminalShellNativeView(frame: NSRect(x: 0, y: 0, width: 1_000, height: 600))
+        secondWindow.contentView = shell
+        defer { secondWindow.contentView = nil }
+
+        // Initial layout while `secondWindow` is unselected with sidebar hidden.
+        shell.update(
+            leading: AnyView(Color.red),
+            center: AnyView(Color.clear),
+            trailing: AnyView(Color.blue),
+            layout: .init(leadingWidth: 201, trailingWidth: 320, leadingVisible: false, trailingVisible: false)
+        )
+        #expect(!shell.isAnimatingTransition)
+
+        // Switching to `secondWindow` with updated sidebar visibility must snap
+        // synchronously instead of starting a catch-up slide animation.
+        firstWindow.tabGroup?.selectedWindow = secondWindow
+        shell.update(
+            leading: AnyView(Color.red),
+            center: AnyView(Color.clear),
+            trailing: AnyView(Color.blue),
+            layout: .init(leadingWidth: 201, trailingWidth: 320, leadingVisible: true, trailingVisible: true)
+        )
+        shell.layoutSubtreeIfNeeded()
+        #expect(!shell.isAnimatingTransition)
+        #expect(shell.centerHost.frame.minX == 201)
+    }
 }

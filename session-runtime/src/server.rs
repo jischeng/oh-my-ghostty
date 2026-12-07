@@ -2045,7 +2045,17 @@ pub fn serve_managed(
                 terminate_group(master, child.id(), libc::SIGKILL);
             }
             if let Some(status) = child.try_wait()? {
-                exited = Some(status.code().unwrap_or(-1));
+                #[cfg(unix)]
+                let code = {
+                    use std::os::unix::process::ExitStatusExt;
+                    status
+                        .code()
+                        .or_else(|| status.signal().map(|sig| 128i32.saturating_add(sig)))
+                        .unwrap_or(-1)
+                };
+                #[cfg(not(unix))]
+                let code = status.code().unwrap_or(-1);
+                exited = Some(code);
                 #[cfg(unix)]
                 {
                     use std::os::unix::process::ExitStatusExt;

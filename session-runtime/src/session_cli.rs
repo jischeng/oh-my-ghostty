@@ -81,8 +81,29 @@ fn digest(value: &str) -> String {
 pub(crate) use omg_session_runtime::{
     canonical_snapshot_revision, current_snapshot_revision, valid_revision,
 };
+fn resolve_omgd_executable() -> Option<PathBuf> {
+    let exe = env::current_exe().ok()?;
+    let resolved = fs::canonicalize(&exe).unwrap_or(exe);
+    if resolved.file_name().and_then(|n| n.to_str()) == Some("omgd") {
+        return Some(resolved);
+    }
+    if let Some(dir) = resolved.parent() {
+        let same_dir = dir.join("omgd");
+        if same_dir.is_file() {
+            return Some(same_dir);
+        }
+        if let Some(resources) = dir.parent() {
+            let bundled = resources.join("session-runtime/omgd");
+            if bundled.is_file() {
+                return Some(bundled);
+            }
+        }
+    }
+    Some(resolved)
+}
+
 pub(crate) fn current_revision() -> String {
-    if let Ok(exe) = env::current_exe() {
+    if let Some(exe) = resolve_omgd_executable() {
         if let Some(dir) = exe.parent() {
             for name in ["revision", "verified"] {
                 if let Ok(text) = fs::read_to_string(dir.join(name)) {
@@ -238,7 +259,7 @@ fn resolve_local_broker_binary(
         if current_installed.is_file() {
             return Some(current_installed);
         }
-        if let Ok(exe) = env::current_exe() {
+        if let Some(exe) = resolve_omgd_executable() {
             return Some(exe);
         }
     }
@@ -855,7 +876,7 @@ impl Descriptor {
             // Re-adopt existing holders with their pinned broker, falling back to
             // the active helper binary if a historical pinned copy is missing.
             let binary = resolve_local_broker_binary(&support, Some(&self.revision), true)
-                .or_else(|| env::current_exe().ok())
+                .or_else(resolve_omgd_executable)
                 .unwrap_or_else(|| {
                     support
                         .join("session-runtime/versions")

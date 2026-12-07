@@ -27,11 +27,18 @@ pub const CLOSE: u8 = b'K';
 pub const EXIT: u8 = b'X';
 pub const CLAIM: u8 = b'W';
 pub const ACKNOWLEDGE: u8 = b'C';
+extern crate self as omg_session_runtime;
+
 pub mod activity;
 pub mod client;
 pub mod gc;
 pub mod holder;
 pub mod inline;
+pub mod omgd;
+pub(crate) use omgd::{ensure_host_with, stage_or_resolve_local_helper, tunnel_child};
+pub mod mobile;
+pub mod omg_cli;
+pub mod session_cli;
 pub(crate) mod terminal_output;
 unsafe extern "C" {
     fn omg_vt_new_with_pixels_scrollback(

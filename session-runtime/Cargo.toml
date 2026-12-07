@@ -18,3 +18,7 @@ tokio-tungstenite = "0.28"
 [[bin]]
 name = "omgd"
 path = "src/main.rs"
+
+[[bin]]
+name = "omg"
+path = "src/bin/omg.rs"

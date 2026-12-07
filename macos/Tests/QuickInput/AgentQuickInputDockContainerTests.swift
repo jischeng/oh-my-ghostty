@@ -1336,4 +1336,95 @@ struct AgentQuickInputDockContainerTests {
         #expect(QuickInputFooterLayoutMode.compact.showsPrimaryActionTitle)
         #expect(!QuickInputFooterLayoutMode.iconOnly.showsPrimaryActionTitle)
     }
+
+    @Test func dockedTransitionCompletionFreezesCommittedSurfaceBeforeResizeEndAndSkipsPlainShell() async throws {
+        let app = try #require(NSApp.delegate as? AppDelegate)
+        let ghosttyApp = try #require(app.ghostty.app)
+        var configuration = Ghostty.SurfaceConfiguration()
+        configuration.command = "/bin/sleep 30"
+        configuration.workingDirectory = "/tmp"
+
+        let surface = Ghostty.SurfaceView(ghosttyApp, baseConfig: configuration)
+        let container = AgentQuickInputDockContainer.Container(
+            frame: NSRect(x: 0, y: 0, width: 800, height: 600)
+        )
+        container.animationsEnabledOverride = true
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = container
+        defer { window.contentView = nil; window.close() }
+
+        var events: [String] = []
+        surface.onRenderFreezeChangeForTesting = { frozen in
+            events.append(frozen ? "freeze" : "unfreeze")
+        }
+        let endToken = NotificationCenter.default.addObserver(
+            forName: TerminalSurfaceResizeInteraction.didEnd,
+            object: window,
+            queue: nil
+        ) { _ in
+            events.append("resizeEnd")
+        }
+        defer { NotificationCenter.default.removeObserver(endToken) }
+
+        func update(height: CGFloat) {
+            container.update(
+                content: AnyView(MountProbe { surface }),
+                composer: AnyView(Color.clear),
+                queue: AnyView(Color.clear),
+                composerHeight: height,
+                queueHeight: 0,
+                layoutMode: .dockedOrFloatingFallback
+            )
+            container.layoutSubtreeIfNeeded()
+        }
+
+        // Initial mount with plain shell (`requiresCommittedDockResize == false`).
+        update(height: 0)
+        #expect(!surface.requiresCommittedDockResize)
+        #expect(container.isPendingDockedOpen)
+
+        let plainOpenStart = CACurrentMediaTime()
+        update(height: 165)
+        #expect(!container.isPendingDockedOpen)
+        container.stepTransitionForTesting(now: plainOpenStart + 0.25)
+        #expect(events == ["resizeEnd"])
+
+        let plainCloseStart = CACurrentMediaTime()
+        update(height: 0)
+        container.stepTransitionForTesting(now: plainCloseStart + 0.25)
+        #expect(events == ["resizeEnd", "resizeEnd"])
+
+        // Enable committed dock resize (remote/TUI surface): both expand and collapse must freeze
+        // BEFORE `TerminalSurfaceResizeInteraction.didEnd` fires, then release after timeout or interrupt.
+        events.removeAll()
+        let connection = try GitSSHConnection(destination: "devbox")
+        surface.runtimeDescriptor = SessionRuntimeDescriptor(
+            connection: connection,
+            revision: "test",
+            policy: .init()
+        )
+        #expect(surface.requiresCommittedDockResize)
+
+        let expandStart = CACurrentMediaTime()
+        update(height: 165)
+        container.stepTransitionForTesting(now: expandStart + 0.25)
+        #expect(events == ["freeze", "resizeEnd"])
+        try await waitForAppKit(timeout: .seconds(1)) {
+            events == ["freeze", "resizeEnd", "unfreeze"]
+        }
+
+        events.removeAll()
+        let collapseStart = CACurrentMediaTime()
+        update(height: 0)
+        container.stepTransitionForTesting(now: collapseStart + 0.25)
+        #expect(events == ["freeze", "resizeEnd"])
+        surface.releaseAllRenderFreezes()
+        #expect(events == ["freeze", "resizeEnd", "unfreeze"])
+    }
 }

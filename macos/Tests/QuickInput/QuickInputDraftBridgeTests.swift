@@ -932,8 +932,20 @@ struct QuickInputDraftBridgeTests {
 
     @Test func quickInputImportFreezeSettleDelayRespectsMinimumAndDockedSlide() {
         #expect(TerminalController.quickInputImportFreezeSettleDelay(dockedSlideRemaining: 0) == .milliseconds(70))
-        #expect(TerminalController.quickInputImportFreezeSettleDelay(dockedSlideRemaining: 0.03) == .milliseconds(70))
-        #expect(TerminalController.quickInputImportFreezeSettleDelay(dockedSlideRemaining: 0.12) == .milliseconds(120))
+        #expect(TerminalController.quickInputImportFreezeSettleDelay(dockedSlideRemaining: 0.03) == .milliseconds(150))
+        #expect(TerminalController.quickInputImportFreezeSettleDelay(dockedSlideRemaining: 0.12) == .milliseconds(240))
+        #expect(
+            TerminalController.quickInputImportFreezeSettleDelay(
+                dockedSlideRemaining: 0,
+                pendingDockedOpen: true
+            ) == .milliseconds(285)
+        )
+        #expect(
+            TerminalController.quickInputImportFreezeSettleDelay(
+                dockedSlideRemaining: 0.05,
+                pendingDockedOpen: true
+            ) == .milliseconds(170)
+        )
     }
 
     @Test func quickInputImportAndReplaceManageRenderFreezeLifecycle() async throws {

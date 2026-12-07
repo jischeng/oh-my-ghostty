@@ -222,11 +222,22 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         private var floatingTransitionExpanding = false
         private let transitionAnimator = ShellLayoutTransitionAnimator()
         private weak var activeResizeTransactionWindow: NSWindow?
+        static let postResizeCommitFreezeDuration: TimeInterval = 0.120
+
         var animationsEnabledOverride: Bool?
         var isAnimatingTransition: Bool { transitionAnimator.isRunning }
         var remainingDockedTransitionDuration: TimeInterval {
             guard transitionAnimator.isRunning, !isFloatingComposerTransition else { return 0 }
             return transitionAnimator.remainingDuration
+        }
+        /// True when the container is eligible for an animated docked transition
+        /// that has not yet been applied by SwiftUI.
+        var isPendingDockedOpen: Bool {
+            !isDocked
+                && requestedComposerHeight == 0
+                && !transitionAnimator.isRunning
+                && shouldAnimateTransitions
+                && canDockInFlow(safeWidth: max(0, bounds.width), safeHeight: max(0, bounds.height))
         }
         var keepsComposerVisibleForCollapse: Bool {
             transitionAnimator.isRunning || (requestedComposerHeight > 0 && shouldAnimateTransitions)
@@ -515,6 +526,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                             for: self.requestedComposerHeight
                         )
                         self.applyAccessoryFramesSynchronously()
+                        self.acquirePostResizeRenderFreezeIfNeeded()
                         self.endResizeTransactionIfNeeded()
                         self.scheduleFrameProbeReportsIfNeeded()
                     }
@@ -555,6 +567,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
 
         private func cancelTransitionIfNeeded(applyFramesBeforeEnd: Bool = false) {
             guard transitionAnimator.isRunning || activeResizeTransactionWindow != nil else { return }
+            let wasDockedTransition = !isFloatingComposerTransition
             transitionAnimator.stop()
             isFloatingComposerTransition = false
             composerAnimProgress = 1
@@ -562,6 +575,9 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             presentedComposerHeight = resolvedDockedComposerHeight(for: requestedComposerHeight)
             if applyFramesBeforeEnd {
                 applyAccessoryFramesSynchronously()
+                if wasDockedTransition {
+                    acquirePostResizeRenderFreezeIfNeeded()
+                }
             }
             endResizeTransactionIfNeeded()
             scheduleFrameProbeReportsIfNeeded()
@@ -578,6 +594,30 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                 }
             }
             schedule(in: composerHost)
+        }
+
+        private func acquirePostResizeRenderFreezeIfNeeded() {
+            guard activeResizeTransactionWindow != nil else { return }
+            for surface in committedDockResizeSurfaces() {
+                surface.acquireRenderFreeze(timeout: Self.postResizeCommitFreezeDuration)
+            }
+        }
+
+        private func committedDockResizeSurfaces() -> [Ghostty.SurfaceView] {
+            var surfaces: [Ghostty.SurfaceView] = []
+            func collect(in view: NSView) {
+                if let surface = view as? Ghostty.SurfaceView {
+                    if surface.requiresCommittedDockResize {
+                        surfaces.append(surface)
+                    }
+                    return
+                }
+                for subview in view.subviews {
+                    collect(in: subview)
+                }
+            }
+            collect(in: contentHost)
+            return surfaces
         }
 
         private func endResizeTransactionIfNeeded() {

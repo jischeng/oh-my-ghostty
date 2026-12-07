@@ -91,14 +91,30 @@ extension TerminalController {
         presentQuickInput(for: surface, requestFocus: true)
     }
 
-    static let quickInputLocalFreezeTimeout: TimeInterval = 0.3
+    static let quickInputLocalFreezeTimeout: TimeInterval = 0.45
     static let quickInputRemoteFreezeTimeout: TimeInterval = 0.7
     static let quickInputRemoteImportFreezeSettleDelay: Duration = .milliseconds(50)
     static let quickInputReplaceFreezeSettleDelay: Duration = .milliseconds(100)
 
-    static func quickInputImportFreezeSettleDelay(dockedSlideRemaining: TimeInterval) -> Duration {
-        let seconds = max(0.070, dockedSlideRemaining)
-        return .milliseconds(Int((seconds * 1000).rounded(.up)))
+    static func quickInputImportFreezeSettleDelay(
+        dockedSlideRemaining: TimeInterval,
+        pendingDockedOpen: Bool = false
+    ) -> Duration {
+        let minimumSettleMs = 70
+        let postCommitSettleMs = Int(
+            (AgentQuickInputDockContainer.Container.postResizeCommitFreezeDuration * 1000).rounded()
+        )
+        let slideRemainingMs: Int = if dockedSlideRemaining > 0 {
+            Int((dockedSlideRemaining * 1000).rounded(.up))
+        } else if pendingDockedOpen {
+            Int((ShellLayoutTransitionAnimator.defaultDuration * 1000).rounded())
+        } else {
+            0
+        }
+        let totalMs = slideRemainingMs > 0
+            ? max(minimumSettleMs, slideRemainingMs + postCommitSettleMs)
+            : minimumSettleMs
+        return .milliseconds(totalMs)
     }
 
     func cancelQuickInputDraftImport() {
@@ -289,8 +305,11 @@ extension TerminalController {
                         let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
                         self.quickInputModel.setStatusMessage(strings.quickInputDraftImported)
                     }
+                    let dockContainer = surface.enclosingDockContainer()
+                    let slideRemaining = dockContainer?.remainingDockedTransitionDuration ?? 0
                     let settleDelay = Self.quickInputImportFreezeSettleDelay(
-                        dockedSlideRemaining: surface.enclosingDockContainer()?.remainingDockedTransitionDuration ?? 0
+                        dockedSlideRemaining: slideRemaining,
+                        pendingDockedOpen: slideRemaining == 0 && (dockContainer?.isPendingDockedOpen ?? false)
                     )
                     if settleDelay > .zero {
                         try? await Task.sleep(for: settleDelay)

@@ -165,6 +165,7 @@ pub const StreamHandler = struct {
         had_scrollback: bool = false,
         pre_cursor_y: terminal.size.CellCountInt = 0,
         saw_erase_below: bool = false,
+        erase_below_y: ?terminal.size.CellCountInt = null,
         saw_full_clear: bool = false,
         held_sync_output: bool = false,
         scroll_save: ?ScrollSave = null,
@@ -2261,6 +2262,27 @@ pub const StreamHandler = struct {
         return true;
     }
 
+    fn screenHasBlankErasedRegion(
+        screen: *const terminal.Screen,
+        start_y: terminal.size.CellCountInt,
+    ) bool {
+        const rows = screen.pages.rows;
+        const erased_rows = rows -| start_y;
+        if (erased_rows < 4 or @as(usize, erased_rows) * 2 <= @as(usize, rows)) {
+            return false;
+        }
+        var y: terminal.size.CellCountInt = start_y;
+        while (y < rows) : (y += 1) {
+            const pin = screen.pages.pin(.{ .active = .{ .y = y } }) orelse continue;
+            const page = pin.node.page();
+            const rac = pin.rowAndCell();
+            for (rac.row.cells.ptr(page.memory)[0..page.size.cols]) |cell| {
+                if (!cell.isEmpty()) return false;
+            }
+        }
+        return true;
+    }
+
     pub fn setSynchronizedOutput(self: *StreamHandler, enabled: bool) void {
         if (enabled) {
             const now = std.Io.Timestamp.now(global.io(), .awake);
@@ -2392,6 +2414,10 @@ pub const StreamHandler = struct {
         const tui_held_sync = tui_active and self.tui_wipe_hold.held_sync_output;
         const existing_saw_erase = (if (self.post_resize.active) self.post_resize.saw_erase_below else false) or
             (tui_active and self.tui_wipe_hold.saw_erase_below);
+        const existing_erase_below_y: ?terminal.size.CellCountInt = if (self.post_resize.active)
+            self.post_resize.erase_below_y
+        else
+            null;
         const existing_saw_clear = (if (self.post_resize.active) self.post_resize.saw_full_clear else false) or
             (tui_active and self.tui_wipe_hold.saw_full_clear);
         const existing_held_sync = (if (self.post_resize.active) self.post_resize.held_sync_output else false) or
@@ -2418,6 +2444,7 @@ pub const StreamHandler = struct {
             .had_scrollback = existing_had_sb or (pre_sb.total > pre_sb.len) or tui_had_content,
             .pre_cursor_y = @max(existing_pre_cursor_y, pre_cursor_y),
             .saw_erase_below = existing_saw_erase,
+            .erase_below_y = existing_erase_below_y,
             .saw_full_clear = existing_saw_clear,
             .held_sync_output = existing_held_sync,
             .scroll_save = new_save,
@@ -2534,7 +2561,12 @@ pub const StreamHandler = struct {
             self.post_resize.pre_cursor_y >= 4;
         if (!had_substantial_content) return false;
 
-        return screenIsNearlyBlankWipe(self.terminal.screens.active);
+        const screen = self.terminal.screens.active;
+        if (screenIsNearlyBlankWipe(screen)) return true;
+        if (self.post_resize.erase_below_y) |erase_y| {
+            if (screenHasBlankErasedRegion(screen, erase_y)) return true;
+        }
+        return false;
     }
 
     fn isLikelyPostResizeTuiWipe(self: *const StreamHandler) bool {
@@ -2636,13 +2668,28 @@ pub const StreamHandler = struct {
             const now = std.Io.Timestamp.now(global.io(), .awake);
             switch (mode) {
                 .below => {
+                    const screen = self.terminal.screens.active;
                     const sync_active = self.terminal.modes.get(.synchronized_output);
-                    const full_screen_wipe = (self.post_resize.had_scrollback or
+                    const substantial = self.post_resize.had_scrollback or
                         self.post_resize.pre_cursor_y >= 4 or
-                        screenHasSubstantialContent(self.terminal.screens.active)) and
-                        self.terminal.screens.active.cursor.y <= 3;
-                    if (sync_active or full_screen_wipe) {
+                        screenHasSubstantialContent(screen);
+                    const start_y = if (screen.cursor.x == 0)
+                        screen.cursor.y
+                    else
+                        screen.cursor.y +| 1;
+                    const erased_rows = screen.pages.rows -| start_y;
+                    const is_large_partial_wipe = substantial and
+                        erased_rows >= 4 and
+                        @as(usize, erased_rows) * 2 > @as(usize, screen.pages.rows);
+                    const full_screen_wipe = substantial and screen.cursor.y <= 3;
+                    if (sync_active or full_screen_wipe or is_large_partial_wipe) {
                         self.post_resize.saw_erase_below = true;
+                        if (is_large_partial_wipe) {
+                            self.post_resize.erase_below_y = if (self.post_resize.erase_below_y) |prev|
+                                @min(prev, start_y)
+                            else
+                                start_y;
+                        }
                         if (hold_active and !sync_active) {
                             self.holdPostResizeSyncOutput(now);
                         }
@@ -2729,6 +2776,7 @@ pub const StreamHandler = struct {
         self.restorePostResizeScroll();
         if (self.post_resize.scroll_save == null or max_fresh > 0) {
             self.post_resize.saw_erase_below = false;
+            self.post_resize.erase_below_y = null;
             self.post_resize.saw_full_clear = false;
         }
         self.post_resize.held_sync_output = false;
@@ -2771,6 +2819,7 @@ pub const StreamHandler = struct {
             self.terminal.modes.set(.synchronized_output, false);
         }
         self.post_resize.held_sync_output = false;
+        self.post_resize.erase_below_y = null;
         self.post_resize.deadline = null;
         self.post_resize.hard_deadline = null;
 
@@ -4107,4 +4156,58 @@ test "StreamHandler: terminal.Stream osc_unknown_max_bytes forwards OSC 26 and d
         .truncated = false,
         .terminator = .bel,
     });
+}
+
+test "StreamHandler: post-resize holds large partial-screen CSI J (>50% viewport) with scrollback until repainted" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+
+    var env: PostResizeTestHarness = undefined;
+    try env.init(alloc, 40, 30);
+    defer env.deinit(alloc);
+
+    // Populate scrollback (> 30 rows) and establish TUI state (mode 2026 seen).
+    env.stream.nextSlice("\x1b[?2026h");
+    try env.writeLines(60);
+    env.stream.nextSlice("prompt-line\x1b[?2026l");
+    try testing.expect(env.terminal.screens.active.pages.total_rows > env.terminal.screens.active.pages.rows);
+
+    // Resize to 30 rows (simulating docked QuickInput resize commit).
+    try env.resize(alloc, 40, 26, true);
+
+    // 1) Small bottom-area CSI J (<= 50% of 26 rows: row 13 -> 13/26 == 50%) outside mode 2026
+    // must NOT synthetically freeze synchronized_output.
+    env.stream.nextSlice("\x1b[?25l\x1b[14;1H\x1b[J");
+    try testing.expect(!env.terminal.modes.get(.synchronized_output));
+    try testing.expect(!env.handler().post_resize.held_sync_output);
+
+    // 2) Large partial-screen CSI J from row 5 (> 50% of 26 rows: 21/26 == 80.7%) outside mode 2026
+    // MUST hold post_resize synchronized_output even when cursor.y > 3 and scrollback exists.
+    env.stream.nextSlice("\x1b[6;1H\x1b[J");
+    try testing.expect(env.terminal.modes.get(.synchronized_output));
+    try testing.expect(env.handler().post_resize.held_sync_output);
+    try testing.expect(env.handler().post_resize.saw_erase_below);
+    try testing.expectEqual(@as(?terminal.size.CellCountInt, 5), env.handler().post_resize.erase_below_y);
+
+    // Showing cursor while rows 5..25 are still blank keeps holding synchronized_output.
+    env.stream.nextSlice("\x1b[?25h");
+    try testing.expect(env.terminal.modes.get(.synchronized_output));
+    try testing.expect(env.handler().post_resize.held_sync_output);
+
+    // Repainting content into the erased region + cursor show releases immediately.
+    env.stream.nextSlice("\x1b[?25l\x1b[6;1Hredrawn-tui-body\r\nfooter\x1b[?25h");
+    try testing.expect(!env.terminal.modes.get(.synchronized_output));
+    try testing.expect(!env.handler().post_resize.held_sync_output);
+    try testing.expectEqual(@as(?terminal.size.CellCountInt, null), env.handler().post_resize.erase_below_y);
+
+    // 3) Two-phase DEC 2026 partial-screen wipe from row 5 (Phase 1 leaves rows 5..25 blank)
+    // holds across DECRST 2026 until Phase 2 repaints rows 5..25.
+    try env.resize(alloc, 40, 28, true);
+    env.stream.nextSlice("\x1b[?2026h\x1b[6;1H\x1b[J\x1b[?2026l");
+    try testing.expect(env.terminal.modes.get(.synchronized_output));
+    try testing.expect(env.handler().post_resize.held_sync_output);
+
+    env.stream.nextSlice("\x1b[?2026h\x1b[6;1Hphase-2-tui-content\x1b[?2026l");
+    try testing.expect(!env.terminal.modes.get(.synchronized_output));
+    try testing.expect(!env.handler().post_resize.held_sync_output);
 }

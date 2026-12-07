@@ -765,10 +765,13 @@ final class TerminalShellNativeView: NSView {
                dock.isDocked,
                !dock.composerHost.isHidden,
                !dock.composerHost.bounds.isEmpty {
-                let rect = dock.composerHost.convert(dock.composerHost.bounds, to: self)
-                    .intersection(centerRect)
-                if !rect.isNull && !rect.isEmpty {
-                    rects.append(rect)
+                let visibleComposer = dock.composerHost.frame.intersection(dock.bounds)
+                if !visibleComposer.isNull && !visibleComposer.isEmpty {
+                    let rect = dock.convert(visibleComposer, to: self)
+                        .intersection(centerRect)
+                    if !rect.isNull && !rect.isEmpty {
+                        rects.append(rect)
+                    }
                 }
             }
             for subview in view.subviews {

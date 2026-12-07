@@ -957,6 +957,66 @@ struct AgentQuickInputDockContainerTests {
         #expect(container.composerShadowLayer.isHidden)
         try await Task.sleep(for: .milliseconds(25))
         #expect(hideCallbackCount == 1)
+
+        // Mid-flight reversal during floating expand must NOT snap alpha/shadow to 1.0 before fading out.
+        let reopenStart = CACurrentMediaTime()
+        update(height: 165)
+        container.stepTransitionForTesting(now: reopenStart + 0.04)
+        let midExpandAlpha = container.composerHost.alphaValue
+        let midExpandY = container.composerHost.frame.minY
+        #expect(midExpandAlpha > 0.1 && midExpandAlpha < 0.9)
+
+        let reverseCloseStart = CACurrentMediaTime()
+        update(height: 0)
+        #expect(container.isAnimatingTransition)
+        #expect(abs(container.composerHost.alphaValue - midExpandAlpha) < 0.01)
+        #expect(abs(Double(container.composerShadowLayer.opacity) - Double(midExpandAlpha)) < 0.01)
+        #expect(abs(container.composerHost.frame.minY - midExpandY) < 0.01)
+
+        // Mid-flight reversal during floating collapse must NOT snap alpha/shadow to 0 before fading back in.
+        container.stepTransitionForTesting(now: reverseCloseStart + 0.04)
+        let midCollapseAlpha = container.composerHost.alphaValue
+        let midCollapseY = container.composerHost.frame.minY
+        #expect(midCollapseAlpha > 0.05 && midCollapseAlpha < midExpandAlpha)
+
+        let reverseOpenStart = CACurrentMediaTime()
+        update(height: 165)
+        #expect(container.isAnimatingTransition)
+        #expect(abs(container.composerHost.alphaValue - midCollapseAlpha) < 0.01)
+        #expect(abs(Double(container.composerShadowLayer.opacity) - Double(midCollapseAlpha)) < 0.01)
+        #expect(abs(container.composerHost.frame.minY - midCollapseY) < 0.01)
+        #expect(hideCallbackCount == 1)
+
+        container.stepTransitionForTesting(now: reverseOpenStart + 0.25)
+        #expect(!container.isAnimatingTransition)
+        #expect(container.composerHost.alphaValue == 1)
+        #expect(abs(container.composerShadowLayer.opacity - 1) < 0.001)
+        #expect(hideCallbackCount == 1)
+    }
+
+    @Test func closingAlreadyHiddenZeroWidthComposerStillInvokesHideCallback() async throws {
+        let container = AgentQuickInputDockContainer.Container(frame: .zero)
+        var hideCallbackCount = 0
+        func update(height: CGFloat) {
+            container.update(
+                content: AnyView(Color.clear),
+                composer: AnyView(Color.clear),
+                queue: AnyView(Color.clear),
+                composerHeight: height,
+                queueHeight: 0,
+                onComposerDidHide: { hideCallbackCount += 1 },
+                layoutMode: .dockedOrFloatingFallback
+            )
+            container.layoutSubtreeIfNeeded()
+        }
+
+        update(height: 0)
+        update(height: 165)
+        #expect(container.composerHost.isHidden)
+        update(height: 0)
+        #expect(container.composerHost.isHidden)
+        try await Task.sleep(for: .milliseconds(25))
+        #expect(hideCallbackCount == 1)
     }
 
     @Test func shortPaneFallsBackToFloatingOverlayWithoutShrinkingContentHost() {

@@ -405,7 +405,18 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             }
 
             hasAppliedInitialLayout = true
+            let wasComposerHidden = composerHost.isHidden
             let backdropChanged = applyAccessoryFrames(notifyBackdrop: false)
+            if didToggleComposer,
+               nextRequestedComposerHeight == 0,
+               !transitionAnimator.isRunning,
+               wasComposerHidden,
+               composerHost.isHidden,
+               let onComposerDidHide {
+                DispatchQueue.main.async {
+                    onComposerDidHide()
+                }
+            }
             // Preserve the Surface and ComposerTextView instances, including
             // first responder, selection, marked text and scrollback state.
             contentHost.rootView = content
@@ -505,16 +516,18 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                     }
                 )
             } else {
+                let startProgress: CGFloat = (transitionAnimator.isRunning && isFloatingComposerTransition)
+                    ? composerAnimProgress
+                    : (expanding ? 0 : 1)
+                let targetProgress: CGFloat = expanding ? 1 : 0
                 isFloatingComposerTransition = true
                 floatingTransitionExpanding = expanding
-                composerAnimProgress = expanding ? 0 : 1
+                composerAnimProgress = startProgress
                 composerAnimFullHeight = max(
                     requestedComposerHeight,
                     composerHost.frame.height,
                     AgentQuickInputMetrics.minimumHeight
                 )
-                let startProgress: CGFloat = expanding ? 0 : 1
-                let targetProgress: CGFloat = expanding ? 1 : 0
 
                 transitionAnimator.start(
                     in: self,

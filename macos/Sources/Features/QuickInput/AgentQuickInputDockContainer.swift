@@ -27,6 +27,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
     var activeComposerFooterRect: NSRect?
     var onOutsideAccessoryMouseDown: (() -> Void)?
     var onOverlayBoundsSizeChange: ((CGSize) -> Void)?
+    var onComposerDidHide: (() -> Void)?
     var isPinned: Bool = false
     var layoutMode: LayoutMode = .floating
     var surfacePresentation: SurfacePresentation?
@@ -45,6 +46,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             activeComposerFooterRect: activeComposerFooterRect,
             onOutsideAccessoryMouseDown: onOutsideAccessoryMouseDown,
             onOverlayBoundsSizeChange: onOverlayBoundsSizeChange,
+            onComposerDidHide: onComposerDidHide,
             isPinned: isPinned,
             layoutMode: layoutMode,
             surfacePresentation: surfacePresentation
@@ -199,6 +201,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         private var activeComposerFooterRect: NSRect?
         private var onOutsideAccessoryMouseDown: (() -> Void)?
         private var onOverlayBoundsSizeChange: ((CGSize) -> Void)?
+        private var onComposerDidHide: (() -> Void)?
         private var lastReportedOverlayBoundsSize: CGSize = .zero
         private var mouseDownMonitor: Any?
         private(set) var isPinned: Bool = false
@@ -208,6 +211,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         private let floatingAccessoryViews = NSHashTable<NSView>.weakObjects()
         private var lastOverlayShadowVisible: Bool?
         private var lastOverlayShadowFrame: NSRect = .null
+        private var lastOverlayShadowAlpha: Float?
         private var hasAppliedInitialLayout = false
         private var presentedComposerHeight: CGFloat = 0
         private var composerAnimStartHeight: CGFloat = 0
@@ -220,6 +224,9 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         private weak var activeResizeTransactionWindow: NSWindow?
         var animationsEnabledOverride: Bool?
         var isAnimatingTransition: Bool { transitionAnimator.isRunning }
+        var keepsComposerVisibleForCollapse: Bool {
+            transitionAnimator.isRunning || (requestedComposerHeight > 0 && shouldAnimateTransitions)
+        }
 
         deinit {
             if let activeWindow = activeResizeTransactionWindow {
@@ -315,6 +322,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
             wantsLayer = true
+            clipsToBounds = true
             layer?.masksToBounds = true
             for host in [contentHost, composerHost, queueHost] {
                 host.wantsLayer = true
@@ -357,6 +365,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             activeComposerFooterRect: NSRect? = nil,
             onOutsideAccessoryMouseDown: (() -> Void)? = nil,
             onOverlayBoundsSizeChange: ((CGSize) -> Void)? = nil,
+            onComposerDidHide: (() -> Void)? = nil,
             isPinned: Bool = false,
             layoutMode: LayoutMode = .floating,
             surfacePresentation: SurfacePresentation? = nil
@@ -371,6 +380,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             self.activeComposerFooterRect = activeComposerFooterRect
             self.onOutsideAccessoryMouseDown = onOutsideAccessoryMouseDown
             self.onOverlayBoundsSizeChange = onOverlayBoundsSizeChange
+            self.onComposerDidHide = onComposerDidHide
             updateMouseDownMonitor()
             self.isPinned = isPinned
             self.layoutMode = layoutMode
@@ -383,25 +393,36 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                 startComposerTransition(expanding: nextRequestedComposerHeight > 0)
             } else if transitionAnimator.isRunning {
                 // Live height drag while visible: cancel transition and snap to dragged height.
-                if nextRequestedComposerHeight > 0 && previousRequestedComposerHeight > 0 {
-                    cancelTransitionIfNeeded()
+                // Ignore unrelated SwiftUI re-renders (e.g. frame probes or draft import)
+                // that keep the same requested height so the toggle animation completes smoothly.
+                if nextRequestedComposerHeight > 0
+                    && previousRequestedComposerHeight > 0
+                    && abs(nextRequestedComposerHeight - previousRequestedComposerHeight) > 0.5 {
+                    cancelTransitionIfNeeded(applyFramesBeforeEnd: true)
                 }
             } else {
                 presentedComposerHeight = resolvedDockedComposerHeight(for: nextRequestedComposerHeight)
             }
 
             hasAppliedInitialLayout = true
-            applyAccessoryFrames()
+            let backdropChanged = applyAccessoryFrames(notifyBackdrop: false)
             // Preserve the Surface and ComposerTextView instances, including
             // first responder, selection, marked text and scrollback state.
             contentHost.rootView = content
             composerHost.rootView = composer
             queueHost.rootView = queue
+            if backdropChanged {
+                contentHost.layoutSubtreeIfNeeded()
+                notifyEnclosingTerminalShellBackdrop()
+            }
         }
 
         override func layout() {
-            applyAccessoryFrames()
+            let backdropChanged = applyAccessoryFrames(notifyBackdrop: false)
             super.layout()
+            if backdropChanged {
+                notifyEnclosingTerminalShellBackdrop()
+            }
             reportOverlayBoundsSizeIfNeeded()
         }
 
@@ -452,6 +473,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                 composerAnimFullHeight = max(
                     composerAnimStartHeight,
                     composerAnimTargetHeight,
+                    composerHost.frame.height,
                     AgentQuickInputMetrics.minimumHeight
                 )
                 isFloatingComposerTransition = false
@@ -479,6 +501,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                         )
                         self.applyAccessoryFramesSynchronously()
                         self.endResizeTransactionIfNeeded()
+                        self.scheduleFrameProbeReportsIfNeeded()
                     }
                 )
             } else {
@@ -507,19 +530,37 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                         self.composerAnimProgress = 1
                         self.composerHost.alphaValue = 1
                         self.applyAccessoryFramesSynchronously()
+                        self.scheduleFrameProbeReportsIfNeeded()
                     }
                 )
             }
         }
 
-        private func cancelTransitionIfNeeded() {
+        private func cancelTransitionIfNeeded(applyFramesBeforeEnd: Bool = false) {
             guard transitionAnimator.isRunning || activeResizeTransactionWindow != nil else { return }
             transitionAnimator.stop()
             isFloatingComposerTransition = false
             composerAnimProgress = 1
             composerHost.alphaValue = 1
             presentedComposerHeight = resolvedDockedComposerHeight(for: requestedComposerHeight)
+            if applyFramesBeforeEnd {
+                applyAccessoryFramesSynchronously()
+            }
             endResizeTransactionIfNeeded()
+            scheduleFrameProbeReportsIfNeeded()
+        }
+
+        private func scheduleFrameProbeReportsIfNeeded() {
+            guard requestedComposerHeight > 0 else { return }
+            func schedule(in view: NSView) {
+                if let probe = view as? QuickInputTabOverlayFrameProbe.ProbeView {
+                    probe.scheduleReport()
+                }
+                for subview in view.subviews {
+                    schedule(in: subview)
+                }
+            }
+            schedule(in: composerHost)
         }
 
         private func endResizeTransactionIfNeeded() {
@@ -531,12 +572,16 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         private func applyAccessoryFramesSynchronously() {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            applyAccessoryFrames()
+            let backdropChanged = applyAccessoryFrames(notifyBackdrop: false)
             contentHost.layoutSubtreeIfNeeded()
+            if backdropChanged {
+                notifyEnclosingTerminalShellBackdrop()
+            }
             CATransaction.commit()
         }
 
-        private func applyAccessoryFrames() {
+        @discardableResult
+        private func applyAccessoryFrames(notifyBackdrop: Bool = true) -> Bool {
             let previousDocked = isDocked
             let previousComposerHidden = composerHost.isHidden
             NSAnimationContext.runAnimationGroup { context in
@@ -550,7 +595,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                     ? presentedComposerHeight
                     : requestedComposerHeight
                 let shouldDock = canDockInFlow(safeWidth: safeWidth, safeHeight: safeHeight)
-                    && (effectiveRequestedDockedHeight > 0 || (isDockedAnimating && composerAnimStartHeight > 0))
+                    && (effectiveRequestedDockedHeight > 0 || isDockedAnimating)
                 isDocked = shouldDock
 
                 let contentFrame: NSRect
@@ -634,7 +679,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                     )
                     composerHost.alphaValue = isFloatingComposerTransition ? composerAnimProgress : 1
                     composerVisible = isFloatingComposerTransition
-                        ? (nextComposerHeight > 0 && composerAnimProgress > 0.01)
+                        ? (nextComposerHeight > 0 && (floatingTransitionExpanding || composerAnimProgress > 0.01))
                         : (nextComposerHeight > 0)
                     surfacePresentation?.setVisualDockContext(
                         outerSize: bounds.size,
@@ -697,27 +742,46 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                 for (host, frame) in frames where host.frame != frame { host.frame = frame }
                 if composerHost.isHidden != !composerVisible {
                     composerHost.isHidden = !composerVisible
+                    if composerHost.isHidden {
+                        window?.invalidateCursorRects(for: composerHost)
+                        if let onComposerDidHide {
+                            DispatchQueue.main.async {
+                                onComposerDidHide()
+                            }
+                        }
+                    }
                 }
                 if queueHost.isHidden != (nextQueueHeight == 0) {
                     queueHost.isHidden = nextQueueHeight == 0
                 }
-                configureOverlayLayers(composerVisible: composerVisible && !shouldDock)
+                configureOverlayLayers(
+                    composerVisible: composerVisible
+                        && !shouldDock
+                        && (!isFloatingComposerTransition || composerAnimProgress > 0.01),
+                    shadowAlpha: isFloatingComposerTransition ? Float(composerAnimProgress) : 1
+                )
             }
-            if previousDocked != isDocked || previousComposerHidden != composerHost.isHidden {
+            let backdropChanged = previousDocked != isDocked || previousComposerHidden != composerHost.isHidden
+            if notifyBackdrop && backdropChanged {
                 notifyEnclosingTerminalShellBackdrop()
             }
+            return backdropChanged
         }
 
-        private func configureOverlayLayers(composerVisible: Bool) {
+        private func configureOverlayLayers(composerVisible: Bool, shadowAlpha: Float = 1) {
             let effectiveVisible = composerVisible && !composerHost.bounds.isEmpty
+            let effectiveShadowAlpha: Float = effectiveVisible ? min(max(shadowAlpha, 0), 1) : 0
             let targetFrame = effectiveVisible ? composerHost.frame : .zero
             if lastOverlayShadowVisible == effectiveVisible,
                lastOverlayShadowFrame == targetFrame,
+               let lastAlpha = lastOverlayShadowAlpha,
+               abs(lastAlpha - effectiveShadowAlpha) < 0.001,
                composerShadowLayer.superlayer != nil {
                 return
             }
             lastOverlayShadowVisible = effectiveVisible
             lastOverlayShadowFrame = targetFrame
+            lastOverlayShadowAlpha = effectiveShadowAlpha
 
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -760,6 +824,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                 composerShadowLayer.shadowRadius = 18
                 composerShadowLayer.shadowOffset = CGSize(width: 0, height: -5)
                 composerShadowLayer.shadowPath = cardPath
+                composerShadowLayer.opacity = effectiveShadowAlpha
                 composerShadowLayer.isHidden = false
 
                 let maskPath = CGMutablePath()
@@ -774,6 +839,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                 composerShadowLayer.shadowOpacity = 0
                 composerShadowLayer.shadowPath = nil
                 composerShadowLayer.mask = nil
+                composerShadowLayer.opacity = 0
                 composerShadowLayer.isHidden = true
             }
         }
@@ -1008,6 +1074,7 @@ struct QuickInputTabOverlayFrameProbe: NSViewRepresentable {
             guard isActive,
                   !isHiddenOrHasHiddenAncestor,
                   bounds.width > 0, bounds.height > 0,
+                  enclosingDockContainer()?.isAnimatingTransition != true,
                   let container = outermostDockContainer() else {
                 return
             }
@@ -1025,7 +1092,7 @@ struct QuickInputTabOverlayFrameProbe: NSViewRepresentable {
     }
 }
 
-private extension NSView {
+extension NSView {
     func enclosingDockContainer() -> AgentQuickInputDockContainer.Container? {
         var current = superview
         while let view = current {
@@ -1036,6 +1103,9 @@ private extension NSView {
         }
         return nil
     }
+}
+
+private extension NSView {
 
     func outermostDockContainer() -> AgentQuickInputDockContainer.Container? {
         var outermost: AgentQuickInputDockContainer.Container?

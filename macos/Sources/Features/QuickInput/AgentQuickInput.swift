@@ -1439,6 +1439,7 @@ private struct AgentQuickInputPaneDockHost<Content: View>: View {
     let availableWidth: CGFloat
     let availableHeight: CGFloat
     let content: Content
+    @State private var keepFloatingBackdropActive = false
 
     private var isTargetedPane: Bool {
         model.isPresented && model.targetSurfaceID == surfaceView.id
@@ -1458,7 +1459,8 @@ private struct AgentQuickInputPaneDockHost<Content: View>: View {
                     surfaceView: surfaceView,
                     availableWidth: availableWidth,
                     availableHeight: availableHeight,
-                    isDocked: isDocked
+                    isDocked: isDocked,
+                    keepFloatingBackdropActive: keepFloatingBackdropActive
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transaction { $0.animation = nil }
@@ -1466,10 +1468,23 @@ private struct AgentQuickInputPaneDockHost<Content: View>: View {
             queue: AnyView(EmptyView()),
             composerHeight: isTargetedPane ? model.dockHeight : 0,
             queueHeight: 0,
+            onComposerDidHide: {
+                if !isTargetedPane {
+                    keepFloatingBackdropActive = false
+                }
+            },
             isPinned: model.isPinned,
             layoutMode: .dockedOrFloatingFallback,
             surfacePresentation: surfaceView.presentation
         )
+        .onAppear {
+            keepFloatingBackdropActive = isTargetedPane
+        }
+        .onChange(of: isTargetedPane) { targeted in
+            if targeted {
+                keepFloatingBackdropActive = true
+            }
+        }
     }
 }
 
@@ -2890,6 +2905,7 @@ private struct AgentQuickInputComposer: View {
     let availableWidth: CGFloat
     let availableHeight: CGFloat
     let isDocked: Bool
+    var keepFloatingBackdropActive: Bool = false
 
     @ObservedObject private var settings = OhMyGhosttySettings.shared
     @ObservedObject private var secureInput = SecureInput.shared
@@ -3128,7 +3144,7 @@ private struct AgentQuickInputComposer: View {
                     tintOpacity: glass.tintOpacity,
                     colorScheme: cardColorScheme,
                     backdropOpacity: glass.backdropOpacity,
-                    isBackdropActive: isTargetedPane
+                    isBackdropActive: isTargetedPane || keepFloatingBackdropActive
                 )
             }
         }

@@ -88,8 +88,15 @@ struct AgentQuickInputTextEditor: NSViewRepresentable {
         // SwiftUI opacity/allowsHitTesting do not remove the NSTextView from
         // AppKit cursor handling. A dismissed composer would keep resetting the
         // terminal cursor to an I-beam, flickering against Cmd-link pointers.
-        if scrollView.isHidden == isPresented {
-            scrollView.isHidden = !isPresented
+        // While the enclosing dock container is animating a collapse slide,
+        // keep the editor visible so its content does not vanish on frame 0;
+        // hiding composerHost at transition completion hides the subtree and
+        // invalidates cursor rects.
+        let keepVisibleForCollapseTransition = !isPresented
+            && (scrollView.enclosingDockContainer()?.keepsComposerVisibleForCollapse == true)
+        let shouldHideScrollView = !isPresented && !keepVisibleForCollapseTransition
+        if scrollView.isHidden != shouldHideScrollView {
+            scrollView.isHidden = shouldHideScrollView
             scrollView.window?.invalidateCursorRects(for: scrollView)
         }
         editor.placeholder = placeholder

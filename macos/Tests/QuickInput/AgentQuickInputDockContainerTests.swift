@@ -631,6 +631,334 @@ struct AgentQuickInputDockContainerTests {
         #expect(endCount == 2)
     }
 
+    @Test func dockedQuickInputExpandFrameZeroDoesNotFlashFloatingAndIgnoresUnchangedRerenders() {
+        let container = AgentQuickInputDockContainer.Container(
+            frame: NSRect(x: 0, y: 0, width: 800, height: 600)
+        )
+        container.animationsEnabledOverride = true
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = container
+        defer { window.contentView = nil; window.close() }
+
+        var beginCount = 0
+        var endCount = 0
+        var contentHeightAtEnd: CGFloat?
+        let beginToken = NotificationCenter.default.addObserver(
+            forName: TerminalSurfaceResizeInteraction.didBegin,
+            object: window,
+            queue: nil
+        ) { _ in beginCount += 1 }
+        let endToken = NotificationCenter.default.addObserver(
+            forName: TerminalSurfaceResizeInteraction.didEnd,
+            object: window,
+            queue: nil
+        ) { _ in
+            endCount += 1
+            contentHeightAtEnd = container.contentHost.frame.height
+        }
+        defer {
+            NotificationCenter.default.removeObserver(beginToken)
+            NotificationCenter.default.removeObserver(endToken)
+        }
+
+        func update(height: CGFloat) {
+            container.update(
+                content: AnyView(Color.clear),
+                composer: AnyView(Color.clear),
+                queue: AnyView(Color.clear),
+                composerHeight: height,
+                queueHeight: 0,
+                layoutMode: .dockedOrFloatingFallback
+            )
+            container.layoutSubtreeIfNeeded()
+        }
+
+        update(height: 0)
+
+        // Frame 0 of docked expand must stay docked below the bottom edge with no floating card or shadow.
+        #expect(container.clipsToBounds)
+        #expect(container.layer?.masksToBounds == true)
+        #expect(container.composerHost.layer?.masksToBounds == false)
+        let openStart = CACurrentMediaTime()
+        update(height: 165)
+        #expect(container.isAnimatingTransition)
+        #expect(container.isDocked)
+        #expect(container.contentHost.frame == NSRect(x: 0, y: 0, width: 800, height: 600))
+        #expect(container.composerHost.frame == NSRect(x: 0, y: -165, width: 800, height: 165))
+        #expect(container.composerShadowLayer.isHidden)
+        #expect(beginCount == 1)
+        #expect(endCount == 0)
+
+        // Unrelated SwiftUI re-renders with the same composerHeight (e.g. frame probes / draft import)
+        // must NOT cancel the animation or prematurely end the resize transaction.
+        container.stepTransitionForTesting(now: openStart + 0.04)
+        let midY = container.contentHost.frame.minY
+        #expect(midY > 0 && midY < 165)
+        update(height: 165)
+        #expect(container.isAnimatingTransition)
+        #expect(container.isDocked)
+        #expect(container.contentHost.frame.minY == midY)
+        #expect(endCount == 0)
+
+        // Mid-flight reversal (closing before expand completes) preserves full composer height.
+        let reverseStart = CACurrentMediaTime()
+        update(height: 0)
+        #expect(container.isAnimatingTransition)
+        #expect(container.isDocked)
+        #expect(container.composerHost.frame.height == 165)
+        container.stepTransitionForTesting(now: reverseStart + 0.25)
+        #expect(!container.isAnimatingTransition)
+        #expect(container.composerHost.isHidden)
+        #expect(endCount == 1)
+
+        // Actual live height drag during expand cancels and applies final frames BEFORE ending resize transaction.
+        update(height: 165)
+        #expect(container.isAnimatingTransition)
+        #expect(beginCount == 2)
+        update(height: 220)
+        #expect(!container.isAnimatingTransition)
+        #expect(endCount == 2)
+        #expect(contentHeightAtEnd == 380)
+        #expect(container.composerHost.frame == NSRect(x: 0, y: 0, width: 800, height: 220))
+    }
+
+    @Test func dockedQuickInputCollapseKeepsTextEditorVisibleUntilTransitionCompletes() throws {
+        let container = AgentQuickInputDockContainer.Container(
+            frame: NSRect(x: 0, y: 0, width: 800, height: 600)
+        )
+        container.animationsEnabledOverride = true
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = container
+        defer { window.contentView = nil; window.close() }
+
+        func makeComposer(isPresented: Bool) -> AnyView {
+            AnyView(
+                AgentQuickInputTextEditor(
+                    text: .constant("draft"),
+                    placeholder: "Type here…",
+                    isPresented: isPresented,
+                    focusRequestID: 0,
+                    font: .systemFont(ofSize: 13),
+                    onPasteImage: nil,
+                    onSend: {},
+                    onQueue: {},
+                    onCancel: {}
+                )
+            )
+        }
+
+        func findScrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            for sub in view.subviews {
+                if let found = findScrollView(in: sub) { return found }
+            }
+            return nil
+        }
+
+        // Start open without animating (initial mount).
+        container.update(
+            content: AnyView(Color.clear),
+            composer: makeComposer(isPresented: true),
+            queue: AnyView(Color.clear),
+            composerHeight: 165,
+            queueHeight: 0,
+            layoutMode: .dockedOrFloatingFallback
+        )
+        container.layoutSubtreeIfNeeded()
+        let scrollView = try #require(findScrollView(in: container.composerHost))
+        #expect(!scrollView.isHidden)
+
+        // Simulate composerHost updating from @ObservedObject BEFORE the parent dock container
+        // calls update(composerHeight: 0): the text editor must NOT hide on frame 0 while the
+        // enclosing dock container is about to animate the collapse.
+        container.composerHost.rootView = makeComposer(isPresented: false)
+        container.layoutSubtreeIfNeeded()
+        #expect(!container.isAnimatingTransition)
+        #expect(!scrollView.isHidden)
+
+        // Start collapse transition: composerHost slides down and text editor stays visible during slide.
+        let closeStart = CACurrentMediaTime()
+        container.update(
+            content: AnyView(Color.clear),
+            composer: makeComposer(isPresented: false),
+            queue: AnyView(Color.clear),
+            composerHeight: 0,
+            queueHeight: 0,
+            layoutMode: .dockedOrFloatingFallback
+        )
+        container.layoutSubtreeIfNeeded()
+        #expect(container.isAnimatingTransition)
+        #expect(!container.composerHost.isHidden)
+        #expect(!scrollView.isHidden)
+
+        // Once transition completes, composerHost hides the entire subtree.
+        container.stepTransitionForTesting(now: closeStart + 0.25)
+        #expect(!container.isAnimatingTransition)
+        #expect(container.composerHost.isHidden)
+        #expect(scrollView.isHiddenOrHasHiddenAncestor)
+    }
+
+    @Test func frameProbeDefersReportingUntilDockedExpandTransitionCompletes() async throws {
+        let container = AgentQuickInputDockContainer.Container(
+            frame: NSRect(x: 0, y: 0, width: 800, height: 600)
+        )
+        container.animationsEnabledOverride = true
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = container
+        defer { window.contentView = nil; window.close() }
+
+        var reportedRects: [NSRect] = []
+        func makeComposer(isActive: Bool) -> AnyView {
+            AnyView(
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Color.clear
+                        .frame(height: 24)
+                        .background(
+                            QuickInputTabOverlayFrameProbe(isActive: isActive) { rect in
+                                reportedRects.append(rect)
+                            }
+                        )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            )
+        }
+
+        // Initial closed mount.
+        container.update(
+            content: AnyView(Color.clear),
+            composer: makeComposer(isActive: false),
+            queue: AnyView(Color.clear),
+            composerHeight: 0,
+            queueHeight: 0,
+            layoutMode: .dockedOrFloatingFallback
+        )
+        container.layoutSubtreeIfNeeded()
+
+        // Expand with animation: probe must NOT report intermediate off-screen frames during slide.
+        let openStart = CACurrentMediaTime()
+        container.update(
+            content: AnyView(Color.clear),
+            composer: makeComposer(isActive: true),
+            queue: AnyView(Color.clear),
+            composerHeight: 165,
+            queueHeight: 0,
+            layoutMode: .dockedOrFloatingFallback
+        )
+        container.layoutSubtreeIfNeeded()
+        #expect(container.isAnimatingTransition)
+        try await Task.sleep(for: .milliseconds(25))
+        #expect(reportedRects.isEmpty)
+
+        // Complete transition: probe must now report the final resting frame inside container bounds.
+        container.stepTransitionForTesting(now: openStart + 0.25)
+        #expect(!container.isAnimatingTransition)
+        try await Task.sleep(for: .milliseconds(25))
+        let finalRect = try #require(reportedRects.last)
+        #expect(finalRect.minY >= 0)
+        #expect(finalRect.height > 20)
+    }
+
+    @Test func floatingFallbackToggleFadesShadowWithCardAndDefersHideCallbackUntilComplete() async throws {
+        let container = AgentQuickInputDockContainer.Container(
+            frame: NSRect(x: 0, y: 0, width: 800, height: 240)
+        )
+        container.animationsEnabledOverride = true
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 240),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = container
+        defer { window.contentView = nil; window.close() }
+
+        var hideCallbackCount = 0
+        func update(height: CGFloat) {
+            container.update(
+                content: AnyView(Color.clear),
+                composer: AnyView(Color.clear),
+                queue: AnyView(Color.clear),
+                composerHeight: height,
+                queueHeight: 0,
+                onComposerDidHide: { hideCallbackCount += 1 },
+                layoutMode: .dockedOrFloatingFallback
+            )
+            container.layoutSubtreeIfNeeded()
+        }
+
+        // Initial closed mount snaps without firing hide callback.
+        update(height: 0)
+        #expect(!container.isAnimatingTransition)
+        #expect(container.composerHost.isHidden)
+
+        // Frame 0 of floating expand: composerHost stays unhidden (alpha 0) so focus can attach,
+        // while the shadow stays hidden until fade-in begins.
+        let openStart = CACurrentMediaTime()
+        update(height: 165)
+        #expect(container.isAnimatingTransition)
+        #expect(!container.isDocked)
+        #expect(!container.composerHost.isHidden)
+        #expect(container.composerHost.alphaValue == 0)
+        #expect(container.composerShadowLayer.isHidden)
+
+        // Mid-flight expand: card alpha and shadow layer opacity fade in lockstep.
+        container.stepTransitionForTesting(now: openStart + 0.0825)
+        #expect(container.isAnimatingTransition)
+        #expect(!container.composerShadowLayer.isHidden)
+        #expect(container.composerHost.alphaValue > 0.4 && container.composerHost.alphaValue < 1)
+        #expect(abs(Double(container.composerShadowLayer.opacity) - Double(container.composerHost.alphaValue)) < 0.01)
+
+        // Complete expand.
+        container.stepTransitionForTesting(now: openStart + 0.25)
+        #expect(!container.isAnimatingTransition)
+        #expect(container.composerHost.alphaValue == 1)
+        #expect(abs(container.composerShadowLayer.opacity - 1) < 0.001)
+
+        // Start floating collapse: Frame 0 and mid-flight keep composerHost visible and do NOT fire hide callback yet.
+        let closeStart = CACurrentMediaTime()
+        update(height: 0)
+        #expect(container.isAnimatingTransition)
+        #expect(!container.composerHost.isHidden)
+        #expect(container.composerHost.alphaValue == 1)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(hideCallbackCount == 0)
+
+        container.stepTransitionForTesting(now: closeStart + 0.0825)
+        #expect(container.isAnimatingTransition)
+        #expect(!container.composerHost.isHidden)
+        #expect(container.composerHost.alphaValue > 0 && container.composerHost.alphaValue < 0.6)
+        #expect(abs(Double(container.composerShadowLayer.opacity) - Double(container.composerHost.alphaValue)) < 0.01)
+        #expect(hideCallbackCount == 0)
+
+        // Complete collapse: composerHost and shadow hide, and onComposerDidHide fires asynchronously.
+        container.stepTransitionForTesting(now: closeStart + 0.25)
+        #expect(!container.isAnimatingTransition)
+        #expect(container.composerHost.isHidden)
+        #expect(container.composerShadowLayer.isHidden)
+        try await Task.sleep(for: .milliseconds(25))
+        #expect(hideCallbackCount == 1)
+    }
+
     @Test func shortPaneFallsBackToFloatingOverlayWithoutShrinkingContentHost() {
         let container = AgentQuickInputDockContainer.Container(
             frame: NSRect(x: 0, y: 0, width: 800, height: 240)

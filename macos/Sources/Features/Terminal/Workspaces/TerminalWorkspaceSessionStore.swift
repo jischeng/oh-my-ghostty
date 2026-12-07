@@ -371,6 +371,7 @@ final class TerminalWorkspaceSessionStore {
             windowSessionID: owner.window, workspaceGroupID: owner.group, workspaceCoordinator: runtime)
         controller.titleOverride = state.titleOverride
         if let focused = state.focusedSurface { controller.focusedSurface = controller.surfaceTree.first { $0.id.uuidString == focused } }
+        controller.restoreQuickInputState(state.quickInputState)
         guard let window = controller.window else { return nil }
         if parent == nil, let frame = tab.frame { window.setFrame(frame, display: false); window.constrainToScreen() }
         (window as? TerminalWindow)?.tabColor = state.tabColor ?? .none

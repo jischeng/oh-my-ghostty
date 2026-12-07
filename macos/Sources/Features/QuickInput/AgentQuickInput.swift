@@ -380,7 +380,7 @@ enum AgentQuickInputMotion {
     )
 }
 
-struct AgentQuickInputQueueItem: Identifiable, Equatable, Sendable {
+struct AgentQuickInputQueueItem: Identifiable, Equatable, Codable, Sendable {
     let id: UUID
     let text: String
     let createdAt: Date
@@ -405,6 +405,38 @@ struct AgentQuickInputPaneState: Equatable, Sendable {
     var agentDraftShortcut: String?
     var agentDraftProcessID: Int?
     var queue: [AgentQuickInputQueueItem] = []
+
+    var hasContent: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !queue.isEmpty
+    }
+}
+
+struct AgentQuickInputPersistedPaneState: Codable, Equatable, Sendable {
+    var draft: String
+    var queue: [AgentQuickInputQueueItem]
+
+    var hasContent: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !queue.isEmpty
+    }
+}
+
+struct AgentQuickInputRestorableState: Codable, Equatable, Sendable {
+    var isPresented: Bool
+    var targetSurfaceID: String?
+    var panes: [String: AgentQuickInputPersistedPaneState]
+
+    mutating func remapPaneIDs(using mapping: [String: String]) {
+        if let targetSurfaceID, let remapped = mapping[targetSurfaceID] {
+            self.targetSurfaceID = remapped
+        }
+        guard !panes.isEmpty else { return }
+        var remappedPanes: [String: AgentQuickInputPersistedPaneState] = [:]
+        remappedPanes.reserveCapacity(panes.count)
+        for (paneID, state) in panes {
+            remappedPanes[mapping[paneID] ?? paneID] = state
+        }
+        panes = remappedPanes
+    }
 }
 
 @MainActor
@@ -448,6 +480,9 @@ final class AgentQuickInputModel: ObservableObject {
     var isAutomaticDraftImport = false
     var draftImportGeneration: UInt64 = 0
     private var isApplyingState = false
+    private var isRestoringPersistedState = false
+    private var persistenceObservers: Set<AnyCancellable> = []
+    var onPersistedStateChanged: (() -> Void)?
     private var pendingDockHeight: CGFloat?
     private var dockResizeWorkItem: DispatchWorkItem?
     let historyStore: QuickInputHistoryStore
@@ -467,6 +502,14 @@ final class AgentQuickInputModel: ObservableObject {
         presentationObserver = historyPresentation.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
+        $paneStates.dropFirst().removeDuplicates().sink { [weak self] _ in
+            guard let self, !self.isRestoringPersistedState else { return }
+            self.onPersistedStateChanged?()
+        }.store(in: &persistenceObservers)
+        $isPresented.dropFirst().removeDuplicates().sink { [weak self] _ in
+            guard let self, !self.isRestoringPersistedState else { return }
+            self.onPersistedStateChanged?()
+        }.store(in: &persistenceObservers)
         bindPresentation(globalPresentation)
     }
 
@@ -896,6 +939,79 @@ final class AgentQuickInputModel: ObservableObject {
 
     func state(for surfaceID: UUID) -> AgentQuickInputPaneState? {
         paneStates[surfaceID]
+    }
+
+    var hasContent: Bool {
+        paneStates.values.contains(where: \.hasContent)
+    }
+
+    var hasContentPublisher: AnyPublisher<Bool, Never> {
+        $paneStates
+            .map { $0.values.contains(where: \.hasContent) }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+
+    func persistedState(validPaneIDs: Set<UUID>? = nil) -> AgentQuickInputRestorableState? {
+        var panes: [String: AgentQuickInputPersistedPaneState] = [:]
+        for (paneID, state) in paneStates {
+            if let validPaneIDs, !validPaneIDs.contains(paneID) { continue }
+            let resolvedDraft = (isEditingQueuedItem && targetSurfaceID == paneID)
+                ? (draftBeforeEditing ?? "")
+                : state.draft
+            let persisted = AgentQuickInputPersistedPaneState(
+                draft: resolvedDraft,
+                queue: state.queue
+            )
+            guard persisted.hasContent else { continue }
+            panes[paneID.uuidString] = persisted
+        }
+        guard isPresented || !panes.isEmpty else { return nil }
+        let persistedTarget = targetSurfaceID.flatMap { id -> String? in
+            if let validPaneIDs, !validPaneIDs.contains(id) { return nil }
+            return id.uuidString
+        }
+        return AgentQuickInputRestorableState(
+            isPresented: isPresented,
+            targetSurfaceID: persistedTarget,
+            panes: panes
+        )
+    }
+
+    func restorePersistedState(
+        _ state: AgentQuickInputRestorableState?,
+        validPaneIDs: Set<UUID>,
+        fallbackSurfaceID: UUID?
+    ) {
+        guard let state else { return }
+        isRestoringPersistedState = true
+        defer { isRestoringPersistedState = false }
+
+        var restoredContentPaneIDs: [UUID] = []
+        for (idString, persisted) in state.panes {
+            guard persisted.hasContent,
+                  let paneID = UUID(uuidString: idString),
+                  validPaneIDs.contains(paneID) else { continue }
+            paneStates[paneID] = AgentQuickInputPaneState(
+                draft: persisted.draft,
+                queue: persisted.queue
+            )
+            restoredContentPaneIDs.append(paneID)
+        }
+
+        let preferredTarget = state.targetSurfaceID
+            .flatMap(UUID.init(uuidString:))
+            .flatMap { validPaneIDs.contains($0) ? $0 : nil }
+            ?? fallbackSurfaceID.flatMap { validPaneIDs.contains($0) ? $0 : nil }
+
+        let targetWithContent = preferredTarget.flatMap { paneStates[$0]?.hasContent == true ? $0 : nil }
+            ?? restoredContentPaneIDs.sorted { $0.uuidString < $1.uuidString }.first
+
+        if state.isPresented, let target = preferredTarget ?? targetWithContent {
+            present(for: target, requestFocus: false)
+        } else if let target = targetWithContent {
+            present(for: target, requestFocus: false)
+        }
     }
 
     func restore(_ state: AgentQuickInputPaneState?, for surfaceID: UUID) {

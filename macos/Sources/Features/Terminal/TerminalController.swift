@@ -737,6 +737,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             tabLayoutState: initialLayoutState
         )
         quickInputModel.bindPresentation(workspaceCoordinator.store.quickInputPresentation(for: self.workspaceID))
+        observeQuickInputPersistence()
         (NSApp.delegate as? AppDelegate)?.inspectorRegistry.openTab(self.tabSessionID)
         DevMemoryDiagnostics.tabCreated()
 

@@ -97,6 +97,61 @@ struct TerminalRestorableTests {
     }
 
     @MainActor
+    @Test func restoreTabsRemapsAndRestoresQuickInputDraftAndQueue() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let native = try #require(app.app)
+        var config = Ghostty.SurfaceConfiguration()
+        config.command = "/bin/sleep 60"
+        let panes = (0..<2).map { _ in Ghostty.SurfaceView(native, baseConfig: config) }
+        let tree = SplitTree<Ghostty.SurfaceView>(root: .split(.init(
+            direction: .horizontal,
+            ratio: 0.5,
+            left: .leaf(view: panes[0]),
+            right: .leaf(view: panes[1])
+        )), zoomed: nil)
+        let original = TerminalController(app, withSurfaceTree: tree)
+        original.focusedSurface = panes[1]
+        original.quickInputModel.present(for: panes[0].id, requestFocus: false)
+        original.quickInputModel.draft = "queued left"
+        let queued = try #require(original.quickInputModel.enqueueDraft())
+        original.quickInputModel.draft = "draft left"
+        original.quickInputModel.present(for: panes[1].id, requestFocus: false)
+        original.quickInputModel.draft = "draft right"
+        let originalWindow = try #require(original.window)
+
+        let settings = OhMyGhosttySettings.shared
+        let previousMode = settings.startupMode
+        settings.startupMode = .restoreTabs
+        var restoredController: TerminalController?
+        defer {
+            restoredController?.window?.delegate = nil
+            restoredController?.window?.close()
+            originalWindow.delegate = nil
+            originalWindow.close()
+            settings.startupMode = previousMode
+        }
+
+        let sessionState = TerminalWorkspaceSessionState(original)
+        let instantiated = try sessionState.instantiate(restoreSessions: false)
+        let restoredIDs = Array(instantiated.surfaceTree).map(\.id)
+        #expect(restoredIDs.count == 2)
+
+        let controller = TerminalController(app, withSurfaceTree: instantiated.surfaceTree)
+        restoredController = controller
+        _ = try #require(controller.window)
+        controller.focusedSurface = controller.surfaceTree.first { $0.id.uuidString == instantiated.focusedSurface }
+        controller.restoreQuickInputState(instantiated.quickInputState)
+
+        #expect(controller.quickInputModel.isPresented)
+        #expect(controller.quickInputModel.targetSurfaceID == restoredIDs[1])
+        #expect(controller.quickInputModel.draft == "draft right")
+        #expect(controller.quickInputModel.state(for: restoredIDs[0])?.draft == "draft left")
+        #expect(controller.quickInputModel.state(for: restoredIDs[0])?.queue == [queued])
+        #expect(controller.quickInputModel.focusRequestSurfaceID == nil)
+        #expect(controller.hasQuickInputContent)
+    }
+
+    @MainActor
     @Test func quickTerminalRestorableFromV1() throws {
         /* v1
         let tree = try SplitTreeTests.makeHorizontalSplit()

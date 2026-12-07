@@ -25,6 +25,9 @@ extension TerminalRestorableState {
         /// Optional and last, so state saved without it still decodes; the
         /// tab then counts as last used when it was created.
         var tabLastInteractionAt: Date?
+
+        /// Optional Quick Input drafts, queued items, and presentation state.
+        var quickInputState: AgentQuickInputRestorableState?
     }
 }
 
@@ -39,6 +42,7 @@ extension TerminalRestorableState.InternalState where ViewType == Ghostty.Surfac
             tabSessionID: controller.tabSessionID.uuidString,
             tabCreatedAt: controller.tabCreatedAt,
             tabLastInteractionAt: controller.tabLastInteractionAt,
+            quickInputState: controller.persistedQuickInputState()
         )
     }
 }

@@ -897,4 +897,31 @@ extension TerminalController {
             }
         }
     }
+
+    var hasQuickInputContent: Bool {
+        let validIDs = Set(surfaceTree.map(\.id))
+        return quickInputModel.paneStates.contains { id, state in
+            validIDs.contains(id) && state.hasContent
+        }
+    }
+
+    func persistedQuickInputState() -> AgentQuickInputRestorableState? {
+        quickInputModel.persistedState(validPaneIDs: Set(surfaceTree.map(\.id)))
+    }
+
+    func restoreQuickInputState(_ state: AgentQuickInputRestorableState?) {
+        quickInputModel.restorePersistedState(
+            state,
+            validPaneIDs: Set(surfaceTree.map(\.id)),
+            fallbackSurfaceID: focusedSurface?.id ?? surfaceTree.first?.id
+        )
+    }
+
+    func observeQuickInputPersistence() {
+        quickInputModel.onPersistedStateChanged = { [weak self] in
+            guard let self else { return }
+            self.invalidateRestorableState()
+            self.workspaceCoordinator.sessions.markDirty()
+        }
+    }
 }

@@ -3555,8 +3555,11 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 .map(ObjectIdentifier.init)
             tabLayoutState.anticipateTabSelection(ObjectIdentifier(controller), from: sourceID)
         }
+        controller.syncTabPresentationAppearance()
         if let outgoingWindow = tabGroup?.selectedWindow {
             controller.prepareTabPresentation(from: outgoingWindow)
+        } else {
+            controller.prepareLeadingSidebarForPresentation(in: tabGroup)
         }
         tabGroup?.selectedWindow = targetWindow
         controller.markTabActivated()
@@ -5030,8 +5033,11 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
 
     func syncTabPresentationAppearance() {
-        guard let focusedSurface else { return }
-        syncAppearance(focusedSurface.derivedConfig, immediately: true)
+        if let surface = focusedSurface ?? surfaceTree.first {
+            syncAppearance(surface.derivedConfig, immediately: true)
+        } else {
+            syncAppearance(.init(ghostty.config), immediately: true)
+        }
     }
 
     override func syncMissionControlPresentation() {

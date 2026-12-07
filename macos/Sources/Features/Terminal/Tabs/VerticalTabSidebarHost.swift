@@ -63,11 +63,11 @@ final class VerticalTabSidebarHost {
         return true
     }
 
-    func register(_ container: VerticalTabSidebarContainer) {
+    func register(_ container: VerticalTabSidebarContainer, updateContent: Bool = false) {
         workspaceCoordinator = container.controller?.workspaceCoordinator
         guard !isTerminating else { return }
         containers[ObjectIdentifier(container)] = Weak(container)
-        presentSelectedWindow()
+        presentSelectedWindow(updateContent: updateContent)
     }
 
     func unregister(_ container: VerticalTabSidebarContainer) {
@@ -213,15 +213,14 @@ final class VerticalTabSidebarContainer: NSView {
         self.controller = controller
         self.owner = owner
         self.content = content
-        owner.register(self)
-        if isSelectedWindow { owner.presentSelectedWindow(updateContent: true) }
+        owner.register(self, updateContent: isSelectedWindow)
     }
 
     func install(_ host: NativeTabSidebarHostingView) {
         host.frame = bounds
         host.autoresizingMask = [.width, .height]
         addSubview(host)
-        if !isHiddenOrHasHiddenAncestor {
+        if !isHiddenOrHasHiddenAncestor, bounds.width > 0, bounds.height > 0 {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0
                 context.allowsImplicitAnimation = false

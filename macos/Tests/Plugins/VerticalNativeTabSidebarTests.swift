@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import Ghostty
 
@@ -257,5 +258,53 @@ struct VerticalNativeTabSidebarTests {
         #expect(!target.attachNativeTab(source, relativeTo: target, placement: .after))
         #expect(source.window?.tabGroup === before)
         #expect(source.workspaceID == other)
+    }
+
+    @Test func firstSwitchToUnvisitedTabSynchronouslyMountsSharedSidebarAndSyncsAppearance() async throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+
+        let first = try fixture.tab()
+        first.tabLayoutState.setSidebarVisible(true)
+        first.showWindow(nil)
+        try await Task.sleep(for: .milliseconds(80))
+
+        let initialHost = try #require(first.tabLayoutState.sidebarHost.liveView as? NativeTabSidebarHostingView)
+        #expect(initialHost.window === first.window)
+
+        // Create an unvisited tab with its own initial layout state and attach it
+        // to the group in the background while occluded (mirroring restore/attach).
+        let second = try fixture.tab()
+        #expect(first.attachNativeTab(second, relativeTo: first, placement: .after))
+        let group = try #require(first.window?.tabGroup)
+        #expect(group.selectedWindow === first.window)
+        #expect(second.window?.tabGroup === group)
+
+        // Force stale window & backdrop appearance to verify synchronous appearance sync on switch.
+        let secondWindow = try #require(second.window)
+        let secondShell = try #require(secondWindow.contentView?.firstDescendantTerminalShell())
+        secondWindow.backgroundColor = .clear
+        secondShell.chromeBackdrop.fillColor = NSColor.clear.cgColor
+
+        // Switch to the unvisited tab and assert synchronously (no run-loop sleep).
+        first.selectVerticalTab(second)
+
+        #expect(group.selectedWindow === secondWindow)
+        let sharedHost = second.tabLayoutState.sidebarHost
+        #expect(sharedHost === first.tabLayoutState.sidebarHost)
+
+        let liveView = try #require(sharedHost.liveView as? NativeTabSidebarHostingView)
+        #expect(liveView === initialHost)
+        #expect(liveView.window === secondWindow)
+
+        let container = try #require(liveView.superview as? VerticalTabSidebarContainer)
+        #expect(container.owner === sharedHost)
+        #expect(container.bounds.width > 0 && container.bounds.height > 0)
+        #expect(liveView.frame == container.bounds)
+        #expect(!container.isHiddenOrHasHiddenAncestor)
+
+        #expect(secondWindow.backgroundColor != .clear)
+        #expect(secondShell.chromeBackdrop.fillColor == NSColor(second.terminalChromeBackground).cgColor)
+        #expect(secondShell.chromeBackdrop.fillColor != NSColor.clear.cgColor)
     }
 }

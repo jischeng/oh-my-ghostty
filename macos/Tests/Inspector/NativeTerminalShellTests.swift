@@ -567,4 +567,58 @@ struct NativeTerminalShellTests {
         #expect(state.liveInspectorWidth == nil)
         #expect(inspectorHost.deck.rootViewUpdateCount == baselineDeckRootUpdates)
     }
+
+    @Test func firstTimeLeadingSidebarContainerIsSizedBeforeConfigureAndDoesNotDoubleRefresh() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate)
+        var configuration = Ghostty.SurfaceConfiguration()
+        configuration.command = "sleep 30"
+        let terminal = TerminalController(app.ghostty, withBaseConfig: configuration, tabLayout: .vertical)
+        let terminalWindow = try #require(terminal.window)
+        defer { terminalWindow.delegate = nil; terminalWindow.close() }
+
+        let shell = TerminalShellNativeView(frame: NSRect(x: 0, y: 0, width: 1_000, height: 600))
+        terminalWindow.setContentSize(NSSize(width: 1_000, height: 600))
+        terminalWindow.contentView = shell
+        defer { terminalWindow.contentView = nil }
+
+        let freshLayout = VerticalTabWindowLayoutState(isSidebarVisible: true, sidebarWidth: 200)
+        terminal.tabLayoutState = freshLayout
+        freshLayout.updateTabs([terminal], selectedID: ObjectIdentifier(terminal))
+
+        let spec = NativeLeadingSidebarSpec(
+            configuration: NativeTabSidebarConfiguration(
+                controller: terminal,
+                layoutState: freshLayout,
+                statusStore: app.tabActivities,
+                backgroundColor: .black,
+                backgroundOpacity: 0
+            ),
+            divider: AnyView(Color.gray)
+        )
+
+        shell.update(
+            leading: AnyView(EmptyView()),
+            center: AnyView(Color.clear),
+            trailing: AnyView(EmptyView()),
+            layout: .init(leadingWidth: 201, trailingWidth: 0, leadingVisible: true, trailingVisible: false),
+            background: .black,
+            leadingSidebar: spec
+        )
+
+        // Immediately after update (before any subsequent layout pass), the container,
+        // divider, and mounted hostingView must already have their resolved non-zero rects
+        // and only a single initial refresh.
+        let container = try #require(shell.leadingSidebarContainer)
+        let divider = try #require(shell.leadingDividerHost)
+        #expect(container.frame == NSRect(x: 0, y: 0, width: 200, height: 600))
+        #expect(divider.frame == NSRect(x: 200, y: 0, width: 1, height: 600))
+
+        let hostingView = try #require(
+            terminal.tabLayoutState.sidebarHost.liveView as? NativeTabSidebarHostingView
+        )
+        #expect(hostingView.superview === container)
+        #expect(hostingView.frame == container.bounds)
+        #expect(terminal.tabLayoutState.sidebarHost.mountCount == 1)
+        #expect(hostingView.sidebar.refreshCount == 1)
+    }
 }

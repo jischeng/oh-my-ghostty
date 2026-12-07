@@ -1,6 +1,7 @@
 import AppKit
 import GhosttyKit
 import IOSurface
+import SwiftUI
 
 extension TerminalController {
     /// Native fullscreen attachment and SwiftUI container registration finish
@@ -105,6 +106,44 @@ extension TerminalController {
         return shown
     }
 
+    /// Synchronously ensures the target tab's `TerminalShellNativeView` has its
+    /// `leadingSidebarContainer` created, sized, and registered with the shared
+    /// `VerticalTabSidebarHost` before a native tab switch exposes this window.
+    func prepareLeadingSidebarForPresentation(in tabGroup: NSWindowTabGroup? = nil) {
+        guard !TerminalWorkspacePresentation.isChanging,
+              !workspacePresentationIsParked,
+              supportsSidebar,
+              let targetWindow = window,
+              let shell = targetWindow.contentView?.firstDescendantTerminalShell(),
+              let statusStore = (NSApp.delegate as? AppDelegate)?.tabActivities else { return }
+        let resolvedGroup = tabGroup ?? targetWindow.tabGroup
+        let sharedState = resolvedGroup?.ghosttyTerminalShellLayoutState ?? tabLayoutState
+        if tabLayoutState !== sharedState {
+            tabLayoutState = sharedState
+        }
+        let spec = NativeLeadingSidebarSpec(
+            configuration: NativeTabSidebarConfiguration(
+                controller: self,
+                layoutState: sharedState,
+                statusStore: statusStore,
+                backgroundColor: NSColor(terminalBackgroundColor),
+                backgroundOpacity: 0
+            ),
+            divider: AnyView(VerticalTabSidebarDivider(
+                controller: self,
+                layoutState: sharedState,
+                color: sidebarDividerColor,
+                background: .clear
+            ))
+        )
+        shell.prepareLeadingSidebarForPresentation(
+            leadingWidth: sharedState.sidebarWidth + TerminalShellStyle.dividerWidth,
+            leadingVisible: sharedState.isSidebarVisible,
+            background: NSColor(terminalChromeBackground),
+            spec: spec
+        )
+    }
+
     /// Prepare only the tab about to replace the closing/selected window. Hidden
     /// tabs retain their last IOSurface, which may predate a window enlargement.
     /// Its top-left gravity leaves the newly exposed area transparent until a
@@ -120,6 +159,7 @@ extension TerminalController {
                 targetWindow.setFrame(outgoingWindow.frame, display: false)
             }
             targetWindow.contentView?.superview?.layoutSubtreeIfNeeded()
+            prepareLeadingSidebarForPresentation(in: outgoingWindow.tabGroup ?? targetWindow.tabGroup)
 
             for surfaceView in surfaceTree {
                 // A zoomed split can leave other panes detached/hidden. They

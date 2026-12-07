@@ -350,32 +350,76 @@ final class TerminalShellNativeView: NSView {
         rootViewUpdateCount += 1
         centerHost.rootView = center
 
-        updateLeadingViews(
-            nativeSpec: leadingSidebar,
-            fallbackContent: leading,
-            visible: layout.leadingVisible
-        )
-        updateHost(&trailingHost, content: trailing, visible: layout.trailingVisible, hideImmediately: false)
-
         let leadingToggled = hasAppliedInitialLayout && (previousLeadingVisible != layout.leadingVisible)
         let trailingToggled = hasAppliedInitialLayout && (previousTrailingVisible != layout.trailingVisible)
         let width = max(0, bounds.width)
         let targetLeft = resolvedTargetLeadingWidth(totalWidth: width)
         let targetRight = resolvedTargetTrailingWidth(totalWidth: width, leading: targetLeft)
+        let willAnimateTransition = (leadingToggled || trailingToggled) && shouldAnimateTransitions
+        let leadingFrameWidth = (willAnimateTransition || transitionAnimator.isRunning)
+            ? min(max(0, presentedLeadingWidth), width)
+            : targetLeft
 
-        if (leadingToggled || trailingToggled) && shouldAnimateTransitions {
+        if !willAnimateTransition && !transitionAnimator.isRunning {
+            presentedLeadingWidth = targetLeft
+            presentedTrailingWidth = targetRight
+        }
+
+        updateLeadingViews(
+            nativeSpec: leadingSidebar,
+            fallbackContent: leading,
+            visible: layout.leadingVisible,
+            presentedLeadingWidth: leadingFrameWidth
+        )
+        updateHost(&trailingHost, content: trailing, visible: layout.trailingVisible, hideImmediately: false)
+
+        if willAnimateTransition {
             startTransition(targetLeft: targetLeft, targetRight: targetRight)
         } else if transitionAnimator.isRunning {
             leadingAnimTarget = targetLeft
             trailingAnimTarget = targetRight
         } else {
-            presentedLeadingWidth = targetLeft
-            presentedTrailingWidth = targetRight
             syncSidebarHiddenStates()
         }
 
         hasAppliedInitialLayout = true
         needsLayout = true
+    }
+
+    /// Synchronously ensures the native leading sidebar container is created,
+    /// sized to the resolved sidebar rect, and registered with the shared
+    /// `VerticalTabSidebarHost` before a native tab switch exposes this window.
+    func prepareLeadingSidebarForPresentation(
+        leadingWidth: CGFloat,
+        leadingVisible: Bool,
+        background: NSColor,
+        spec: NativeLeadingSidebarSpec
+    ) {
+        self.leadingWidth = leadingWidth
+        self.leadingVisible = leadingVisible
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        chromeBackdrop.fillColor = background.cgColor
+        CATransaction.commit()
+
+        let width = max(0, bounds.width)
+        let targetLeft = resolvedTargetLeadingWidth(totalWidth: width)
+        if !transitionAnimator.isRunning {
+            presentedLeadingWidth = targetLeft
+        }
+        let leadingFrameWidth = transitionAnimator.isRunning
+            ? min(max(0, presentedLeadingWidth), width)
+            : targetLeft
+        updateLeadingViews(
+            nativeSpec: spec,
+            fallbackContent: AnyView(EmptyView()),
+            visible: leadingVisible,
+            presentedLeadingWidth: leadingFrameWidth
+        )
+        if !transitionAnimator.isRunning {
+            syncSidebarHiddenStates()
+        }
+        applyLayoutSynchronously()
     }
 
     /// Updates the Inspector width directly in AppKit during a live resize drag
@@ -483,7 +527,8 @@ final class TerminalShellNativeView: NSView {
     private func updateLeadingViews(
         nativeSpec: NativeLeadingSidebarSpec?,
         fallbackContent: AnyView,
-        visible: Bool
+        visible: Bool,
+        presentedLeadingWidth: CGFloat
     ) {
         if let spec = nativeSpec {
             usesNativeLeadingSidebar = true
@@ -492,17 +537,25 @@ final class TerminalShellNativeView: NSView {
                 fallback.removeFromSuperview()
                 leadingHost = nil
             }
+            let frames = resolvedNativeLeadingFrames(left: presentedLeadingWidth)
             if leadingSidebarContainer == nil, visible {
-                let container = VerticalTabSidebarContainer(frame: .zero)
+                let container = VerticalTabSidebarContainer(frame: frames.sidebar)
                 addSubview(container)
                 leadingSidebarContainer = container
 
                 let divider = NSHostingView(rootView: spec.divider)
                 divider.sizingOptions = []
+                divider.frame = frames.divider
                 addSubview(divider)
                 leadingDividerHost = divider
             }
             if let container = leadingSidebarContainer {
+                if visible {
+                    setFrame(frames.sidebar, on: container)
+                    setFrame(frames.divider, on: leadingDividerHost)
+                    container.isHidden = false
+                    leadingDividerHost?.isHidden = false
+                }
                 container.configure(
                     controller: spec.configuration.controller,
                     owner: spec.configuration.layoutState.sidebarHost,
@@ -650,6 +703,19 @@ final class TerminalShellNativeView: NSView {
         return (left, right)
     }
 
+    private func resolvedNativeLeadingFrames(left: CGFloat) -> (sidebar: NSRect, divider: NSRect) {
+        let width = max(0, bounds.width)
+        let height = max(0, bounds.height)
+        let fullLeading = min(max(0, leadingWidth), width)
+        let dividerW = min(TerminalShellStyle.dividerWidth, fullLeading)
+        let sidebarW = max(0, fullLeading - dividerW)
+        let originX = left - fullLeading
+        return (
+            sidebar: NSRect(x: originX, y: 0, width: sidebarW, height: height),
+            divider: NSRect(x: originX + sidebarW, y: 0, width: dividerW, height: height)
+        )
+    }
+
     @discardableResult
     private func applyFrames() -> (left: CGFloat, right: CGFloat) {
         let width = max(0, bounds.width)
@@ -659,11 +725,9 @@ final class TerminalShellNativeView: NSView {
 
         if left > 0 || leadingVisible {
             if usesNativeLeadingSidebar {
-                let dividerW = min(TerminalShellStyle.dividerWidth, fullLeading)
-                let sidebarW = max(0, fullLeading - dividerW)
-                let originX = left - fullLeading
-                setFrame(NSRect(x: originX, y: 0, width: sidebarW, height: height), on: leadingSidebarContainer)
-                setFrame(NSRect(x: originX + sidebarW, y: 0, width: dividerW, height: height), on: leadingDividerHost)
+                let frames = resolvedNativeLeadingFrames(left: left)
+                setFrame(frames.sidebar, on: leadingSidebarContainer)
+                setFrame(frames.divider, on: leadingDividerHost)
             } else {
                 let hostWidth = transitionAnimator.isRunning ? max(fullLeading, left) : left
                 setFrame(NSRect(x: left - hostWidth, y: 0, width: hostWidth, height: height), on: leadingHost)
@@ -846,5 +910,16 @@ extension NSView {
             }
             current = view.superview
         }
+    }
+
+    @MainActor
+    func firstDescendantTerminalShell() -> TerminalShellNativeView? {
+        if let shell = self as? TerminalShellNativeView { return shell }
+        for subview in subviews {
+            if let shell = subview.firstDescendantTerminalShell() {
+                return shell
+            }
+        }
+        return nil
     }
 }

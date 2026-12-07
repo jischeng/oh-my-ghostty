@@ -35,6 +35,7 @@ const Coalesce = struct {
     const Resize = struct {
         size: renderer.Size,
         notify_child: bool,
+        visual_applied: bool = false,
     };
 
     resize: ?Resize = null,
@@ -73,6 +74,7 @@ coalesce: xev.Timer,
 coalesce_c: xev.Completion = .{},
 coalesce_cancel_c: xev.Completion = .{},
 coalesce_data: Coalesce = .{},
+coalesce_is_live: bool = false,
 
 /// This timer is used to reset synchronized output modes so that
 /// the terminal doesn't freeze with a bad actor.
@@ -401,27 +403,41 @@ fn drainMailbox(
         }
     }
 
-    if (self.coalesce_c.state() != .active) {
-        if (self.coalesce_data.resize) |v| {
+    if (self.coalesce_data.resize) |*v| {
+        if (self.coalesce_c.state() != .active) {
+            const pending = v.*;
             self.coalesce_data.resize = null;
-            if (v.notify_child) {
-                io.resize(data, v.size) catch |err| {
+            if (pending.notify_child) {
+                io.resize(data, pending.size) catch |err| {
                     log.warn("error during resize err={}", .{err});
                 };
             } else {
-                io.resizeVisual(v.size, false) catch |err| {
+                io.resizeVisual(pending.size, false) catch |err| {
                     log.warn("error during live resize err={}", .{err});
                 };
             }
+            self.coalesce_is_live = !pending.notify_child;
             self.coalesce.reset(
                 &self.loop,
                 &self.coalesce_c,
                 &self.coalesce_cancel_c,
-                if (v.notify_child) Coalesce.resize_ms else Coalesce.live_resize_ms,
+                if (pending.notify_child) Coalesce.resize_ms else Coalesce.live_resize_ms,
                 CallbackData,
                 cb,
                 coalesceCallback,
             );
+        } else if (!v.visual_applied and (v.notify_child or !self.coalesce_is_live)) {
+            // Discrete resizes (and live resizes arriving during a 25ms
+            // discrete-resize cooldown) have already updated
+            // `pending_screen_size` on the renderer. Apply the visual/renderer
+            // resize immediately so synchronous CoreAnimation draws do not
+            // stall and time out (15ms) behind the 25ms PTY SIGWINCH coalesce
+            // window, while keeping PTY `commitResize` coalesced until the
+            // timer fires (or before the next PTY write).
+            v.visual_applied = true;
+            io.resizeVisual(v.size, v.notify_child) catch |err| {
+                log.warn("error during coalesced visual resize err={}", .{err});
+            };
         }
     }
 
@@ -442,6 +458,7 @@ fn flushCoalescedChildResizeBeforeWrite(
     cb.io.resize(&cb.data, v.size) catch |err| {
         log.warn("error during resize err={}", .{err});
     };
+    self.coalesce_is_live = false;
     self.coalesce.reset(
         &self.loop,
         &self.coalesce_c,
@@ -535,6 +552,7 @@ fn handleResize(
     self.coalesce_data.resize = .{
         .size = size,
         .notify_child = notify_child or pending_notify,
+        .visual_applied = false,
     };
 }
 
@@ -585,6 +603,7 @@ fn coalesceCallback(
     };
 
     const cb = cb_ orelse return .disarm;
+    cb.self.coalesce_is_live = false;
 
     if (cb.self.coalesce_data.resize) |v| {
         cb.self.coalesce_data.resize = null;
@@ -1005,4 +1024,224 @@ test "Thread: drainMailbox preserves Resize-then-Write and Write-then-Resize PTY
     try thread.loop.run(.until_done);
     const n3 = try posix.read(pty.slave, &read_buf);
     try testing.expectEqualStrings("inside-active-coalesce\n", read_buf[0..n3]);
+}
+
+test "Thread: back-to-back discrete resizes update renderer immediately while coalescing PTY TIOCSWINSZ" {
+    if (comptime builtin.target.os.tag == .windows or builtin.target.os.tag == .ios) {
+        return error.SkipZigTest;
+    }
+
+    const testing = std.testing;
+    const alloc = testing.allocator;
+    const configpkg = @import("../config.zig");
+    const ptypkg = @import("../pty.zig");
+    const posix = std.posix;
+
+    var cfg = try configpkg.Config.default(alloc);
+    defer cfg.deinit();
+
+    const env: std.process.Environ.Map = .init(alloc);
+    var exec_backend = try termio.Exec.init(alloc, .{
+        .env = env,
+        .resources_dir = null,
+        .term = "xterm-256color",
+        .rt_pre_exec_info = .init(&cfg),
+        .rt_post_fork_info = .init(&cfg),
+    });
+
+    const pty = try ptypkg.Pty.open(.{
+        .ws_row = 20,
+        .ws_col = 40,
+        .ws_xpixel = 400,
+        .ws_ypixel = 400,
+    });
+    defer _ = posix.system.close(pty.slave);
+    exec_backend.subprocess.pty = pty;
+
+    var term = try @import("../terminal/main.zig").Terminal.init(testing.io, alloc, .{
+        .cols = 40,
+        .rows = 20,
+    });
+    var mutex: std.Io.Mutex = .init;
+    var renderer_state: renderer.State = .{
+        .mutex = &mutex,
+        .terminal = &term,
+    };
+    var renderer_mailbox: renderer.Thread.Mailbox = .{};
+    const wakeup = try xev.Async.init();
+    const mailbox = try termio.Mailbox.initSPSC(alloc);
+
+    var io: termio.Termio = .{
+        .alloc = alloc,
+        .backend = .{ .exec = exec_backend },
+        .config = undefined,
+        .terminal = term,
+        .renderer_state = &renderer_state,
+        .renderer_wakeup = wakeup,
+        .renderer_mailbox = &renderer_mailbox,
+        .surface_mailbox = undefined,
+        .size = .{
+            .screen = .{ .width = 400, .height = 400 },
+            .cell = .{ .width = 10, .height = 20 },
+            .padding = .{},
+        },
+        .mailbox = mailbox,
+        .terminal_stream = undefined,
+    };
+    io.renderer_state.terminal = &io.terminal;
+    io.terminal_stream = .init(.{
+        .allocator = alloc,
+        .handler = .{
+            .alloc = alloc,
+            .size = &io.size,
+            .terminal = &io.terminal,
+            .termio_mailbox = &io.mailbox,
+            .surface_mailbox = undefined,
+            .renderer_state = io.renderer_state,
+            .renderer_mailbox = io.renderer_mailbox,
+            .renderer_wakeup = io.renderer_wakeup,
+            .enquiry_response = "",
+            .osc_color_report_format = .none,
+            .clipboard_write = .deny,
+        },
+    });
+    defer {
+        if (io.backend.exec.subprocess.pty) |*owned| {
+            owned.deinit();
+            io.backend.exec.subprocess.pty = null;
+        }
+        io.backend.deinit();
+        io.terminal_stream.deinit();
+        io.renderer_wakeup.deinit();
+        io.terminal.deinit(alloc);
+        io.mailbox.deinit(alloc);
+    }
+
+    var thread = try Thread.init(alloc);
+    defer thread.deinit();
+
+    const stream = xev.Stream.initFd(pty.master);
+    const termios_timer = try xev.Timer.init();
+    const pipe = try internal_os.pipe();
+    defer _ = posix.system.close(pipe[0]);
+
+    var cb: CallbackData = .{
+        .self = &thread,
+        .io = &io,
+        .data = .{
+            .alloc = alloc,
+            .loop = &thread.loop,
+            .renderer_state = &renderer_state,
+            .surface_mailbox = undefined,
+            .mailbox = &io.mailbox,
+            .backend = .{ .exec = .{
+                .subprocess = &io.backend.exec.subprocess,
+                .io = &io,
+                .start = .now(testing.io, .awake),
+                .write_stream = stream,
+                .process = null,
+                .read_thread = undefined,
+                .read_thread_pipe = pipe[1],
+                .read_thread_fd = pty.master,
+                .termios_timer = termios_timer,
+                .termios_timer_running = false,
+            } },
+        },
+    };
+    defer cb.data.deinit();
+
+    // 1. First discrete resize applies immediately to both renderer and PTY,
+    //    and arms the 25ms PTY coalesce timer.
+    const size_1: renderer.Size = .{
+        .screen = .{ .width = 500, .height = 480 },
+        .cell = .{ .width = 10, .height = 20 },
+        .padding = .{},
+    };
+    io.mailbox.send(.{ .resize = size_1 }, null);
+    try thread.drainMailbox(&cb);
+    try testing.expectEqual(.active, thread.coalesce_c.state());
+    try testing.expect(!thread.coalesce_is_live);
+    try testing.expectEqual(size_1, io.size);
+    const msg1 = renderer_mailbox.pop(testing.io) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(size_1, msg1.resize);
+    const ws1 = try io.backend.exec.subprocess.pty.?.getSize();
+    try testing.expectEqual(@as(u16, 50), ws1.ws_col);
+    try testing.expectEqual(@as(u16, 24), ws1.ws_row);
+
+    // 2. Second discrete resize arriving while the 25ms timer is active must
+    //    immediately update visual/renderer geometry so sync draws do not
+    //    time out at 15ms, while keeping PTY TIOCSWINSZ coalesced.
+    const size_2: renderer.Size = .{
+        .screen = .{ .width = 600, .height = 600 },
+        .cell = .{ .width = 10, .height = 20 },
+        .padding = .{},
+    };
+    io.mailbox.send(.{ .resize = size_2 }, null);
+    try thread.drainMailbox(&cb);
+    try testing.expectEqual(size_2, io.size);
+    try testing.expectEqual(@as(u16, 60), io.terminal.cols);
+    try testing.expectEqual(@as(u16, 30), io.terminal.rows);
+    const msg2 = renderer_mailbox.pop(testing.io) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(size_2, msg2.resize);
+    // PTY still has size_1 (no SIGWINCH storm).
+    const ws2 = try io.backend.exec.subprocess.pty.?.getSize();
+    try testing.expectEqual(@as(u16, 50), ws2.ws_col);
+    try testing.expectEqual(@as(u16, 24), ws2.ws_row);
+
+    // 3. Third discrete resize before timer fires updates renderer to size_3
+    //    while PTY still waits for the single coalesced commit.
+    const size_3: renderer.Size = .{
+        .screen = .{ .width = 720, .height = 560 },
+        .cell = .{ .width = 10, .height = 20 },
+        .padding = .{},
+    };
+    io.mailbox.send(.{ .resize = size_3 }, null);
+    try thread.drainMailbox(&cb);
+    try testing.expectEqual(size_3, io.size);
+    const msg3 = renderer_mailbox.pop(testing.io) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(size_3, msg3.resize);
+    const ws3_before = try io.backend.exec.subprocess.pty.?.getSize();
+    try testing.expectEqual(@as(u16, 50), ws3_before.ws_col);
+    try testing.expectEqual(@as(u16, 24), ws3_before.ws_row);
+
+    // 4. Once the 25ms coalesce timer fires, PTY receives a single TIOCSWINSZ
+    //    for size_3 and no duplicate renderer resize is pushed.
+    try thread.loop.run(.until_done);
+    const ws3_after = try io.backend.exec.subprocess.pty.?.getSize();
+    try testing.expectEqual(@as(u16, 72), ws3_after.ws_col);
+    try testing.expectEqual(@as(u16, 28), ws3_after.ws_row);
+    try testing.expectEqual(@as(?renderer.Message, null), renderer_mailbox.pop(testing.io));
+
+    // 5. Pure live resizes continue to coalesce on the 8ms live timer.
+    const size_4: renderer.Size = .{
+        .screen = .{ .width = 740, .height = 560 },
+        .cell = .{ .width = 10, .height = 20 },
+        .padding = .{},
+    };
+    const size_5: renderer.Size = .{
+        .screen = .{ .width = 760, .height = 560 },
+        .cell = .{ .width = 10, .height = 20 },
+        .padding = .{},
+    };
+    io.mailbox.send(.{ .resize_live = size_4 }, null);
+    try thread.drainMailbox(&cb);
+    try testing.expectEqual(.active, thread.coalesce_c.state());
+    try testing.expect(thread.coalesce_is_live);
+    try testing.expectEqual(size_4, io.size);
+    _ = renderer_mailbox.pop(testing.io);
+
+    io.mailbox.send(.{ .resize_live = size_5 }, null);
+    try thread.drainMailbox(&cb);
+    // Deferred behind the 8ms live coalesce timer.
+    try testing.expectEqual(size_4, io.size);
+    try testing.expectEqual(@as(?renderer.Message, null), renderer_mailbox.pop(testing.io));
+
+    try thread.loop.run(.until_done);
+    try testing.expectEqual(size_5, io.size);
+    const msg5 = renderer_mailbox.pop(testing.io) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(size_5, msg5.resize);
+    // Live resize still did not notify child PTY.
+    const ws_live = try io.backend.exec.subprocess.pty.?.getSize();
+    try testing.expectEqual(@as(u16, 72), ws_live.ws_col);
+    try testing.expectEqual(@as(u16, 28), ws_live.ws_row);
 }

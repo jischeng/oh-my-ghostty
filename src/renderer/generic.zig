@@ -306,6 +306,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
         pending_screen_size: std.atomic.Value(u64) = .init(0),
         target_screen_size: std.atomic.Value(u64) = .init(0),
         completed_screen_size: std.atomic.Value(u64) = .init(0),
+        sync_held_screen_size: std.atomic.Value(u64) = .init(0),
         resize_mutex: std.Io.Mutex = .init,
         resize_cond: std.Io.Condition = .init,
 
@@ -1481,8 +1482,12 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     // at 120 Hz for the duration of synchronized output.
                     self.smooth_scroll_moving = false;
                     self.smooth_scroll_last_tick = null;
+                    holdTargetScreenResizeForSyncOutput(self, global.io(), target_screen);
                     log.debug("synchronized output started, skipping render", .{});
                     return;
+                }
+                if (self.sync_held_screen_size.load(.acquire) != 0) {
+                    self.sync_held_screen_size.store(0, .release);
                 }
 
                 if (self.terminal_generation != state.terminal_generation) {
@@ -1963,25 +1968,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             if (!prepare_hidden and !self.visible.load(.acquire)) return;
 
             if (sync) {
-                const pending = self.pending_screen_size.load(.acquire);
-                if (pending != 0 and self.completed_screen_size.load(.acquire) != pending) {
-                    const deadline = (std.Io.Timeout{
-                        .duration = .{
-                            .raw = .fromMilliseconds(15),
-                            .clock = .awake,
-                        },
-                    }).toDeadline(global.io());
-                    self.resize_mutex.lockUncancelable(global.io());
-                    defer self.resize_mutex.unlock(global.io());
-                    while (self.completed_screen_size.load(.acquire) != pending) {
-                        @import("../lib/compat/thread.zig").waitTimeout(
-                            &self.resize_cond,
-                            global.io(),
-                            &self.resize_mutex,
-                            deadline,
-                        ) catch break;
-                    }
-                }
+                waitForPendingResize(self, global.io(), 15);
             }
 
             // Everything that touches draw state happens under the draw
@@ -3978,6 +3965,50 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
     };
 }
 
+fn shouldWaitForPendingResize(sync: anytype, pending: u64) bool {
+    if (pending == 0) return false;
+    if (sync.completed_screen_size.load(.acquire) == pending) return false;
+    if (sync.sync_held_screen_size.load(.acquire) == pending) return false;
+    return true;
+}
+
+fn waitForPendingResize(
+    sync: anytype,
+    io: std.Io,
+    timeout_ms: i64,
+) void {
+    if (!shouldWaitForPendingResize(sync, sync.pending_screen_size.load(.acquire))) return;
+
+    const deadline = (std.Io.Timeout{
+        .duration = .{
+            .raw = .fromMilliseconds(timeout_ms),
+            .clock = .awake,
+        },
+    }).toDeadline(io);
+    sync.resize_mutex.lockUncancelable(io);
+    defer sync.resize_mutex.unlock(io);
+    while (shouldWaitForPendingResize(sync, sync.pending_screen_size.load(.acquire))) {
+        @import("../lib/compat/thread.zig").waitTimeout(
+            &sync.resize_cond,
+            io,
+            &sync.resize_mutex,
+            deadline,
+        ) catch break;
+    }
+}
+
+fn holdTargetScreenResizeForSyncOutput(
+    sync: anytype,
+    io: std.Io,
+    target_screen: u64,
+) void {
+    if (target_screen == 0) return;
+    sync.resize_mutex.lockUncancelable(io);
+    defer sync.resize_mutex.unlock(io);
+    sync.sync_held_screen_size.store(target_screen, .release);
+    sync.resize_cond.broadcast(io);
+}
+
 fn completeTargetScreenResize(
     sync: anytype,
     io: std.Io,
@@ -3987,6 +4018,11 @@ fn completeTargetScreenResize(
     if (!cells_rebuilt or target_screen == 0) return;
     sync.resize_mutex.lockUncancelable(io);
     defer sync.resize_mutex.unlock(io);
+    if (@hasField(@TypeOf(sync.*), "sync_held_screen_size")) {
+        if (sync.sync_held_screen_size.load(.acquire) == target_screen) {
+            sync.sync_held_screen_size.store(0, .release);
+        }
+    }
     sync.completed_screen_size.store(target_screen, .release);
     sync.resize_cond.broadcast(io);
 }
@@ -4051,4 +4087,79 @@ test "generic renderer: completed_screen_size waits until cells rebuild after sy
     thread.join();
     try testing.expectEqual(new_packed, mock.completed_screen_size.load(.acquire));
     try testing.expectEqual(new_packed, waiter.observed.load(.acquire));
+}
+
+test "generic renderer: sync draw wait returns immediately when synchronized_output holds resize" {
+    const testing = std.testing;
+
+    const SyncMock = struct {
+        pending_screen_size: std.atomic.Value(u64) = .init(0),
+        target_screen_size: std.atomic.Value(u64) = .init(0),
+        completed_screen_size: std.atomic.Value(u64) = .init(0),
+        sync_held_screen_size: std.atomic.Value(u64) = .init(0),
+        resize_mutex: std.Io.Mutex = .init,
+        resize_cond: std.Io.Condition = .init,
+    };
+
+    const old_packed: u64 = (@as(u64, 800) << 32) | 480;
+    const new_packed: u64 = (@as(u64, 800) << 32) | 360;
+    const newer_packed: u64 = (@as(u64, 900) << 32) | 360;
+
+    var mock: SyncMock = .{
+        .pending_screen_size = .init(new_packed),
+        .target_screen_size = .init(new_packed),
+        .completed_screen_size = .init(old_packed),
+    };
+
+    // 1. When `synchronized_output` has already held `new_packed`,
+    //    `waitForPendingResize` returns immediately without waiting for timeout
+    //    and without falsely advancing `completed_screen_size`.
+    holdTargetScreenResizeForSyncOutput(&mock, global.io(), new_packed);
+    try testing.expectEqual(old_packed, mock.completed_screen_size.load(.acquire));
+    try testing.expectEqual(new_packed, mock.sync_held_screen_size.load(.acquire));
+
+    const t0 = std.Io.Timestamp.now(global.io(), .awake);
+    waitForPendingResize(&mock, global.io(), 200);
+    const elapsed_fast_ms = t0.durationTo(std.Io.Timestamp.now(global.io(), .awake)).toMilliseconds();
+    try testing.expect(elapsed_fast_ms < 50);
+    try testing.expectEqual(old_packed, mock.completed_screen_size.load(.acquire));
+
+    // 2. An in-flight waiter wakes immediately when `updateFrame` observes
+    //    `synchronized_output` and holds the resize.
+    mock.sync_held_screen_size.store(0, .release);
+    const WaitCtx = struct {
+        mock: *SyncMock,
+        elapsed_ms: std.atomic.Value(i64) = .init(-1),
+
+        fn run(ctx: *@This()) void {
+            const start = std.Io.Timestamp.now(global.io(), .awake);
+            waitForPendingResize(ctx.mock, global.io(), 200);
+            ctx.elapsed_ms.store(
+                start.durationTo(std.Io.Timestamp.now(global.io(), .awake)).toMilliseconds(),
+                .release,
+            );
+        }
+    };
+    var waiter: WaitCtx = .{ .mock = &mock };
+    const thread = try std.Thread.spawn(.{}, WaitCtx.run, .{&waiter});
+    // Wait briefly so the worker enters `waitTimeout`, then hold for sync output.
+    global.io().sleep(.fromMilliseconds(5), .awake) catch {};
+    holdTargetScreenResizeForSyncOutput(&mock, global.io(), new_packed);
+    thread.join();
+    try testing.expect(waiter.elapsed_ms.load(.acquire) >= 0);
+    try testing.expect(waiter.elapsed_ms.load(.acquire) < 100);
+    try testing.expectEqual(old_packed, mock.completed_screen_size.load(.acquire));
+
+    // 3. When a newer pending size supersedes an earlier one while waiting,
+    //    completing the newer size wakes the waiter immediately and clears
+    //    `sync_held_screen_size`.
+    mock.pending_screen_size.store(newer_packed, .release);
+    mock.target_screen_size.store(newer_packed, .release);
+    var waiter2: WaitCtx = .{ .mock = &mock };
+    const thread2 = try std.Thread.spawn(.{}, WaitCtx.run, .{&waiter2});
+    global.io().sleep(.fromMilliseconds(5), .awake) catch {};
+    completeTargetScreenResize(&mock, global.io(), newer_packed, true);
+    thread2.join();
+    try testing.expect(waiter2.elapsed_ms.load(.acquire) < 100);
+    try testing.expectEqual(newer_packed, mock.completed_screen_size.load(.acquire));
 }

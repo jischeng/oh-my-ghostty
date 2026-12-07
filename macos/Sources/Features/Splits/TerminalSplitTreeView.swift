@@ -39,78 +39,27 @@ enum TerminalSplitOperation {
 }
 
 struct TerminalSplitTreeView: View {
+    @EnvironmentObject var ghostty: Ghostty.App
+
     let tree: SplitTree<Ghostty.SurfaceView>
     let presentationLease: SurfacePresentationLease
     let action: (TerminalSplitOperation) -> Void
 
     var body: some View {
-        if let node = tree.zoomed ?? tree.root {
-            TerminalSplitSubtreeView(
-                node: node,
-                presentationLease: presentationLease,
-                isRoot: node == tree.root,
-                action: action)
-            // This is necessary because we can't rely on SwiftUI's implicit
-            // structural identity to detect changes to this view. Due to
-            // the tree structure of splits it could result in bad behaviors.
-            // See: https://github.com/ghostty-org/ghostty/issues/7546
-            .id(node.structuralIdentity)
-        }
-    }
-}
-
-private struct TerminalSplitSubtreeView: View {
-    @EnvironmentObject var ghostty: Ghostty.App
-
-    let node: SplitTree<Ghostty.SurfaceView>.Node
-    let presentationLease: SurfacePresentationLease
-    var isRoot: Bool = false
-    let action: (TerminalSplitOperation) -> Void
-
-    var body: some View {
-        switch node {
-        case .leaf(let leafView):
-            TerminalSplitLeaf(
-                surfaceView: leafView, presentationLease: presentationLease, isSplit: !isRoot, action: action
-            )
-
-        case .split(let split):
-            let splitViewDirection: SplitViewDirection = switch split.direction {
-            case .horizontal: .horizontal
-            case .vertical: .vertical
+        NativeSplitTreeRepresentable(
+            tree: tree,
+            presentationLease: presentationLease,
+            dividerColor: ghostty.config.splitDividerColor,
+            action: action,
+            onEqualize: { node in
+                guard let surface = node.leftmostLeaf().surface else { return }
+                ghostty.splitEqualize(surface: surface)
             }
-
-            SplitView(
-                splitViewDirection,
-                .init(get: {
-                    CGFloat(split.ratio)
-                }, set: {
-                    action(.resize(.init(node: node, ratio: $0)))
-                }),
-                dividerColor: ghostty.config.splitDividerColor,
-                resizeIncrements: .init(width: 1, height: 1),
-                left: {
-                    TerminalSplitSubtreeView(node: split.left, presentationLease: presentationLease, action: action)
-                },
-                right: {
-                    TerminalSplitSubtreeView(node: split.right, presentationLease: presentationLease, action: action)
-                },
-                onResizeBegan: {
-                    action(.resizeBegan)
-                },
-                onResizeEnded: {
-                    action(.resizeEnded)
-                },
-                onEqualize: {
-                    guard let surface = node.leftmostLeaf().surface else { return }
-                    ghostty.splitEqualize(surface: surface)
-                }
-            )
-        }
+        )
     }
 }
 
-private struct TerminalSplitLeaf: View {
+struct TerminalSplitLeaf: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.ghosttyLastFocusedSurface) private var focusedSurface
     @ObservedObject private var settings = OhMyGhosttySettings.shared

@@ -763,12 +763,24 @@ const Subprocess = struct {
                 break :ghostty_path;
             }];
             const exe_dir = std.fs.path.dirname(exe_bin_path) orelse break :ghostty_path;
-            log.debug("appending OMG/Ghostty bin to path dir={s}", .{exe_dir});
+
+            // On macOS, prefer the standalone Rust CLI bundled at
+            // Contents/Resources/bin/omg when present so terminal shells
+            // resolve `omg` to the lightweight CLI rather than the GUI binary.
+            var cli_dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const bin_dir: []const u8 = if (comptime builtin.target.os.tag.isDarwin()) darwin_cli: {
+                const contents_dir = std.fs.path.dirname(exe_dir) orelse break :darwin_cli exe_dir;
+                var cli_bin_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+                const cli_bin = std.mem.print(&cli_bin_buf, "{s}/Resources/bin/omg", .{contents_dir}) catch break :darwin_cli exe_dir;
+                std.Io.Dir.cwd().access(global.io(), cli_bin, .{}) catch break :darwin_cli exe_dir;
+                break :darwin_cli std.mem.print(&cli_dir_buf, "{s}/Resources/bin", .{contents_dir}) catch exe_dir;
+            } else exe_dir;
+            log.debug("appending OMG/Ghostty bin to path dir={s}", .{bin_dir});
 
             // Keep the directory and executable name separate so the shell
             // integration works for branded products such as OMG as well as
             // upstream Ghostty without requiring a compatibility binary alias.
-            try env.put("GHOSTTY_BIN_DIR", exe_dir);
+            try env.put("GHOSTTY_BIN_DIR", bin_dir);
             try env.put("GHOSTTY_BIN_NAME", std.fs.path.basename(exe_bin_path));
 
             // Append if we have a path. We want to append so that ghostty is
@@ -778,15 +790,15 @@ const Subprocess = struct {
                 // Verify that our path doesn't already contain this entry
                 var it = std.mem.tokenizeScalar(u8, path, std.fs.path.delimiter);
                 while (it.next()) |entry| {
-                    if (std.mem.eql(u8, entry, exe_dir)) break :ghostty_path;
+                    if (std.mem.eql(u8, entry, bin_dir)) break :ghostty_path;
                 }
 
                 try env.put(
                     "PATH",
-                    try appendEnv(alloc, path, exe_dir),
+                    try appendEnv(alloc, path, bin_dir),
                 );
             } else {
-                try env.put("PATH", exe_dir);
+                try env.put("PATH", bin_dir);
             }
         }
 

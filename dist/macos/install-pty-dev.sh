@@ -37,7 +37,8 @@ source_app="$repo_root/macos/build-pty/Debug/OMG.app"
 target_app='/Applications/OMG Dev PTY.app'
 [[ "$(plutil -extract CFBundleIdentifier raw "$source_app/Contents/Info.plist")" == 'com.jischeng.omg.debug.pty' ]]
 bash "$dev_tool" python3 dist/macos/build-session-runtime.py \
-  --output "$source_app/Contents/Resources/session-runtime"
+  --output "$source_app/Contents/Resources/session-runtime" \
+  --cli-output "$source_app/Contents/Resources/bin/omg"
 [[ "$(git rev-parse HEAD)" == "$commit" && -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || { echo 'Source changed while packaging runtime.' >&2; exit 1; }
 bash "$dev_tool" python3 - "$source_app/Contents/Info.plist" <<'PY'
 import plistlib, sys
@@ -55,7 +56,7 @@ PY
 OMG_SIGNING_MODE=development OMG_SIGNING_IDENTITY="$identity" OMG_SIGNING_KEYCHAIN= \
   OMG_SIGNING_ENTITLEMENTS="$repo_root/macos/GhosttyDebug.entitlements" dist/macos/sign_omg_app.sh "$source_app"
 "$source_app/Contents/MacOS/omg" --version | grep -Eq 'build mode[[:space:]]*:[[:space:]]*\.(fast|ReleaseFast)'
-OMG_TEST_BINARY="$source_app/Contents/MacOS/omg" \
+OMG_TEST_BINARY="$source_app/Contents/Resources/bin/omg" \
   bash "$dev_tool" python3 dist/test_ssh_agent_wrappers.py
 if pgrep -f '^/Applications/OMG Dev PTY.app/Contents/MacOS/omg' >/dev/null; then
   osascript -e 'tell application id "com.jischeng.omg.debug.pty" to quit' || true

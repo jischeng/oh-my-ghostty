@@ -81,6 +81,8 @@ source_app="$repo_root/macos/build/Debug/OMG.app"
 target_app="/Applications/OMG Dev.app"
 source_bin="$source_app/Contents/MacOS/omg"
 target_bin="$target_app/Contents/MacOS/omg"
+source_cli="$source_app/Contents/Resources/bin/omg"
+target_cli="$target_app/Contents/Resources/bin/omg"
 # Persistent shells can retain this executable as `omg +ssh`. Only GUI
 # invocations must exit before replacing the bundle; CLI sessions keep running.
 gui_process_pattern='^/Applications/OMG Dev[.]app/Contents/MacOS/omg($| [^+])'
@@ -112,7 +114,8 @@ if [[ "$skip_build" != true ]]; then
     --action build \
     --marketing-version "$dev_version"
   bash "$dev_tool" python3 dist/macos/build-session-runtime.py \
-    --output "$source_app/Contents/Resources/session-runtime"
+    --output "$source_app/Contents/Resources/session-runtime" \
+    --cli-output "$source_cli"
 fi
 
 # --skip-build must validate the same complete artifact, never install a Swift
@@ -131,6 +134,10 @@ bash "$dev_tool" python3 dist/macos/check-session-runtime.py \
 
 [[ -x "$source_bin" ]] || {
   echo "missing Debug app: $source_app" >&2
+  exit 1
+}
+[[ -x "$source_cli" ]] || {
+  echo "missing standalone omg CLI: $source_cli" >&2
   exit 1
 }
 
@@ -163,7 +170,7 @@ build_mode=$(awk '/build mode/{print $NF}' <<<"$version_output")
   exit 1
 }
 
-OMG_TEST_BINARY="$source_bin" bash "$dev_tool" python3 dist/test_ssh_agent_wrappers.py
+OMG_TEST_BINARY="$source_cli" bash "$dev_tool" python3 dist/test_ssh_agent_wrappers.py
 
 if pgrep -f "$gui_process_pattern" >/dev/null; then
   osascript -e 'tell application id "com.jischeng.omg.debug" to quit' >/dev/null 2>&1 || true
@@ -189,6 +196,10 @@ touch "$target_app"
 codesign --verify --deep --strict "$target_app"
 bash "$dev_tool" python3 dist/macos/check-session-runtime.py \
   "$target_app/Contents/Resources/session-runtime"
+[[ -x "$target_cli" ]] && cmp -s "$source_cli" "$target_cli" || {
+  echo "installed standalone omg CLI mismatch" >&2
+  exit 1
+}
 source_sha=$(shasum -a 256 "$source_bin" | awk '{print $1}')
 target_sha=$(shasum -a 256 "$target_bin" | awk '{print $1}')
 [[ "$source_sha" == "$target_sha" ]] || {

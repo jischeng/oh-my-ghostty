@@ -120,6 +120,15 @@ for path in pathlib.Path(sys.argv[1]).glob('*/manifest.json'):
 PY
 fi
 
+cli_bin="$app_path/Contents/Resources/bin/omg"
+if [[ -e "$cli_bin" || -L "$cli_bin" ]]; then
+  [[ ! -L "$cli_bin" && -f "$cli_bin" && -x "$cli_bin" ]] || {
+    echo "Contents/Resources/bin/omg must be an executable regular file" >&2
+    exit 1
+  }
+  sign_target "$cli_bin" "com.jischeng.omg.cli"
+fi
+
 for framework in "$app_path/Contents/Frameworks"/*.framework; do
   [[ -e "$framework" ]] || continue
   [[ "$(basename "$framework")" == "Sparkle.framework" ]] && continue

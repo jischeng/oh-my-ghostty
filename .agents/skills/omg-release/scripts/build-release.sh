@@ -176,8 +176,12 @@ if [[ "$xcode_sym" != "$build_root/universal" ]]; then
   ditto "$xcode_sym/Release/OMG.app" "$build_root/universal/Release/OMG.app"
 fi
 
-# 3. Package all supported remote runtimes and a universal local relay (cached when unchanged).
-runtime_args=(--output "$build_root/session-runtime" --macos all)
+# 3. Package all supported remote runtimes, universal local relay, and standalone omg CLI (cached when unchanged).
+runtime_args=(
+  --output "$build_root/session-runtime"
+  --cli-output "$build_root/universal/Release/OMG.app/Contents/Resources/bin/omg"
+  --macos all
+)
 if [[ "$no_cache" == "1" ]]; then
   runtime_args+=(--no-cache)
 fi
@@ -228,6 +232,9 @@ for arch in ("arm64", "x86_64"):
             thin.chmod(path.stat().st_mode)
             thin.replace(path)
     # Restore valid ad-hoc signatures on thinned bundles prior to persistent release signing.
+    cli_bin = app / "Contents/Resources/bin/omg"
+    if cli_bin.is_file():
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(cli_bin)], check=True)
     for fw in sorted((app / "Contents/Frameworks").glob("*.framework")):
         if fw.name != "Sparkle.framework":
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(fw)], check=True)
@@ -240,17 +247,28 @@ bundle_version=""
 for arch in arm64 x86_64 universal; do
   app="$build_root/$arch/Release/OMG.app"
   bin="$app/Contents/MacOS/omg"
+  cli_bin="$app/Contents/Resources/bin/omg"
   [[ -x "$bin" ]] || { echo "missing $app" >&2; exit 1; }
+  [[ -x "$cli_bin" ]] || { echo "missing standalone CLI $cli_bin" >&2; exit 1; }
 
   actual_archs=$(lipo -archs "$bin")
+  cli_archs=$(lipo -archs "$cli_bin")
   if [[ "$arch" == universal ]]; then
     [[ " $actual_archs " == *" arm64 "* && " $actual_archs " == *" x86_64 "* ]] || {
       echo "universal app has wrong architectures: $actual_archs" >&2
       exit 1
     }
+    [[ " $cli_archs " == *" arm64 "* && " $cli_archs " == *" x86_64 "* ]] || {
+      echo "universal CLI has wrong architectures: $cli_archs" >&2
+      exit 1
+    }
   else
     [[ "$actual_archs" == "$arch" ]] || {
       echo "$arch app has wrong architecture: $actual_archs" >&2
+      exit 1
+    }
+    [[ "$cli_archs" == "$arch" ]] || {
+      echo "$arch CLI has wrong architecture: $cli_archs" >&2
       exit 1
     }
   fi

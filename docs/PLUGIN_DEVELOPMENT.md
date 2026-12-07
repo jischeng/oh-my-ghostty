@@ -18,8 +18,9 @@ A directory, manifest, or executable copied beside OMG will not be loaded.
 and `PluginData/` boundaries for built-in official entries, while external
 third-party packages are neither downloaded nor launched at runtime yet. There
 is no public SDK, plugin socket listener, or hot reload command. The local
-control socket described under "Local control socket" serves the `omg +edit` /
-`omg +view` CLI; it is not a plugin loader and launches nothing.
+control socket described under "Local control socket" serves the standalone
+`omg` CLI (`Contents/Resources/bin/omg`); it is not a plugin loader and loads
+no third-party plugin code.
 
 ## Native Session Runtime lifecycle
 
@@ -2142,42 +2143,78 @@ by the user with mode `0700` (a directory created by someone else is refused
 and the listener does not start), the socket is `0600`, and a peer whose
 `getpeereid` UID differs from the app's is dropped before any byte is read. A
 socket left behind by a crash is replaced; one that still answers belongs to a
-running instance and is left alone. The listener is not started under tests.
+running instance and is left alone. The server accepts up to 256 concurrent
+connections and is not started under tests.
 
-The wire format is JSON-RPC 2.0, one object per line, with a 1 MiB frame limit;
-a longer frame closes the connection. A request needs an `id`. Methods:
+The wire format is NDJSON JSON-RPC 2.0 (one JSON object per line) with a 1 MiB
+(1,048,576 byte) frame limit; a longer frame closes the connection. Requests
+carry an `id`; server-push notifications (such as `pane.event`) omit `id`.
+Methods:
 
+- `ping`, `doctor`: health check and runtime/channel/counts diagnostics.
+- `workspace.list`, `workspace.switch`, `workspace.new`: workspace inspection
+  and switching.
+- `window.list`, `window.new`, `window.focus`, `window.close`: window lifecycle
+  and listing (with `workspace_id`, `workspace_name`, and `is_parked`).
+- `tab.list`, `tab.new`, `tab.focus`, `tab.close`: tab lifecycle and listing
+  (including Vertical Tab parked tabs).
+- `pane.split`, `pane.list`, `pane.focus`, `pane.close`, `pane.zoom`,
+  `pane.send`, `pane.read`, `pane.wait`, `pane.events`: terminal pane
+  automation and live event streaming (`child_exited`, `command_finished`,
+  `closed`, `title_changed`, `cwd_changed`, `focused`). `pane.send` and
+  `pane.read` work out of the box for same-UID peers, but are always rejected
+  with `-32002` whenever `blocksProgrammaticInput` (password input) or
+  `readonly` is active. `pane.read` bounds output below the 1 MiB frame limit.
+- `run`: launch a command in a split, tab, or window (`--cwd`, `--env`,
+  `--ratio`, `--focus`, `--wait`, `--output`, `--timeout`, `--keep-open` /
+  `--close-on-exit`, `--persist`), returning real exit codes (including
+  `128 + signal` on signal termination) and optional captured output.
+- `quick_terminal.toggle`, `quick_terminal.show`, `quick_terminal.hide`: Quick
+  Terminal visibility control.
 - `editor.open` with params `path`, `cwd`, and optional `pane`, `tab`,
-  `destination`, `wait`. `path` may end in `:line[:column]` and resolves against
-  the absolute `cwd`; it is always a path on this Mac. `destination` is
-  `current`, `tab`, `right`, `down`, `left`, or `up`; without it the user's
-  editor open-destination setting applies. A missing file is created empty.
-  The result is `{"status":"opened","path":...}`, or `"external"` when the file
-  went to its default application. With `wait`, the reply is held until the
-  document is closed (`"status":"closed"`), the pane or tab holding it closes,
-  or the client disconnects; an externally opened file is answered at once.
+  `caller_pane`, `caller_tab`, `destination`, `wait`. `path` may end in
+  `:line[:column]` and resolves against the absolute `cwd`; it is always a path
+  on this Mac. `destination` is `current`, `tab`, `right`, `down`, `left`, or
+  `up`; without it the user's editor open-destination setting applies. A missing
+  file is created empty. The result is `{"status":"opened","path":...}`, or
+  `"external"` when the file went to its default application. With `wait`, the
+  reply is held until the document is closed (`"status":"closed"`), the pane or
+  tab holding it closes, or the client disconnects; an externally opened file is
+  answered at once.
 - `viewer.open` takes the same params without `wait`, never creates a file, and
   also accepts an http(s) URL, which goes through the `UntrustedURL` policy to
   the default browser. Markdown opens in its preview; other text opens in the
   editor and is editable (a read-only viewer mode does not exist yet).
 
-Errors use JSON-RPC codes `-32700`, `-32600`, `-32601`, `-32602`, and `-32000`
-for a valid request OMG could not carry out. Opens run one at a time. The
-control plane offers no terminal input, screen reading, or pane listing.
+Errors use standard JSON-RPC codes (`-32700` parse error, `-32600` invalid
+request, `-32601` method not found, `-32602` invalid params, `-32603` internal
+error) and OMG application codes (`-32000` operation failed, `-32001` not
+found, `-32002` blocked by password/readonly, `-32003` timeout, `-32004` pane
+closed, `-32005` unavailable/no window). `editor.open` and `viewer.open`
+serialize on `openChain`; all other RPCs execute independently.
 
-Every Surface exports `OMG_PANE_ID` (its Surface UUID) to its shell. The server
-resolves the target pane from `pane`, then the tab named by `tab`
-(`OH_MY_GHOSTTY_SESSION`), then the frontmost terminal window; an unknown ID is
-ignored, never an error. A Quick Terminal caller borrows a normal window, as
-path clicks there do. Opened files keep the editor's workspace trust rules.
+Every Surface exports `OMG_PANE_ID` (its Surface UUID) and
+`OH_MY_GHOSTTY_SESSION` (its Tab ID) to its shell. The server resolves the
+target pane from explicit `pane`, then `caller_pane` (`OMG_PANE_ID ??
+OMG_SESSION_ID`), then `tab` / `caller_tab`, then the frontmost terminal
+window. A Quick Terminal caller borrows a normal window, as path clicks there
+do. Opened files keep the editor's workspace trust rules.
 
-`omg +edit` and `omg +view` are the client. The app executable handles them
-before AppKit starts: it connects to the socket of the pane's
-`OH_MY_GHOSTTY_CHANNEL` (outside a pane, its own channel), checks the peer UID,
-sends one request per file, and exits `0`, `1` on an error from OMG, `2` on a
-usage error, or `69` when no app is listening. `EDITOR="omg +edit --wait"`
-works for `git commit`. An argument starting with `+` cannot be a path, and the
-remote `omg` of an SSH pane does not provide these actions.
+The standalone Rust `omg` CLI (`Contents/Resources/bin/omg`, signed as
+`com.jischeng.omg.cli`) is the client. On macOS, `src/termio/Exec.zig` points
+`GHOSTTY_BIN_DIR` and `PATH` to `Contents/Resources/bin` when present, so
+terminal shells resolve `omg` without launching the GUI app binary. User-facing
+subcommands use no `+` prefix (`omg workspace|window|tab|pane|run|edit|view|
+quick-terminal|session|mobile|ssh|doctor|version|install-cli`) with global
+`--json` support, while hidden `+ssh` compatibility is preserved for shell
+integration and session replay. For GUI commands, `omg` resolves the socket via
+`OMG_CONTROL_SOCKET`, `--socket`, `--channel`, `OH_MY_GHOSTTY_CHANNEL`, or its
+sibling `.app` bundle, auto-launching the matching app unless `--no-launch` is
+passed. Standard exit codes are `0` (success), `1` (error), `2` (usage), `69`
+(app unavailable), and `124` (wait timeout), with `omg run --wait` and
+`omg pane wait` passing through the target command's exit code.
+`EDITOR="omg edit --wait"` works for `git commit`. The remote `omg` helper of
+an SSH pane does not provide local GUI control actions.
 
 ## Workspace and SSH provider (Experimental)
 

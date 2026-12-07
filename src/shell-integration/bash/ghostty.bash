@@ -142,7 +142,10 @@ if [[ "$GHOSTTY_SHELL_FEATURES" == *ssh-* || -n "${OMG_SSH_HANDOFF_HELPER-}" ]];
     flags=()
     [[ "$GHOSTTY_SHELL_FEATURES" != *ssh-env* ]] && flags+=(--forward-env=false)
     [[ "$GHOSTTY_SHELL_FEATURES" != *ssh-terminfo* ]] && flags+=(--terminfo=false)
-    "${GHOSTTY_BIN_DIR}/${GHOSTTY_BIN_NAME:-ghostty}" +ssh "${flags[@]}" -- "$@"
+    builtin local bin_name="${GHOSTTY_BIN_NAME:-ghostty}"
+    builtin local subcmd="+ssh"
+    [[ "$bin_name" == "omg" && "$GHOSTTY_BIN_DIR" == */Resources/bin ]] && subcmd="ssh"
+    "${GHOSTTY_BIN_DIR}/${bin_name}" "$subcmd" "${flags[@]}" -- "$@"
   }
 fi
 

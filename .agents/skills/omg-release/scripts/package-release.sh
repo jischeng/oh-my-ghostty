@@ -71,8 +71,20 @@ for arch in arm64 x86_64 universal; do
   fi
   release_requirement=$current_requirement
 
-  # Post-sign runtime manifest, dependency hash, and local universal relay verification.
+  # Post-sign runtime manifest, dependency hash, standalone CLI, and local universal relay verification.
   python3 dist/macos/check-session-runtime.py --all-macos "$app/Contents/Resources/session-runtime" >/dev/null
+  cli_bin="$app/Contents/Resources/bin/omg"
+  [[ -x "$cli_bin" ]] || { echo "missing standalone CLI $cli_bin" >&2; exit 1; }
+  cli_archs=$(lipo -archs "$cli_bin")
+  if [[ "$arch" == universal ]]; then
+    [[ " $cli_archs " == *" arm64 "* && " $cli_archs " == *" x86_64 "* ]] || {
+      echo "universal CLI has wrong architectures: $cli_archs" >&2; exit 1;
+    }
+  else
+    [[ "$cli_archs" == "$arch" ]] || {
+      echo "$arch CLI has wrong architecture: $cli_archs" >&2; exit 1;
+    }
+  fi
 
   if [[ "$arch" == x86_64 ]] && ! arch -x86_64 true >/dev/null 2>&1; then
     # Rosetta 2 is not installed; verify x86_64 slice and _ghostty_info ReleaseFast (mode=2)

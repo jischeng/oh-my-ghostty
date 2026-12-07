@@ -127,6 +127,9 @@ def component_targets(app):
             if bundle_id:
                 targets.append((framework, bundle_id))
     targets.extend(session_runtime_machos(app))
+    cli_bin = app / "Contents/Resources/bin/omg"
+    if cli_bin.is_file() and not cli_bin.is_symlink():
+        targets.append((cli_bin, "com.jischeng.omg.cli"))
     return targets
 
 

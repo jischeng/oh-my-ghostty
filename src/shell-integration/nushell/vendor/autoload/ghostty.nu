@@ -13,7 +13,10 @@ export module ghostty {
       return
     }
 
-    let ghostty = ($env.GHOSTTY_BIN_DIR? | default "") | path join ($env.GHOSTTY_BIN_NAME? | default "ghostty")
+    let bin_dir = ($env.GHOSTTY_BIN_DIR? | default "")
+    let bin_name = ($env.GHOSTTY_BIN_NAME? | default "ghostty")
+    let ghostty = $bin_dir | path join $bin_name
+    let subcmd = if ($bin_name == "omg") and ($bin_dir | str ends-with "/Resources/bin") { "ssh" } else { "+ssh" }
     mut flags = []
     if not (has_feature "ssh-env") {
       $flags = ($flags ++ ["--forward-env=false"])
@@ -21,7 +24,7 @@ export module ghostty {
     if not (has_feature "ssh-terminfo") {
       $flags = ($flags ++ ["--terminfo=false"])
     }
-    ^$ghostty "+ssh" ...$flags "--" ...$args
+    ^$ghostty $subcmd ...$flags "--" ...$args
   }
 
   # Wrap `sudo` to preserve Ghostty's TERMINFO environment variable

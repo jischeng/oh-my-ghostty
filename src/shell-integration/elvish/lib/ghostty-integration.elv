@@ -83,6 +83,10 @@
   fn ssh-integration {|@args|
     var ghostty_name = (or $E:GHOSTTY_BIN_NAME "ghostty")
     var ghostty = $E:GHOSTTY_BIN_DIR/$ghostty_name
+    var subcmd = "+ssh"
+    if (and (eq $ghostty_name "omg") (str:has-suffix $E:GHOSTTY_BIN_DIR "/Resources/bin")) {
+      set subcmd = "ssh"
+    }
     var flags = []
     if (not (has-value $features ssh-env)) {
       set flags = (conj $flags --forward-env=false)
@@ -90,7 +94,7 @@
     if (not (has-value $features ssh-terminfo)) {
       set flags = (conj $flags --terminfo=false)
     }
-    $ghostty +ssh $@flags -- $@args
+    $ghostty $subcmd $@flags -- $@args
   }
 
   defer {

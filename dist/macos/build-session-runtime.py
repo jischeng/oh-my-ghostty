@@ -134,11 +134,14 @@ def linux_vt_library_and_soname(lib_dir: Path) -> tuple[Path, str]:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--cli-output', type=Path, default=None,
+                        help='optional destination path for the standalone macOS omg CLI binary')
     parser.add_argument('--linux', default='x86_64,aarch64')
     parser.add_argument('--macos', default='native', choices=['native', 'all'])
     parser.add_argument('--no-cache', action='store_true')
     args = parser.parse_args()
     output = args.output.resolve()
+    cli_output = args.cli_output.resolve() if args.cli_output else None
     use_cache = not args.no_cache and os.environ.get('OMG_RELEASE_NO_CACHE') != '1'
     # Content-derived revision also distinguishes uncommitted development builds.
     digest = hashlib.sha256()
@@ -168,12 +171,18 @@ def main():
     validate = load_validator()
     cache_prefix = f'{args.macos}-'
     cache_dir = CACHE_ROOT / f'{cache_prefix}{compute_cache_key(revision, args.macos, args.linux, zig_ver, rustc_ver)[:24]}'
-    if use_cache and cache_dir.is_dir():
+    cached_bundle = cache_dir / 'bundle'
+    cached_cli = cache_dir / 'cli' / 'omg'
+    if use_cache and cached_bundle.is_dir() and (cli_output is None or cached_cli.is_file()):
         try:
-            validate(cache_dir, native, all_macos=(args.macos == 'all'), linux_archs=linux_archs)
+            validate(cached_bundle, native, all_macos=(args.macos == 'all'), linux_archs=linux_archs)
             if output.exists():
                 shutil.rmtree(output)
-            shutil.copytree(cache_dir, output)
+            shutil.copytree(cached_bundle, output)
+            if cli_output is not None:
+                cli_output.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(cached_cli, cli_output)
+                cli_output.chmod(0o755)
             os.utime(cache_dir, None)
             print(f'runtime artifacts (cached {revision}): {output}', flush=True)
             return
@@ -191,96 +200,134 @@ def main():
     for arch in filter(None, args.linux.split(',')):
         if arch not in {'x86_64', 'aarch64'}: raise ValueError('invalid Linux architecture')
         targets.append((f'linux-{arch}', f'{arch}-unknown-linux-gnu', f'{arch}-linux-gnu.2.28'))
-    for name, rust_target, zig_target in targets:
-        destination = output/name
-        destination.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix='omg-runtime-build-') as tmp:
-            tmp = Path(tmp)
-            prefix = tmp/'vt'
-            command = [str(zig), 'build', '-Demit-lib-vt', '-Demit-macos-app=false',
-                       '-Doptimize=ReleaseFast', f'-Dversion-string={ghostty_base_version(ROOT)}', '--prefix', str(prefix)]
-            if zig_target: command.append('-Dtarget=' + zig_target)
-            run(command)
-            env = os.environ.copy()
-            env['RUSTC'] = rustc
-            env['OMG_VT_LIB_DIR'] = str(prefix/'lib')
-            if not rust_target:
-                # A Homebrew binutils entry on PATH shadows Apple's `ar` with GNU
-                # ar, whose archives ld64 rejects as "not 8-byte aligned".
-                env.setdefault('OMG_RUNTIME_CC', '/usr/bin/cc')
-                env.setdefault('OMG_RUNTIME_AR', '/usr/bin/ar')
-            cargo = ['cargo', 'build', '--manifest-path', 'session-runtime/Cargo.toml', '--release']
-            if rust_target:
-                run(['rustup', 'target', 'add', rust_target])
-                cc = tmp/'cc'
-                ar = tmp/'ar'
-                if name.startswith('macos-'):
-                    sdk = subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip()
-                    apple_arch = 'arm64' if name.endswith('aarch64') else 'x86_64'
-                    cc.write_text(f'#!/bin/sh\nexec /usr/bin/clang -arch {apple_arch} -isysroot "{sdk}" -mmacosx-version-min=13.0 "$@"\n')
+    cli_stage = Path(tempfile.mkdtemp(prefix='omg-cli-stage-'))
+    try:
+        for name, rust_target, zig_target in targets:
+            destination = output/name
+            destination.mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix='omg-runtime-build-') as tmp:
+                tmp = Path(tmp)
+                prefix = tmp/'vt'
+                command = [str(zig), 'build', '-Demit-lib-vt', '-Demit-macos-app=false',
+                           '-Doptimize=ReleaseFast', f'-Dversion-string={ghostty_base_version(ROOT)}', '--prefix', str(prefix)]
+                if zig_target: command.append('-Dtarget=' + zig_target)
+                run(command)
+                env = os.environ.copy()
+                env['RUSTC'] = rustc
+                env['OMG_VT_LIB_DIR'] = str(prefix/'lib')
+                if not rust_target:
+                    # A Homebrew binutils entry on PATH shadows Apple's `ar` with GNU
+                    # ar, whose archives ld64 rejects as "not 8-byte aligned".
+                    env.setdefault('OMG_RUNTIME_CC', '/usr/bin/cc')
+                    env.setdefault('OMG_RUNTIME_AR', '/usr/bin/ar')
+                cargo = ['cargo', 'build', '--manifest-path', 'session-runtime/Cargo.toml', '--release']
+                if rust_target:
+                    run(['rustup', 'target', 'add', rust_target])
+                    cc = tmp/'cc'
+                    ar = tmp/'ar'
+                    if name.startswith('macos-'):
+                        sdk = subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip()
+                        apple_arch = 'arm64' if name.endswith('aarch64') else 'x86_64'
+                        cc.write_text(f'#!/bin/sh\nexec /usr/bin/clang -arch {apple_arch} -isysroot "{sdk}" -mmacosx-version-min=13.0 "$@"\n')
+                    else:
+                        cc.write_text(f'#!/bin/sh\nexec "{zig}" cc -target {zig_target} "$@"\n')
+                    ar.write_text(f'#!/bin/sh\nexec "{zig}" ar "$@"\n')
+                    cc.chmod(0o700)
+                    ar.chmod(0o700)
+                    env['OMG_RUNTIME_CC'] = str(cc)
+                    env['OMG_RUNTIME_AR'] = str(ar)
+                    env['CARGO_TARGET_' + rust_target.upper().replace('-', '_') + '_LINKER'] = str(cc)
+                    cargo += ['--target', rust_target]
+                run(cargo, env=env)
+                target_release_dir = ROOT/'session-runtime/target'
+                if rust_target: target_release_dir /= rust_target
+                target_release_dir /= 'release'
+                binary = target_release_dir/'omgd'
+                shutil.copy2(binary, destination/'omgd')
+                if name.startswith('linux-'):
+                    library, soname = linux_vt_library_and_soname(prefix/'lib')
+                    shutil.copy2(library, destination/soname)
                 else:
-                    cc.write_text(f'#!/bin/sh\nexec "{zig}" cc -target {zig_target} "$@"\n')
-                ar.write_text(f'#!/bin/sh\nexec "{zig}" ar "$@"\n')
-                cc.chmod(0o700)
-                ar.chmod(0o700)
-                env['OMG_RUNTIME_CC'] = str(cc)
-                env['OMG_RUNTIME_AR'] = str(ar)
-                env['CARGO_TARGET_' + rust_target.upper().replace('-', '_') + '_LINKER'] = str(cc)
-                cargo += ['--target', rust_target]
-            run(cargo, env=env)
-            binary = ROOT/'session-runtime/target'
-            if rust_target: binary /= rust_target
-            binary /= 'release/omgd'
-            shutil.copy2(binary, destination/'omgd')
-            if name.startswith('linux-'):
-                library, soname = linux_vt_library_and_soname(prefix/'lib')
-                shutil.copy2(library, destination/soname)
-            else:
-                library = next(p for p in (prefix/'lib').glob('libghostty-vt.*.dylib') if not p.is_symlink())
-                shutil.copy2(library, destination/library.name)
-                run(['/usr/bin/install_name_tool', '-id', '@rpath/' + library.name, str(destination/library.name)])
-                dependencies = subprocess.check_output(['/usr/bin/otool', '-L', str(destination/'omgd')], text=True)
-                for line in dependencies.splitlines()[1:]:
-                    dependency = line.strip().split(' (')[0]
-                    if 'libghostty-vt' in dependency:
-                        run(['/usr/bin/install_name_tool', '-change', dependency, '@rpath/' + library.name, str(destination/'omgd')])
-                sign_adhoc([destination/library.name, destination/'omgd'])
-            if name.startswith('macos-'):
-                apple_arch = 'arm64' if name == 'macos-aarch64' else 'x86_64'
-                run([sys.executable, str(ROOT/'dist/macos/build-mobile-support.py'),
-                     '--output', str(destination/'omg-mobile-support'), '--arch', apple_arch])
-                sign_adhoc([destination/'omg-mobile-support'])
-            for notice in ('LICENSE.herdr', 'LICENSE.termio', 'THIRD-PARTY-NOTICES'):
-                shutil.copy2(ROOT/'session-runtime'/notice, destination/notice)
-            (destination/'snapshot-revision').write_text(snap_rev + '\n')
-            files = [{'name': p.name, 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()}
-                     for p in sorted(destination.iterdir()) if p.name != 'manifest.json' and p.is_file()]
-            (destination/'manifest.json').write_text(json.dumps({'revision': revision, 'platform': name, 'files': files}, indent=2)+'\n')
-        print(f'built {name} {revision}', flush=True)
-    for path in (output/f'macos-{native}').iterdir():
-        if path.name != 'manifest.json': shutil.copy2(path, output/path.name)
-    if args.macos == 'all':
+                    library = next(p for p in (prefix/'lib').glob('libghostty-vt.*.dylib') if not p.is_symlink())
+                    shutil.copy2(library, destination/library.name)
+                    run(['/usr/bin/install_name_tool', '-id', '@rpath/' + library.name, str(destination/library.name)])
+                    dependencies = subprocess.check_output(['/usr/bin/otool', '-L', str(destination/'omgd')], text=True)
+                    for line in dependencies.splitlines()[1:]:
+                        dependency = line.strip().split(' (')[0]
+                        if 'libghostty-vt' in dependency:
+                            run(['/usr/bin/install_name_tool', '-change', dependency, '@rpath/' + library.name, str(destination/'omgd')])
+                    sign_adhoc([destination/library.name, destination/'omgd'])
+                    cli_src = target_release_dir/'omg'
+                    if cli_src.is_file():
+                        cli_dest = cli_stage / name / 'omg'
+                        cli_dest.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(cli_src, cli_dest)
+                        cli_deps = subprocess.check_output(['/usr/bin/otool', '-L', str(cli_dest)], text=True)
+                        for line in cli_deps.splitlines()[1:]:
+                            dependency = line.strip().split(' (')[0]
+                            if 'libghostty-vt' in dependency:
+                                run(['/usr/bin/install_name_tool', '-change', dependency, '@rpath/' + library.name, str(cli_dest)])
+                        rpaths = subprocess.check_output(['/usr/bin/otool', '-l', str(cli_dest)], text=True)
+                        if '@executable_path/../session-runtime' not in rpaths:
+                            run(['/usr/bin/install_name_tool', '-add_rpath', '@executable_path/../session-runtime', str(cli_dest)])
+                        sign_adhoc([cli_dest])
+                    elif cli_output is not None:
+                        raise FileNotFoundError(f'missing built omg CLI binary: {cli_src}')
+                if name.startswith('macos-'):
+                    apple_arch = 'arm64' if name == 'macos-aarch64' else 'x86_64'
+                    run([sys.executable, str(ROOT/'dist/macos/build-mobile-support.py'),
+                         '--output', str(destination/'omg-mobile-support'), '--arch', apple_arch])
+                    sign_adhoc([destination/'omg-mobile-support'])
+                for notice in ('LICENSE.herdr', 'LICENSE.termio', 'THIRD-PARTY-NOTICES'):
+                    shutil.copy2(ROOT/'session-runtime'/notice, destination/notice)
+                (destination/'snapshot-revision').write_text(snap_rev + '\n')
+                files = [{'name': p.name, 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()}
+                         for p in sorted(destination.iterdir()) if p.name != 'manifest.json' and p.is_file()]
+                (destination/'manifest.json').write_text(json.dumps({'revision': revision, 'platform': name, 'files': files}, indent=2)+'\n')
+            print(f'built {name} {revision}', flush=True)
         for path in (output/f'macos-{native}').iterdir():
-            if path.name not in ('omgd', 'omg-mobile-support') and path.suffix != '.dylib': continue
-            run(['/usr/bin/lipo', '-create', str(output/'macos-aarch64'/path.name),
-                 str(output/'macos-x86_64'/path.name), '-output', str(output/path.name)])
-            sign_adhoc([output/path.name])
-    shutil.copy2(ROOT/'dist/macos/session-runtime-askpass.sh', output/'askpass')
-    (output/'askpass').chmod(0o755)
-    (output/'revision').write_text(revision+'\n')
-    (output/'snapshot-revision').write_text(snap_rev+'\n')
-    validate(output, native, all_macos=(args.macos == 'all'), linux_archs=linux_archs)
-    if use_cache:
-        CACHE_ROOT.mkdir(parents=True, exist_ok=True)
-        stage = Path(tempfile.mkdtemp(prefix='.stage-', dir=CACHE_ROOT))
-        try:
-            shutil.copytree(output, stage / 'bundle')
-            if cache_dir.exists():
-                shutil.rmtree(cache_dir, ignore_errors=True)
-            (stage / 'bundle').rename(cache_dir)
-        finally:
-            shutil.rmtree(stage, ignore_errors=True)
-        prune_cache(cache_prefix)
+            if path.name != 'manifest.json': shutil.copy2(path, output/path.name)
+        if args.macos == 'all':
+            for path in (output/f'macos-{native}').iterdir():
+                if path.name not in ('omgd', 'omg-mobile-support') and path.suffix != '.dylib': continue
+                run(['/usr/bin/lipo', '-create', str(output/'macos-aarch64'/path.name),
+                     str(output/'macos-x86_64'/path.name), '-output', str(output/path.name)])
+                sign_adhoc([output/path.name])
+        staged_cli_final = None
+        native_cli = cli_stage / f'macos-{native}' / 'omg'
+        if native_cli.is_file():
+            staged_cli_final = cli_stage / 'omg'
+            if args.macos == 'all':
+                run(['/usr/bin/lipo', '-create', str(cli_stage/'macos-aarch64'/'omg'),
+                     str(cli_stage/'macos-x86_64'/'omg'), '-output', str(staged_cli_final)])
+                sign_adhoc([staged_cli_final])
+            else:
+                shutil.copy2(native_cli, staged_cli_final)
+            if cli_output is not None:
+                cli_output.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(staged_cli_final, cli_output)
+                cli_output.chmod(0o755)
+        shutil.copy2(ROOT/'dist/macos/session-runtime-askpass.sh', output/'askpass')
+        (output/'askpass').chmod(0o755)
+        (output/'revision').write_text(revision+'\n')
+        (output/'snapshot-revision').write_text(snap_rev+'\n')
+        validate(output, native, all_macos=(args.macos == 'all'), linux_archs=linux_archs)
+        if use_cache:
+            CACHE_ROOT.mkdir(parents=True, exist_ok=True)
+            stage = Path(tempfile.mkdtemp(prefix='.stage-', dir=CACHE_ROOT))
+            try:
+                shutil.copytree(output, stage / 'bundle')
+                if staged_cli_final is not None and staged_cli_final.is_file():
+                    (stage / 'cli').mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(staged_cli_final, stage / 'cli' / 'omg')
+                if cache_dir.exists():
+                    shutil.rmtree(cache_dir, ignore_errors=True)
+                stage.rename(cache_dir)
+            finally:
+                shutil.rmtree(stage, ignore_errors=True)
+            prune_cache(cache_prefix)
+    finally:
+        shutil.rmtree(cli_stage, ignore_errors=True)
     print(f'runtime artifacts: {output}', flush=True)
 
 

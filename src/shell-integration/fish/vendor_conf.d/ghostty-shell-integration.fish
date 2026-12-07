@@ -156,7 +156,11 @@ function __ghostty_setup --on-event fish_prompt -d "Setup ghostty integration"
             if set -q GHOSTTY_BIN_NAME
                 set ghostty_bin_name "$GHOSTTY_BIN_NAME"
             end
-            "$GHOSTTY_BIN_DIR/$ghostty_bin_name" +ssh $flags -- $argv
+            set -l ssh_subcmd +ssh
+            if test "$ghostty_bin_name" = omg; and string match -q '*/Resources/bin' -- "$GHOSTTY_BIN_DIR"
+                set ssh_subcmd ssh
+            end
+            "$GHOSTTY_BIN_DIR/$ghostty_bin_name" $ssh_subcmd $flags -- $argv
         end
     end
 

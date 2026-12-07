@@ -835,4 +835,79 @@ struct AgentProgramStatusTests {
         #expect(controller.agentActivities[surface.id]?.state == .idle)
         #expect(ackCalls == callsBeforeSelfIdle + 1)
     }
+
+    @Test func acknowledgingInlineSSHSessionDispatchesRemoteAckOnlyWhenLiveInThisBoot() throws {
+        let enabled = OhMyGhosttySettings.shared.agentStatusHooksEnabled
+        OhMyGhosttySettings.shared.agentStatusHooksEnabled = true
+        defer { OhMyGhosttySettings.shared.agentStatusHooksEnabled = enabled }
+
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let coordinator = TerminalWorkspaceCoordinator(store: TerminalWorkspaceStore(fileURL: nil))
+        var config = Ghostty.SurfaceConfiguration()
+        config.command = "/bin/sleep 60"
+        let controller = TerminalController(app, withBaseConfig: config, workspaceCoordinator: coordinator)
+        _ = controller.window
+        defer { controller.window?.delegate = nil; controller.window?.close() }
+        let surface = try #require(controller.surfaceTree.first)
+
+        var localAckCount = 0
+        var inlineAcks: [(URL, UUID)] = []
+        controller.onAcknowledgeRuntimeActivityForTesting = { id in
+            if id == surface.id { localAckCount += 1 }
+        }
+        controller.onAcknowledgeInlineActivityForTesting = { socket, pane in
+            inlineAcks.append((socket, pane))
+        }
+
+        let remoteDescriptor = SessionRuntimeDescriptor(
+            connection: try GitSSHConnection(destination: "devbox", options: [], localWorkingDirectory: "/tmp"),
+            revision: "rev-test",
+            policy: .init()
+        )
+        let remotePane = UUID()
+        let relaySocket = URL(fileURLWithPath: "/tmp/inline-ack-\(UUID().uuidString).sock")
+        surface.runtimeInlineSession = SessionRuntimeInlineSession(
+            descriptor: remoteDescriptor,
+            pane: remotePane,
+            connectionID: "omg-ssh-inline-ack",
+            socket: relaySocket,
+            helperPID: ProcessInfo.processInfo.processIdentifier,
+            bootID: try #require(SessionRuntimeInlineSession.currentBootID)
+        )
+
+        // 1. Live inline SSH session: dismissing `done` dispatches both local and inline relay acks.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=done:app=antigravity"
+        )
+        controller.acknowledgeTerminalAgentState(for: surface)
+        #expect(localAckCount == 1)
+        #expect(inlineAcks.count == 1)
+        #expect(inlineAcks.first?.0 == relaySocket)
+        #expect(inlineAcks.first?.1 == remotePane)
+
+        // 2. Stale inline session from a previous boot: local ack runs, inline relay ack is skipped.
+        surface.runtimeInlineSession = SessionRuntimeInlineSession(
+            descriptor: remoteDescriptor,
+            pane: remotePane,
+            connectionID: "omg-ssh-inline-ack",
+            socket: relaySocket,
+            helperPID: ProcessInfo.processInfo.processIdentifier,
+            bootID: UUID()
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=working:app=antigravity"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=done:app=antigravity"
+        )
+        controller.acknowledgeTerminalAgentState(for: surface)
+        #expect(localAckCount == 2)
+        #expect(inlineAcks.count == 1)
+    }
 }

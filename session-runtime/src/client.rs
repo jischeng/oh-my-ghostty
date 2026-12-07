@@ -150,6 +150,12 @@ impl State {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct PeerInfo {
+    #[serde(default)]
+    activity_acknowledge: bool,
+}
+
 struct LocalPeer {
     peer: Peer,
     generation: u64,
@@ -174,6 +180,10 @@ struct LocalPeer {
     exec_stream: bool,
     close_id: Option<String>,
     list_requested: bool,
+    activity_acknowledge: bool,
+    activity_revision: u64,
+    activity_has_terminal: bool,
+    activity_acked_revision: u64,
 }
 
 impl LocalPeer {
@@ -202,7 +212,22 @@ impl LocalPeer {
             exec_stream: false,
             close_id: None,
             list_requested: false,
+            activity_acknowledge: false,
+            activity_revision: 0,
+            activity_has_terminal: false,
+            activity_acked_revision: 0,
         }
+    }
+
+    fn reset_activity_snapshot(&mut self) {
+        self.activity_revision = 0;
+        self.activity_has_terminal = false;
+        self.activity_acked_revision = 0;
+    }
+
+    fn reset_activity_stream(&mut self) {
+        self.activity_acknowledge = false;
+        self.reset_activity_snapshot();
     }
 }
 
@@ -494,9 +519,11 @@ fn begin_open(
         let stream = *next_stream;
         *next_stream = next_generation(*next_stream);
         remote_streams.insert(stream, id);
-        peers.get_mut(&id).unwrap().remote_stream = Some(stream);
-        peers.get_mut(&id).unwrap().snapshot_generation = None;
-        peers.get_mut(&id).unwrap().snapshot_acked = false;
+        let peer = peers.get_mut(&id).unwrap();
+        peer.remote_stream = Some(stream);
+        peer.snapshot_generation = None;
+        peer.snapshot_acked = false;
+        peer.reset_activity_stream();
         remote.push(Frame::new(kind, stream, &data));
     }
     Ok(())
@@ -563,6 +590,7 @@ fn reset_remote_streams(peers: &mut HashMap<u64, LocalPeer>, discard_output: boo
         peer.snapshot_acked = false;
         peer.writer_requested = false;
         peer.writer_ready = false;
+        peer.reset_activity_stream();
         if peer.exec_stream && !peer.control_done {
             peer.peer.push(Frame::new(b'E', 0, b"exec-disconnected"));
             peer.control_done = true;
@@ -832,6 +860,7 @@ fn supervise_with_timeouts(
         let ids: Vec<_> = peers.keys().copied().collect();
         let mut manual_retry = None;
         let mut manual_recreate: Vec<(String, bool)> = Vec::new();
+        let mut manual_acknowledge: Vec<(u64, String)> = Vec::new();
         for id in ids {
             let list_waiters = peers
                 .values()
@@ -1024,6 +1053,25 @@ fn supervise_with_timeouts(
                                 }
                                 continue;
                             }
+                            if frame.kind == crate::ACKNOWLEDGE {
+                                peer.control = true;
+                                peer.control_done = true;
+                                if frame.seq == 0
+                                    && frame.data.len() == 36
+                                    && std::str::from_utf8(&frame.data).is_ok_and(host::valid_id)
+                                {
+                                    let session_id =
+                                        String::from_utf8(frame.data).expect("validated UUID");
+                                    manual_acknowledge.push((id, session_id));
+                                } else {
+                                    peer.peer.push(Frame::new(
+                                        b'E',
+                                        0,
+                                        b"invalid acknowledge request",
+                                    ));
+                                }
+                                continue;
+                            }
                             if frame.kind != b'H' || frame.data.len() > MAX_FRAME {
                                 peer.peer.push(Frame::new(b'E', 0, b"invalid open request"));
                                 peer.failed = true;
@@ -1121,6 +1169,13 @@ fn supervise_with_timeouts(
                             {
                                 continue;
                             }
+                            if frame.data.len() == 8 {
+                                let up_to = u64::from_be_bytes(frame.data[..8].try_into().unwrap());
+                                if up_to <= peer.activity_acked_revision {
+                                    continue;
+                                }
+                                peer.activity_acked_revision = up_to;
+                            }
                         } else if matches!(frame.kind, INPUT | RESIZE | CLAIM | CLOSE) {
                             if frame.seq != peer.generation
                                 || state != State::Online
@@ -1148,6 +1203,53 @@ fn supervise_with_timeouts(
                     }
                 }
                 Err(_) => peer.peer.dead = true,
+            }
+        }
+
+        for (control_id, target_id) in manual_acknowledge {
+            let mut forwarded = false;
+            if state == State::Online {
+                if let Some(remote_peer) = remote.as_mut() {
+                    let best = peers
+                        .values()
+                        .filter(|p| {
+                            !p.control
+                                && !p.ended
+                                && !p.failed
+                                && p.session_id.as_deref() == Some(target_id.as_str())
+                                && p.remote_stream.is_some()
+                                && p.snapshot_acked
+                                && p.activity_acknowledge
+                                && p.activity_has_terminal
+                                && p.activity_revision > 0
+                                && p.activity_revision > p.activity_acked_revision
+                        })
+                        .max_by_key(|p| p.activity_revision)
+                        .map(|p| (p.remote_stream.unwrap(), p.generation, p.activity_revision));
+                    if let Some((stream, generation, rev)) = best {
+                        remote_peer.push(Frame::new(
+                            b'D',
+                            stream,
+                            &Frame::new(crate::ACKNOWLEDGE, generation, &rev.to_be_bytes())
+                                .encode(),
+                        ));
+                        for p in peers.values_mut().filter(|p| {
+                            !p.control
+                                && !p.ended
+                                && p.session_id.as_deref() == Some(target_id.as_str())
+                        }) {
+                            p.activity_acked_revision = p.activity_acked_revision.max(rev);
+                        }
+                        forwarded = true;
+                    }
+                }
+            }
+            if let Some(control) = peers.get_mut(&control_id) {
+                control.peer.push(Frame::new(
+                    crate::ACKNOWLEDGE,
+                    control.generation,
+                    if forwarded { b"forwarded" } else { b"noop" },
+                ));
             }
         }
 
@@ -1206,6 +1308,7 @@ fn supervise_with_timeouts(
                                 peer.remote_stream = Some(stream);
                                 peer.snapshot_generation = None;
                                 peer.snapshot_acked = false;
+                                peer.reset_activity_stream();
                                 remote_streams.insert(stream, *id);
                                 send_outer_open(remote, stream, kind, &data);
                             }
@@ -1288,6 +1391,7 @@ fn supervise_with_timeouts(
                                 peer.remote_stream = Some(stream);
                                 peer.snapshot_generation = None;
                                 peer.snapshot_acked = false;
+                                peer.reset_activity_stream();
                                 remote_streams.insert(stream, *id);
                                 send_outer_open(remote, stream, kind, &data);
                             }
@@ -1453,6 +1557,7 @@ fn supervise_with_timeouts(
                             if let Some(id) = remote_streams.remove(&frame.seq) {
                                 if let Some(peer) = peers.get_mut(&id) {
                                     peer.remote_stream = None;
+                                    peer.reset_activity_stream();
                                     if peer.control && (peer.close_id.is_some() || peer.exec_stream)
                                     {
                                         peer.peer.push(Frame::new(b'E', 0, &frame.data));
@@ -1525,6 +1630,7 @@ fn supervise_with_timeouts(
                             if let Some(id) = remote_streams.remove(&frame.seq) {
                                 if let Some(peer) = peers.get_mut(&id) {
                                     peer.remote_stream = None;
+                                    peer.reset_activity_stream();
                                     if peer.control {
                                         if peer.exec_stream && !peer.control_done {
                                             peer.peer.push(Frame::new(
@@ -1599,6 +1705,11 @@ fn supervise_with_timeouts(
                             continue;
                         }
                         match inner.kind {
+                            crate::INFO => {
+                                peer.activity_acknowledge =
+                                    serde_json::from_slice::<PeerInfo>(&inner.data)
+                                        .is_ok_and(|info| info.activity_acknowledge);
+                            }
                             SNAPSHOT => {
                                 if let Some(sid) = peer.session_id.as_deref() {
                                     recreate_grants.remove(sid);
@@ -1612,6 +1723,14 @@ fn supervise_with_timeouts(
                                 peer.snapshot_acked = false;
                                 peer.writer_requested = false;
                                 peer.writer_ready = false;
+                                peer.reset_activity_snapshot();
+                            }
+                            crate::activity::FRAME => {
+                                if let Ok(snapshot) = crate::activity::Snapshot::decode(&inner.data)
+                                {
+                                    peer.activity_revision = snapshot.revision;
+                                    peer.activity_has_terminal = snapshot.clone().acknowledge();
+                                }
                             }
                             CLAIM => {
                                 if peer.writer_requested
@@ -1638,6 +1757,7 @@ fn supervise_with_timeouts(
                                 peer.writer_ready = false;
                                 peer.retry_requested = false;
                                 peer.failed = true;
+                                peer.reset_activity_stream();
                                 clear_launch_data(peer, false);
                                 let session_gone = !capabilities.local_launch
                                     && is_session_gone_error(&inner.data);
@@ -1663,6 +1783,7 @@ fn supervise_with_timeouts(
                                 peer.ended = true;
                                 peer.retry_requested = false;
                                 peer.writer_ready = false;
+                                peer.reset_activity_stream();
                             }
                             _ => {}
                         }
@@ -1811,6 +1932,44 @@ fn supervise_with_timeouts(
         }
         crate::poll_fds(&mut descriptors, timeout_ms)?;
     }
+}
+
+/// One-shot best-effort activity acknowledgement for an active session on this relay.
+/// Returns `Ok(true)` if a watermarked `ACKNOWLEDGE` frame was forwarded to the remote
+/// runtime, or `Ok(false)` if the request was a benign no-op (offline, legacy remote,
+/// no terminal activity, or already acknowledged).
+pub fn acknowledge_local(socket: &Path, id: &str) -> io::Result<bool> {
+    if !host::valid_id(id) {
+        return Err(io::Error::other("invalid acknowledge session id"));
+    }
+    let mut stream = UnixStream::connect(socket)?;
+    stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+    stream.set_write_timeout(Some(Duration::from_millis(500)))?;
+    Frame::new(crate::ACKNOWLEDGE, 0, id.as_bytes()).send(&mut stream)?;
+    for _ in 0..8 {
+        let response = Frame::read(&mut stream)?;
+        if response.kind == b'T' {
+            continue;
+        }
+        if response.kind == crate::ACKNOWLEDGE {
+            return match response.data.as_slice() {
+                b"forwarded" => Ok(true),
+                b"noop" => Ok(false),
+                _ => Err(io::Error::other(
+                    String::from_utf8_lossy(&response.data).into_owned(),
+                )),
+            };
+        }
+        if response.kind == b'E' {
+            return Err(io::Error::other(
+                String::from_utf8_lossy(&response.data).into_owned(),
+            ));
+        }
+        return Err(io::Error::other("unexpected acknowledge response"));
+    }
+    Err(io::Error::other(
+        "too many status frames before acknowledge response",
+    ))
 }
 
 /// One-shot explicit recreate grant (`recreate/1`) over the local control socket.
@@ -3794,6 +3953,354 @@ mod error_classification_tests {
                 (false, true, Some("/srv/inline-recreate".into())),
             ]
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn test_activity_snapshot(revision: u64, state: &str) -> Vec<u8> {
+        let snapshot = crate::activity::Snapshot {
+            version: 1,
+            revision,
+            records: vec![crate::activity::Signal {
+                id: "omg-program-status".into(),
+                metadata: format!("app=agy:state={state}"),
+            }],
+            pending: None,
+            remote_host: None,
+            remote_cwd: None,
+            sync_restore: false,
+        };
+        serde_json::to_vec(&snapshot).unwrap()
+    }
+
+    #[test]
+    fn acknowledge_local_forwards_watermarked_ack_dedups_and_handles_multi_peer_and_invalid() {
+        use super::acknowledge_local;
+        use crate::{
+            activity::FRAME as ACTIVITY_FRAME, lifecycle::Policy, registry::OpenRequest, Frame,
+            ACK, ACKNOWLEDGE, INFO, SNAPSHOT,
+        };
+        use std::os::unix::fs::DirBuilderExt;
+        use std::sync::Mutex;
+
+        let dir = PathBuf::from(format!(
+            "/tmp/omg-client-ack-local-{}",
+            &crate::record::nonce().unwrap()[..8]
+        ));
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .unwrap();
+        let socket_path = dir.join("relay.sock");
+        let forwarded_acks = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let forwarded_clone = forwarded_acks.clone();
+        let (ack_tx, ack_rx) = mpsc::channel::<Vec<u8>>();
+        let (push_tx, push_rx) = mpsc::channel::<(u64, u64, &'static str)>();
+        let push_rx = Arc::new(Mutex::new(push_rx));
+        let (stream_tx, stream_rx) = mpsc::channel::<u64>();
+
+        let connector: Connector = Arc::new(move |_| {
+            let (client_side, mut server_side) = UnixStream::pair()?;
+            let forwarded_thread = forwarded_clone.clone();
+            let ack_tx = ack_tx.clone();
+            let push_rx = push_rx.clone();
+            let stream_tx = stream_tx.clone();
+            server_side.set_read_timeout(Some(Duration::from_millis(10)))?;
+            thread::spawn(move || {
+                let caps = b"strict-open/1,durable-close/1,inline-viewer/1,agent-state/1";
+                let _ = Frame::new(b'P', 0, caps).send(&mut server_side);
+                loop {
+                    while let Ok((stream, rev, state)) = push_rx.lock().unwrap().try_recv() {
+                        let act =
+                            Frame::new(ACTIVITY_FRAME, 7, &test_activity_snapshot(rev, state))
+                                .encode();
+                        let _ = Frame::new(b'D', stream, &act).send(&mut server_side);
+                    }
+                    match Frame::read(&mut server_side) {
+                        Ok(frame) => match frame.kind {
+                            b'P' => {
+                                let _ = Frame::new(b'P', 0, caps).send(&mut server_side);
+                            }
+                            b'C' => {
+                                let info = Frame::new(
+                                    INFO,
+                                    7,
+                                    br#"{"inline_viewer":true,"activity_acknowledge":true}"#,
+                                )
+                                .encode();
+                                let snap = Frame::new(SNAPSHOT, 7, b"snap").encode();
+                                let _ = Frame::new(b'D', frame.seq, &info).send(&mut server_side);
+                                let _ = Frame::new(b'D', frame.seq, &snap).send(&mut server_side);
+                                let _ = stream_tx.send(frame.seq);
+                            }
+                            b'D' => {
+                                if let Ok(inner) = Frame::read(&mut frame.data.as_slice()) {
+                                    if inner.kind == ACKNOWLEDGE {
+                                        forwarded_thread.lock().unwrap().push(inner.data.clone());
+                                        let _ = ack_tx.send(inner.data);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        },
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                            ) => {}
+                        Err(_) => break,
+                    }
+                }
+            });
+            Ok(RelayTransport {
+                socket: client_side,
+                guard: Box::new(()),
+            })
+        });
+
+        let socket_clone = socket_path.clone();
+        thread::spawn(move || {
+            let _ = supervise(&socket_clone, connector, false);
+        });
+
+        let session_id = "d2956168-0ade-4c3e-ade4-3bc908d7dfd8";
+        let attach_peer = || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let mut peer = loop {
+                match UnixStream::connect(&socket_path) {
+                    Ok(s) => break s,
+                    Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+                    Err(err) => panic!("connect failed: {err}"),
+                }
+            };
+            peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let req = OpenRequest {
+                id: session_id.into(),
+                policy: Policy::default(),
+                create: false,
+                inline_viewer: true,
+                ..Default::default()
+            };
+            Frame::new(b'H', 0, &serde_json::to_vec(&req).unwrap())
+                .send(&mut peer)
+                .unwrap();
+            let mut peer_gen = 0u64;
+            let snap_seq = loop {
+                let frame = Frame::read(&mut peer).unwrap();
+                if frame.kind == b'T' {
+                    peer_gen = frame.seq;
+                } else if frame.kind == SNAPSHOT {
+                    break frame.seq;
+                }
+            };
+            Frame::new(ACK, snap_seq, &peer_gen.to_be_bytes())
+                .send(&mut peer)
+                .unwrap();
+            let stream = stream_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            (peer, peer_gen, stream)
+        };
+
+        let (mut peer1, gen1, stream1) = attach_peer();
+
+        // Non-terminal (`working`) snapshot must be a noop.
+        push_tx.send((stream1, 1, "working")).unwrap();
+        assert_eq!(Frame::read(&mut peer1).unwrap().kind, ACTIVITY_FRAME);
+        assert!(!acknowledge_local(&socket_path, session_id).unwrap());
+
+        // Terminal (`done`) snapshot rev 2 forwards watermarked 8-byte ACKNOWLEDGE(2).
+        push_tx.send((stream1, 2, "done")).unwrap();
+        assert_eq!(Frame::read(&mut peer1).unwrap().kind, ACTIVITY_FRAME);
+        assert!(acknowledge_local(&socket_path, session_id).unwrap());
+        assert_eq!(
+            ack_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            2u64.to_be_bytes().to_vec()
+        );
+
+        // Repeat click ack for rev 2 is deduped.
+        assert!(!acknowledge_local(&socket_path, session_id).unwrap());
+
+        // Attached-peer duplicate 8-byte ACKNOWLEDGE(2) is also deduped.
+        Frame::new(ACKNOWLEDGE, gen1, &2u64.to_be_bytes())
+            .send(&mut peer1)
+            .unwrap();
+
+        // Newer terminal snapshot rev 3 acknowledged via attached peer updates watermark.
+        push_tx.send((stream1, 3, "done")).unwrap();
+        assert_eq!(Frame::read(&mut peer1).unwrap().kind, ACTIVITY_FRAME);
+        Frame::new(ACKNOWLEDGE, gen1, &3u64.to_be_bytes())
+            .send(&mut peer1)
+            .unwrap();
+        assert_eq!(
+            ack_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            3u64.to_be_bytes().to_vec()
+        );
+        // Click ack after attached-peer ack for rev 3 is a noop.
+        assert!(!acknowledge_local(&socket_path, session_id).unwrap());
+
+        // Two active peers sharing session_id: emits one ack with max revision (5),
+        // and advances watermark across both peers so repeat call is noop.
+        let (mut peer2, _gen2, stream2) = attach_peer();
+        push_tx.send((stream1, 4, "done")).unwrap();
+        assert_eq!(Frame::read(&mut peer1).unwrap().kind, ACTIVITY_FRAME);
+        push_tx.send((stream2, 5, "done")).unwrap();
+        assert_eq!(Frame::read(&mut peer2).unwrap().kind, ACTIVITY_FRAME);
+        assert!(acknowledge_local(&socket_path, session_id).unwrap());
+        assert_eq!(
+            ack_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            5u64.to_be_bytes().to_vec()
+        );
+        assert!(!acknowledge_local(&socket_path, session_id).unwrap());
+        assert_eq!(forwarded_acks.lock().unwrap().len(), 3);
+
+        // Malformed control frames (non-zero seq or invalid UUID) return b'E'.
+        for bad in [
+            Frame::new(ACKNOWLEDGE, 1, session_id.as_bytes()),
+            Frame::new(ACKNOWLEDGE, 0, b"not-a-uuid"),
+        ] {
+            let mut ctrl = UnixStream::connect(&socket_path).unwrap();
+            ctrl.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            bad.send(&mut ctrl).unwrap();
+            let reply = loop {
+                let f = Frame::read(&mut ctrl).unwrap();
+                if f.kind != b'T' {
+                    break f;
+                }
+            };
+            assert_eq!(reply.kind, b'E');
+            assert_eq!(reply.data, b"invalid acknowledge request");
+        }
+
+        drop(peer1);
+        drop(peer2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn acknowledge_local_returns_noop_for_legacy_remote_and_offline_relay() {
+        use super::acknowledge_local;
+        use crate::{
+            activity::FRAME as ACTIVITY_FRAME, lifecycle::Policy, registry::OpenRequest, Frame,
+            ACK, ACKNOWLEDGE, INFO, SNAPSHOT,
+        };
+        use std::os::unix::fs::DirBuilderExt;
+        use std::sync::Mutex;
+
+        let dir = PathBuf::from(format!(
+            "/tmp/omg-client-ack-legacy-{}",
+            &crate::record::nonce().unwrap()[..8]
+        ));
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .unwrap();
+
+        // 1. Legacy remote host without `activity_acknowledge: true`.
+        let legacy_sock = dir.join("legacy.sock");
+        let received_acks = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let received_clone = received_acks.clone();
+        let legacy_connector: Connector = Arc::new(move |_| {
+            let (client_side, mut server_side) = UnixStream::pair()?;
+            let received_thread = received_clone.clone();
+            thread::spawn(move || {
+                let caps = b"strict-open/1,durable-close/1,inline-viewer/1,agent-state/1";
+                let _ = Frame::new(b'P', 0, caps).send(&mut server_side);
+                while let Ok(frame) = Frame::read(&mut server_side) {
+                    match frame.kind {
+                        b'P' => {
+                            let _ = Frame::new(b'P', 0, caps).send(&mut server_side);
+                        }
+                        b'C' => {
+                            let info = Frame::new(INFO, 7, br#"{"inline_viewer":true}"#).encode();
+                            let snap = Frame::new(SNAPSHOT, 7, b"snap").encode();
+                            let act =
+                                Frame::new(ACTIVITY_FRAME, 7, &test_activity_snapshot(2, "done"))
+                                    .encode();
+                            let _ = Frame::new(b'D', frame.seq, &info).send(&mut server_side);
+                            let _ = Frame::new(b'D', frame.seq, &snap).send(&mut server_side);
+                            let _ = Frame::new(b'D', frame.seq, &act).send(&mut server_side);
+                        }
+                        b'D' => {
+                            if let Ok(inner) = Frame::read(&mut frame.data.as_slice()) {
+                                if inner.kind == ACKNOWLEDGE {
+                                    received_thread.lock().unwrap().push(inner.data);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            });
+            Ok(RelayTransport {
+                socket: client_side,
+                guard: Box::new(()),
+            })
+        });
+        let legacy_sock_clone = legacy_sock.clone();
+        thread::spawn(move || {
+            let _ = supervise(&legacy_sock_clone, legacy_connector, false);
+        });
+        let session_id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut peer = loop {
+            match UnixStream::connect(&legacy_sock) {
+                Ok(s) => break s,
+                Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+                Err(err) => panic!("connect failed: {err}"),
+            }
+        };
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        Frame::new(
+            b'H',
+            0,
+            &serde_json::to_vec(&OpenRequest {
+                id: session_id.into(),
+                policy: Policy::default(),
+                create: false,
+                inline_viewer: true,
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+        .send(&mut peer)
+        .unwrap();
+        let mut peer_gen = 0u64;
+        let mut snap_seq = None;
+        loop {
+            let frame = Frame::read(&mut peer).unwrap();
+            if frame.kind == b'T' {
+                peer_gen = frame.seq;
+            } else if frame.kind == SNAPSHOT {
+                snap_seq = Some(frame.seq);
+            } else if frame.kind == ACTIVITY_FRAME {
+                break;
+            }
+        }
+        Frame::new(ACK, snap_seq.unwrap(), &peer_gen.to_be_bytes())
+            .send(&mut peer)
+            .unwrap();
+        assert!(!acknowledge_local(&legacy_sock, session_id).unwrap());
+        assert!(received_acks.lock().unwrap().is_empty());
+        drop(peer);
+
+        // 2. Offline relay returns noop without error.
+        let offline_sock = dir.join("offline.sock");
+        let offline_connector: Connector =
+            Arc::new(|_| Err(io::Error::other("connection refused")));
+        let offline_sock_clone = offline_sock.clone();
+        thread::spawn(move || {
+            let _ = supervise(&offline_sock_clone, offline_connector, false);
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let res = loop {
+            match acknowledge_local(&offline_sock, session_id) {
+                Ok(v) => break v,
+                Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+                Err(err) => panic!("offline acknowledge_local failed: {err}"),
+            }
+        };
+        assert!(!res);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

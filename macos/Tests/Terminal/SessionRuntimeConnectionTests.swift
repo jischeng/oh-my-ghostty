@@ -1685,4 +1685,92 @@ struct SessionRuntimeConnectionTests {
         let decodedWire = try JSONDecoder().decode(SessionRuntimeRecreateRequest.self, from: received.dropFirst())
         #expect(decodedWire == req)
     }
+
+    @Test func sendAcknowledgeControlFrameHandlesForwardedNoopLegacyErrorAndMissingSocket() async throws {
+        func encodeFrame(kind: UInt8, seq: UInt64, body: Data) -> Data {
+            var frame = Data(capacity: 13 + body.count)
+            frame.append(kind)
+            var seqBE = seq.bigEndian
+            withUnsafeBytes(of: &seqBE) { frame.append(contentsOf: $0) }
+            var lenBE = UInt32(body.count).bigEndian
+            withUnsafeBytes(of: &lenBE) { frame.append(contentsOf: $0) }
+            frame.append(body)
+            return frame
+        }
+
+        // 1. Missing socket returns false without throwing.
+        let missingSocket = URL(fileURLWithPath: "/tmp/omg-missing-ack-\(UUID().uuidString).sock")
+        #expect(SessionRuntimeConnections.sendAcknowledgeControlFrame(socket: missingSocket, pane: UUID()) == false)
+
+        // 2. Live Unix socket server verifying wire format, `'T'` skip, `"forwarded"`, `"noop"`, and legacy `'E'`.
+        let sockURL = URL(fileURLWithPath: "/tmp/omg-ack-\(UUID().uuidString.prefix(8)).sock")
+        defer { try? FileManager.default.removeItem(at: sockURL) }
+        let listenFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        #expect(listenFD >= 0)
+        defer { Darwin.close(listenFD) }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &addr.sun_path) { dest in
+            _ = sockURL.path.utf8.withContiguousStorageIfAvailable { src in
+                dest.copyBytes(from: src)
+            }
+        }
+        let bound = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(listenFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        #expect(bound == 0)
+        #expect(Darwin.listen(listenFD, 8) == 0)
+
+        let pane = UUID()
+        let replies: [Data] = [
+            encodeFrame(kind: UInt8(ascii: "T"), seq: 1, body: Data(#"{"state":"ready"}"#.utf8))
+                + encodeFrame(kind: UInt8(ascii: "C"), seq: 1, body: Data("forwarded".utf8)),
+            encodeFrame(kind: UInt8(ascii: "T"), seq: 1, body: Data(#"{"state":"ready"}"#.utf8))
+                + encodeFrame(kind: UInt8(ascii: "C"), seq: 1, body: Data("noop".utf8)),
+            encodeFrame(kind: UInt8(ascii: "T"), seq: 1, body: Data(#"{"state":"ready"}"#.utf8))
+                + encodeFrame(kind: UInt8(ascii: "E"), seq: 0, body: Data("invalid open request".utf8)),
+            (0..<9).reduce(into: Data()) { partial, idx in
+                partial.append(encodeFrame(kind: UInt8(ascii: "T"), seq: UInt64(idx), body: Data(#"{"state":"connecting"}"#.utf8)))
+            },
+        ]
+
+        let serverTask = Task.detached { () -> [(UInt8, UInt64, String)] in
+            var receivedFrames: [(UInt8, UInt64, String)] = []
+            for reply in replies {
+                let clientFD = Darwin.accept(listenFD, nil, nil)
+                guard clientFD >= 0 else { break }
+                defer { Darwin.close(clientFD) }
+                var header = [UInt8](repeating: 0, count: 13)
+                _ = header.withUnsafeMutableBytes { Darwin.recv(clientFD, $0.baseAddress, 13, MSG_WAITALL) }
+                let kind = header[0]
+                let seq = Data(header[1..<9]).withUnsafeBytes { UInt64(bigEndian: $0.loadUnaligned(as: UInt64.self)) }
+                let len = Int(UInt32(bigEndian: Data(header[9..<13]).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }))
+                var body = [UInt8](repeating: 0, count: len)
+                _ = body.withUnsafeMutableBytes { Darwin.recv(clientFD, $0.baseAddress, len, MSG_WAITALL) }
+                receivedFrames.append((kind, seq, String(bytes: body, encoding: .utf8) ?? ""))
+                _ = reply.withUnsafeBytes { Darwin.send(clientFD, $0.baseAddress!, $0.count, 0) }
+            }
+            return receivedFrames
+        }
+
+        let results = await Task.detached { () -> [Bool] in
+            [
+                SessionRuntimeConnections.sendAcknowledgeControlFrame(socket: sockURL, pane: pane),
+                SessionRuntimeConnections.sendAcknowledgeControlFrame(socket: sockURL, pane: pane),
+                SessionRuntimeConnections.sendAcknowledgeControlFrame(socket: sockURL, pane: pane),
+                SessionRuntimeConnections.sendAcknowledgeControlFrame(socket: sockURL, pane: pane),
+            ]
+        }.value
+
+        let receivedFrames = await serverTask.value
+        #expect(results == [true, false, false, false])
+        #expect(receivedFrames.count == 4)
+        for frame in receivedFrames {
+            #expect(frame.0 == UInt8(ascii: "C"))
+            #expect(frame.1 == 0)
+            #expect(frame.2 == pane.uuidString.lowercased())
+        }
+    }
 }

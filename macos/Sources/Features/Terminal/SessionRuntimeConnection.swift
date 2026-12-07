@@ -1569,6 +1569,81 @@ final class SessionRuntimeConnections: SessionRuntimeRetrying {
         }
     }
 
+    /// Dispatches a best-effort one-shot `ACKNOWLEDGE` (`'C'`) control frame to an
+    /// inline SSH relay socket on a detached utility task without blocking the caller.
+    nonisolated static func acknowledgeInlineActivity(socket: URL, pane: UUID) {
+        Task.detached(priority: .utility) {
+            _ = sendAcknowledgeControlFrame(socket: socket, pane: pane)
+        }
+    }
+
+    /// Sends a bounded one-shot `ACKNOWLEDGE` (`'C'`) control frame for `pane` to an
+    /// inline SSH relay socket. Returns `true` when the relay reports `"forwarded"`,
+    /// and `false` for `"noop"`, legacy relays, or socket errors.
+    @discardableResult
+    nonisolated static func sendAcknowledgeControlFrame(socket: URL, pane: UUID) -> Bool {
+        guard let fd = OMGControlSocket.connect(path: socket.path) else {
+            return false
+        }
+        defer { Darwin.close(fd) }
+        guard OMGControlSocket.peerIsCurrentUser(fd) else {
+            return false
+        }
+        var timeout = timeval(tv_sec: 0, tv_usec: 500_000)
+        _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+
+        let payload = Data(pane.uuidString.lowercased().utf8)
+        var frameBytes = Data(capacity: 13 + payload.count)
+        frameBytes.append(UInt8(ascii: "C"))
+        var seqBE = UInt64(0).bigEndian
+        withUnsafeBytes(of: &seqBE) { frameBytes.append(contentsOf: $0) }
+        var lenBE = UInt32(payload.count).bigEndian
+        withUnsafeBytes(of: &lenBE) { frameBytes.append(contentsOf: $0) }
+        frameBytes.append(payload)
+
+        let sent = frameBytes.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return false }
+            var offset = 0
+            while offset < raw.count {
+                let written = Darwin.send(fd, base.advanced(by: offset), raw.count - offset, 0)
+                guard written > 0 else { return false }
+                offset += written
+            }
+            return true
+        }
+        guard sent else { return false }
+
+        func readExact(_ count: Int) -> Data? {
+            if count == 0 { return Data() }
+            guard count <= 65_536 else { return nil }
+            var buffer = [UInt8](repeating: 0, count: count)
+            var offset = 0
+            while offset < count {
+                let received = buffer.withUnsafeMutableBytes { ptr -> Int in
+                    guard let base = ptr.baseAddress else { return -1 }
+                    return Darwin.recv(fd, base.advanced(by: offset), count - offset, 0)
+                }
+                guard received > 0 else { return nil }
+                offset += received
+            }
+            return Data(buffer)
+        }
+
+        // Allow up to 8 initial `'T'` status frames before the control reply.
+        for _ in 0..<9 {
+            guard let header = readExact(13) else { return false }
+            let kind = header[0]
+            let bodyLen = header.subdata(in: 9..<13).withUnsafeBytes {
+                Int(UInt32(bigEndian: $0.loadUnaligned(as: UInt32.self)))
+            }
+            guard let body = readExact(bodyLen) else { return false }
+            if kind == UInt8(ascii: "T") { continue }
+            return kind == UInt8(ascii: "C") && body == Data("forwarded".utf8)
+        }
+        return false
+    }
+
     private func launchRetryRequest(
         socket: URL,
         interactive: Bool,

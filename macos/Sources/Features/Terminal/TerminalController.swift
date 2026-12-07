@@ -525,6 +525,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     private var hermesPaneContexts: [UUID: String] = [:]
     var antigravityRootURLForTesting: URL?
     var onAcknowledgeRuntimeActivityForTesting: ((UUID) -> Void)?
+    var onAcknowledgeInlineActivityForTesting: ((URL, UUID) -> Void)?
 
     var focusedPaneSessionContext: PaneSessionContext? {
         paneSessionContext(for: focusedSurface ?? surfaceTree.first)
@@ -2293,6 +2294,16 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     private func acknowledgeRuntimeActivity(for surface: Ghostty.SurfaceView) {
         surface.acknowledgeRuntimeActivity()
+        if let inline = surface.runtimeInlineSession, inline.isRunningInThisBoot {
+            if let hook = onAcknowledgeInlineActivityForTesting {
+                hook(inline.socket, inline.pane)
+            } else {
+                SessionRuntimeConnections.acknowledgeInlineActivity(
+                    socket: inline.socket,
+                    pane: inline.pane
+                )
+            }
+        }
         onAcknowledgeRuntimeActivityForTesting?(surface.id)
     }
 

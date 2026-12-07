@@ -3716,6 +3716,15 @@ pub fn setHibernationEligible(self: *Surface, eligible: bool) void {
         log.warn("failed to notify renderer of hibernation eligibility err={}", .{err});
 }
 
+/// OMG: Temporarily freezes renderer frame rebuilds while keeping the last
+/// rendered frame on screen (e.g. during QuickInput external-editor roundtrips).
+pub fn setRenderFreeze(self: *Surface, frozen: bool) void {
+    if (self.renderer.setRenderFreeze(global.io(), frozen)) {
+        self.queueRender() catch |err|
+            log.warn("failed to wake renderer after render unfreeze err={}", .{err});
+    }
+}
+
 pub fn focusCallback(self: *Surface, focused: bool) !void {
     // Crash metadata in case we crash in here
     crash.sentry.thread_state = self.crashThreadState();

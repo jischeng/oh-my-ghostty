@@ -879,4 +879,142 @@ struct QuickInputDraftBridgeTests {
         #expect(flockFn(lockFD, LOCK_UN) == 0)
         #expect(try bridge.receive(request) == "held-until-exit")
     }
+
+    @Test func renderFreezeLeaseRefcountsOverlappingTokensTimeoutAndReleaseAll() async throws {
+        let app = try #require(NSApp.delegate as? AppDelegate)
+        var configuration = Ghostty.SurfaceConfiguration()
+        configuration.command = "/bin/sleep 30"
+        configuration.workingDirectory = "/tmp"
+        let controller = TerminalController(app.ghostty, withBaseConfig: configuration, tabLayout: .vertical)
+        defer {
+            controller.window?.delegate = nil
+            controller.window?.close()
+        }
+        let surface = try #require(controller.focusedSurface)
+        var transitions: [Bool] = []
+        surface.onRenderFreezeChangeForTesting = { frozen in
+            transitions.append(frozen)
+        }
+
+        // Overlapping leases: only 0 -> 1 and 1 -> 0 emit transitions.
+        let token1 = surface.acquireRenderFreeze(timeout: 2.0)
+        let token2 = surface.acquireRenderFreeze(timeout: 2.0)
+        #expect(transitions == [true])
+
+        // Releasing one token keeps frozen; releasing the same token again is a no-op.
+        surface.releaseRenderFreeze(token1)
+        surface.releaseRenderFreeze(token1)
+        #expect(transitions == [true])
+
+        // Releasing the final token transitions to false.
+        surface.releaseRenderFreeze(token2)
+        #expect(transitions == [true, false])
+
+        // Timeout expiry automatically releases a leaked token.
+        _ = surface.acquireRenderFreeze(timeout: 0.05)
+        #expect(transitions == [true, false, true])
+        try await waitForAppKit(timeout: .seconds(1)) { transitions == [true, false, true, false] }
+
+        // Overlapping short + long timeout: short expiry does not unfreeze while long token is active.
+        _ = surface.acquireRenderFreeze(timeout: 0.04)
+        let longToken = surface.acquireRenderFreeze(timeout: 2.0)
+        #expect(transitions == [true, false, true, false, true])
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(transitions == [true, false, true, false, true])
+
+        // releaseAllRenderFreezes immediately unfreezes all active tokens.
+        _ = surface.acquireRenderFreeze(timeout: 2.0)
+        surface.releaseAllRenderFreezes()
+        #expect(transitions == [true, false, true, false, true, false])
+        surface.releaseRenderFreeze(longToken)
+        #expect(transitions == [true, false, true, false, true, false])
+    }
+
+    @Test func quickInputImportFreezeSettleDelayRespectsMinimumAndDockedSlide() {
+        #expect(TerminalController.quickInputImportFreezeSettleDelay(dockedSlideRemaining: 0) == .milliseconds(70))
+        #expect(TerminalController.quickInputImportFreezeSettleDelay(dockedSlideRemaining: 0.03) == .milliseconds(70))
+        #expect(TerminalController.quickInputImportFreezeSettleDelay(dockedSlideRemaining: 0.12) == .milliseconds(120))
+    }
+
+    @Test func quickInputImportAndReplaceManageRenderFreezeLifecycle() async throws {
+        let app = try #require(NSApp.delegate as? AppDelegate)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let script = root.appendingPathComponent("agent.py")
+        let ready = root.appendingPathComponent("ready")
+        let submitted = root.appendingPathComponent("submitted")
+        try #"""
+        import os, tty, subprocess
+        from pathlib import Path
+        tty.setraw(0)
+        os.write(1, b"\x1b[>1u")
+        root = Path(__file__).parent
+        draft = root / "draft"
+        draft.write_text("initial draft")
+        (root / "ready").touch()
+        while True:
+            data = os.read(0, 64)
+            if not data:
+                break
+            if b"\x1b[103;5u" in data:
+                subprocess.run([os.environ["EDITOR"], str(draft)], check=True)
+            if b"\r" in data:
+                (root / "submitted").write_text(draft.read_text())
+        """#.write(to: script, atomically: true, encoding: .utf8)
+        let settings = OhMyGhosttySettings.shared
+        let previousShortcut = settings.quickInputImportShortcut
+        settings.quickInputImportShortcut = "auto"
+        defer { settings.quickInputImportShortcut = previousShortcut }
+        var configuration = Ghostty.SurfaceConfiguration()
+        let python = try #require(LocalPythonInterpreter.cached())
+        configuration.command = Ghostty.Shell.quote(python.executablePath) + " " + Ghostty.Shell.quote(script.path)
+        let controller = TerminalController(app.ghostty, withBaseConfig: configuration, tabLayout: .vertical)
+        defer {
+            controller.dismissQuickInput()
+            controller.window?.delegate = nil
+            controller.window?.close()
+        }
+        let surface = try #require(controller.focusedSurface)
+        try await waitForAppKit { FileManager.default.fileExists(atPath: ready.path) }
+        controller.adoptAgentResumeDescriptor(
+            AgentResumeDescriptor(agent: .pi, scope: .local, workingDirectory: root.path), for: surface
+        )
+
+        var transitions: [Bool] = []
+        surface.onRenderFreezeChangeForTesting = { frozen in
+            transitions.append(frozen)
+        }
+
+        // 1. Local draft import freezes synchronously before Ctrl+G, imports draft, and unfreezes after settle.
+        controller.presentQuickInput(for: surface, requestFocus: true, autoImportDraft: false)
+        controller.importQuickInputDraftFromTerminal(for: surface.id, automatic: true)
+        #expect(transitions == [true])
+        try await waitForAppKit(timeout: .seconds(2)) {
+            controller.quickInputModel.draft == "initial draft"
+        }
+        try await waitForAppKit(timeout: .seconds(2)) {
+            transitions == [true, false]
+        }
+
+        // 2. Local draft replace + submit freezes around replaceQuickInputAgentDraft and unfreezes before Enter.
+        controller.quickInputModel.draft = "replaced draft"
+        let submittedOK = controller.submitQuickInputText(
+            "replaced draft",
+            to: surface.id,
+            restoreFocus: false
+        )
+        #expect(submittedOK)
+        try await waitForAppKit(timeout: .seconds(3)) {
+            FileManager.default.fileExists(atPath: submitted.path)
+        }
+        #expect(try String(contentsOf: submitted, encoding: .utf8) == "replaced draft")
+        #expect(transitions == [true, false, true, false])
+
+        // 3. Dismissing QuickInput immediately releases any active render freeze.
+        _ = surface.acquireRenderFreeze(timeout: 2.0)
+        #expect(transitions.last == true)
+        controller.dismissQuickInput()
+        #expect(transitions.last == false)
+    }
 }

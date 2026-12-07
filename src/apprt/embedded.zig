@@ -2116,6 +2116,10 @@ pub const CAPI = struct {
         return core.io.requiresCommittedDockResizeLocked();
     }
 
+    export fn ghostty_surface_omg_set_render_freeze(surface: *Surface, frozen: bool) void {
+        surface.core_surface.setRenderFreeze(frozen);
+    }
+
     export fn ghostty_surface_omg_has_link_candidate(
         surface: *Surface,
         x: f64,

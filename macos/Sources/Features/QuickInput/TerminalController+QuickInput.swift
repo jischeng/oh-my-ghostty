@@ -91,11 +91,24 @@ extension TerminalController {
         presentQuickInput(for: surface, requestFocus: true)
     }
 
+    static let quickInputLocalFreezeTimeout: TimeInterval = 0.3
+    static let quickInputRemoteFreezeTimeout: TimeInterval = 0.7
+    static let quickInputRemoteImportFreezeSettleDelay: Duration = .milliseconds(50)
+    static let quickInputReplaceFreezeSettleDelay: Duration = .milliseconds(100)
+
+    static func quickInputImportFreezeSettleDelay(dockedSlideRemaining: TimeInterval) -> Duration {
+        let seconds = max(0.070, dockedSlideRemaining)
+        return .milliseconds(Int((seconds * 1000).rounded(.up)))
+    }
+
     func cancelQuickInputDraftImport() {
         quickInputModel.draftImportGeneration &+= 1
         quickInputModel.isAutomaticDraftImport = false
         quickInputDraftImportTask?.cancel()
         quickInputDraftImportTask = nil
+        for surface in surfaceTree {
+            surface.releaseAllRenderFreezes()
+        }
     }
 
     func isQuickInputPasswordLocked(for surfaceID: UUID?) -> Bool {
@@ -232,8 +245,10 @@ extension TerminalController {
         let generation = quickInputModel.draftImportGeneration
         quickInputModel.isAutomaticDraftImport = automatic
         let pollCount = automatic ? 40 : 200
+        let freezeToken = surface.acquireRenderFreeze(timeout: Self.quickInputLocalFreezeTimeout)
         quickInputDraftImportTask = Task { @MainActor [weak self, weak surface] in
             defer {
+                surface?.releaseRenderFreeze(freezeToken)
                 QuickInputDraftBridge.shared.finish(request)
                 if self?.quickInputModel.draftImportGeneration == generation {
                     self?.quickInputModel.isAutomaticDraftImport = false
@@ -273,6 +288,12 @@ extension TerminalController {
                     if !automatic || !text.isEmpty {
                         let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
                         self.quickInputModel.setStatusMessage(strings.quickInputDraftImported)
+                    }
+                    let settleDelay = Self.quickInputImportFreezeSettleDelay(
+                        dockedSlideRemaining: surface.enclosingDockContainer()?.remainingDockedTransitionDuration ?? 0
+                    )
+                    if settleDelay > .zero {
+                        try? await Task.sleep(for: settleDelay)
                     }
                     return
                 }
@@ -424,6 +445,10 @@ extension TerminalController {
     func dismissQuickInput() {
         cancelQuickInputDraftImport()
         let surfaceID = quickInputModel.targetSurfaceID
+        if let surfaceID,
+           let surface = surfaceTree.first(where: { $0.id == surfaceID }) {
+            surface.releaseAllRenderFreezes()
+        }
         quickInputModel.dismiss()
         restoreTerminalFocus(surfaceID: surfaceID)
     }
@@ -689,6 +714,12 @@ extension TerminalController {
                 return
             }
             do {
+                var replaceFreezeToken: UUID?
+                defer {
+                    if let replaceFreezeToken {
+                        surface.releaseRenderFreeze(replaceFreezeToken)
+                    }
+                }
                 let postImportDelay = self.quickInputModel.remainingPostImportSettleDelay(for: surfaceID)
                 if postImportDelay > .zero {
                     try await Task.sleep(for: postImportDelay)
@@ -707,7 +738,9 @@ extension TerminalController {
                 if let shortcut = self.quickInputModel.agentDraftShortcut(
                     for: surfaceID, foregroundPID: terminal.foregroundPID) {
                     usesEditorReplacement = true
-                    try await self.replaceQuickInputAgentDraft(text, for: surface, shortcut: shortcut)
+                    replaceFreezeToken = try await self.replaceQuickInputAgentDraft(
+                        text, for: surface, shortcut: shortcut
+                    )
                 } else {
                     usesEditorReplacement = false
                     terminal.sendText(text)
@@ -716,8 +749,23 @@ extension TerminalController {
                     text: text,
                     usesEditorReplacement: usesEditorReplacement
                 )
-                if preEnterDelay > .zero {
-                    try await Task.sleep(for: preEnterDelay)
+                if let token = replaceFreezeToken, preEnterDelay > .zero {
+                    let freezeSettle = min(preEnterDelay, Self.quickInputReplaceFreezeSettleDelay)
+                    try await Task.sleep(for: freezeSettle)
+                    replaceFreezeToken = nil
+                    surface.releaseRenderFreeze(token)
+                    let remainingPreEnter = preEnterDelay - freezeSettle
+                    if remainingPreEnter > .zero {
+                        try await Task.sleep(for: remainingPreEnter)
+                    }
+                } else {
+                    if let token = replaceFreezeToken {
+                        replaceFreezeToken = nil
+                        surface.releaseRenderFreeze(token)
+                    }
+                    if preEnterDelay > .zero {
+                        try await Task.sleep(for: preEnterDelay)
+                    }
                 }
             } catch {
                 let currentStrings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
@@ -798,6 +846,7 @@ extension TerminalController {
               let surface = surfaceTree.first(where: { $0.id == surfaceID }) else {
             return
         }
+        surface.releaseAllRenderFreezes()
         if focusCoveringEditorWorkspace(surfaceID: surface.id) {
             return
         }

@@ -303,6 +303,59 @@ extension Ghostty {
             }
         }
 
+        /// Test hook invoked whenever the effective render-freeze state changes (`0 -> 1` or `1 -> 0`).
+        var onRenderFreezeChangeForTesting: ((Bool) -> Void)?
+
+        private var renderFreezeTokens: [UUID: DispatchWorkItem] = [:]
+        private var isRenderFrozen = false
+
+        /// Acquires a tokenized render-freeze lease on this surface.
+        /// Transitions Zig `render_freeze` to `true` only on `0 -> 1` active tokens,
+        /// and automatically releases this token after `timeout` seconds as a hard safety ceiling.
+        @MainActor
+        @discardableResult
+        func acquireRenderFreeze(timeout: TimeInterval) -> UUID {
+            let token = UUID()
+            let clampedTimeout = max(0, timeout)
+            let timeoutItem = DispatchWorkItem { [weak self] in
+                self?.releaseRenderFreeze(token)
+            }
+            renderFreezeTokens[token] = timeoutItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + clampedTimeout, execute: timeoutItem)
+            updateRenderFreezeStateIfNeeded()
+            return token
+        }
+
+        /// Releases a previously acquired render-freeze token.
+        /// Transitions Zig `render_freeze` to `false` only when active tokens reach `0`.
+        @MainActor
+        func releaseRenderFreeze(_ token: UUID) {
+            guard let item = renderFreezeTokens.removeValue(forKey: token) else { return }
+            item.cancel()
+            updateRenderFreezeStateIfNeeded()
+        }
+
+        /// Immediately releases all active render-freeze leases on this surface.
+        @MainActor
+        func releaseAllRenderFreezes() {
+            guard !renderFreezeTokens.isEmpty || isRenderFrozen else { return }
+            let items = renderFreezeTokens.values
+            renderFreezeTokens.removeAll()
+            for item in items {
+                item.cancel()
+            }
+            updateRenderFreezeStateIfNeeded()
+        }
+
+        @MainActor
+        private func updateRenderFreezeStateIfNeeded() {
+            let shouldFreeze = !renderFreezeTokens.isEmpty
+            guard shouldFreeze != isRenderFrozen else { return }
+            isRenderFrozen = shouldFreeze
+            surfaceModel?.setRenderFreeze(shouldFreeze)
+            onRenderFreezeChangeForTesting?(shouldFreeze)
+        }
+
         /// The configuration derived from the Ghostty config so we don't need to rely on references.
         @Published private(set) var derivedConfig: DerivedConfig
 
@@ -738,6 +791,17 @@ extension Ghostty {
         }
 
         deinit {
+            for item in renderFreezeTokens.values {
+                item.cancel()
+            }
+            renderFreezeTokens.removeAll()
+            if isRenderFrozen {
+                isRenderFrozen = false
+                if let rawSurface = surface {
+                    ghostty_surface_omg_set_render_freeze(rawSurface, false)
+                }
+                onRenderFreezeChangeForTesting?(false)
+            }
             if let runtimeInlineSession {
                 SessionRuntimeConnections.unregisterInlineRelaySession(runtimeInlineSession)
             }
@@ -1368,6 +1432,7 @@ extension Ghostty {
         // MARK: - NSView
 
         override func becomeFirstResponder() -> Bool {
+            releaseAllRenderFreezes()
             let result = super.becomeFirstResponder()
             if result {
                 hasCompanionQuickInputFocus = false
@@ -1486,6 +1551,7 @@ extension Ghostty {
         }
 
         override func mouseDown(with event: NSEvent) {
+            releaseAllRenderFreezes()
             // A focus-only click activates the split without sending input to the terminal.
             // mouseUp suppresses the matching release.
             if suppressLeftMouseUntilRelease { return }
@@ -1677,6 +1743,7 @@ extension Ghostty {
         }
 
         override func scrollWheel(with event: NSEvent) {
+            releaseAllRenderFreezes()
             guard let surfaceModel else { return }
 
             var x = event.scrollingDeltaX

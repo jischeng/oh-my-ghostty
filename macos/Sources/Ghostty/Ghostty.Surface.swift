@@ -130,6 +130,12 @@ extension Ghostty {
             ghostty_surface_omg_requires_committed_resize(surface)
         }
 
+        /// Temporarily freezes renderer frame rebuilds while keeping the last rendered
+        /// frame on screen (used by host transitions such as QuickInput draft roundtrips).
+        func setRenderFreeze(_ frozen: Bool) {
+            ghostty_surface_omg_set_render_freeze(surface, frozen)
+        }
+
         /// The PID of the foreground process group attached to the PTY.
         var foregroundPID: Int? {
             let pid = ghostty_surface_foreground_pid(surface)

@@ -25,6 +25,11 @@ final class ShellLayoutTransitionAnimator {
     private var onComplete: (() -> Void)?
     private(set) var isRunning = false
 
+    var remainingDuration: TimeInterval {
+        guard isRunning else { return 0 }
+        return max(0, duration - (CACurrentMediaTime() - startTime))
+    }
+
     static func cubicEaseOut(_ t: CGFloat) -> CGFloat {
         let clamped = min(max(t, 0), 1)
         let inv = 1 - clamped

@@ -731,6 +731,7 @@ class BaseTerminalController: NSWindowController,
         let newTree = surfaceTree.removing(node)
         let nextFocusedSurface = nextFocus ?? focusedSurface
         for removed in node {
+            removed.releaseAllRenderFreezes()
             OMGControlService.shared.notifyPaneClosed(paneID: removed.id)
         }
         guard registerUndo else {

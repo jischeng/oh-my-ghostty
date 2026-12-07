@@ -5251,6 +5251,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         guard EditorWorkspaceStore.shared.prepareToClose(tabIDs: [tabSessionID], window: window, retry: { [weak self] in
             self?.closeTabImmediately(registerRedo: registerRedo)
         }) else { return }
+        for surface in surfaceTree {
+            surface.releaseAllRenderFreezes()
+        }
         let wasWorkspaceParked = workspacePresentationIsParked
         let hasInlineSSH = surfaceTree.contains(where: { $0.runtimeInlineSession != nil })
         Self.lifecycleLogger.notice(

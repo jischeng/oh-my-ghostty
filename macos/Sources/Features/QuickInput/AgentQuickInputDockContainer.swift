@@ -224,6 +224,10 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         private weak var activeResizeTransactionWindow: NSWindow?
         var animationsEnabledOverride: Bool?
         var isAnimatingTransition: Bool { transitionAnimator.isRunning }
+        var remainingDockedTransitionDuration: TimeInterval {
+            guard transitionAnimator.isRunning, !isFloatingComposerTransition else { return 0 }
+            return transitionAnimator.remainingDuration
+        }
         var keepsComposerVisibleForCollapse: Bool {
             transitionAnimator.isRunning || (requestedComposerHeight > 0 && shouldAnimateTransitions)
         }

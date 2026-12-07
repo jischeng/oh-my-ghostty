@@ -307,6 +307,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
         target_screen_size: std.atomic.Value(u64) = .init(0),
         completed_screen_size: std.atomic.Value(u64) = .init(0),
         sync_held_screen_size: std.atomic.Value(u64) = .init(0),
+        render_freeze: std.atomic.Value(bool) = .init(false),
         resize_mutex: std.Io.Mutex = .init,
         resize_cond: std.Io.Condition = .init,
 
@@ -1428,6 +1429,12 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             // when rebuilding the frame fails due to memory pressure.
             defer self.font_shaper.endFrame();
             const target_screen = self.target_screen_size.load(.acquire);
+            if (self.render_freeze.load(.acquire)) {
+                self.smooth_scroll_moving = false;
+                self.smooth_scroll_last_tick = null;
+                holdTargetScreenResizeForSyncOutput(self, global.io(), target_screen);
+                return;
+            }
 
             // We fully deinit and reset the terminal state every so often
             // so that a particularly large terminal state doesn't cause
@@ -2511,6 +2518,13 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
         pub fn notePendingResize(self: *Self, size: renderer.ScreenSize) void {
             self.pending_screen_size.store(packScreenSize(size), .release);
+        }
+
+        /// Temporarily freeze or unfreeze terminal frame rebuilds.
+        /// Returns true when transitioning from frozen to unfrozen so the caller
+        /// can wake the renderer thread to rebuild and present the latest state.
+        pub fn setRenderFreeze(self: *Self, io: std.Io, frozen: bool) bool {
+            return setRenderFreezeSync(self, io, frozen);
         }
 
         /// Resize the screen.
@@ -3967,8 +3981,27 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
 fn shouldWaitForPendingResize(sync: anytype, pending: u64) bool {
     if (pending == 0) return false;
+    if (@hasField(@TypeOf(sync.*), "render_freeze")) {
+        if (sync.render_freeze.load(.acquire)) return false;
+    }
     if (sync.completed_screen_size.load(.acquire) == pending) return false;
     if (sync.sync_held_screen_size.load(.acquire) == pending) return false;
+    return true;
+}
+
+fn setRenderFreezeSync(
+    sync: anytype,
+    io: std.Io,
+    frozen: bool,
+) bool {
+    const prev = sync.render_freeze.swap(frozen, .acq_rel);
+    if (prev == frozen) return false;
+    if (frozen) {
+        sync.resize_mutex.lockUncancelable(io);
+        defer sync.resize_mutex.unlock(io);
+        sync.resize_cond.broadcast(io);
+        return false;
+    }
     return true;
 }
 
@@ -4097,6 +4130,7 @@ test "generic renderer: sync draw wait returns immediately when synchronized_out
         target_screen_size: std.atomic.Value(u64) = .init(0),
         completed_screen_size: std.atomic.Value(u64) = .init(0),
         sync_held_screen_size: std.atomic.Value(u64) = .init(0),
+        render_freeze: std.atomic.Value(bool) = .init(false),
         resize_mutex: std.Io.Mutex = .init,
         resize_cond: std.Io.Condition = .init,
     };
@@ -4162,4 +4196,112 @@ test "generic renderer: sync draw wait returns immediately when synchronized_out
     thread2.join();
     try testing.expect(waiter2.elapsed_ms.load(.acquire) < 100);
     try testing.expectEqual(newer_packed, mock.completed_screen_size.load(.acquire));
+}
+
+test "generic renderer: render_freeze skips pending resize wait and wakes in-flight waiters" {
+    const testing = std.testing;
+
+    const SyncMock = struct {
+        pending_screen_size: std.atomic.Value(u64) = .init(0),
+        target_screen_size: std.atomic.Value(u64) = .init(0),
+        completed_screen_size: std.atomic.Value(u64) = .init(0),
+        sync_held_screen_size: std.atomic.Value(u64) = .init(0),
+        render_freeze: std.atomic.Value(bool) = .init(false),
+        resize_mutex: std.Io.Mutex = .init,
+        resize_cond: std.Io.Condition = .init,
+    };
+
+    const old_packed: u64 = (@as(u64, 800) << 32) | 480;
+    const new_packed: u64 = (@as(u64, 800) << 32) | 360;
+
+    var mock: SyncMock = .{
+        .pending_screen_size = .init(new_packed),
+        .target_screen_size = .init(new_packed),
+        .completed_screen_size = .init(old_packed),
+    };
+
+    // Before freeze, a pending resize requires waiting.
+    try testing.expect(shouldWaitForPendingResize(&mock, new_packed));
+
+    // Freezing returns false (no redraw wake needed) and causes
+    // shouldWaitForPendingResize to return false immediately.
+    try testing.expect(!setRenderFreezeSync(&mock, global.io(), true));
+    try testing.expect(!shouldWaitForPendingResize(&mock, new_packed));
+
+    // Redundant freeze is a no-op returning false.
+    try testing.expect(!setRenderFreezeSync(&mock, global.io(), true));
+
+    // Unfreezing returns true so the caller wakes the renderer thread.
+    try testing.expect(setRenderFreezeSync(&mock, global.io(), false));
+    try testing.expect(!setRenderFreezeSync(&mock, global.io(), false));
+    try testing.expect(shouldWaitForPendingResize(&mock, new_packed));
+
+    // An in-flight waiter wakes immediately when render_freeze transitions false -> true.
+    const WaitCtx = struct {
+        mock: *SyncMock,
+        elapsed_ms: std.atomic.Value(i64) = .init(-1),
+
+        fn run(ctx: *@This()) void {
+            const start = std.Io.Timestamp.now(global.io(), .awake);
+            waitForPendingResize(ctx.mock, global.io(), 200);
+            ctx.elapsed_ms.store(
+                start.durationTo(std.Io.Timestamp.now(global.io(), .awake)).toMilliseconds(),
+                .release,
+            );
+        }
+    };
+    var waiter: WaitCtx = .{ .mock = &mock };
+    const thread = try std.Thread.spawn(.{}, WaitCtx.run, .{&waiter});
+    global.io().sleep(.fromMilliseconds(5), .awake) catch {};
+    try testing.expect(!setRenderFreezeSync(&mock, global.io(), true));
+    thread.join();
+    try testing.expect(waiter.elapsed_ms.load(.acquire) >= 0);
+    try testing.expect(waiter.elapsed_ms.load(.acquire) < 100);
+    try testing.expectEqual(old_packed, mock.completed_screen_size.load(.acquire));
+}
+
+test "generic renderer: render_freeze holds resize until unfrozen and cells rebuild" {
+    const testing = std.testing;
+
+    const SyncMock = struct {
+        pending_screen_size: std.atomic.Value(u64) = .init(0),
+        target_screen_size: std.atomic.Value(u64) = .init(0),
+        completed_screen_size: std.atomic.Value(u64) = .init(0),
+        sync_held_screen_size: std.atomic.Value(u64) = .init(0),
+        render_freeze: std.atomic.Value(bool) = .init(false),
+        smooth_scroll_moving: bool = true,
+        smooth_scroll_last_tick: ?std.Io.Timestamp = null,
+        resize_mutex: std.Io.Mutex = .init,
+        resize_cond: std.Io.Condition = .init,
+    };
+
+    const old_packed: u64 = (@as(u64, 800) << 32) | 480;
+    const new_packed: u64 = (@as(u64, 800) << 32) | 360;
+
+    var mock: SyncMock = .{
+        .pending_screen_size = .init(new_packed),
+        .target_screen_size = .init(new_packed),
+        .completed_screen_size = .init(old_packed),
+        .smooth_scroll_last_tick = .now(global.io(), .awake),
+    };
+
+    // Simulate updateFrame early-out while frozen: clears smooth scroll,
+    // holds target resize, and does not advance completed_screen_size.
+    _ = setRenderFreezeSync(&mock, global.io(), true);
+    if (mock.render_freeze.load(.acquire)) {
+        mock.smooth_scroll_moving = false;
+        mock.smooth_scroll_last_tick = null;
+        holdTargetScreenResizeForSyncOutput(&mock, global.io(), mock.target_screen_size.load(.acquire));
+    }
+    try testing.expect(!mock.smooth_scroll_moving);
+    try testing.expect(mock.smooth_scroll_last_tick == null);
+    try testing.expectEqual(new_packed, mock.sync_held_screen_size.load(.acquire));
+    try testing.expectEqual(old_packed, mock.completed_screen_size.load(.acquire));
+
+    // Unfreezing requests a redraw; once updateFrame rebuilds cells,
+    // completed_screen_size advances and sync_held_screen_size clears.
+    try testing.expect(setRenderFreezeSync(&mock, global.io(), false));
+    completeTargetScreenResize(&mock, global.io(), mock.target_screen_size.load(.acquire), true);
+    try testing.expectEqual(@as(u64, 0), mock.sync_held_screen_size.load(.acquire));
+    try testing.expectEqual(new_packed, mock.completed_screen_size.load(.acquire));
 }

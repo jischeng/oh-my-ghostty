@@ -1359,6 +1359,9 @@ GHOSTTY_API bool ghostty_surface_omg_is_alternate_screen(ghostty_surface_t);
 // True when dock/layout resizes must commit immediately to the child PTY
 // (alternate screen, primary-screen inline TUIs, or auto-committed visual resize).
 GHOSTTY_API bool ghostty_surface_omg_requires_committed_resize(ghostty_surface_t);
+// Temporarily freezes renderer frame rebuilds while keeping the last rendered
+// frame on screen (used by host transitions such as QuickInput draft roundtrips).
+GHOSTTY_API void ghostty_surface_omg_set_render_freeze(ghostty_surface_t, bool);
 
 #ifdef __APPLE__
 GHOSTTY_API void ghostty_surface_set_display_id(ghostty_surface_t, uint32_t);

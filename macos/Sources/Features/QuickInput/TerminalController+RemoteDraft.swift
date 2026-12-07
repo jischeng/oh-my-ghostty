@@ -38,7 +38,12 @@ extension TerminalController {
 
     /// The external editor replaces the CLI's whole input and acknowledges the
     /// exact bytes. Never infer that an old imported prefix is still present.
-    func replaceQuickInputAgentDraft(_ text: String, for surface: Ghostty.SurfaceView, shortcut: String) async throws {
+    @discardableResult
+    func replaceQuickInputAgentDraft(
+        _ text: String,
+        for surface: Ghostty.SurfaceView,
+        shortcut: String
+    ) async throws -> UUID? {
         guard !surface.blocksProgrammaticInput else {
             throw CancellationError()
         }
@@ -72,12 +77,14 @@ extension TerminalController {
                 probeForegroundAgent: false
             ).target
             let request = UUID().uuidString
+            var freezeToken: UUID?
             do {
                 try await QuickInputRemoteDraftBridge.begin(
                     connection: connection, session: target.session, request: request, tty: target.tty,
                     root: target.root, generation: target.generation, replacement: text
                 )
                 try checkTarget()
+                freezeToken = surface.acquireRenderFreeze(timeout: Self.quickInputRemoteFreezeTimeout)
                 QuickInputDraftBridge.sendKeys(keys, to: terminal)
                 let received = try await QuickInputRemoteDraftBridge.receive(
                     connection: connection, session: target.session, request: request, root: target.root
@@ -85,6 +92,10 @@ extension TerminalController {
                 guard received == text else { throw CocoaError(.fileReadCorruptFile) }
                 try checkTarget()
             } catch {
+                if let token = freezeToken {
+                    freezeToken = nil
+                    surface.releaseRenderFreeze(token)
+                }
                 await QuickInputRemoteDraftBridge.finish(
                     connection: connection, session: target.session, request: request, root: target.root
                 )
@@ -93,12 +104,20 @@ extension TerminalController {
             await QuickInputRemoteDraftBridge.finish(
                 connection: connection, session: target.session, request: request, root: target.root
             )
+            return freezeToken
         } else {
             let request = try QuickInputDraftBridge.shared.begin(surfaceID: surface.id, replacement: text)
             defer {
                 QuickInputDraftBridge.shared.finish(request)
             }
             try checkTarget()
+            let freezeToken = surface.acquireRenderFreeze(timeout: Self.quickInputLocalFreezeTimeout)
+            var releaseFreezeOnExit = true
+            defer {
+                if releaseFreezeOnExit {
+                    surface.releaseRenderFreeze(freezeToken)
+                }
+            }
             QuickInputDraftBridge.sendKeys(keys, to: terminal)
             guard let received = try await QuickInputDraftBridge.shared.awaitResponse(
                 request, validateTarget: checkTarget
@@ -106,6 +125,8 @@ extension TerminalController {
                 throw CocoaError(.fileReadUnknown)
             }
             guard received == text else { throw CocoaError(.fileReadCorruptFile) }
+            releaseFreezeOnExit = false
+            return freezeToken
         }
     }
 
@@ -223,11 +244,20 @@ extension TerminalController {
                     return
                 }
                 let importForegroundPID = terminal.foregroundPID
+                var freezeToken: UUID? = surface.acquireRenderFreeze(timeout: Self.quickInputRemoteFreezeTimeout)
+                @MainActor func releaseFreezeIfNeeded() {
+                    if let token = freezeToken {
+                        freezeToken = nil
+                        surface.releaseRenderFreeze(token)
+                    }
+                }
+                defer { releaseFreezeIfNeeded() }
                 QuickInputDraftBridge.sendKeys(keys, to: terminal)
                 let text = try await QuickInputRemoteDraftBridge.receive(
                     connection: connection, session: resolved.session, request: request, root: resolved.root
                 )
                 guard isStillTargetingSurface(), terminal.foregroundPID == importForegroundPID else {
+                    releaseFreezeIfNeeded()
                     await QuickInputRemoteDraftBridge.finish(
                         connection: connection, session: resolved.session, request: request, root: resolved.root
                     )
@@ -236,6 +266,7 @@ extension TerminalController {
                 if automatic {
                     guard !self.quickInputModel.isEditingQueuedItem,
                           self.quickInputModel.draft.isEmpty else {
+                        releaseFreezeIfNeeded()
                         await QuickInputRemoteDraftBridge.finish(
                             connection: connection, session: resolved.session, request: request, root: resolved.root
                         )
@@ -251,6 +282,8 @@ extension TerminalController {
                     let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
                     self.quickInputModel.setStatusMessage(strings.quickInputDraftImported)
                 }
+                try? await Task.sleep(for: Self.quickInputRemoteImportFreezeSettleDelay)
+                releaseFreezeIfNeeded()
             } catch {
                 if !automatic, !Task.isCancelled, let self, let surface, self.quickInputModel.isPresented,
                    self.quickInputModel.targetSurfaceID == surface.id {

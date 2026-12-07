@@ -14,7 +14,10 @@ struct AcknowledgedAgentStatus: Codable, Equatable, Sendable {
 
         func matches(_ candidate: Self?) -> Bool {
             guard let candidate else { return false }
-            return id == candidate.id && agent == candidate.agent && state == candidate.state
+            return id == candidate.id &&
+                agent == candidate.agent &&
+                state == candidate.state &&
+                message == candidate.message
         }
     }
 
@@ -142,6 +145,7 @@ struct AgentProgramStatus {
     }
 
     var records: [Record] = []
+    var preservedAcknowledgedRecord: AcknowledgedAgentStatus.ProgramRecord?
     var isRemote = false
     var foregroundProcessGroup: Int?
     var activity: TabActivity? {
@@ -189,6 +193,17 @@ struct AgentProgramStatus {
         }
         let id = fields["id"] ?? ""
         if fields["state"] == "clear" {
+            let cleared = records.filter { id.isEmpty || $0.id == id || $0.id.hasPrefix(id + "/") }
+            if let acknowledgedTerminal = cleared.last(where: {
+                $0.acknowledged && ($0.state == .done || $0.state == .error)
+            }) {
+                preservedAcknowledgedRecord = .init(
+                    id: acknowledgedTerminal.id,
+                    agent: acknowledgedTerminal.agent?.rawValue,
+                    state: acknowledgedTerminal.state,
+                    message: acknowledgedTerminal.message
+                )
+            }
             records.removeAll { id.isEmpty || $0.id == id || $0.id.hasPrefix(id + "/") }
             return true
         }
@@ -235,16 +250,34 @@ struct AgentProgramStatus {
             nil
         }
         if state == .working, effectivePhase != .background {
+            preservedAcknowledgedRecord = nil
             for index in records.indices
             where !records[index].acknowledged &&
                 (records[index].state == .done || records[index].state == .error) {
                 records[index].acknowledged = true
             }
         }
-        let acknowledged = records.first { $0.id == id }.map {
+        let message = fields["msg"].flatMap { Self.text($0, limit: 2048) }
+        let isTerminal = state == .done || state == .error
+        let candidate = isTerminal
+            ? AcknowledgedAgentStatus.ProgramRecord(
+                id: id,
+                agent: agent.rawValue,
+                state: state,
+                message: message
+            )
+            : nil
+        let matchedExisting = records.first { $0.id == id }.map {
             $0.acknowledged && $0.agent == agent && $0.state == state &&
-                (state == .done || state == .error)
+                $0.message == message && isTerminal
         } ?? false
+        let matchedPreserved = candidate.map {
+            preservedAcknowledgedRecord?.matches($0) == true
+        } ?? false
+        let acknowledged = matchedExisting || matchedPreserved
+        if !(state == .working && effectivePhase == .background) {
+            preservedAcknowledgedRecord = nil
+        }
         records.removeAll { $0.id == id }
         if records.count >= 32 { records.removeFirst() }
         records.append(.init(
@@ -254,7 +287,7 @@ struct AgentProgramStatus {
             phase: parsedPhase,
             explicitPhase: explicitPhase,
             attention: attention,
-            message: fields["msg"].flatMap { Self.text($0, limit: 2048) },
+            message: message,
             progress: state == .working || state == .needsAttention ? progress : nil,
             acknowledged: acknowledged
         ))
@@ -276,6 +309,12 @@ struct AgentProgramStatus {
 
     var hasAcknowledgedTerminalRecord: Bool {
         records.contains { $0.acknowledged && ($0.state == .done || $0.state == .error) }
+    }
+
+    func isIdleMatching(_ ack: AcknowledgedAgentStatus.ProgramRecord) -> Bool {
+        records.contains {
+            $0.id == ack.id && $0.agent?.rawValue == ack.agent && $0.state == .idle
+        } && records.allSatisfy { $0.effectiveState == .idle }
     }
 
     mutating func acknowledge() -> Bool {

@@ -1094,9 +1094,55 @@ impl Osc133Scanner {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AcknowledgedProgram {
+    key: String,
+    agent: String,
+    state: &'static str,
+    message: Option<String>,
+    remote: bool,
+    owner: Option<(i32, bool)>,
+    verified_session: bool,
+}
+
+impl AcknowledgedProgram {
+    fn matches(&self, key: &str, agent: &str, state: &str, message: Option<&str>) -> bool {
+        self.key == key
+            && self.agent == agent
+            && self.state == state
+            && self.message.as_deref() == message
+    }
+}
+
+fn program_terminal_fingerprint(
+    key: &str,
+    metadata: &str,
+    remote: bool,
+    owner: Option<(i32, bool)>,
+    verified_session: bool,
+) -> Option<AcknowledgedProgram> {
+    let state = match field(metadata, ':', "state")? {
+        "done" => "done",
+        "error" => "error",
+        _ => return None,
+    };
+    let agent = field(metadata, ':', "app").and_then(crate::agents::normalize_id)?;
+    let message = field(metadata, ':', "msg").and_then(decode_base64_utf8);
+    Some(AcknowledgedProgram {
+        key: key.to_owned(),
+        agent,
+        state,
+        message,
+        remote,
+        owner,
+        verified_session,
+    })
+}
+
 #[derive(Default)]
 pub struct State {
     records: Vec<Record>,
+    acknowledged_program: Option<AcknowledgedProgram>,
     revision: u64,
     ack_up_to_revision: u64,
     pending: Option<Vec<Record>>,
@@ -1914,6 +1960,7 @@ impl State {
     }
     pub fn replace(&mut self, snapshot: Snapshot) {
         self.records.clear();
+        self.acknowledged_program = None;
         self.pending = None;
         self.remote_host = snapshot.remote_host;
         self.remote_cwd = snapshot.remote_cwd;
@@ -2232,7 +2279,7 @@ impl State {
             (metadata.to_owned(), key, None)
         };
 
-        let signal = Signal {
+        let mut signal = Signal {
             id: id.into(),
             metadata: effective_metadata.clone(),
         };
@@ -2273,7 +2320,7 @@ impl State {
             }
         }
 
-        let new_state = signal_effective_state(&signal);
+        let mut new_state = signal_effective_state(&signal);
         let unlocks_attention = !tier1
             && matches!(
                 field(&effective_metadata, ';', "omg_event"),
@@ -2306,6 +2353,35 @@ impl State {
                 _ => incoming_context.is_some(),
             }
         };
+
+        if !in_sync_batch && native {
+            if new_state == Some("working") && !is_background {
+                self.acknowledged_program = None;
+            } else if matches!(new_state, Some("done" | "error")) {
+                let incoming_agent =
+                    field(&effective_metadata, ':', "app").and_then(crate::agents::normalize_id);
+                let incoming_msg =
+                    field(&effective_metadata, ':', "msg").and_then(decode_base64_utf8);
+                let matched_ack = incoming_agent.as_deref().is_some_and(|agent| {
+                    self.acknowledged_program.as_ref().is_some_and(|ack| {
+                        ack.matches(
+                            &raw_key,
+                            agent,
+                            new_state.unwrap_or(""),
+                            incoming_msg.as_deref(),
+                        )
+                    })
+                });
+                if matched_ack {
+                    rewrite_signal_state(&mut signal, "idle", None);
+                    new_state = Some("idle");
+                } else {
+                    self.acknowledged_program = None;
+                }
+            } else if matches!(new_state, Some("needsAttention" | "idle")) {
+                self.acknowledged_program = None;
+            }
+        }
 
         let session_leader = self.session_leader;
         let local_flag = self.local;
@@ -2477,6 +2553,7 @@ impl State {
             if let Some((old_pid, true)) = existing_owner {
                 if foreground != Some(old_pid) && unsafe { libc::kill(-old_pid, 0) != 0 } {
                     records.retain(|r| r.signal.id != id || r.key != raw_key);
+                    self.acknowledged_program = None;
                     self.revision = self.revision.saturating_add(1);
                     return;
                 }
@@ -2571,6 +2648,13 @@ impl State {
     fn clear_remote(&mut self) {
         let before = self.records.len();
         self.records.retain(|r| !r.remote);
+        if self
+            .acknowledged_program
+            .as_ref()
+            .is_some_and(|ack| ack.remote)
+        {
+            self.acknowledged_program = None;
+        }
         if self.records.len() != before {
             self.revision = self.revision.saturating_add(1);
         }
@@ -3010,6 +3094,21 @@ impl State {
                         changed = true;
                     }
                 }
+                if let Some(ack) = self.acknowledged_program.as_ref() {
+                    if !(ack.remote && self.local) {
+                        let owner_is_live_child = match (ack.owner, session_leader) {
+                            (Some((pid, group)), Some(leader))
+                                if pid != leader && Some(pid) != shell_pgid =>
+                            {
+                                owner_alive_in_session(pid, group, leader, ack.verified_session)
+                            }
+                            _ => false,
+                        };
+                        if !owner_is_live_child {
+                            self.acknowledged_program = None;
+                        }
+                    }
+                }
                 // Also drop stale `idle` ownerless local records so bounded table stays clean.
                 let before = self.records.len();
                 self.records.retain(|r| {
@@ -3147,6 +3246,13 @@ impl State {
         }
 
         self.records = retained;
+        if let Some(ack) = self.acknowledged_program.as_ref() {
+            if let Some((pid, group)) = ack.owner {
+                if !owner_alive_in_session(pid, group, session, ack.verified_session) {
+                    self.acknowledged_program = None;
+                }
+            }
+        }
         if changed {
             self.last_change_sync_restore = false;
             self.revision = self.revision.saturating_add(1);
@@ -3168,18 +3274,48 @@ impl State {
         }
         let mut changed = false;
         for record in &mut self.records {
-            if record.terminal_revision <= max_revision && acknowledge_signal(&mut record.signal) {
-                record.terminal_revision = 0;
-                changed = true;
+            if record.terminal_revision <= max_revision {
+                let fp = (record.signal.id == "omg-program-status")
+                    .then(|| {
+                        program_terminal_fingerprint(
+                            &record.key,
+                            &record.signal.metadata,
+                            record.remote,
+                            record.owner,
+                            record.verified_session,
+                        )
+                    })
+                    .flatten();
+                if acknowledge_signal(&mut record.signal) {
+                    if let Some(fp) = fp {
+                        self.acknowledged_program = Some(fp);
+                    }
+                    record.terminal_revision = 0;
+                    changed = true;
+                }
             }
         }
         if let Some(pending) = &mut self.pending {
             for record in pending {
-                if record.terminal_revision <= max_revision
-                    && acknowledge_signal(&mut record.signal)
-                {
-                    record.terminal_revision = 0;
-                    changed = true;
+                if record.terminal_revision <= max_revision {
+                    let fp = (record.signal.id == "omg-program-status")
+                        .then(|| {
+                            program_terminal_fingerprint(
+                                &record.key,
+                                &record.signal.metadata,
+                                record.remote,
+                                record.owner,
+                                record.verified_session,
+                            )
+                        })
+                        .flatten();
+                    if acknowledge_signal(&mut record.signal) {
+                        if let Some(fp) = fp {
+                            self.acknowledged_program = Some(fp);
+                        }
+                        record.terminal_revision = 0;
+                        changed = true;
+                    }
                 }
             }
         }
@@ -5516,5 +5652,94 @@ mod tests {
                 .any(|r| r.metadata.contains("omg_context=agent-worker-1")),
             "named subagent context must be preserved across Tier 1 done"
         );
+    }
+
+    #[test]
+    fn osc7501_clear_done_replay_preserves_acknowledgement() {
+        let mut state = State::default();
+
+        // 1. Pi finishes a turn and the user acknowledges it.
+        state.consume(
+            false,
+            "omg-program-status",
+            "state=done:app=pi:msg=RG9uZQ==",
+        );
+        assert_eq!(state.presentation().unwrap().state, "done");
+        assert!(state.acknowledge());
+        assert_eq!(state.presentation().unwrap().state, "idle");
+
+        // 2. Pi runs `terminal.stop()` (`state=clear`) then `terminal.start()` (`state=done`).
+        //    Replayed identical fingerprint stays `idle` instead of re-triggering `done`.
+        state.consume(false, "omg-program-status", "state=clear");
+        assert!(state.presentation().is_none());
+        state.consume(
+            false,
+            "omg-program-status",
+            "state=done:app=pi:msg=RG9uZQ==",
+        );
+        let after_replay = state.presentation().unwrap();
+        assert_eq!(after_replay.agent, "pi");
+        assert_eq!(after_replay.state, "idle");
+
+        // 3. A second `clear` -> `done` cycle also stays `idle`.
+        state.consume(false, "omg-program-status", "state=clear");
+        state.consume(
+            false,
+            "omg-program-status",
+            "state=done:app=pi:msg=RG9uZQ==",
+        );
+        assert_eq!(state.presentation().unwrap().state, "idle");
+
+        // 4. Background working after `clear` does not drop the preserved fingerprint.
+        state.consume(false, "omg-program-status", "state=clear");
+        state.consume(
+            false,
+            "omg-program-status",
+            "state=working:app=pi:id=bg_1:phase=background",
+        );
+        assert_eq!(state.presentation().unwrap().state, "working");
+        state.consume(
+            false,
+            "omg-program-status",
+            "state=done:app=pi:msg=RG9uZQ==",
+        );
+        state.consume(false, "omg-program-status", "state=clear:id=bg_1");
+        assert_eq!(state.presentation().unwrap().state, "idle");
+
+        // 5. Different terminal message after `clear` notifies as `done`.
+        state.consume(false, "omg-program-status", "state=clear");
+        state.consume(false, "omg-program-status", "state=done:app=pi:msg=TmV3");
+        let diff_msg = state.presentation().unwrap();
+        assert_eq!(diff_msg.state, "done");
+        assert_eq!(diff_msg.message, "New");
+
+        // 6. Different terminal state (`error` instead of `done`) notifies as `error`.
+        assert!(state.acknowledge());
+        state.consume(false, "omg-program-status", "state=clear");
+        state.consume(false, "omg-program-status", "state=error:app=pi:msg=TmV3");
+        assert_eq!(state.presentation().unwrap().state, "error");
+
+        // 7. Acknowledged `error` also survives `clear` -> `error` replay.
+        assert!(state.acknowledge());
+        state.consume(false, "omg-program-status", "state=clear");
+        state.consume(false, "omg-program-status", "state=error:app=pi:msg=TmV3");
+        assert_eq!(state.presentation().unwrap().state, "idle");
+
+        // 8. New foreground `working` turn clears the preserved fingerprint so the next `error`/`done` notifies.
+        state.consume(false, "omg-program-status", "state=clear");
+        state.consume(false, "omg-program-status", "state=working:app=pi");
+        assert_eq!(state.presentation().unwrap().state, "working");
+        state.consume(false, "omg-program-status", "state=error:app=pi:msg=TmV3");
+        assert_eq!(state.presentation().unwrap().state, "error");
+
+        // 9. Remote SSH exit clears preserved remote acknowledgement.
+        let mut remote = State::default();
+        remote.consume(false, "omg-ssh-test", "type=remote;targethost=dev;cwd=/srv");
+        remote.consume(false, "omg-program-status", "state=done:app=pi");
+        assert!(remote.acknowledge());
+        remote.consume(false, "omg-program-status", "state=clear");
+        remote.consume(true, "omg-ssh-test", "");
+        remote.consume(false, "omg-program-status", "state=done:app=pi");
+        assert_eq!(remote.presentation().unwrap().state, "done");
     }
 }

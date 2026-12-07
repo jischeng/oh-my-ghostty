@@ -959,4 +959,172 @@ struct AgentProgramStatusTests {
         #expect(localAckCount == 2)
         #expect(inlineAcks.count == 1)
     }
+
+    @Test func osc7501ClearDoneReplayPreservesAcknowledgementInModel() {
+        // 1. Acknowledged `done` survives `state=clear` -> `state=done` replay (e.g. Pi Ctrl+G / Ctrl+Z).
+        var status = AgentProgramStatus()
+        #expect(status.consume("state=done:app=pi:msg=RG9uZQ==") == true)
+        #expect(status.activity?.state == .done)
+        #expect(status.acknowledge() == true)
+        #expect(status.activity?.state == .idle)
+
+        #expect(status.consume("state=clear") == true)
+        #expect(status.records.isEmpty)
+        #expect(status.activity == nil)
+        #expect(status.preservedAcknowledgedRecord == .init(
+            id: "",
+            agent: "pi",
+            state: .done,
+            message: "Done"
+        ))
+
+        // Replayed identical fingerprint stays acknowledged (`.idle`).
+        #expect(status.consume("state=done:app=pi:msg=RG9uZQ==") == true)
+        #expect(status.activity?.state == .idle)
+        #expect(status.hasAcknowledgedTerminalRecord == true)
+
+        // Second `clear` -> `done` cycle also stays acknowledged.
+        #expect(status.consume("state=clear") == true)
+        #expect(status.consume("state=done:app=pi:msg=RG9uZQ==") == true)
+        #expect(status.activity?.state == .idle)
+
+        // 2. Background working after `clear` does not discard the preserved fingerprint.
+        #expect(status.consume("state=clear") == true)
+        #expect(status.consume("state=working:app=pi:id=bg_1:phase=background") == true)
+        #expect(status.activity?.state == .working)
+        #expect(status.activity?.phase == .background)
+        #expect(status.consume("state=done:app=pi:msg=RG9uZQ==") == true)
+        #expect(status.consume("state=clear:id=bg_1") == true)
+        #expect(status.activity?.state == .idle)
+
+        // 3. Different message after `clear` notifies normally.
+        #expect(status.consume("state=clear") == true)
+        #expect(status.consume("state=done:app=pi:msg=TmV3") == true)
+        #expect(status.activity?.state == .done)
+        #expect(status.activity?.message == "New")
+
+        // 4. Different terminal state (`error` instead of `done`) after `clear` notifies normally.
+        #expect(status.acknowledge() == true)
+        #expect(status.consume("state=clear") == true)
+        #expect(status.consume("state=error:app=pi:msg=TmV3") == true)
+        #expect(status.activity?.state == .error)
+
+        // 5. Acknowledged `error` also survives `clear` -> `error` replay.
+        #expect(status.acknowledge() == true)
+        #expect(status.consume("state=clear") == true)
+        #expect(status.consume("state=error:app=pi:msg=TmV3") == true)
+        #expect(status.activity?.state == .idle)
+
+        // 6. New foreground `working` turn clears the preserved fingerprint so the next `done` notifies.
+        #expect(status.consume("state=clear") == true)
+        #expect(status.consume("state=working:app=pi") == true)
+        #expect(status.preservedAcknowledgedRecord == nil)
+        #expect(status.consume("state=error:app=pi:msg=TmV3") == true)
+        #expect(status.activity?.state == .error)
+    }
+
+    @Test func piClearDoneReplayDoesNotRetriggerDoneInController() throws {
+        let enabled = OhMyGhosttySettings.shared.agentStatusHooksEnabled
+        OhMyGhosttySettings.shared.agentStatusHooksEnabled = true
+        defer { OhMyGhosttySettings.shared.agentStatusHooksEnabled = enabled }
+
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let coordinator = TerminalWorkspaceCoordinator(store: TerminalWorkspaceStore(fileURL: nil))
+        var config = Ghostty.SurfaceConfiguration()
+        config.command = "/bin/sleep 60"
+        let controller = TerminalController(app, withBaseConfig: config, workspaceCoordinator: coordinator)
+        _ = controller.window
+        defer { controller.window?.delegate = nil; controller.window?.close() }
+        let surface = try #require(controller.surfaceTree.first)
+
+        // 1. Pi finishes a turn and the user acknowledges it.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=done:app=pi"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .done)
+        controller.acknowledgeTerminalAgentState(for: surface)
+        #expect(controller.agentActivities[surface.id]?.state == .idle)
+        #expect(surface.acknowledgedAgentStatus?.program == .init(
+            id: "",
+            agent: "pi",
+            state: .done,
+            message: nil
+        ))
+
+        // 2. Runtime `omg-agent-sync` echoing acknowledged `state=idle` preserves `ack.program`.
+        surface.contextSignal = .init(action: .start, id: "omg-agent-sync", metadata: "begin;mode=live")
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=idle:app=pi"
+        )
+        surface.contextSignal = .init(action: .start, id: "omg-agent-sync", metadata: "end;mode=live")
+        #expect(controller.agentActivities[surface.id]?.state == .idle)
+        #expect(surface.acknowledgedAgentStatus?.program != nil)
+
+        // 3. Opening QuickInput sends Ctrl+G -> Pi emits `state=clear` then re-emits `state=done`.
+        //    OMG must stay `.idle` instead of falsely re-triggering `.done`.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=clear"
+        )
+        #expect(controller.agentProgramStatuses[surface.id] == nil)
+        #expect(surface.acknowledgedAgentStatus?.program != nil)
+
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=done:app=pi"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .idle)
+        #expect(surface.acknowledgedAgentStatus?.program != nil)
+
+        // 4. A second `clear` -> `done` cycle (second Ctrl+G) also stays `.idle`.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=clear"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=done:app=pi"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .idle)
+
+        // 5. Starting a new foreground `working` turn clears `ack.program`, so the next `done` notifies.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=working:app=pi"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .working)
+        #expect(surface.acknowledgedAgentStatus?.program == nil)
+
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=done:app=pi"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .done)
+
+        // 6. Switching to a different message after `clear` notifies normally.
+        controller.acknowledgeTerminalAgentState(for: surface)
+        #expect(controller.agentActivities[surface.id]?.state == .idle)
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=clear"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=done:app=pi:msg=RG9uZTI="
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .done)
+        #expect(controller.agentActivities[surface.id]?.message == "Done2")
+    }
 }

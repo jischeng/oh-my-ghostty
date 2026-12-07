@@ -1843,6 +1843,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                status.activity?.source == detected.agent.rawValue {
             agentProgramStatuses.removeValue(forKey: surfaceID)
             updateAcknowledgedAgentStatus(for: surfaceID) { $0.program = nil }
+        } else if surfaceTree.first(where: { $0.id == surfaceID })?
+            .acknowledgedAgentStatus?.program?.agent == detected.agent.rawValue {
+            updateAcknowledgedAgentStatus(for: surfaceID) { $0.program = nil }
         }
         if typedAgentHookContextIDs[surfaceID] == detected.id {
             typedAgentHookContextIDs.removeValue(forKey: surfaceID)
@@ -2064,6 +2067,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         if removedProgramStatus {
             agentProgramStatuses.removeValue(forKey: surfaceID)
         }
+        let hasPendingProgramAck = surfaceTree.first(where: { $0.id == surfaceID })?
+            .acknowledgedAgentStatus?.program != nil
         var clearedRemoteActivity = false
         if var reducer = agentReducers[surfaceID] {
             clearedRemoteActivity = reducer.hasRemoteActivity
@@ -2073,9 +2078,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 applyAgentActivityUpdate(update, for: surfaceID)
             }
         }
-        if removedProgramStatus || clearedRemoteActivity {
+        if removedProgramStatus || clearedRemoteActivity || hasPendingProgramAck {
             updateAcknowledgedAgentStatus(for: surfaceID) { ack in
-                if removedProgramStatus { ack.program = nil }
+                if removedProgramStatus || hasPendingProgramAck { ack.program = nil }
                 if clearedRemoteActivity { ack.reducer = nil }
             }
         }
@@ -2572,6 +2577,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                             if status.acknowledge() {
                                 shouldSyncRuntimeAcknowledgement = true
                             }
+                        } else if status.isIdleMatching(progAck) {
+                            status.preservedAcknowledgedRecord = progAck
                         } else if !status.records.isEmpty {
                             ack.program = nil
                         }
@@ -2653,6 +2660,12 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     ) {
         guard AgentStatusPlugin.isEnabled else { return }
         var status = agentProgramStatuses[surface.id] ?? AgentProgramStatus()
+        if isTAP {
+            status.preservedAcknowledgedRecord = nil
+        } else if status.records.isEmpty,
+                  let preserved = surface.acknowledgedAgentStatus?.program {
+            status.preservedAcknowledgedRecord = preserved
+        }
         let previousFG = status.foregroundProcessGroup
         let previousProgramState = status.activity?.state
         let accepted = isTAP
@@ -2701,7 +2714,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             surface.runtimeInlineSession != nil || surface.runtimeDescriptor?.isLocal == false
         let currentFG = status.isRemote ? nil : surface.surfaceModel?.foregroundPID
         if !status.isRemote, let previousFG, previousFG != currentFG,
-           status.activity?.state == .idle {
+           status.activity?.state == .idle || status.records.isEmpty {
             if !Self.processGroupExists(previousFG) {
                 agentProgramStatuses.removeValue(forKey: surface.id)
                 updateAcknowledgedAgentStatus(for: surface.id) { ack in
@@ -2720,7 +2733,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         synchronizeProgramStatusResumeDescriptor(status: status, for: surface)
         updateAcknowledgedAgentStatus(for: surface.id) { ack in
             if let acknowledgedReducer { ack.reducer = acknowledgedReducer }
-            if !status.hasAcknowledgedTerminalRecord ||
+            if let preserved = status.preservedAcknowledgedRecord {
+                ack.program = preserved
+            } else if !status.hasAcknowledgedTerminalRecord ||
                 !(ack.program?.matches(status.acknowledgmentCandidate) ?? false) {
                 ack.program = nil
             }

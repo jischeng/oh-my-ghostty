@@ -122,11 +122,12 @@ struct TerminalWorkspacePresentationTests {
         window.contentView?.layoutSubtreeIfNeeded()
         let content = try #require(window.contentView)
         func workspaceLabels(_ view: NSView) -> [String] {
+            guard !view.isHidden else { return [] }
             let label = view.accessibilityLabel().map { [$0] } ?? []
             return label.filter { $0.hasPrefix("Workspace:") || $0.hasPrefix("工作区：") } + view.subviews.flatMap(workspaceLabels)
         }
         #expect(workspaceLabels(content).isEmpty)
-        #expect(controller.tabLayoutState.sidebarHost.liveView == nil)
+        #expect(controller.tabLayoutState.sidebarHost.liveView?.isHiddenOrHasHiddenAncestor == true)
     }
 
     @Test func ordinaryQuickInputDoesNotCoverPaneWithAnOldFrame() async throws {

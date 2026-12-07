@@ -7,6 +7,7 @@ use std::io;
 pub const FRAME: u8 = b'G';
 pub const SYNC: &str = "omg-agent-sync";
 pub const TAP: &str = "omg-osc26";
+const SYNTHETIC_BACKGROUND_CONTEXT: &str = "_bg";
 pub const MAX_RECORDS: usize = 64;
 pub const MAX_SNAPSHOT: usize = 2 * 1024 * 1024;
 const TAP_MAX_BYTES: usize = 4096;
@@ -193,7 +194,7 @@ impl Snapshot {
         let mut tier1_agents: Vec<String> = Vec::new();
         let mut tier2_agents: Vec<String> = Vec::new();
         let mut hook_conv_by_agent: Vec<(String, String)> = Vec::new();
-        let mut t2_candidates: Vec<Presentation> = Vec::new();
+        let mut t2_candidates: Vec<(Presentation, bool)> = Vec::new();
         let mut t2_root_states: Vec<(String, &'static str)> = Vec::new();
         let mut t3_candidates: Vec<Presentation> = Vec::new();
 
@@ -254,12 +255,13 @@ impl Snapshot {
                         hook_conv_by_agent.retain(|(agent, _)| agent != &item.agent);
                         hook_conv_by_agent.push((item.agent.clone(), conv.clone()));
                     }
-                    let is_root =
-                        field(&signal.metadata, ';', "omg_context").is_none_or(|s| s.is_empty());
+                    let context = field(&signal.metadata, ';', "omg_context");
+                    let is_root = context.is_none_or(|s| s.is_empty());
+                    let is_synthetic_bg = context == Some(SYNTHETIC_BACKGROUND_CONTEXT);
                     if is_root {
                         t2_root_states.push((item.agent.clone(), item.state));
                     }
-                    t2_candidates.push(item);
+                    t2_candidates.push((item, is_synthetic_bg));
                 }
                 Tier::Fallback => {
                     t3_candidates.push(item);
@@ -315,7 +317,7 @@ impl Snapshot {
         }
 
         let mut best_t2: Option<Presentation> = None;
-        for item in &t2_candidates {
+        for (item, _) in &t2_candidates {
             if tier1_agents.iter().any(|a| a == &item.agent) {
                 continue;
             }
@@ -349,33 +351,36 @@ impl Snapshot {
         if let Some(t1) = &best_t1 {
             if !crate::agents::native_supports_blocked(&t1.agent) {
                 if t1.state == "working" {
-                    if let Some(t2) = t2_candidates
+                    if let Some((t2, _)) = t2_candidates
                         .iter()
                         .rev()
-                        .find(|t2| t2.state == "needsAttention" && t2.agent == t1.agent)
+                        .find(|(t2, _)| t2.state == "needsAttention" && t2.agent == t1.agent)
                     {
                         return Some(t2.clone());
                     }
                 }
                 if matches!(t1.state, "working" | "idle") {
-                    if let Some(t2) = t2_candidates
+                    if let Some((t2, _)) = t2_candidates
                         .iter()
                         .rev()
-                        .find(|t2| t2.state == "error" && t2.agent == t1.agent)
+                        .find(|(t2, _)| t2.state == "error" && t2.agent == t1.agent)
                     {
                         return Some(t2.clone());
                     }
                 }
             }
-            if let Some(bg) = t2_candidates
-                .iter()
-                .rev()
-                .find(|t2| t2.agent == t1.agent && t2.state == "working" && t2.background)
-            {
-                if matches!(t1.state, "done" | "idle") {
+            if matches!(t1.state, "done" | "idle") {
+                if let Some((bg, _)) = t2_candidates.iter().rev().find(|(t2, synthetic_bg)| {
+                    !*synthetic_bg && t2.agent == t1.agent && t2.state == "working" && t2.background
+                }) {
                     return Some(bg.clone());
                 }
-                if t1.state == "working" && !t1.background {
+            } else if t1.state == "working" && !t1.background {
+                if let Some((bg, _)) = t2_candidates
+                    .iter()
+                    .rev()
+                    .find(|(t2, _)| t2.agent == t1.agent && t2.state == "working" && t2.background)
+                {
                     let has_stopped_root = t2_root_states.iter().any(|(agent, state)| {
                         agent == &t1.agent && matches!(*state, "done" | "idle")
                     });
@@ -2392,6 +2397,38 @@ impl State {
                     r.terminal_revision = 0;
                     r.interrupted = false;
                 }
+            }
+        }
+
+        // When a Tier 1 root record reaches `done`, `idle`, or `error`, drop any
+        // synthetic `_bg` background sentinel for the same agent. Unlike named
+        // subagent contexts (which clear via their own `SubagentStop` hook), `_bg`
+        // is only a placeholder for Antigravity `Stop(fullyIdle: false)` and must
+        // never outlive Tier 1 completing or returning to idle.
+        if !in_sync_batch
+            && tier1
+            && !is_background
+            && matches!(new_state, Some("done" | "idle" | "error"))
+        {
+            let incoming_agent = if native {
+                field(&effective_metadata, ':', "app").and_then(crate::agents::normalize_id)
+            } else {
+                parsed_tap.as_ref().map(|parsed| parsed.agent.clone())
+            };
+            if let Some(inc) = incoming_agent.as_deref() {
+                records.retain(|r| {
+                    let r_tier1 = r.signal.id == "omg-program-status" || r.signal.id == TAP;
+                    if r_tier1 {
+                        return true;
+                    }
+                    let same_agent = field(&r.signal.metadata, ';', "omg_agent")
+                        .and_then(crate::agents::normalize_id)
+                        .as_deref()
+                        == Some(inc);
+                    let is_synthetic_bg = field(&r.signal.metadata, ';', "omg_context")
+                        == Some(SYNTHETIC_BACKGROUND_CONTEXT);
+                    !(same_agent && is_synthetic_bg)
+                });
             }
         }
 
@@ -5365,6 +5402,119 @@ mod tests {
             claude_hook.metadata.contains("omg_state=error"),
             "working -> idle must not wipe Tier 2 error hook: {}",
             claude_hook.metadata
+        );
+    }
+
+    #[test]
+    fn tier1_done_or_idle_clears_and_ignores_synthetic_bg_sentinel_but_keeps_named_subagent() {
+        // 1. Live transition: Antigravity root stops with `fullyIdle=false` (emitting `_bg`),
+        //    then the background swarm finishes without re-waking root; Tier 1 transitions
+        //    `working -> done -> idle` and must purge `_bg`.
+        let mut vt = Vt::new(80, 24).unwrap();
+        vt.write(b"\x1b]7501;state=working:app=antigravity\x07");
+        vt.activity_mut().consume_report(
+            "antigravity",
+            "done",
+            44444,
+            true,
+            false,
+            Some("root-swarm"),
+            Some("/tmp"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        vt.activity_mut().consume_report(
+            "antigravity",
+            "working",
+            44444,
+            true,
+            false,
+            Some("root-swarm"),
+            Some("/tmp"),
+            Some("_bg"),
+            None,
+            Some("background"),
+            None,
+            None,
+            None,
+        );
+        let bg = vt.activity().presentation().unwrap();
+        assert_eq!(bg.state, "working");
+        assert!(bg.background);
+
+        vt.write(b"\x1b]7501;state=done:app=antigravity\x07");
+        let done = vt.activity().presentation().unwrap();
+        assert_eq!(done.state, "done");
+        assert!(!done.background);
+        assert!(
+            !vt.activity()
+                .snapshot()
+                .records
+                .iter()
+                .any(|r| r.metadata.contains("omg_context=_bg")),
+            "Tier 1 done must purge synthetic `_bg` sentinel"
+        );
+
+        vt.write(b"\x1b]7501;state=idle:app=antigravity\x07");
+        let idle = vt.activity().presentation().unwrap();
+        assert_eq!(idle.state, "idle");
+        assert!(!idle.background);
+
+        // 2. Legacy snapshot replay: even if a replayed snapshot still contains both
+        //    Tier 1 `idle` and a stale `_bg` record, presentation must not show background working.
+        let mut replay = State::default();
+        replay.consume(false, "omg-sync", "start");
+        replay.consume(
+            false,
+            "omg-agent-antigravity-13366",
+            "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pid;omg_state=idle;omg_conversation=root-swarm",
+        );
+        replay.consume(
+            false,
+            "omg-agent-antigravity-13366",
+            "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pid;omg_state=working;omg_phase=background;omg_conversation=root-swarm;omg_context=_bg",
+        );
+        replay.consume(false, "omg-program-status", "state=idle:app=antigravity");
+        replay.consume(false, "omg-sync", "end");
+        let replayed = replay.presentation().unwrap();
+        assert_eq!(replayed.state, "idle");
+        assert!(!replayed.background);
+
+        // 3. Contrast: a real named subagent context still surfaces over Tier 1 `done`/`idle`
+        //    until its own SubagentStop clears it.
+        let mut claude = Vt::new(80, 24).unwrap();
+        claude.write(b"\x1b]7501;state=working:app=claude-code\x07");
+        claude.activity_mut().consume_report(
+            "claude",
+            "working",
+            55555,
+            true,
+            false,
+            Some("root-claude"),
+            Some("/tmp"),
+            Some("agent-worker-1"),
+            None,
+            Some("background"),
+            None,
+            None,
+            None,
+        );
+        claude.write(b"\x1b]7501;state=done:app=claude-code\x07");
+        let claude_bg = claude.activity().presentation().unwrap();
+        assert_eq!(claude_bg.state, "working");
+        assert!(claude_bg.background);
+        assert!(
+            claude
+                .activity()
+                .snapshot()
+                .records
+                .iter()
+                .any(|r| r.metadata.contains("omg_context=agent-worker-1")),
+            "named subagent context must be preserved across Tier 1 done"
         );
     }
 }

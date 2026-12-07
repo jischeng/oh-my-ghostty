@@ -426,7 +426,7 @@ enum AgentHookRemoteAction: String {
 
 struct AgentHookInstaller {
     static let marker = "_omg_agent_status"
-    static let hookVersion = 19
+    static let hookVersion = 20
     static let detectorMarkerVersion = 1
     static let didChangeNotification = Notification.Name(
         "com.oh-my-ghostty.agentIntegrationDidChange"
@@ -2310,6 +2310,7 @@ try:
     root_conv = raw_conv
     is_child = False
     found_in_db = False
+    clear_bg_on_child_end = False
     if valid_id(raw_conv):
         app_dir = os.environ.get("ANTIGRAVITY_APP_DATA_DIR") or os.path.expanduser("~/.gemini/antigravity-cli")
         if os.path.basename(app_dir.rstrip("/")) == "conversations":
@@ -2334,6 +2335,18 @@ try:
                             seen.add(parent_id)
                             cur_id = parent_id
                             root_conv = cur_id
+                        if is_child and sys.argv[1] == "done" and valid_id(root_conv) and root_conv != raw_conv:
+                            try:
+                                root_row = conn.execute("SELECT status, not_fully_idle FROM conversation_summaries WHERE conversation_id = ? LIMIT 1", (root_conv,)).fetchone()
+                                if root_row and str(root_row[0] or "") == "CASCADE_RUN_STATUS_IDLE" and int(root_row[1] or 0) == 0:
+                                    active_sibling = conn.execute(
+                                        "SELECT 1 FROM conversation_summaries WHERE parent_conversation_id = ? AND conversation_id != ? AND status != 'CASCADE_RUN_STATUS_IDLE' LIMIT 1",
+                                        (root_conv, raw_conv)
+                                    ).fetchone()
+                                    if not active_sibling:
+                                        clear_bg_on_child_end = True
+                            except sqlite3.Error:
+                                pass
                     finally:
                         conn.close()
                     break
@@ -2360,6 +2373,8 @@ try:
     )
     if sub_id:
         events = [(state, sub_id, "background" if state != "end" else "", False)]
+        if clear_bg_on_child_end:
+            events.append(("end", "_bg", "", False))
     else:
         events = []
         if clear_bg:
@@ -3157,6 +3172,7 @@ struct AgentContextSignalReducer: Sendable {
     }
 
     static let maximumTrackedContexts = 32
+    static let syntheticBackgroundContext = "_bg"
     private static let startupValidationGrace: TimeInterval = 4
     private var activities: [Record] = []
 
@@ -3185,6 +3201,29 @@ struct AgentContextSignalReducer: Sendable {
                 ($0.activity.state == .working || $0.activity.state == .needsAttention)
         }
         return hasStoppedRoot && !hasActiveRoot
+    }
+
+    /// Whether active background work for `source` comes from an explicit named
+    /// sub-context (e.g. a tracked subagent) rather than solely from the synthetic
+    /// `_bg` sentinel emitted on Antigravity `Stop(fullyIdle: false)`.
+    func hasExplicitBackgroundWork(forSource source: String) -> Bool {
+        activities.contains {
+            !$0.terminated &&
+                $0.activity.source == source &&
+                $0.activity.state == .working &&
+                $0.activity.phase == .background &&
+                $0.context != Self.syntheticBackgroundContext
+        }
+    }
+
+    @discardableResult
+    mutating func clearSyntheticBackgroundSentinel(forSource source: String) -> Bool {
+        let before = activities.count
+        activities.removeAll {
+            $0.activity.source == source &&
+                $0.context == Self.syntheticBackgroundContext
+        }
+        return activities.count != before
     }
 
     func hasActiveLocalContext(

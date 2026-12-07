@@ -863,6 +863,36 @@ assert len(root_calls) == 2, root_calls
 assert root_calls[0][:3] == ["report", "antigravity", "end"] and "_bg" in root_calls[0]
 assert root_calls[1][:5] == ["report", "antigravity", "working", "root-fresh", "/tmp"]
 assert "--event" in root_calls[1] and "--phase" not in root_calls[1]
+# Verify child Stop clears synthetic `_bg` only once root is fully idle and no sibling is active.
+import sqlite3
+summary_db = os.path.join(app_dir, "conversation_summaries.db")
+conn = sqlite3.connect(summary_db)
+conn.execute("CREATE TABLE conversation_summaries (conversation_id TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, status TEXT, not_fully_idle INTEGER)")
+conn.execute("INSERT INTO conversation_summaries VALUES ('root-swarm', '', 0, 'CASCADE_RUN_STATUS_IDLE', 1)")
+conn.execute("INSERT INTO conversation_summaries VALUES ('worker-a', 'root-swarm', 1, 'CASCADE_RUN_STATUS_IDLE', 0)")
+conn.execute("INSERT INTO conversation_summaries VALUES ('worker-b', 'root-swarm', 1, 'CASCADE_RUN_STATUS_RUNNING', 0)")
+conn.commit()
+# While root has not_fully_idle=1 and worker-b is still running, worker-a Stop must NOT clear `_bg`.
+response, sequence = execute(commands["stop"], {"conversationId": "worker-a", "cwd": "/tmp"}, runtime_bin=helper_path)
+assert response == {"decision": "allow"} and sequence == ""
+child_busy_calls = read_captures()
+assert len(child_busy_calls) == 1, child_busy_calls
+assert child_busy_calls[0][:4] == ["report", "antigravity", "end", "root-swarm"]
+assert child_busy_calls[0][child_busy_calls[0].index("--id") + 1] == "worker-a"
+# Once root is CASCADE_RUN_STATUS_IDLE with not_fully_idle=0 and no active siblings remain,
+# the last child's Stop (e.g. swarm monitor sleeping) must also clear `_bg`.
+conn.execute("UPDATE conversation_summaries SET not_fully_idle = 0 WHERE conversation_id = 'root-swarm'")
+conn.execute("UPDATE conversation_summaries SET status = 'CASCADE_RUN_STATUS_IDLE' WHERE conversation_id = 'worker-b'")
+conn.commit()
+conn.close()
+response, sequence = execute(commands["stop"], {"conversationId": "worker-b", "cwd": "/tmp"}, runtime_bin=helper_path)
+assert response == {"decision": "allow"} and sequence == ""
+child_idle_calls = read_captures()
+assert len(child_idle_calls) == 2, child_idle_calls
+assert child_idle_calls[0][:4] == ["report", "antigravity", "end", "root-swarm"]
+assert child_idle_calls[0][child_idle_calls[0].index("--id") + 1] == "worker-b"
+assert child_idle_calls[1][:4] == ["report", "antigravity", "end", "root-swarm"]
+assert child_idle_calls[1][child_idle_calls[1].index("--id") + 1] == "_bg"
 # Simulate agy spawning `/bin/sh -c <hook>` in a separate child process group (`process_group=0`)
 # within the same PTY session: emitted `omg-agent-antigravity-<pgid>` must carry agy's pgid, not sh's!
 master, slave = pty.openpty()

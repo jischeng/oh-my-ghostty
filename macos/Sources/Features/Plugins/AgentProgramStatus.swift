@@ -299,7 +299,8 @@ struct AgentProgramStatus {
     static func preferredActivity(
         program: TabActivity?,
         fallback: TabActivity?,
-        hasStoppedRootHook: Bool = false
+        hasStoppedRootHook: Bool = false,
+        allowsBackgroundOverTerminal: Bool = true
     ) -> TabActivity? {
         if let program {
             let allowsSameAgentHookOverride =
@@ -319,7 +320,7 @@ struct AgentProgramStatus {
                     return fallback
                 }
                 if let sameAgentBackgroundWork {
-                    if program.state == .done {
+                    if program.state == .done, allowsBackgroundOverTerminal {
                         return sameAgentBackgroundWork
                     }
                     if program.state == .working,
@@ -334,7 +335,7 @@ struct AgentProgramStatus {
                 if fallback.source != program.source {
                     return fallback
                 }
-                if let sameAgentBackgroundWork {
+                if let sameAgentBackgroundWork, allowsBackgroundOverTerminal {
                     return sameAgentBackgroundWork
                 }
                 if fallback.state == .error, allowsSameAgentHookOverride {

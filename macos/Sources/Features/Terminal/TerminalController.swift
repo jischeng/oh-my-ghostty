@@ -2414,6 +2414,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             fallback: fallback,
             hasStoppedRootHook: programActivity.map {
                 agentReducers[surface.id]?.hasStoppedRootWithBackgroundWork(forSource: $0.source) ?? false
+            } ?? false,
+            allowsBackgroundOverTerminal: programActivity.map {
+                agentReducers[surface.id]?.hasExplicitBackgroundWork(forSource: $0.source) ?? false
             } ?? false
         )
         applyAgentActivityUpdate(activity.map(AgentActivityUpdate.set) ?? .clear, for: surface.id)
@@ -2434,6 +2437,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             fallback: proposed,
             hasStoppedRootHook: programActivity.map {
                 agentReducers[surfaceID]?.hasStoppedRootWithBackgroundWork(forSource: $0.source) ?? false
+            } ?? false,
+            allowsBackgroundOverTerminal: programActivity.map {
+                agentReducers[surfaceID]?.hasExplicitBackgroundWork(forSource: $0.source) ?? false
             } ?? false
         ).map(AgentActivityUpdate.set) ?? .clear
         let previousActivity = agentActivities[surfaceID]
@@ -2599,6 +2605,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                     fallback: reducer.currentActivity,
                     hasStoppedRootHook: status.activity.map {
                         reducer.hasStoppedRootWithBackgroundWork(forSource: $0.source)
+                    } ?? false,
+                    allowsBackgroundOverTerminal: status.activity.map {
+                        reducer.hasExplicitBackgroundWork(forSource: $0.source)
                     } ?? false
                 )
                 applyAgentActivityUpdate(
@@ -2653,6 +2662,15 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         agentTier3TitleIdleWorkItems.removeValue(forKey: surface.id)?.cancel()
         var acknowledgedReducer: AcknowledgedAgentStatus.ReducerRecord?
         let nextProgramActivity = status.activity
+        if let nextProgramActivity,
+           nextProgramActivity.phase != .background,
+           nextProgramActivity.state == .done ||
+               nextProgramActivity.state == .idle ||
+               nextProgramActivity.state == .error,
+           var reducer = agentReducers[surface.id],
+           reducer.clearSyntheticBackgroundSentinel(forSource: nextProgramActivity.source) {
+            agentReducers[surface.id] = reducer
+        }
         if nextProgramActivity?.state == .working,
            nextProgramActivity?.phase != .background,
            var reducer = agentReducers[surface.id],
@@ -2712,6 +2730,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             fallback: agentReducers[surface.id]?.currentActivity,
             hasStoppedRootHook: status.activity.map {
                 agentReducers[surface.id]?.hasStoppedRootWithBackgroundWork(forSource: $0.source) ?? false
+            } ?? false,
+            allowsBackgroundOverTerminal: status.activity.map {
+                agentReducers[surface.id]?.hasExplicitBackgroundWork(forSource: $0.source) ?? false
             } ?? false
         )
         applyAgentActivityUpdate(activity.map(AgentActivityUpdate.set) ?? .clear, for: surface.id)

@@ -282,7 +282,7 @@ extension TerminalController {
                     let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
                     self.quickInputModel.setStatusMessage(strings.quickInputDraftImported)
                 }
-                try? await Task.sleep(for: Self.quickInputRemoteImportFreezeSettleDelay)
+                await Self.sleepQuickInputImportSettle(for: surface, freezeToken: &freezeToken)
                 releaseFreezeIfNeeded()
             } catch {
                 if !automatic, !Task.isCancelled, let self, let surface, self.quickInputModel.isPresented,

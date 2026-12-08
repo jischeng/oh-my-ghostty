@@ -928,23 +928,35 @@ struct QuickInputDraftBridgeTests {
         #expect(transitions == [true, false, true, false, true, false])
         surface.releaseRenderFreeze(longToken)
         #expect(transitions == [true, false, true, false, true, false])
+
+        // renewOrAcquireRenderFreeze extends an active token without a 1 -> 0 -> 1 drop,
+        // and re-acquires if the previous token already expired.
+        let renewed = surface.renewOrAcquireRenderFreeze(nil, timeout: 0.06)
+        #expect(transitions == [true, false, true, false, true, false, true])
+        try await Task.sleep(for: .milliseconds(30))
+        let sameToken = surface.renewOrAcquireRenderFreeze(renewed, timeout: 0.08)
+        #expect(sameToken == renewed)
+        try await Task.sleep(for: .milliseconds(45))
+        #expect(transitions == [true, false, true, false, true, false, true])
+        surface.releaseRenderFreeze(sameToken)
+        #expect(transitions == [true, false, true, false, true, false, true, false])
     }
 
     @Test func quickInputImportFreezeSettleDelayRespectsMinimumAndDockedSlide() {
         #expect(TerminalController.quickInputImportFreezeSettleDelay(dockedSlideRemaining: 0) == .milliseconds(70))
-        #expect(TerminalController.quickInputImportFreezeSettleDelay(dockedSlideRemaining: 0.03) == .milliseconds(150))
-        #expect(TerminalController.quickInputImportFreezeSettleDelay(dockedSlideRemaining: 0.12) == .milliseconds(240))
+        #expect(TerminalController.quickInputImportFreezeSettleDelay(dockedSlideRemaining: 0.03) == .milliseconds(250))
+        #expect(TerminalController.quickInputImportFreezeSettleDelay(dockedSlideRemaining: 0.12) == .milliseconds(340))
         #expect(
             TerminalController.quickInputImportFreezeSettleDelay(
                 dockedSlideRemaining: 0,
                 pendingDockedOpen: true
-            ) == .milliseconds(285)
+            ) == .milliseconds(385)
         )
         #expect(
             TerminalController.quickInputImportFreezeSettleDelay(
                 dockedSlideRemaining: 0.05,
                 pendingDockedOpen: true
-            ) == .milliseconds(170)
+            ) == .milliseconds(270)
         )
     }
 

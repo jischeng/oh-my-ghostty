@@ -93,7 +93,6 @@ extension TerminalController {
 
     static let quickInputLocalFreezeTimeout: TimeInterval = 0.45
     static let quickInputRemoteFreezeTimeout: TimeInterval = 0.7
-    static let quickInputRemoteImportFreezeSettleDelay: Duration = .milliseconds(50)
     static let quickInputReplaceFreezeSettleDelay: Duration = .milliseconds(100)
 
     static func quickInputImportFreezeSettleDelay(
@@ -115,6 +114,31 @@ extension TerminalController {
             ? max(minimumSettleMs, slideRemainingMs + postCommitSettleMs)
             : minimumSettleMs
         return .milliseconds(totalMs)
+    }
+
+    static func quickInputImportSettleDelay(for surface: Ghostty.SurfaceView) -> Duration {
+        let dockContainer = surface.enclosingDockContainer()
+        let slideRemaining = dockContainer?.remainingDockedTransitionDuration ?? 0
+        return quickInputImportFreezeSettleDelay(
+            dockedSlideRemaining: slideRemaining,
+            pendingDockedOpen: slideRemaining == 0 && (dockContainer?.isPendingDockedOpen ?? false)
+        )
+    }
+
+    @MainActor
+    static func sleepQuickInputImportSettle(
+        for surface: Ghostty.SurfaceView,
+        freezeToken: inout UUID?
+    ) async {
+        let settleDelay = quickInputImportSettleDelay(for: surface)
+        guard settleDelay > .zero else { return }
+        let settleSeconds = Double(settleDelay.components.seconds)
+            + Double(settleDelay.components.attoseconds) / 1e18
+        freezeToken = surface.renewOrAcquireRenderFreeze(
+            freezeToken,
+            timeout: settleSeconds + 0.05
+        )
+        try? await Task.sleep(for: settleDelay)
     }
 
     func cancelQuickInputDraftImport() {
@@ -261,10 +285,13 @@ extension TerminalController {
         let generation = quickInputModel.draftImportGeneration
         quickInputModel.isAutomaticDraftImport = automatic
         let pollCount = automatic ? 40 : 200
-        let freezeToken = surface.acquireRenderFreeze(timeout: Self.quickInputLocalFreezeTimeout)
+        var freezeToken: UUID? = surface.acquireRenderFreeze(timeout: Self.quickInputLocalFreezeTimeout)
         quickInputDraftImportTask = Task { @MainActor [weak self, weak surface] in
             defer {
-                surface?.releaseRenderFreeze(freezeToken)
+                if let token = freezeToken {
+                    freezeToken = nil
+                    surface?.releaseRenderFreeze(token)
+                }
                 QuickInputDraftBridge.shared.finish(request)
                 if self?.quickInputModel.draftImportGeneration == generation {
                     self?.quickInputModel.isAutomaticDraftImport = false
@@ -305,15 +332,7 @@ extension TerminalController {
                         let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
                         self.quickInputModel.setStatusMessage(strings.quickInputDraftImported)
                     }
-                    let dockContainer = surface.enclosingDockContainer()
-                    let slideRemaining = dockContainer?.remainingDockedTransitionDuration ?? 0
-                    let settleDelay = Self.quickInputImportFreezeSettleDelay(
-                        dockedSlideRemaining: slideRemaining,
-                        pendingDockedOpen: slideRemaining == 0 && (dockContainer?.isPendingDockedOpen ?? false)
-                    )
-                    if settleDelay > .zero {
-                        try? await Task.sleep(for: settleDelay)
-                    }
+                    await Self.sleepQuickInputImportSettle(for: surface, freezeToken: &freezeToken)
                     return
                 }
             } catch is CancellationError {

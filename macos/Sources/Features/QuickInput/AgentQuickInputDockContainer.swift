@@ -222,7 +222,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         private var floatingTransitionExpanding = false
         private let transitionAnimator = ShellLayoutTransitionAnimator()
         private weak var activeResizeTransactionWindow: NSWindow?
-        static let postResizeCommitFreezeDuration: TimeInterval = 0.120
+        static let postResizeCommitFreezeDuration: TimeInterval = 0.220
 
         var animationsEnabledOverride: Bool?
         var isAnimatingTransition: Bool { transitionAnimator.isRunning }

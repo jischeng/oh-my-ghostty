@@ -326,6 +326,24 @@ extension Ghostty {
             return token
         }
 
+        /// Extends an active render-freeze token's safety timeout without dropping the
+        /// freeze (`1 -> 0 -> 1` gap), or acquires a new token if it already expired.
+        @MainActor
+        @discardableResult
+        func renewOrAcquireRenderFreeze(_ token: UUID?, timeout: TimeInterval) -> UUID {
+            if let token, let existingItem = renderFreezeTokens[token] {
+                existingItem.cancel()
+                let clampedTimeout = max(0, timeout)
+                let timeoutItem = DispatchWorkItem { [weak self] in
+                    self?.releaseRenderFreeze(token)
+                }
+                renderFreezeTokens[token] = timeoutItem
+                DispatchQueue.main.asyncAfter(deadline: .now() + clampedTimeout, execute: timeoutItem)
+                return token
+            }
+            return acquireRenderFreeze(timeout: timeout)
+        }
+
         /// Releases a previously acquired render-freeze token.
         /// Transitions Zig `render_freeze` to `false` only when active tokens reach `0`.
         @MainActor

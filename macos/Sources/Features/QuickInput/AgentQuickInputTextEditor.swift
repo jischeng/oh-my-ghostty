@@ -198,8 +198,15 @@ struct AgentQuickInputTextEditor: NSViewRepresentable {
             }
             deferredTypography = nil
 
+            let latinLineHeight = ceil(font.ascender - font.descender + font.leading)
+            let cjkLineHeight = NSFont(name: "PingFangSC-Regular", size: font.pointSize).map {
+                ceil($0.ascender - $0.descender + $0.leading)
+            } ?? latinLineHeight
+            let fixedLineHeight = max(latinLineHeight, cjkLineHeight)
             let paragraphStyle = NSMutableParagraphStyle()
             paragraphStyle.lineSpacing = AgentQuickInputMetrics.editorLineSpacing
+            paragraphStyle.minimumLineHeight = fixedLineHeight
+            paragraphStyle.maximumLineHeight = fixedLineHeight
             editor.font = font
             editor.textColor = textColor
             editor.insertionPointColor = textColor

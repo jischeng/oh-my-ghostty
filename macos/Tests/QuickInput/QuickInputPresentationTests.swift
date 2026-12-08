@@ -235,6 +235,33 @@ struct QuickInputPresentationTests {
         #expect(!editor.needsDisplay)
         editor.placeholder = "Different placeholder"
         #expect(!editor.needsDisplay, "Non-empty editor does not draw placeholder and should not redraw")
+
+        // Mixed ASCII and CJK lines must share the exact same line fragment height
+        // so typing or composing IME text on line 1 never shifts lines below.
+        host.rootView = AgentQuickInputTextEditor(
+            text: .constant("hello world\n1. 测试中文混排\n2. https://example.com"),
+            placeholder: "Type here…",
+            isPresented: true,
+            focusRequestID: 0,
+            font: fontA,
+            textColor: .white,
+            onPasteImage: nil,
+            onSend: {},
+            onQueue: {},
+            onCancel: {}
+        )
+        host.layoutSubtreeIfNeeded()
+        let layoutManager = try #require(editor.layoutManager)
+        let textContainer = try #require(editor.textContainer)
+        layoutManager.ensureLayout(for: textContainer)
+        let nsText = editor.string as NSString
+        let line1Range = nsText.lineRange(for: NSRange(location: 0, length: 0))
+        let line2Start = NSMaxRange(line1Range)
+        let line1GlyphRange = layoutManager.glyphRange(forCharacterRange: line1Range, actualCharacterRange: nil)
+        let line2GlyphIndex = layoutManager.glyphIndexForCharacter(at: line2Start)
+        let line1Rect = layoutManager.lineFragmentRect(forGlyphAt: line1GlyphRange.location, effectiveRange: nil)
+        let line2Rect = layoutManager.lineFragmentRect(forGlyphAt: line2GlyphIndex, effectiveRange: nil)
+        #expect(abs(line1Rect.height - line2Rect.height) < 0.01)
     }
 
     private func capture(_ host: NSView, name: String) throws {

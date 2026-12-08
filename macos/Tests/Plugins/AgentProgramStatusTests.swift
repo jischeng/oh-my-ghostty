@@ -1182,28 +1182,37 @@ struct AgentProgramStatusTests {
             metadata: "type=app;omg_agent=claude;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=claude-sub;omg_phase=background"
         ))
 
+        // `claude-sub` was added last with equal priority, so it remains `currentRecord`
+        // and the wildcard clear returns `nil` while still purging Antigravity's sub-contexts.
         let update = reducer.consume(.init(
             action: .end,
             id: "omg-agent-antigravity-4242",
             metadata: "omg_context=*"
         ))
-        #expect(update != nil)
+        #expect(update == nil)
         #expect(reducer.hasExplicitBackgroundWork(forSource: "antigravity") == false)
         #expect(reducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity") == false)
         #expect(reducer.hasExplicitBackgroundWork(forSource: "claude") == true)
 
-        // Percent-encoded `%2A` also triggers wildcard clear while keeping root record.
+        // Percent-encoded `%2A` also triggers wildcard clear while keeping root record;
+        // here `sub-2` is top `currentRecord`, so clearing it returns `.set` back to `claude-sub`.
         _ = reducer.consume(.init(
             action: .start,
             id: "omg-agent-antigravity-4242",
             metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=sub-2;omg_phase=background"
         ))
         #expect(reducer.hasExplicitBackgroundWork(forSource: "antigravity") == true)
-        _ = reducer.consume(.init(
+        let encodedUpdate = reducer.consume(.init(
             action: .end,
             id: "omg-agent-antigravity-4242",
             metadata: "omg_context=%2A"
         ))
+        guard case .set(let afterEncodedClear) = encodedUpdate else {
+            Issue.record("Expected %2A wildcard clear to return .set(claude-sub)")
+            return
+        }
+        #expect(afterEncodedClear.source == "claude")
+        #expect(afterEncodedClear.phase == .background)
         #expect(reducer.hasExplicitBackgroundWork(forSource: "antigravity") == false)
 
         // Removing Claude's sub-context reveals Antigravity's preserved root `done`.

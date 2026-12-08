@@ -5323,16 +5323,55 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             "tab.closeImmediately tab=\(self.tabSessionID.uuidString, privacy: .public) ws=\(self.workspaceID.uuidString, privacy: .public) parked=\(wasWorkspaceParked, privacy: .public) panes=\(self.surfaceTree.count, privacy: .public) hasInlineSSH=\(hasInlineSSH, privacy: .public)"
         )
         var activeWindows = workspaceTabWindows
-        if !wasWorkspaceParked, activeWindows.count <= 1,
-           workspaceCoordinator.usesRetainedNativeTabs(in: windowSessionID),
-           !workspaceCoordinator.isolateWorkspaceTabs(from: self) {
-            return
+        let isClosingLastVisibleTabInWorkspace = !wasWorkspaceParked && activeWindows.count <= 1
+        let capturedUndoState = isClosingLastVisibleTabInWorkspace ? undoState : nil
+        var switchedToFallbackWorkspace = false
+        if isClosingLastVisibleTabInWorkspace,
+           workspaceCoordinator.fallbackWorkspaceID(closingLastTabOf: self) != nil {
+            if let root = surfaceTree.root, !SessionRuntimeClose.close(root) { return }
+            if workspaceCoordinator.switchToFallbackWorkspaceBeforeClosingLastTab(self) != nil {
+                switchedToFallbackWorkspace = true
+            } else if workspaceCoordinator.usesRetainedNativeTabs(in: windowSessionID),
+                      !workspaceCoordinator.isolateWorkspaceTabs(from: self) {
+                return
+            }
+        } else {
+            if isClosingLastVisibleTabInWorkspace,
+               workspaceCoordinator.usesRetainedNativeTabs(in: windowSessionID),
+               !workspaceCoordinator.isolateWorkspaceTabs(from: self) {
+                return
+            }
+            if let root = surfaceTree.root, !SessionRuntimeClose.close(root) { return }
         }
+        let treatAsParked = wasWorkspaceParked || switchedToFallbackWorkspace
         activeWindows = workspaceTabWindows
-        if let root = surfaceTree.root, !SessionRuntimeClose.close(root) { return }
         workspaceCoordinator.forget(self)
         guard let tabGroup = window.tabGroup,
               tabGroup.windows.count > 1 else {
+            if switchedToFallbackWorkspace {
+                cancelPendingInitialPresentation()
+                if let undoManager, let savedUndoState = capturedUndoState ?? undoState {
+                    undoManager.setActionName("Close Tab")
+                    undoManager.registerUndo(
+                        withTarget: ghostty,
+                        expiresAfter: undoExpiration
+                    ) { ghostty in
+                        let newController = TerminalController(ghostty, with: savedUndoState)
+
+                        if registerRedo {
+                            undoManager.registerUndo(
+                                withTarget: newController,
+                                expiresAfter: newController.undoExpiration
+                            ) { target in
+                                target.closeTabImmediately()
+                            }
+                        }
+                    }
+                }
+                tabPresentationIsClosing = true
+                window.close()
+                return
+            }
             closeWindowImmediately()
             return
         }
@@ -5340,14 +5379,14 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         cancelPendingInitialPresentation()
 
         // Undo
-        if let undoManager, let undoState {
+        if let undoManager, let savedUndoState = capturedUndoState ?? undoState {
             // Register undo action to restore the tab
             undoManager.setActionName("Close Tab")
             undoManager.registerUndo(
                 withTarget: ghostty,
                 expiresAfter: undoExpiration
             ) { ghostty in
-                let newController = TerminalController(ghostty, with: undoState)
+                let newController = TerminalController(ghostty, with: savedUndoState)
 
                 if registerRedo {
                     undoManager.registerUndo(
@@ -5372,7 +5411,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             remaining[min(activeIndex, remaining.count - 1)]
         } else {
             selectedWindow.flatMap {
-                !wasWorkspaceParked ||
+                !treatAsParked ||
                     ($0.windowController as? TerminalController)?.workspaceID == workspaceID
                     ? $0 : nil
             }
@@ -5383,7 +5422,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             remaining.compactMap { $0.windowController as? TerminalController },
             selectedID: nextController.flatMap { $0.workspaceID == workspaceID ? ObjectIdentifier($0) : nil }
         )
-        if !wasWorkspaceParked, chooseActiveSuccessor, let nextWindow {
+        if !treatAsParked, chooseActiveSuccessor, let nextWindow {
             (nextWindow.windowController as? TerminalController)?.prepareTabPresentation(from: window)
             tabGroup.selectedWindow = nextWindow
         }

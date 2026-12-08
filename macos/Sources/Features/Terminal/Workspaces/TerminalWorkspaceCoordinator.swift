@@ -385,6 +385,64 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
         switchWorkspace(to: id, from: source, creating: nil)
     }
 
+    /// Resolves the best remaining non-empty workspace in the same host window
+    /// when `controller` is closing the final tab of its workspace.
+    /// Prefers `previousWorkspace`, then the nearest workspace to the left,
+    /// then the nearest workspace to the right.
+    func fallbackWorkspaceID(closingLastTabOf controller: TerminalController) -> UUID? {
+        let state = store.snapshot
+        let host = controller.windowSessionID
+        let currentID = controller.workspaceID
+        let closingTabID = controller.tabSessionID
+        let groups = state.windows?[host]?.groups ?? [:]
+
+        func hasRemainingTabs(_ workspaceID: UUID) -> Bool {
+            guard workspaceID != currentID,
+                  state.workspaces.contains(where: { $0.id == workspaceID }) else { return false }
+            if groups[workspaceID]?.tabs.contains(where: { $0 != closingTabID }) == true {
+                return true
+            }
+            return liveControllers.contains {
+                $0.windowSessionID == host
+                    && $0.workspaceID == workspaceID
+                    && $0.tabSessionID != closingTabID
+            }
+        }
+
+        if let previous = state.windows?[host]?.previousWorkspace,
+           hasRemainingTabs(previous) {
+            return previous
+        }
+        if let currentIndex = state.workspaces.firstIndex(where: { $0.id == currentID }) {
+            if currentIndex > 0 {
+                for index in stride(from: currentIndex - 1, through: 0, by: -1) {
+                    let candidate = state.workspaces[index].id
+                    if hasRemainingTabs(candidate) { return candidate }
+                }
+            }
+            if currentIndex + 1 < state.workspaces.count {
+                for index in (currentIndex + 1)..<state.workspaces.count {
+                    let candidate = state.workspaces[index].id
+                    if hasRemainingTabs(candidate) { return candidate }
+                }
+            }
+        }
+        return state.workspaces.first(where: { hasRemainingTabs($0.id) })?.id
+    }
+
+    /// Switches the host window to another non-empty workspace before closing
+    /// the last tab of the current workspace so the host window (and fullscreen
+    /// space) stays alive instead of closing and stranding parked workspaces.
+    @discardableResult
+    func switchToFallbackWorkspaceBeforeClosingLastTab(_ controller: TerminalController) -> TerminalController? {
+        guard !quitting, !applying, controller.isAvailableForWorkspace,
+              !native.transitioningWindows.contains(controller.windowSessionID),
+              let targetID = fallbackWorkspaceID(closingLastTabOf: controller) else {
+            return nil
+        }
+        return switchWorkspace(to: targetID, from: controller)
+    }
+
     /// Management UI waits for the committed result rather than treating a queued request as failure.
     func requestWorkspaceSwitch(to id: UUID, from source: TerminalController,
                                 completion: @escaping (SwitchOutcome) -> Void) {

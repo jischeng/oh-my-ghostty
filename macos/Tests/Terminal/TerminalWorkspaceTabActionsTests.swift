@@ -14,13 +14,14 @@ struct TerminalWorkspaceTabActionsTests {
     private func makeWorkspaceTabs(
         _ fixture: TerminalWorkspaceRefactorTests.Fixture,
         personalCount: Int = 2,
-        workCount: Int = 3
+        workCount: Int = 3,
+        tabLayout: Ghostty.Config.MacOSTabLayout = .vertical
     ) async throws -> WorkspaceTabs {
-        let first = try fixture.tab()
+        let first = try fixture.tab(tabLayout: tabLayout)
         first.showWindow(nil)
         var personal = [first]
         for _ in 1..<personalCount {
-            personal.append(try fixture.tab(parent: try #require(personal.last)))
+            personal.append(try fixture.tab(parent: try #require(personal.last), tabLayout: tabLayout))
         }
         try await Task.sleep(for: .milliseconds(100))
         let personalSelection = personal[personal.count - 1]
@@ -32,7 +33,7 @@ struct TerminalWorkspaceTabActionsTests {
         fixture.controllers.append(firstWorkTab)
         var work = [firstWorkTab]
         for _ in 1..<workCount {
-            work.append(try fixture.tab(workspace: workID, parent: try #require(work.last)))
+            work.append(try fixture.tab(workspace: workID, parent: try #require(work.last), tabLayout: tabLayout))
         }
         try await Task.sleep(for: .milliseconds(100))
         let workSelection = work[work.count - 1]
@@ -138,7 +139,9 @@ struct TerminalWorkspaceTabActionsTests {
         let tabs = try await makeWorkspaceTabs(fixture, personalCount: 2, workCount: 1)
         let active = try #require(tabs.work.first)
         let parked = try #require(tabs.personal.first)
+        let selectedPersonal = try #require(tabs.personal.last)
         let parkedSurface = try #require(parked.surfaceTree.first)
+        let originalGroup = try #require(active.window?.tabGroup)
 
         active.closeTabImmediately(registerRedo: false)
 
@@ -146,6 +149,71 @@ struct TerminalWorkspaceTabActionsTests {
         #expect(parked.isAvailableForWorkspace)
         #expect(parked.window?.contentView != nil)
         #expect(parked.surfaceTree.first === parkedSurface)
+        #expect(fixture.coordinator.store.snapshot.windows?[selectedPersonal.windowSessionID]?.currentWorkspace == selectedPersonal.workspaceID)
+        #expect(fixture.coordinator.store.snapshot.windows?[selectedPersonal.windowSessionID]?.previousWorkspace == nil)
+        #expect(!selectedPersonal.workspacePresentationIsParked)
+        #expect(selectedPersonal.window?.isVisible == true)
+        #expect(selectedPersonal.window?.tabGroup === originalGroup)
+        #expect(originalGroup.selectedWindow === selectedPersonal.window)
+        #expect(fixture.store.workspaces.contains { $0.id == tabs.workID })
+    }
+
+    @Test func closingTheLastActiveTabPrefersPreviousWorkspaceOverAdjacent() async throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let tabs = try await makeWorkspaceTabs(fixture, personalCount: 1, workCount: 1)
+        let personal = try #require(tabs.personal.first)
+        let work = try #require(tabs.work.first)
+
+        // Switch back to Personal, then open Notes so previousWorkspace is Personal
+        // while the adjacent workspace to the left of Notes is Work.
+        _ = try #require(fixture.coordinator.switchWorkspace(to: personal.workspaceID, from: work))
+        let notesID = try #require(fixture.store.create(name: "Notes fallback", symbol: "doc.text", color: "mint"))
+        let notes = try #require(fixture.coordinator.switchWorkspace(to: notesID, from: personal))
+        fixture.controllers.append(notes)
+        try await Task.sleep(for: .milliseconds(80))
+
+        #expect(fixture.coordinator.store.snapshot.windows?[notes.windowSessionID]?.previousWorkspace == personal.workspaceID)
+
+        notes.closeTabImmediately(registerRedo: false)
+
+        #expect(!fixture.coordinator.liveControllers.contains(notes))
+        #expect(fixture.coordinator.store.snapshot.windows?[personal.windowSessionID]?.currentWorkspace == personal.workspaceID)
+        #expect(!personal.workspacePresentationIsParked)
+        #expect(personal.window?.tabGroup?.selectedWindow === personal.window)
+        #expect(work.workspacePresentationIsParked)
+    }
+
+    @Test func closingTheLastActiveTabInHorizontalLayoutSwitchesToFallbackWorkspace() async throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let tabs = try await makeWorkspaceTabs(fixture, personalCount: 1, workCount: 1, tabLayout: .horizontal)
+        let personal = try #require(tabs.personal.first)
+        let work = try #require(tabs.work.first)
+
+        #expect(!fixture.coordinator.usesRetainedNativeTabs(in: work.windowSessionID))
+        work.closeTabImmediately(registerRedo: false)
+
+        #expect(!fixture.coordinator.liveControllers.contains(work))
+        #expect(fixture.coordinator.store.snapshot.windows?[personal.windowSessionID]?.currentWorkspace == personal.workspaceID)
+        #expect(!personal.workspacePresentationIsParked)
+        #expect(personal.window?.isVisible == true)
+    }
+
+    @Test func closingTheLastTabAcrossAllWorkspacesClosesTheWindow() async throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let only = try fixture.tab()
+        only.showWindow(nil)
+        only.window?.makeKeyAndOrderFront(nil)
+        fixture.coordinator.didActivate(only)
+        try await Task.sleep(for: .milliseconds(80))
+
+        only.closeTabImmediately(registerRedo: false)
+
+        #expect(!fixture.coordinator.liveControllers.contains(only))
+        #expect(fixture.coordinator.liveControllers.isEmpty)
+        #expect(only.window?.isVisible != true)
     }
 
     @Test func nativePerformCloseCannotCloseParkedWorkspaceWindows() async throws {

@@ -22,11 +22,15 @@ struct TerminalWorkspaceRefactorTests {
             coordinator.finishRestoring()
         }
 
-        func tab(workspace: UUID? = nil, parent: TerminalController? = nil) throws -> TerminalController {
+        func tab(
+            workspace: UUID? = nil,
+            parent: TerminalController? = nil,
+            tabLayout: Ghostty.Config.MacOSTabLayout = .vertical
+        ) throws -> TerminalController {
             var config = Ghostty.SurfaceConfiguration()
             config.command = "/bin/sleep 60"
             let controller = TerminalController(app, withBaseConfig: config, parent: parent?.window,
-                tabLayout: .vertical, workspaceID: workspace, workspaceCoordinator: coordinator)
+                tabLayout: tabLayout, workspaceID: workspace, workspaceCoordinator: coordinator)
             controllers.append(controller)
             let window = try #require(controller.window)
             if let parentWindow = parent?.window {

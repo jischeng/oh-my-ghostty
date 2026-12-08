@@ -1973,10 +1973,11 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
         ) !void {
             // Hidden-layer callbacks must not block AppKit behind GPU cleanup.
             if (!prepare_hidden and !self.visible.load(.acquire)) return;
-            // While the host holds `render_freeze`, skip presenting frames
-            // (including synchronous bounds-change redraws) so the frozen last
-            // drawable stays on screen until the child redraw settles.
-            if (!prepare_hidden and self.render_freeze.load(.acquire)) return;
+            // While the host holds `render_freeze`, skip background display-link
+            // frame presentations so the frozen drawable stays untouched; still
+            // allow synchronous CoreAnimation bounds-change redraws (`sync == true`)
+            // so `IOSurfaceLayer` never lacks a backing surface after resize.
+            if (!sync and !prepare_hidden and self.render_freeze.load(.acquire)) return;
 
             if (sync) {
                 waitForPendingResize(self, global.io(), 15);

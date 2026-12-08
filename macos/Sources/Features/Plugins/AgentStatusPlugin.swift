@@ -426,7 +426,7 @@ enum AgentHookRemoteAction: String {
 
 struct AgentHookInstaller {
     static let marker = "_omg_agent_status"
-    static let hookVersion = 20
+    static let hookVersion = 21
     static let detectorMarkerVersion = 1
     static let didChangeNotification = Notification.Name(
         "com.oh-my-ghostty.agentIntegrationDidChange"
@@ -2340,7 +2340,7 @@ try:
                                 root_row = conn.execute("SELECT status, not_fully_idle FROM conversation_summaries WHERE conversation_id = ? LIMIT 1", (root_conv,)).fetchone()
                                 if root_row and str(root_row[0] or "") == "CASCADE_RUN_STATUS_IDLE" and int(root_row[1] or 0) == 0:
                                     active_sibling = conn.execute(
-                                        "SELECT 1 FROM conversation_summaries WHERE parent_conversation_id = ? AND conversation_id != ? AND status != 'CASCADE_RUN_STATUS_IDLE' LIMIT 1",
+                                        "SELECT 1 FROM conversation_summaries WHERE parent_conversation_id = ? AND conversation_id != ? AND status NOT IN ('', 'CASCADE_RUN_STATUS_IDLE') AND killed = 0 LIMIT 1",
                                         (root_conv, raw_conv)
                                     ).fetchone()
                                     if not active_sibling:
@@ -2367,17 +2367,17 @@ try:
     if sub_id and sys.argv[1] == "done":
         state = "end"
     bg_pending = (not sub_id) and sys.argv[1] == "done" and state == "done" and (payload.get("fullyIdle") is False)
-    clear_bg = (not sub_id) and (
-        (sys.argv[1] == "done" and not bg_pending)
-        or (is_prompt and state == "working")
-    )
+    clear_all_bg = (not sub_id) and sys.argv[1] == "done" and not bg_pending
+    clear_bg = (not sub_id) and is_prompt and state == "working"
     if sub_id:
         events = [(state, sub_id, "background" if state != "end" else "", False)]
         if clear_bg_on_child_end:
             events.append(("end", "_bg", "", False))
     else:
         events = []
-        if clear_bg:
+        if clear_all_bg:
+            events.append(("end", "*", "", False))
+        elif clear_bg:
             events.append(("end", "_bg", "", False))
         events.append((state, "", "", is_prompt and state == "working"))
         if bg_pending:
@@ -2409,7 +2409,7 @@ try:
         sequences = []
         for ev_state, ev_sub, ev_phase, ev_prompt in events:
             if ev_sub and ev_state == "end":
-                sequences.append("\033]3008;end=omg-agent-antigravity-%d;omg_context=%s\007" % (pgid, urllib.parse.quote(ev_sub, safe="._~-")))
+                sequences.append("\033]3008;end=omg-agent-antigravity-%d;omg_context=%s\007" % (pgid, urllib.parse.quote(ev_sub, safe="._~-*")))
             else:
                 event_tag = ";omg_event=prompt" if ev_prompt else ""
                 sub_tag = (";omg_context=%s;omg_phase=%s" % (urllib.parse.quote(ev_sub, safe="._~-"), ev_phase)) if ev_sub else ""
@@ -3315,6 +3315,26 @@ struct AgentContextSignalReducer: Sendable {
         return value
     }
 
+    /// Returns `(agent, context)` when `signal` is a live `start` background
+    /// `working` signal (`omg_context` non-empty or `omg_phase=background`).
+    static func backgroundWorkingTarget(
+        from signal: Ghostty.ContextSignal
+    ) -> (agent: SupportedAgent, context: String?)? {
+        guard signal.action == .start,
+              signal.id.hasPrefix("omg-agent-") else { return nil }
+        let metadata = metadata(signal.metadata)
+        guard metadata["type"] == "app",
+              let rawAgent = metadata["omg_agent"],
+              let agent = SupportedAgent(rawValue: rawAgent),
+              identity(signal.id, agent: agent) != nil,
+              let rawState = metadata["omg_state"],
+              state(rawState) == .working else { return nil }
+        let context = subContext(from: metadata)
+        let isBackground = context != nil || metadata["omg_phase"] == "background"
+        guard isBackground, metadata["omg_phase"] != "foreground" else { return nil }
+        return (agent, context)
+    }
+
     private static func subContext(from metadata: [String: String]) -> String? {
         guard let raw = metadata["omg_context"]?.removingPercentEncoding,
               !raw.isEmpty,
@@ -3586,6 +3606,9 @@ struct AgentContextSignalReducer: Sendable {
     private mutating func consumeEnd(_ signal: Ghostty.ContextSignal) -> AgentActivityUpdate? {
         let metadata = Self.metadata(signal.metadata)
         if let context = Self.subContext(from: metadata) {
+            if context == "*" {
+                return removeAllSubContexts(forSignalID: signal.id)
+            }
             return remove(id: signal.id, context: context)
         }
         guard let index = activities.firstIndex(where: { $0.id == signal.id && $0.context == nil })
@@ -3653,6 +3676,29 @@ struct AgentContextSignalReducer: Sendable {
             return nil
         }
         return currentRecord.map { .set($0.activity) } ?? .clear
+    }
+
+    private mutating func removeAllSubContexts(forSignalID id: String) -> AgentActivityUpdate? {
+        let previous = currentRecord?.activity
+        let previousID = currentRecord?.id
+        let previousContext = currentRecord?.context
+        let source = Self.agent(forSignalID: id)?.rawValue
+        let before = activities.count
+        activities.removeAll { record in
+            record.context != nil &&
+                (record.id == id || (source != nil && record.activity.source == source))
+        }
+        guard activities.count != before else { return nil }
+        guard previousID != currentRecord?.id ||
+                previousContext != currentRecord?.context ||
+                previous != currentRecord?.activity else {
+            return nil
+        }
+        return currentRecord.map { .set($0.activity) } ?? .clear
+    }
+
+    private static func agent(forSignalID id: String) -> SupportedAgent? {
+        SupportedAgent.allCases.first { identity(id, agent: $0) != nil }
     }
 
     private mutating func removeAll(id: String) -> AgentActivityUpdate? {

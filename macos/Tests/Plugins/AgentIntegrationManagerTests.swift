@@ -798,7 +798,7 @@ for remote in (False, True):
     assert "omg_conversation=test-123" in sequence
     response, sequence = execute(commands["stop"], {"conversationId": "test-123", "fullyIdle": True}, remote)
     assert response == {"decision": "allow"}
-    assert "end=omg-agent-antigravity-" in sequence and "omg_context=_bg" in sequence
+    assert "end=omg-agent-antigravity-" in sequence and "omg_context=*" in sequence
     assert "omg_state=done" in sequence
     assert "omg_phase=background" not in sequence
     _, sequence = execute(commands["stop"], {"fullyIdle": False}, remote)
@@ -838,6 +838,7 @@ for special_conv, encoded_conv in [("-agy-dash", "-agy-dash"), ("agy:dir/1~2", "
     assert response == {"decision": "allow"} and sequence == ""
     calls = read_captures()
     assert len(calls) == 2 and calls[0][:3] == ["report", "antigravity", "end"] and "--id" in calls[0]
+    assert calls[0][calls[0].index("--id") + 1] == "*"
     assert calls[1][:5] == ["report", "antigravity", "done", "-", "/tmp"]
     response, sequence = execute(commands["stop"], {"conversationId": special_conv, "fullyIdle": True})
     assert f"omg_conversation={encoded_conv}" in sequence
@@ -867,10 +868,12 @@ assert "--event" in root_calls[1] and "--phase" not in root_calls[1]
 import sqlite3
 summary_db = os.path.join(app_dir, "conversation_summaries.db")
 conn = sqlite3.connect(summary_db)
-conn.execute("CREATE TABLE conversation_summaries (conversation_id TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, status TEXT, not_fully_idle INTEGER)")
-conn.execute("INSERT INTO conversation_summaries VALUES ('root-swarm', '', 0, 'CASCADE_RUN_STATUS_IDLE', 1)")
-conn.execute("INSERT INTO conversation_summaries VALUES ('worker-a', 'root-swarm', 1, 'CASCADE_RUN_STATUS_IDLE', 0)")
-conn.execute("INSERT INTO conversation_summaries VALUES ('worker-b', 'root-swarm', 1, 'CASCADE_RUN_STATUS_RUNNING', 0)")
+conn.execute("CREATE TABLE conversation_summaries (conversation_id TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, status TEXT, not_fully_idle INTEGER, killed INTEGER DEFAULT 0)")
+conn.execute("INSERT INTO conversation_summaries VALUES ('root-swarm', '', 0, 'CASCADE_RUN_STATUS_IDLE', 1, 0)")
+conn.execute("INSERT INTO conversation_summaries VALUES ('worker-a', 'root-swarm', 1, 'CASCADE_RUN_STATUS_IDLE', 0, 0)")
+conn.execute("INSERT INTO conversation_summaries VALUES ('worker-b', 'root-swarm', 1, 'CASCADE_RUN_STATUS_RUNNING', 0, 0)")
+conn.execute("INSERT INTO conversation_summaries VALUES ('worker-blank', 'root-swarm', 1, '', 0, 0)")
+conn.execute("INSERT INTO conversation_summaries VALUES ('worker-killed', 'root-swarm', 1, 'CASCADE_RUN_STATUS_RUNNING', 0, 1)")
 conn.commit()
 # While root has not_fully_idle=1 and worker-b is still running, worker-a Stop must NOT clear `_bg`.
 response, sequence = execute(commands["stop"], {"conversationId": "worker-a", "cwd": "/tmp"}, runtime_bin=helper_path)
@@ -879,7 +882,7 @@ child_busy_calls = read_captures()
 assert len(child_busy_calls) == 1, child_busy_calls
 assert child_busy_calls[0][:4] == ["report", "antigravity", "end", "root-swarm"]
 assert child_busy_calls[0][child_busy_calls[0].index("--id") + 1] == "worker-a"
-# Once root is CASCADE_RUN_STATUS_IDLE with not_fully_idle=0 and no active siblings remain,
+# Once root is CASCADE_RUN_STATUS_IDLE with not_fully_idle=0 and only blank-status or killed siblings remain,
 # the last child's Stop (e.g. swarm monitor sleeping) must also clear `_bg`.
 conn.execute("UPDATE conversation_summaries SET not_fully_idle = 0 WHERE conversation_id = 'root-swarm'")
 conn.execute("UPDATE conversation_summaries SET status = 'CASCADE_RUN_STATUS_IDLE' WHERE conversation_id = 'worker-b'")

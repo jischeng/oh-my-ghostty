@@ -1733,7 +1733,11 @@ for an error termination (`error` or `ERROR`). `PostInvocation` is not completio
 Tool permission and question prompts are reported through Antigravity's native
 OSC 7501 (`state=blocked:kind=permission|question:app=antigravity`), declared via
 `nativeStatus.osc7501Blocked: true` in `antigravity.json`; the Hook adapter never
-invents attention from tool or stop activity or emits permission grants. Tool hooks use grouped
+invents attention from tool or stop activity or emits permission grants. Antigravity
+also declares `nativeStatus.osc7501TracksBackground: true` in `antigravity.json`
+because its native OSC 7501 stays `working` while owned background subagents or
+swarm workers are active and emits `done`/`idle` only when the session is fully
+idle. Tool hooks use grouped
 matcher/handler arrays; invocation/stop handlers are flat arrays. Stdout always
 contains a JSON response (`{}` or a non-blocking Stop decision); inside `omgd`
 sessions status is reported via `OMG_RUNTIME_BIN report`, falling back to OSC 3008
@@ -1838,7 +1842,12 @@ Agent has an active Tier 1 record in a pane, Tier 2 hooks for that same Agent
 are metadata-only (resume `conversation_id`/`cwd`): they never cross-channel-supersede
 Tier 1 `done`/`error`, never resurface over Tier 1 `idle`, and only augment
 Tier 1 `working` with `needsAttention` when the Agent does not declare native
-OSC 7501 `blocked` support (`nativeStatus.osc7501Blocked`). Tier 3 title
+OSC 7501 `blocked` support (`nativeStatus.osc7501Blocked`). When an Agent declares
+`nativeStatus.osc7501TracksBackground: true`, Tier 1 non-background `done`/`idle`/`error`
+(including snapshot replay and root `state=clear`) also purges all Tier 2 background
+sub-contexts for that Agent and drops late Tier 2 background `working` hooks while
+Tier 1 is terminal/idle so orphaned subagent records cannot resurface or flash
+purple on the next turn. Tier 3 title
 heuristics are hard-disabled whenever Tier 1 or typed Tier 2 is present (and
 there is no blind 20-second working stall timeout). Per-agent adapter scoping:
 Claude Code registers `SubagentStart`/`SubagentStop`, scopes hooks carrying

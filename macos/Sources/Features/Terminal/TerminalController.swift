@@ -2028,6 +2028,17 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             return
         }
         updateAgentResumeDescriptor(signal, for: surfaceID)
+        if let target = AgentContextSignalReducer.backgroundWorkingTarget(from: signal),
+           let programActivity = agentProgramStatuses[surfaceID]?.activity,
+           programActivity.source == target.agent.rawValue,
+           programActivity.phase != .background,
+           programActivity.state == .done ||
+               programActivity.state == .idle ||
+               programActivity.state == .error,
+           target.agent.definition.nativeOSC7501TracksBackground ||
+               target.context == AgentContextSignalReducer.syntheticBackgroundContext {
+            return
+        }
         var reducer = agentReducers[surfaceID] ?? AgentContextSignalReducer()
         let hadRemoteActivity = reducer.hasRemoteActivity
         // Inline viewers publish cwd on attachment and terminal-mode changes.
@@ -2597,6 +2608,16 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 if shouldSyncRuntimeAcknowledgement {
                     acknowledgeRuntimeActivity(for: surface)
                 }
+                if let programActivity = status.activity,
+                   programActivity.phase != .background,
+                   programActivity.state == .done ||
+                       programActivity.state == .idle ||
+                       programActivity.state == .error {
+                    _ = Self.purgeBackgroundContexts(
+                        in: &reducer,
+                        forSource: programActivity.source
+                    )
+                }
                 agentReducers[id] = reducer
                 agentProgramStatuses[id] = (status.records.isEmpty || status.activity == nil) ? nil : status
                 reconcileRuntimeSnapshotResumeDescriptor(
@@ -2668,27 +2689,42 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
         let previousFG = status.foregroundProcessGroup
         let previousProgramState = status.activity?.state
+        let previousAgents = Set(status.records.compactMap { $0.agent?.rawValue })
+        let previousRootAgents = Set(status.records.compactMap { record -> String? in
+            guard !record.id.contains("/") else { return nil }
+            return record.agent?.rawValue
+        })
         let accepted = isTAP
             ? status.consumeTAP(body, fallbackAgent: fallbackAgent(for: surface.id))
             : status.consume(body, fallbackAgent: fallbackAgent(for: surface.id))
         guard accepted else { return }
         agentTier3TitleIdleWorkItems.removeValue(forKey: surface.id)?.cancel()
         var acknowledgedReducer: AcknowledgedAgentStatus.ReducerRecord?
+        let remainingAgents = Set(status.records.compactMap { $0.agent?.rawValue })
+        let remainingRootAgents = Set(status.records.compactMap { record -> String? in
+            guard !record.id.contains("/") else { return nil }
+            return record.agent?.rawValue
+        })
+        let clearedAgents = previousAgents.subtracting(remainingAgents)
+            .union(previousRootAgents.subtracting(remainingRootAgents))
+        if !clearedAgents.isEmpty, var reducer = agentReducers[surface.id] {
+            var didClear = false
+            for source in clearedAgents where Self.purgeBackgroundContexts(in: &reducer, forSource: source) {
+                didClear = true
+            }
+            if didClear {
+                agentReducers[surface.id] = reducer
+            }
+        }
         let nextProgramActivity = status.activity
         if let nextProgramActivity,
            nextProgramActivity.phase != .background,
            nextProgramActivity.state == .done ||
                nextProgramActivity.state == .idle ||
                nextProgramActivity.state == .error,
-           var reducer = agentReducers[surface.id] {
-            let clearsAllBackgroundContexts = SupportedAgent(rawValue: nextProgramActivity.source)?
-                .definition.nativeOSC7501TracksBackground == true
-            let didClear = clearsAllBackgroundContexts
-                ? reducer.clearBackgroundContexts(forSource: nextProgramActivity.source)
-                : reducer.clearSyntheticBackgroundSentinel(forSource: nextProgramActivity.source)
-            if didClear {
-                agentReducers[surface.id] = reducer
-            }
+           var reducer = agentReducers[surface.id],
+           Self.purgeBackgroundContexts(in: &reducer, forSource: nextProgramActivity.source) {
+            agentReducers[surface.id] = reducer
         }
         if nextProgramActivity?.state == .working,
            nextProgramActivity?.phase != .background,
@@ -2757,6 +2793,17 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             } ?? false
         )
         applyAgentActivityUpdate(activity.map(AgentActivityUpdate.set) ?? .clear, for: surface.id)
+    }
+
+    private static func purgeBackgroundContexts(
+        in reducer: inout AgentContextSignalReducer,
+        forSource source: String
+    ) -> Bool {
+        let clearsAllBackgroundContexts = SupportedAgent(rawValue: source)?
+            .definition.nativeOSC7501TracksBackground == true
+        return clearsAllBackgroundContexts
+            ? reducer.clearBackgroundContexts(forSource: source)
+            : reducer.clearSyntheticBackgroundSentinel(forSource: source)
     }
 
     private func cancelAgentValidationMonitoring(for surfaceID: UUID) {

@@ -1152,4 +1152,211 @@ struct AgentProgramStatusTests {
         #expect(controller.agentActivities[surface.id]?.state == .done)
         #expect(controller.agentActivities[surface.id]?.message == "Done2")
     }
+
+    @Test func nativeOSC7501TracksBackgroundManifestCapability() {
+        #expect(SupportedAgent.antigravity.definition.nativeOSC7501TracksBackground == true)
+        #expect(SupportedAgent.claude.definition.nativeOSC7501TracksBackground == false)
+        #expect(SupportedAgent.codex.definition.nativeOSC7501TracksBackground == false)
+    }
+
+    @Test func wildcardContextEndClearsOnlySameAgentSubContexts() {
+        var reducer = AgentContextSignalReducer()
+        _ = reducer.consume(.init(
+            action: .start,
+            id: "omg-agent-antigravity-4242",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=done"
+        ))
+        _ = reducer.consume(.init(
+            action: .start,
+            id: "omg-agent-antigravity-4242",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=_bg;omg_phase=background"
+        ))
+        _ = reducer.consume(.init(
+            action: .start,
+            id: "omg-agent-antigravity-4242",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=sub-killed;omg_phase=background"
+        ))
+        _ = reducer.consume(.init(
+            action: .start,
+            id: "omg-agent-claude-9001",
+            metadata: "type=app;omg_agent=claude;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=claude-sub;omg_phase=background"
+        ))
+
+        let update = reducer.consume(.init(
+            action: .end,
+            id: "omg-agent-antigravity-4242",
+            metadata: "omg_context=*"
+        ))
+        #expect(update != nil)
+        #expect(reducer.hasExplicitBackgroundWork(forSource: "antigravity") == false)
+        #expect(reducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity") == false)
+        #expect(reducer.hasExplicitBackgroundWork(forSource: "claude") == true)
+
+        // Percent-encoded `%2A` also triggers wildcard clear while keeping root record.
+        _ = reducer.consume(.init(
+            action: .start,
+            id: "omg-agent-antigravity-4242",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=sub-2;omg_phase=background"
+        ))
+        #expect(reducer.hasExplicitBackgroundWork(forSource: "antigravity") == true)
+        _ = reducer.consume(.init(
+            action: .end,
+            id: "omg-agent-antigravity-4242",
+            metadata: "omg_context=%2A"
+        ))
+        #expect(reducer.hasExplicitBackgroundWork(forSource: "antigravity") == false)
+
+        // Removing Claude's sub-context reveals Antigravity's preserved root `done`.
+        _ = reducer.consume(.init(
+            action: .end,
+            id: "omg-agent-claude-9001",
+            metadata: "omg_context=claude-sub"
+        ))
+        #expect(reducer.currentActivity?.source == "antigravity")
+        #expect(reducer.currentActivity?.state == .done)
+    }
+
+    @Test func snapshotReplayPurgesOrphanedBackgroundSoNextWorkingDoesNotFlashPurple() throws {
+        let enabled = OhMyGhosttySettings.shared.agentStatusHooksEnabled
+        OhMyGhosttySettings.shared.agentStatusHooksEnabled = true
+        defer { OhMyGhosttySettings.shared.agentStatusHooksEnabled = enabled }
+
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let coordinator = TerminalWorkspaceCoordinator(store: TerminalWorkspaceStore(fileURL: nil))
+        var config = Ghostty.SurfaceConfiguration()
+        config.command = "/bin/sleep 60"
+        let controller = TerminalController(app, withBaseConfig: config, workspaceCoordinator: coordinator)
+        _ = controller.window
+        defer { controller.window?.delegate = nil; controller.window?.close() }
+        let surface = try #require(controller.surfaceTree.first)
+        let pgid = Int(getpgrp())
+
+        // Replay a snapshot containing root `done`, an orphaned named subagent, `_bg`,
+        // and Tier 1 `done` for Antigravity.
+        surface.contextSignal = .init(action: .start, id: "omg-agent-sync", metadata: "begin;mode=live")
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=done"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=sub-orphan;omg_phase=background"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=_bg;omg_phase=background"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=done:app=antigravity"
+        )
+        surface.contextSignal = .init(action: .start, id: "omg-agent-sync", metadata: "end;mode=live")
+        #expect(controller.agentActivities[surface.id]?.state == .done)
+        #expect(controller.agentActivities[surface.id]?.phase == nil)
+
+        // Starting the next turn via OSC 7501 `working` must NOT flash purple.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=working:app=antigravity"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .working)
+        #expect(controller.agentActivities[surface.id]?.phase == nil)
+    }
+
+    @Test func lateBackgroundHookIgnoredOverTier1DoneIdleAndStateClearPurgesZombies() throws {
+        let enabled = OhMyGhosttySettings.shared.agentStatusHooksEnabled
+        OhMyGhosttySettings.shared.agentStatusHooksEnabled = true
+        defer { OhMyGhosttySettings.shared.agentStatusHooksEnabled = enabled }
+
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let coordinator = TerminalWorkspaceCoordinator(store: TerminalWorkspaceStore(fileURL: nil))
+        var config = Ghostty.SurfaceConfiguration()
+        config.command = "/bin/sleep 60"
+        let controller = TerminalController(app, withBaseConfig: config, workspaceCoordinator: coordinator)
+        _ = controller.window
+        defer { controller.window?.delegate = nil; controller.window?.close() }
+        let surface = try #require(controller.surfaceTree.first)
+        let pgid = Int(getpgrp())
+
+        // Establish Tier 1 `done` with root hook `done`.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=done"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=done:app=antigravity"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .done)
+
+        // Late Tier 2 background `working` signals (named subagent and `_bg`) arriving over
+        // Tier 1 `done` must be dropped so they cannot flash purple on the next turn.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=sub-late;omg_phase=background"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=_bg;omg_phase=background"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .done)
+        #expect(controller.agentActivities[surface.id]?.phase == nil)
+
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=working:app=antigravity"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .working)
+        #expect(controller.agentActivities[surface.id]?.phase == nil)
+
+        // Same drop behavior over Tier 1 `idle`.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=idle:app=antigravity"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=sub-late-idle;omg_phase=background"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=working:app=antigravity"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .working)
+        #expect(controller.agentActivities[surface.id]?.phase == nil)
+
+        // Tier 1 `state=clear` must purge background contexts so it never unmasks a zombie.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=done"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=sub-zombie;omg_phase=background"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .working)
+        #expect(controller.agentActivities[surface.id]?.phase == .background)
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=clear"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .done)
+        #expect(controller.agentActivities[surface.id]?.phase == nil)
+    }
 }

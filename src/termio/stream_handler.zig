@@ -124,6 +124,11 @@ pub const StreamHandler = struct {
     /// and cleared once the first settled redraw completes.
     awaiting_resize_redraw: bool = false,
 
+    /// Tracks whether `synchronized_output`, `post_resize`, or `tui_wipe_hold`
+    /// engaged while `awaiting_resize_redraw` was armed so remote SSH sessions
+    /// do not unfreeze early on a partial un-synchronized first packet.
+    awaiting_resize_saw_hold: bool = false,
+
     /// Maximum byte budget for unknown OSC sequences forwarded via `osc_unknown`
     /// (used for OSC 26 / TAP). Sequences exceeding this limit arrive with
     /// `truncated = true` and are dropped.
@@ -2466,6 +2471,7 @@ pub const StreamHandler = struct {
     /// sent to the child PTY after live-resize coalescing completes.
     pub fn noteChildResizeCommitted(self: *StreamHandler) void {
         self.awaiting_resize_redraw = true;
+        self.awaiting_resize_saw_hold = false;
         if (!self.post_resize.active) return;
         if (self.terminal.screens.active_key != .primary) {
             self.cancelPostResize();
@@ -2843,10 +2849,16 @@ pub const StreamHandler = struct {
     /// blank-wipe holds) while the host holds `render_freeze_active`.
     pub fn maybeNotifyResizeRedrawSettled(self: *StreamHandler) void {
         if (!self.awaiting_resize_redraw) return;
-        if (self.terminal.modes.get(.synchronized_output)) return;
-        if (self.post_resize.held_sync_output) return;
-        if (self.tui_wipe_hold.held_sync_output) return;
+        if (self.terminal.modes.get(.synchronized_output) or
+            self.post_resize.held_sync_output or
+            self.tui_wipe_hold.held_sync_output)
+        {
+            self.awaiting_resize_saw_hold = true;
+            return;
+        }
+        if (self.isRemoteSshSession() and !self.awaiting_resize_saw_hold) return;
         self.awaiting_resize_redraw = false;
+        self.awaiting_resize_saw_hold = false;
         if (self.render_freeze_active.load(.acquire)) {
             self.surfaceMessageWriter(.omg_resize_redraw_settled);
         }

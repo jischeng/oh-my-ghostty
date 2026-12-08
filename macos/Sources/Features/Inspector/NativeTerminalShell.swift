@@ -520,6 +520,9 @@ final class TerminalShellNativeView: NSView {
                     leading: self.presentedLeadingWidth
                 )
                 self.syncSidebarHiddenStates()
+                if let window = self.activeResizeTransactionWindow {
+                    TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: window)
+                }
                 self.applyLayoutSynchronously()
                 self.endResizeTransactionIfNeeded()
             }

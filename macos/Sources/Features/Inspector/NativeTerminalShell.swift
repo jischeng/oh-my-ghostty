@@ -254,6 +254,7 @@ final class TerminalShellNativeView: NSView {
     private weak var lastContentResponder: NSView?
     private var windowObservation: NSObjectProtocol?
     private var editorCoverageObservation: NSObjectProtocol?
+    private var activeTransitionFreezeTokens: [(surface: Ghostty.SurfaceView, token: UUID)] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -299,6 +300,12 @@ final class TerminalShellNativeView: NSView {
     deinit {
         if let activeWindow = activeResizeTransactionWindow {
             TerminalSurfaceResizeInteraction.end(in: activeWindow)
+        }
+        let leftoverTokens = activeTransitionFreezeTokens
+        if !leftoverTokens.isEmpty {
+            DispatchQueue.main.async {
+                TerminalSurfaceResizeInteraction.releasePostResizeRenderFreezeTokens(leftoverTokens)
+            }
         }
         if let windowObservation { NotificationCenter.default.removeObserver(windowObservation) }
         if let editorCoverageObservation { NotificationCenter.default.removeObserver(editorCoverageObservation) }
@@ -499,6 +506,21 @@ final class TerminalShellNativeView: NSView {
             activeResizeTransactionWindow = window
             TerminalSurfaceResizeInteraction.begin(in: window)
         }
+        if let window {
+            if activeTransitionFreezeTokens.isEmpty {
+                activeTransitionFreezeTokens = TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreezeTokens(
+                    in: window,
+                    timeout: 0.50,
+                    releaseOnPostResizeSettle: false
+                )
+            } else {
+                activeTransitionFreezeTokens = TerminalSurfaceResizeInteraction.renewPostResizeRenderFreezeTokens(
+                    activeTransitionFreezeTokens,
+                    timeout: 0.50,
+                    releaseOnPostResizeSettle: false
+                )
+            }
+        }
 
         transitionAnimator.start(
             in: self,
@@ -523,6 +545,7 @@ final class TerminalShellNativeView: NSView {
                 if let window = self.activeResizeTransactionWindow {
                     TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: window)
                 }
+                self.releaseTransitionFreezeTokens()
                 self.applyLayoutSynchronously()
                 self.endResizeTransactionIfNeeded()
             }
@@ -530,7 +553,7 @@ final class TerminalShellNativeView: NSView {
     }
 
     private func cancelTransitionIfNeeded() {
-        guard transitionAnimator.isRunning || activeResizeTransactionWindow != nil else { return }
+        guard transitionAnimator.isRunning || activeResizeTransactionWindow != nil || !activeTransitionFreezeTokens.isEmpty else { return }
         transitionAnimator.stop()
         let width = max(0, bounds.width)
         presentedLeadingWidth = resolvedTargetLeadingWidth(totalWidth: width)
@@ -539,10 +562,21 @@ final class TerminalShellNativeView: NSView {
         endResizeTransactionIfNeeded()
     }
 
+    private func releaseTransitionFreezeTokens() {
+        guard !activeTransitionFreezeTokens.isEmpty else { return }
+        let tokens = activeTransitionFreezeTokens
+        activeTransitionFreezeTokens.removeAll()
+        TerminalSurfaceResizeInteraction.releasePostResizeRenderFreezeTokens(tokens)
+    }
+
     private func endResizeTransactionIfNeeded() {
-        guard let window = activeResizeTransactionWindow else { return }
+        guard let window = activeResizeTransactionWindow else {
+            releaseTransitionFreezeTokens()
+            return
+        }
         activeResizeTransactionWindow = nil
         TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: window)
+        releaseTransitionFreezeTokens()
         TerminalSurfaceResizeInteraction.end(in: window)
     }
 

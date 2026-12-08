@@ -95,17 +95,156 @@ final class RuntimeFrameTests: XCTestCase {
           "version": 1,
           "revision": 15,
           "records": [
-            { "id": "omg-program-status", "metadata": "state=working:app=agy" },
-            { "id": "omg-agent-antigravity-88", "metadata": "type=app;omg_agent=antigravity;omg_state=needsAttention;omg_attention=question;omg_tier=hook" },
-            { "id": "omg-agent-antigravity-88", "metadata": "type=app;omg_agent=antigravity;omg_state=idle;omg_tier=fallback" }
+            { "id": "omg-program-status", "metadata": "state=working:app=claude" },
+            { "id": "omg-agent-claude-88", "metadata": "type=app;omg_agent=claude;omg_state=needsAttention;omg_attention=question;omg_tier=hook" },
+            { "id": "omg-agent-claude-88", "metadata": "type=app;omg_agent=claude;omg_state=idle;omg_tier=fallback" }
           ]
         }
         """#
         let hookSnap = try RuntimeActivitySnapshot(data: Data(hookOverGenericWorkingJSON.utf8))
-        XCTAssertEqual(hookSnap.agent, "antigravity")
+        XCTAssertEqual(hookSnap.agent, "claude")
         XCTAssertEqual(hookSnap.state, "needsAttention")
         XCTAssertEqual(hookSnap.attention, "question")
         XCTAssertEqual(hookSnap.message, "Waiting for you")
+
+        // Antigravity natively emits OSC 7501 `blocked`, so stale Tier 2 `needsAttention`
+        // must not override Tier 1 `working`.
+        let nativeBlockedJSON = #"""
+        {
+          "version": 1,
+          "revision": 16,
+          "records": [
+            { "id": "omg-program-status", "metadata": "state=working:app=agy" },
+            { "id": "omg-agent-antigravity-88", "metadata": "type=app;omg_agent=antigravity;omg_state=needsAttention;omg_attention=question;omg_tier=hook" }
+          ]
+        }
+        """#
+        let nativeBlockedSnap = try RuntimeActivitySnapshot(data: Data(nativeBlockedJSON.utf8))
+        XCTAssertEqual(nativeBlockedSnap.agent, "antigravity")
+        XCTAssertEqual(nativeBlockedSnap.state, "working")
+        XCTAssertNil(nativeBlockedSnap.attention)
+
+        // Agents without native OSC 7501 `blocked` still surface Tier 2 `error` over Tier 1 `idle`.
+        let claudeErrorOverIdleJSON = #"""
+        {
+          "version": 1,
+          "revision": 17,
+          "records": [
+            { "id": "omg-program-status", "metadata": "state=idle:app=claude" },
+            { "id": "omg-agent-claude-91", "metadata": "type=app;omg_agent=claude;omg_state=error;omg_tier=hook" }
+          ]
+        }
+        """#
+        let claudeErrorSnap = try RuntimeActivitySnapshot(data: Data(claudeErrorOverIdleJSON.utf8))
+        XCTAssertEqual(claudeErrorSnap.agent, "claude")
+        XCTAssertEqual(claudeErrorSnap.state, "error")
+    }
+
+    func testTier1IdleAndDoneAuthorityOverStaleAndBackgroundTier2Records() throws {
+        // Antigravity Tier 1 `idle` supersedes stale `_bg`, orphaned named worker UUID, and stale `done`.
+        let agyIdleWithStaleBgJSON = #"""
+        {
+          "version": 1,
+          "revision": 101,
+          "records": [
+            { "id": "omg-program-status", "metadata": "state=idle:app=antigravity" },
+            { "id": "omg-agent-antigravity-1", "metadata": "type=app;omg_agent=antigravity;omg_state=working;omg_context=_bg;omg_phase=background;omg_tier=hook" }
+          ]
+        }
+        """#
+        let agyIdleBgSnap = try RuntimeActivitySnapshot(data: Data(agyIdleWithStaleBgJSON.utf8))
+        XCTAssertEqual(agyIdleBgSnap.agent, "antigravity")
+        XCTAssertEqual(agyIdleBgSnap.state, "idle")
+
+        let agyIdleWithOrphanWorkerJSON = #"""
+        {
+          "version": 1,
+          "revision": 102,
+          "records": [
+            { "id": "omg-program-status", "metadata": "state=idle:app=agy" },
+            { "id": "omg-agent-antigravity-2", "metadata": "type=app;omg_agent=antigravity;omg_state=working;omg_context=71b17619-dead-beef-cafe-1234567890ab;omg_phase=background;omg_tier=hook" },
+            { "id": "omg-agent-antigravity-2", "metadata": "type=app;omg_agent=antigravity;omg_state=done;omg_tier=hook" }
+          ]
+        }
+        """#
+        let agyIdleWorkerSnap = try RuntimeActivitySnapshot(data: Data(agyIdleWithOrphanWorkerJSON.utf8))
+        XCTAssertEqual(agyIdleWorkerSnap.agent, "antigravity")
+        XCTAssertEqual(agyIdleWorkerSnap.state, "idle")
+
+        // Antigravity Tier 1 `done` supersedes orphaned named worker UUID.
+        let agyDoneWithOrphanWorkerJSON = #"""
+        {
+          "version": 1,
+          "revision": 103,
+          "records": [
+            { "id": "omg-program-status", "metadata": "state=done:app=antigravity" },
+            { "id": "omg-agent-antigravity-3", "metadata": "type=app;omg_agent=antigravity;omg_state=working;omg_context=worker-uuid-99;omg_phase=background;omg_tier=hook" }
+          ]
+        }
+        """#
+        let agyDoneWorkerSnap = try RuntimeActivitySnapshot(data: Data(agyDoneWithOrphanWorkerJSON.utf8))
+        XCTAssertEqual(agyDoneWorkerSnap.agent, "antigravity")
+        XCTAssertEqual(agyDoneWorkerSnap.state, "done")
+
+        // Claude Tier 1 `done` and `idle` still surface real named background subagent contexts,
+        // while rejecting synthetic `_bg`.
+        let claudeDoneWithSubagentJSON = #"""
+        {
+          "version": 1,
+          "revision": 104,
+          "records": [
+            { "id": "omg-program-status", "metadata": "state=done:app=claude" },
+            { "id": "omg-agent-claude-4", "metadata": "type=app;omg_agent=claude;omg_state=working;omg_context=subagent-1;omg_tier=hook;message=Subagent%20running" }
+          ]
+        }
+        """#
+        let claudeDoneSubagentSnap = try RuntimeActivitySnapshot(data: Data(claudeDoneWithSubagentJSON.utf8))
+        XCTAssertEqual(claudeDoneSubagentSnap.agent, "claude")
+        XCTAssertEqual(claudeDoneSubagentSnap.state, "working")
+        XCTAssertEqual(claudeDoneSubagentSnap.message, "Subagent running")
+
+        let claudeIdleWithSubagentJSON = #"""
+        {
+          "version": 1,
+          "revision": 105,
+          "records": [
+            { "id": "omg-program-status", "metadata": "state=idle:app=claude" },
+            { "id": "omg-agent-claude-5", "metadata": "type=app;omg_agent=claude;omg_state=working;omg_context=subagent-2;omg_phase=background;omg_tier=hook" }
+          ]
+        }
+        """#
+        let claudeIdleSubagentSnap = try RuntimeActivitySnapshot(data: Data(claudeIdleWithSubagentJSON.utf8))
+        XCTAssertEqual(claudeIdleSubagentSnap.agent, "claude")
+        XCTAssertEqual(claudeIdleSubagentSnap.state, "working")
+
+        let claudeDoneWithSyntheticBgJSON = #"""
+        {
+          "version": 1,
+          "revision": 106,
+          "records": [
+            { "id": "omg-program-status", "metadata": "state=done:app=claude" },
+            { "id": "omg-agent-claude-6", "metadata": "type=app;omg_agent=claude;omg_state=working;omg_context=_bg;omg_phase=background;omg_tier=hook" }
+          ]
+        }
+        """#
+        let claudeSyntheticSnap = try RuntimeActivitySnapshot(data: Data(claudeDoneWithSyntheticBgJSON.utf8))
+        XCTAssertEqual(claudeSyntheticSnap.agent, "claude")
+        XCTAssertEqual(claudeSyntheticSnap.state, "done")
+
+        // Cross-agent Tier 2 `working` still surfaces over Tier 1 `idle`.
+        let crossAgentOverIdleJSON = #"""
+        {
+          "version": 1,
+          "revision": 107,
+          "records": [
+            { "id": "omg-program-status", "metadata": "state=idle:app=antigravity" },
+            { "id": "omg-agent-codex-7", "metadata": "type=app;omg_agent=codex;omg_state=working;omg_tier=hook" }
+          ]
+        }
+        """#
+        let crossAgentSnap = try RuntimeActivitySnapshot(data: Data(crossAgentOverIdleJSON.utf8))
+        XCTAssertEqual(crossAgentSnap.agent, "codex")
+        XCTAssertEqual(crossAgentSnap.state, "working")
     }
 
     func testAttachVisibilityAndRawInputAcknowledgmentPolicy() throws {
@@ -615,9 +754,9 @@ final class RuntimeFrameTests: XCTestCase {
         let singleDetached = [StubSession(key: "bg-1", isBackground: true, isMobileCreated: false)]
         var gate = MobileSwipeReloadGate()
         var renderedSessions = singleDetached
-        var renderedCurrentKey: String? = nil
+        var renderedCurrentKey: String?
         var liveSessions = singleDetached
-        var liveCurrentKey: String? = nil
+        var liveCurrentKey: String?
 
         func currentRowCount(expanded: Bool) -> Int {
             let (active, detached) = MobileTerminalSectionLayout.partition(

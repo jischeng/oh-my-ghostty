@@ -179,13 +179,23 @@ public struct RuntimeActivitySnapshot: Equatable, Sendable {
         static func < (lhs: Tier, rhs: Tier) -> Bool { lhs.rawValue < rhs.rawValue }
     }
 
+    private static let syntheticBackgroundContext = "_bg"
+
+    private static func nativeSupportsBlocked(_ agent: String) -> Bool {
+        agent == "antigravity"
+    }
+
+    private static func nativeTracksBackgroundWork(_ agent: String) -> Bool {
+        agent == "antigravity"
+    }
+
     private struct Presentation {
         let tier: Tier
         let agent: String
         let state: String
         let attention: String?
         let message: String
-        let background: Bool
+        var background: Bool
 
         var rank: Int {
             switch state {
@@ -253,45 +263,169 @@ public struct RuntimeActivitySnapshot: Equatable, Sendable {
         }
 
         var bestT1: Presentation?
-        var bestT2: Presentation?
-        var bestT3: Presentation?
+        var tier1Agents: Set<String> = []
+        var tier2Agents: Set<String> = []
+        var t2Candidates: [(presentation: Presentation, isSyntheticBackground: Bool)] = []
+        var t2RootStates: [(agent: String, state: String)] = []
+        var t3Candidates: [Presentation] = []
 
         for signal in payload.records {
-            guard let item = Self.parsePresentation(
+            guard var item = Self.parsePresentation(
                 signal,
                 programAppByID: programAppByID,
                 fallbackApp: fallbackApp
             ) else { continue }
             switch item.tier {
             case .programStatus:
+                tier1Agents.insert(item.agent)
+                if item.state == "working",
+                   Self.field(signal.metadata, separator: ":", key: "phase") == nil {
+                    let recordID = Self.field(signal.metadata, separator: ":", key: "id") ?? ""
+                    if Self.isProgramStatusChildRecord(
+                        agent: item.agent,
+                        recordID: recordID,
+                        records: payload.records,
+                        programAppByID: programAppByID,
+                        fallbackApp: fallbackApp
+                    ) {
+                        item.background = true
+                    }
+                }
                 if bestT1 == nil || item.rank <= bestT1!.rank { bestT1 = item }
             case .hook:
-                if bestT2 == nil || item.rank <= bestT2!.rank { bestT2 = item }
+                tier2Agents.insert(item.agent)
+                let context = Self.field(signal.metadata, separator: ";", key: "omg_context")
+                let isRoot = context?.isEmpty ?? true
+                let isSyntheticBackground = context == Self.syntheticBackgroundContext
+                if isRoot {
+                    t2RootStates.append((agent: item.agent, state: item.state))
+                }
+                t2Candidates.append((presentation: item, isSyntheticBackground: isSyntheticBackground))
             case .fallback:
-                if bestT3 == nil || item.rank <= bestT3!.rank { bestT3 = item }
+                t3Candidates.append(item)
             }
         }
 
-        let resolved: Presentation?
-        if let t1 = bestT1, t1.state != "idle" {
-            if t1.state == "working", let t2 = bestT2, t2.state == "needsAttention", t2.agent == t1.agent {
-                resolved = t2
-            } else {
-                resolved = t1
+        var bestT2: Presentation?
+        for candidate in t2Candidates where !tier1Agents.contains(candidate.presentation.agent) {
+            if bestT2 == nil || candidate.presentation.rank <= bestT2!.rank {
+                bestT2 = candidate.presentation
             }
-        } else if let t2 = bestT2, t2.state != "idle" {
-            resolved = t2
-        } else if let t3 = bestT3, t3.state != "idle",
-                  bestT1?.agent != t3.agent, bestT2?.agent != t3.agent {
-            resolved = t3
-        } else {
-            resolved = bestT1 ?? bestT2 ?? bestT3
         }
+
+        var bestT3: Presentation?
+        for item in t3Candidates where !tier1Agents.contains(item.agent) && !tier2Agents.contains(item.agent) {
+            if bestT3 == nil || item.rank <= bestT3!.rank {
+                bestT3 = item
+            }
+        }
+
+        let resolved = Self.resolvePresentation(
+            bestT1: bestT1,
+            bestT2: bestT2,
+            bestT3: bestT3,
+            t2Candidates: t2Candidates,
+            t2RootStates: t2RootStates
+        )
 
         agent = resolved?.agent ?? fallbackApp
         state = resolved?.state ?? "idle"
         attention = resolved?.attention
         message = resolved?.message ?? ""
+    }
+
+    private static func resolvePresentation(
+        bestT1: Presentation?,
+        bestT2: Presentation?,
+        bestT3: Presentation?,
+        t2Candidates: [(presentation: Presentation, isSyntheticBackground: Bool)],
+        t2RootStates: [(agent: String, state: String)]
+    ) -> Presentation? {
+        if let t1 = bestT1 {
+            if !nativeSupportsBlocked(t1.agent) {
+                if t1.state == "working",
+                   let attentionT2 = t2Candidates.reversed().first(where: {
+                       $0.presentation.state == "needsAttention" && $0.presentation.agent == t1.agent
+                   })?.presentation {
+                    return attentionT2
+                }
+                if t1.state == "working" || t1.state == "idle",
+                   let errorT2 = t2Candidates.reversed().first(where: {
+                       $0.presentation.state == "error" && $0.presentation.agent == t1.agent
+                   })?.presentation {
+                    return errorT2
+                }
+            }
+            if t1.state == "done" || t1.state == "idle" {
+                if !nativeTracksBackgroundWork(t1.agent),
+                   let backgroundT2 = t2Candidates.reversed().first(where: {
+                       !$0.isSyntheticBackground
+                           && $0.presentation.agent == t1.agent
+                           && $0.presentation.state == "working"
+                           && $0.presentation.background
+                   })?.presentation {
+                    return backgroundT2
+                }
+            } else if t1.state == "working",
+                      !t1.background,
+                      let backgroundT2 = t2Candidates.reversed().first(where: {
+                          $0.presentation.agent == t1.agent
+                              && $0.presentation.state == "working"
+                              && $0.presentation.background
+                      })?.presentation {
+                let hasStoppedRoot = t2RootStates.contains {
+                    $0.agent == t1.agent && ($0.state == "done" || $0.state == "idle")
+                }
+                let hasActiveRoot = t2RootStates.contains {
+                    $0.agent == t1.agent && ($0.state == "working" || $0.state == "needsAttention")
+                }
+                if hasStoppedRoot && !hasActiveRoot {
+                    return backgroundT2
+                }
+            }
+            if t1.state != "idle" {
+                return t1
+            }
+        }
+        if let t2 = bestT2, t2.state != "idle" {
+            return t2
+        }
+        if let t3 = bestT3, t3.state != "idle" {
+            return t3
+        }
+        return bestT1 ?? bestT2 ?? bestT3
+    }
+
+    private static func programStatusIDHasAncestor(childID: String, candidateID: String) -> Bool {
+        guard !childID.isEmpty else { return false }
+        if candidateID.isEmpty { return true }
+        return childID.hasPrefix(candidateID)
+            && childID.dropFirst(candidateID.count).first == "/"
+    }
+
+    private static func isProgramStatusChildRecord(
+        agent: String,
+        recordID: String,
+        records: [Signal],
+        programAppByID: [String: String],
+        fallbackApp: String?
+    ) -> Bool {
+        guard !recordID.isEmpty else { return false }
+        return records.contains { signal in
+            guard signal.id == "omg-program-status" else { return false }
+            let otherID = field(signal.metadata, separator: ":", key: "id") ?? ""
+            guard programStatusIDHasAncestor(childID: recordID, candidateID: otherID) else {
+                return false
+            }
+            let otherAgent = field(signal.metadata, separator: ":", key: "app")
+                .flatMap(MobileSessionIcon.normalizeAgentID)
+                ?? inheritedProgramAgent(
+                    recordID: otherID,
+                    programAppByID: programAppByID,
+                    fallbackApp: fallbackApp
+                )
+            return otherAgent == agent
+        }
     }
 
     private static func inheritedProgramAgent(
@@ -382,7 +516,14 @@ public struct RuntimeActivitySnapshot: Equatable, Sendable {
         } else {
             nil
         }
-        let background = field(signal.metadata, separator: ";", key: "omg_phase") == "background"
+        let hasContext = field(signal.metadata, separator: ";", key: "omg_context")
+            .map { !$0.isEmpty } ?? false
+        let background: Bool
+        switch field(signal.metadata, separator: ";", key: "omg_phase") {
+        case "background": background = true
+        case "foreground": background = false
+        default: background = hasContext
+        }
         let message = field(signal.metadata, separator: ";", key: "message")
             .flatMap { $0.removingPercentEncoding ?? $0 }
             .flatMap { $0.isEmpty ? nil : $0 }

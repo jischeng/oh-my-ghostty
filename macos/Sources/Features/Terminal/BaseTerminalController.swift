@@ -463,6 +463,7 @@ class BaseTerminalController: NSWindowController,
             return nil
         }
 
+        TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: surfaceTree)
         replaceSurfaceTree(
             newTree,
             moveFocusTo: newView,
@@ -734,6 +735,7 @@ class BaseTerminalController: NSWindowController,
             removed.releaseAllRenderFreezes()
             OMGControlService.shared.notifyPaneClosed(paneID: removed.id)
         }
+        TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: newTree)
         guard registerUndo else {
             surfaceTree = newTree
             if let nextFocusedSurface {
@@ -928,6 +930,7 @@ class BaseTerminalController: NSWindowController,
         guard surfaceTree.contains(target) else { return }
 
         // Equalize the splits
+        TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: surfaceTree)
         surfaceTree = surfaceTree.equalized()
     }
 
@@ -1239,6 +1242,7 @@ class BaseTerminalController: NSWindowController,
         case .resizeEnded:
             // The final tree ratio is already committed by the preceding
             // resize event, so flushing now sends one final grid size.
+            TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: surfaceTree)
             TerminalSurfaceResizeInteraction.end(in: window)
         case .drop(let drop):
             splitDidDrop(source: drop.payload, destination: drop.destination, zone: drop.zone)

@@ -604,7 +604,7 @@ struct AgentQuickInputDockContainerTests {
         #expect(beginCount == 1)
         #expect(endCount == 0)
 
-        container.stepTransitionForTesting(now: openStart + 0.0825)
+        container.stepTransitionForTesting(now: openStart + 0.055)
         #expect(container.isAnimatingTransition)
         #expect(container.contentHost.frame.minY > 100 && container.contentHost.frame.minY < 165)
         #expect(!container.composerHost.isHidden)
@@ -922,7 +922,7 @@ struct AgentQuickInputDockContainerTests {
         #expect(container.composerShadowLayer.isHidden)
 
         // Mid-flight expand: card alpha and shadow layer opacity fade in lockstep.
-        container.stepTransitionForTesting(now: openStart + 0.0825)
+        container.stepTransitionForTesting(now: openStart + 0.055)
         #expect(container.isAnimatingTransition)
         #expect(!container.composerShadowLayer.isHidden)
         #expect(container.composerHost.alphaValue > 0.4 && container.composerHost.alphaValue < 1)
@@ -943,7 +943,7 @@ struct AgentQuickInputDockContainerTests {
         try await Task.sleep(for: .milliseconds(20))
         #expect(hideCallbackCount == 0)
 
-        container.stepTransitionForTesting(now: closeStart + 0.0825)
+        container.stepTransitionForTesting(now: closeStart + 0.055)
         #expect(container.isAnimatingTransition)
         #expect(!container.composerHost.isHidden)
         #expect(container.composerHost.alphaValue > 0 && container.composerHost.alphaValue < 0.6)

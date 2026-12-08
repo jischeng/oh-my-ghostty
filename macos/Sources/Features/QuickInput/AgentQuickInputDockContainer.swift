@@ -211,6 +211,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         private let floatingAccessoryViews = NSHashTable<NSView>.weakObjects()
         private var lastOverlayShadowVisible: Bool?
         private var lastOverlayShadowFrame: NSRect = .null
+        private var lastOverlayShadowBoundsSize: CGSize = .zero
         private var lastOverlayShadowAlpha: Float?
         private var hasAppliedInitialLayout = false
         private var presentedComposerHeight: CGFloat = 0
@@ -222,7 +223,9 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         private var floatingTransitionExpanding = false
         private let transitionAnimator = ShellLayoutTransitionAnimator()
         private weak var activeResizeTransactionWindow: NSWindow?
-        static let postResizeCommitFreezeDuration: TimeInterval = 0.220
+        static let transitionDuration: TimeInterval = 0.110
+        static let postResizeCommitFreezeDuration: TimeInterval =
+            TerminalSurfaceResizeInteraction.postResizeCommitFreezeDuration
 
         var animationsEnabledOverride: Bool?
         var isAnimatingTransition: Bool { transitionAnimator.isRunning }
@@ -512,7 +515,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
 
                 transitionAnimator.start(
                     in: self,
-                    duration: ShellLayoutTransitionAnimator.defaultDuration,
+                    duration: Self.transitionDuration,
                     onTick: { [weak self] eased in
                         guard let self else { return }
                         self.presentedComposerHeight =
@@ -525,8 +528,8 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                         self.presentedComposerHeight = self.resolvedDockedComposerHeight(
                             for: self.requestedComposerHeight
                         )
-                        self.applyAccessoryFramesSynchronously()
                         self.acquirePostResizeRenderFreezeIfNeeded()
+                        self.applyAccessoryFramesSynchronously()
                         self.endResizeTransactionIfNeeded()
                         self.scheduleFrameProbeReportsIfNeeded()
                     }
@@ -547,7 +550,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
 
                 transitionAnimator.start(
                     in: self,
-                    duration: ShellLayoutTransitionAnimator.defaultDuration,
+                    duration: Self.transitionDuration,
                     onTick: { [weak self] eased in
                         guard let self else { return }
                         self.composerAnimProgress = startProgress + (targetProgress - startProgress) * eased
@@ -574,10 +577,10 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             composerHost.alphaValue = 1
             presentedComposerHeight = resolvedDockedComposerHeight(for: requestedComposerHeight)
             if applyFramesBeforeEnd {
-                applyAccessoryFramesSynchronously()
                 if wasDockedTransition {
                     acquirePostResizeRenderFreezeIfNeeded()
                 }
+                applyAccessoryFramesSynchronously()
             }
             endResizeTransactionIfNeeded()
             scheduleFrameProbeReportsIfNeeded()
@@ -598,26 +601,10 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
 
         private func acquirePostResizeRenderFreezeIfNeeded() {
             guard activeResizeTransactionWindow != nil else { return }
-            for surface in committedDockResizeSurfaces() {
-                surface.acquireRenderFreeze(timeout: Self.postResizeCommitFreezeDuration)
-            }
-        }
-
-        private func committedDockResizeSurfaces() -> [Ghostty.SurfaceView] {
-            var surfaces: [Ghostty.SurfaceView] = []
-            func collect(in view: NSView) {
-                if let surface = view as? Ghostty.SurfaceView {
-                    if surface.requiresCommittedDockResize {
-                        surfaces.append(surface)
-                    }
-                    return
-                }
-                for subview in view.subviews {
-                    collect(in: subview)
-                }
-            }
-            collect(in: contentHost)
-            return surfaces
+            TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(
+                in: contentHost,
+                timeout: Self.postResizeCommitFreezeDuration
+            )
         }
 
         private func endResizeTransactionIfNeeded() {
@@ -627,10 +614,13 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         }
 
         private func applyAccessoryFramesSynchronously() {
+            let previousContentSize = contentHost.frame.size
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             let backdropChanged = applyAccessoryFrames(notifyBackdrop: false)
-            contentHost.layoutSubtreeIfNeeded()
+            if contentHost.frame.size != previousContentSize || backdropChanged {
+                contentHost.layoutSubtreeIfNeeded()
+            }
             if backdropChanged {
                 notifyEnclosingTerminalShellBackdrop()
             }
@@ -796,7 +786,13 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                     (composerHost, composerFrame),
                     (queueHost, queueFrame)
                 ]
-                for (host, frame) in frames where host.frame != frame { host.frame = frame }
+                for (host, frame) in frames where host.frame != frame {
+                    if host.frame.size == frame.size {
+                        host.setFrameOrigin(frame.origin)
+                    } else {
+                        host.frame = frame
+                    }
+                }
                 if composerHost.isHidden != !composerVisible {
                     composerHost.isHidden = !composerVisible
                     if composerHost.isHidden {
@@ -829,6 +825,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             let effectiveVisible = composerVisible && !composerHost.bounds.isEmpty
             let effectiveShadowAlpha: Float = effectiveVisible ? min(max(shadowAlpha, 0), 1) : 0
             let targetFrame = effectiveVisible ? composerHost.frame : .zero
+            let targetBoundsSize = effectiveVisible ? composerHost.bounds.size : .zero
             if lastOverlayShadowVisible == effectiveVisible,
                lastOverlayShadowFrame == targetFrame,
                let lastAlpha = lastOverlayShadowAlpha,
@@ -836,8 +833,23 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                composerShadowLayer.superlayer != nil {
                 return
             }
+            if effectiveVisible,
+               lastOverlayShadowVisible == true,
+               lastOverlayShadowBoundsSize == targetBoundsSize,
+               composerShadowLayer.superlayer != nil {
+                let pad: CGFloat = 44
+                lastOverlayShadowFrame = targetFrame
+                lastOverlayShadowAlpha = effectiveShadowAlpha
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                composerShadowLayer.frame = targetFrame.insetBy(dx: -pad, dy: -pad)
+                composerShadowLayer.opacity = effectiveShadowAlpha
+                CATransaction.commit()
+                return
+            }
             lastOverlayShadowVisible = effectiveVisible
             lastOverlayShadowFrame = targetFrame
+            lastOverlayShadowBoundsSize = targetBoundsSize
             lastOverlayShadowAlpha = effectiveShadowAlpha
 
             CATransaction.begin()

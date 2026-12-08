@@ -1111,6 +1111,7 @@ struct SidebarResizeInteraction: NSViewRepresentable {
             // Let the final @Published layout commit before flushing its one
             // terminal grid resize.
             DispatchQueue.main.async {
+                TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: window)
                 TerminalSurfaceResizeInteraction.end(in: window)
             }
         }

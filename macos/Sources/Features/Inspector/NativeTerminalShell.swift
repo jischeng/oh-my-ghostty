@@ -539,6 +539,7 @@ final class TerminalShellNativeView: NSView {
     private func endResizeTransactionIfNeeded() {
         guard let window = activeResizeTransactionWindow else { return }
         activeResizeTransactionWindow = nil
+        TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: window)
         TerminalSurfaceResizeInteraction.end(in: window)
     }
 
@@ -779,10 +780,13 @@ final class TerminalShellNativeView: NSView {
     }
 
     private func applyLayoutSynchronously() {
+        let previousCenterSize = centerHost.frame.size
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let (left, right) = applyFrames()
-        centerHost.layoutSubtreeIfNeeded()
+        if centerHost.frame.size != previousCenterSize {
+            centerHost.layoutSubtreeIfNeeded()
+        }
         updateChromeBackdropPath(left: left, right: right)
         CATransaction.commit()
     }
@@ -925,7 +929,11 @@ final class TerminalShellNativeView: NSView {
 
     private func setFrame(_ frame: NSRect, on view: NSView?) {
         guard let view, view.frame != frame else { return }
-        view.frame = frame
+        if view.frame.size == frame.size {
+            view.setFrameOrigin(frame.origin)
+        } else {
+            view.frame = frame
+        }
     }
 }
 

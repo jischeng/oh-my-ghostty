@@ -217,6 +217,7 @@ enum SessionRuntimeClose {
         guard !requests.isEmpty else { return true }
         do {
             try SessionRuntimeCloseQueue.shared.enqueue(requests)
+            SessionRuntimeBackgroundStore.shared.suppressClosing(paneIDs: requests.map(\.pane))
             // Compatibility: older pinned hosts understand only the existing
             // attached Close frame. Keep intent pending until a host can confirm.
             for view in node.leaves() where view.runtimeDescriptor != nil {

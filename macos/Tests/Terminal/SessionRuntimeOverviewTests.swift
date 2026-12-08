@@ -183,4 +183,49 @@ struct SessionRuntimeOverviewTests {
         controller.openSelected()
         #expect(openedCalls.count == 2)
     }
+
+    @Test func backgroundStoreSuppressesExplicitlyClosingSessionsImmediately() throws {
+        let store = SessionRuntimeBackgroundStore(enabledInTests: false)
+        let closingPaneID = UUID()
+        let survivingPaneID = UUID()
+        let descriptor = SessionRuntimeDescriptor(connection: nil, revision: "rev-test", policy: .init())
+
+        func makeItem(paneID: UUID) throws -> SessionRuntimeBackgroundItem {
+            let session = try JSONDecoder().decode(SessionRuntimeCatalogSession.self, from: Data("""
+            {"id":"\(paneID.uuidString.lowercased())","generation":"gen1",
+            "created_at":1,"updated_at":2,"pid":42,"ended":null,"resume":null,"cwd":"/tmp"}
+            """.utf8))
+            return SessionRuntimeBackgroundItem(
+                id: "\(descriptor.identity)/\(session.id)/\(session.generation)",
+                session: session,
+                descriptor: descriptor,
+                workspaceID: nil,
+                agent: nil,
+                title: "tmp",
+                workingDirectory: "/tmp",
+                isMobileCreated: false
+            )
+        }
+
+        store.replaceItemsForTesting([
+            try makeItem(paneID: closingPaneID),
+            try makeItem(paneID: survivingPaneID),
+        ])
+        #expect(store.items.count == 2)
+
+        store.suppressClosing(paneIDs: [closingPaneID])
+        #expect(store.items.count == 1)
+        #expect(store.items.first?.session.paneID == survivingPaneID)
+
+        // Even if an item is still present in the cached array while a close
+        // request sits in SessionRuntimeCloseQueue, items(for:) must hide it.
+        let pendingRequest = SessionRuntimeCloseRequest(pane: survivingPaneID, descriptor: descriptor)
+        try SessionRuntimeCloseQueue.shared.enqueue([pendingRequest])
+        defer { try? SessionRuntimeCloseQueue.shared.acknowledge(pendingRequest) }
+
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let controller = try fixture.tab()
+        #expect(store.items(for: controller).isEmpty)
+    }
 }

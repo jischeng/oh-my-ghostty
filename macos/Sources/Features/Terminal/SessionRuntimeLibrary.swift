@@ -1026,6 +1026,16 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
         SessionRuntimeCatalog.shared.$endpoints
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &observers)
+        SessionRuntimeCloseQueue.shared.$requests
+            .sink { [weak self] requests in
+                guard let self else { return }
+                let paneIDs = requests.map(\.pane)
+                if !paneIDs.isEmpty {
+                    self.suppressClosing(paneIDs: paneIDs)
+                }
+                self.refresh()
+            }
+            .store(in: &observers)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &observers)
@@ -1042,6 +1052,23 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
 
     func markOpened(paneID: UUID) {
         objectWillChange.send()
+    }
+
+    /// Synchronously hides sessions that are being explicitly closed so they
+    /// never flash as detached background sessions while `omgd close-local`
+    /// finishes asynchronously.
+    func suppressClosing(paneIDs: [UUID]) {
+        guard !paneIDs.isEmpty else { return }
+        let rawIDs = Set(paneIDs.map { $0.uuidString.lowercased() })
+        suppressedSessionIDs.formUnion(rawIDs)
+        let filtered = items.filter { !rawIDs.contains($0.session.id.lowercased()) }
+        if filtered.count != items.count {
+            items = filtered
+        }
+    }
+
+    func replaceItemsForTesting(_ newItems: [SessionRuntimeBackgroundItem]) {
+        items = newItems
     }
 
     func close(_ item: SessionRuntimeBackgroundItem) {
@@ -1281,13 +1308,14 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
             let snapshot = discovered
             await MainActor.run { [weak self] in
                 guard let self else { return }
+                let pendingCloseRawIDs = Set(SessionRuntimeCloseQueue.shared.requests.map { $0.pane.uuidString.lowercased() })
                 let liveRawIDs = Set(snapshot.map { $0.0.id.lowercased() })
-                self.suppressedSessionIDs.formIntersection(liveRawIDs)
+                self.suppressedSessionIDs.formIntersection(liveRawIDs.union(pendingCloseRawIDs))
                 var next: [SessionRuntimeBackgroundItem] = []
                 for (session, descriptor, meta) in snapshot {
                     guard session.paneID != nil else { continue }
                     let raw = session.id.lowercased()
-                    if self.suppressedSessionIDs.contains(raw) {
+                    if self.suppressedSessionIDs.contains(raw) || pendingCloseRawIDs.contains(raw) {
                         continue
                     }
                     let agent = meta?.agent ?? session.resume?.agent
@@ -1344,10 +1372,16 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
 
     func items(for controller: TerminalController) -> [SessionRuntimeBackgroundItem] {
         let openPanes = SessionRuntimeLibrary.openPaneIDs(forWindowOf: controller)
+        let pendingClosePanes = Set(SessionRuntimeCloseQueue.shared.requests.map(\.pane))
         let knownWorkspaces = Set(controller.workspaceCoordinator.store.workspaces.map { $0.id.uuidString.lowercased() })
         let currentWorkspaceID = controller.workspaceID.uuidString.lowercased()
         return items.filter { item in
-            if let paneID = item.session.paneID, openPanes.contains(paneID) {
+            let rawID = item.session.id.lowercased()
+            if suppressedSessionIDs.contains(rawID) {
+                return false
+            }
+            if let paneID = item.session.paneID,
+               openPanes.contains(paneID) || pendingClosePanes.contains(paneID) {
                 return false
             }
             guard let ws = item.workspaceID?.lowercased(), knownWorkspaces.contains(ws) else { return true }

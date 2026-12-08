@@ -1947,6 +1947,65 @@ fn inherit_tap_agent(records: &[Record], metadata: &str) -> String {
     metadata.to_owned()
 }
 
+fn is_tier1_root_record(rec: &Record, records: &[Record]) -> Option<(String, &'static str)> {
+    let state = signal_effective_state(&rec.signal)?;
+    if rec.signal.id == "omg-program-status" {
+        let agent =
+            field(&rec.signal.metadata, ':', "app").and_then(crate::agents::normalize_id)?;
+        let is_bg = match field(&rec.signal.metadata, ':', "phase") {
+            Some("background") => true,
+            Some("foreground") => false,
+            _ => osc7501_is_child_record_in_tracker(Some(&agent), &rec.key, records),
+        };
+        if is_bg {
+            return None;
+        }
+        Some((agent, state))
+    } else if rec.signal.id == TAP {
+        let tap = parse_tap(&rec.signal.metadata, None)?;
+        Some((tap.agent, state))
+    } else {
+        None
+    }
+}
+
+fn purge_stale_background_records(records: &mut Vec<Record>, agent: &str) {
+    let clear_all_bg_contexts = crate::agents::native_tracks_background_work(agent);
+    records.retain(|r| {
+        let r_tier1 = r.signal.id == "omg-program-status" || r.signal.id == TAP;
+        if r_tier1 {
+            return true;
+        }
+        let same_agent = field(&r.signal.metadata, ';', "omg_agent")
+            .and_then(crate::agents::normalize_id)
+            .as_deref()
+            == Some(agent);
+        if !same_agent {
+            return true;
+        }
+        let ctx = field(&r.signal.metadata, ';', "omg_context");
+        if clear_all_bg_contexts {
+            !ctx.is_some_and(|s| !s.is_empty())
+        } else {
+            ctx != Some(SYNTHETIC_BACKGROUND_CONTEXT)
+        }
+    });
+}
+
+fn extract_hook_agent(id: &str, metadata: &str) -> Option<String> {
+    field(metadata, ';', "omg_agent")
+        .and_then(crate::agents::normalize_id)
+        .or_else(|| {
+            id.strip_prefix("omg-agent-")
+                .map(|rest| {
+                    rest.rsplit_once('-')
+                        .and_then(|(prefix, tail)| tail.parse::<i32>().ok().map(|_| prefix))
+                        .unwrap_or(rest)
+                })
+                .and_then(crate::agents::normalize_id)
+        })
+}
+
 impl State {
     pub fn revision(&self) -> u64 {
         self.revision
@@ -2038,7 +2097,11 @@ impl State {
         let before = self.revision;
         if canonical_state == "end" {
             let meta = if let Some(ctx) = context_id.filter(|s| !s.is_empty()) {
-                format!("omg_context={}", encode_percent(ctx))
+                if ctx == "*" {
+                    "omg_context=*".to_owned()
+                } else {
+                    format!("omg_context={}", encode_percent(ctx))
+                }
             } else {
                 String::new()
             };
@@ -2115,7 +2178,16 @@ impl State {
                 } else {
                     self.pending_sync_restore
                 };
-                if let Some(records) = self.pending.take() {
+                if let Some(mut records) = self.pending.take() {
+                    let terminal_t1_agents: Vec<String> = records
+                        .iter()
+                        .filter_map(|r| is_tier1_root_record(r, &records))
+                        .filter(|(_, state)| matches!(*state, "done" | "idle" | "error"))
+                        .map(|(agent, _)| agent)
+                        .collect();
+                    for agent in terminal_t1_agents {
+                        purge_stale_background_records(&mut records, &agent);
+                    }
                     self.records = records;
                     self.revision = self.revision.saturating_add(1);
                     self.last_change_sync_restore = end_is_restore;
@@ -2198,17 +2270,37 @@ impl State {
             } else {
                 id.to_owned()
             };
-            let ended_socket_agent = (!tier1 && explicit_verified_owner.is_some())
-                .then(|| id.strip_prefix("omg-agent-"))
-                .flatten()
-                .map(|rest| {
-                    rest.rsplit_once('-')
-                        .and_then(|(prefix, tail)| tail.parse::<i32>().ok().map(|_| prefix))
-                        .unwrap_or(rest)
-                })
-                .and_then(crate::agents::normalize_id);
+            let ended_hook_agent = (!tier1).then(|| extract_hook_agent(id, metadata)).flatten();
+            let ended_socket_agent = explicit_verified_owner
+                .is_some()
+                .then(|| ended_hook_agent.clone())
+                .flatten();
             let records = self.pending.as_mut().unwrap_or(&mut self.records);
             let before = records.len();
+            let cleared_tier1_root_agents: Vec<String> = if clear {
+                let mut agents: Vec<String> = records
+                    .iter()
+                    .filter(|r| {
+                        r.signal.id == id
+                            && (raw_key.is_empty()
+                                || r.key == raw_key
+                                || r.key.starts_with(&(raw_key.clone() + "/")))
+                    })
+                    .filter_map(|r| is_tier1_root_record(r, records).map(|(agent, _)| agent))
+                    .collect();
+                if raw_key.is_empty() {
+                    if let Some(app) =
+                        field(metadata, ':', "app").and_then(crate::agents::normalize_id)
+                    {
+                        if !agents.iter().any(|a| a == &app) {
+                            agents.push(app);
+                        }
+                    }
+                }
+                agents
+            } else {
+                Vec::new()
+            };
             records.retain(|r| {
                 if native || tap {
                     r.signal.id != id
@@ -2218,6 +2310,27 @@ impl State {
                 } else if let Some(ctx) =
                     field(metadata, ';', "omg_context").filter(|s| !s.is_empty())
                 {
+                    if ended && (ctx == "*" || ctx.eq_ignore_ascii_case("%2A")) {
+                        if r.signal.id == "omg-program-status" || r.signal.id == TAP {
+                            return true;
+                        }
+                        let has_ctx = field(&r.signal.metadata, ';', "omg_context")
+                            .is_some_and(|s| !s.is_empty());
+                        if !has_ctx {
+                            return true;
+                        }
+                        if r.signal.id == id {
+                            return false;
+                        }
+                        if let Some(ref target_agent) = ended_hook_agent {
+                            let same_agent = field(&r.signal.metadata, ';', "omg_agent")
+                                .and_then(crate::agents::normalize_id)
+                                .as_deref()
+                                == Some(target_agent.as_str());
+                            return !same_agent;
+                        }
+                        return true;
+                    }
                     if r.key == raw_key {
                         return false;
                     }
@@ -2255,6 +2368,9 @@ impl State {
                     true
                 }
             });
+            for agent in cleared_tier1_root_agents {
+                purge_stale_background_records(records, &agent);
+            }
             if records.len() != before || in_sync_batch {
                 self.revision = self.revision.saturating_add(1);
             }
@@ -2412,6 +2528,30 @@ impl State {
             && (explicit_verified_owner.is_some_and(|(_, g)| g)
                 || field(&effective_metadata, ';', "omg_liveness") == Some("pgid"));
 
+        // Ignore late-arriving live Tier 2 background `working` signals when the
+        // same agent already has a Tier 1 root record in `done`/`idle`/`error`
+        // and either the agent natively tracks background work (e.g. Antigravity)
+        // or the signal is the synthetic `_bg` sentinel.
+        if !in_sync_batch
+            && !tier1
+            && new_state == Some("working")
+            && (incoming_context.is_some() || is_background)
+        {
+            if let Some(agent) = hook_agent.as_deref() {
+                let should_ignore = crate::agents::native_tracks_background_work(agent)
+                    || incoming_context == Some(SYNTHETIC_BACKGROUND_CONTEXT);
+                if should_ignore
+                    && records.iter().any(|r| {
+                        is_tier1_root_record(r, records).is_some_and(|(a, st)| {
+                            a == agent && matches!(st, "done" | "idle" | "error")
+                        })
+                    })
+                {
+                    return;
+                }
+            }
+        }
+
         // Enforce `needsAttention` lock: prevent out-of-order sibling/tool `working`
         // (or background `working`) on the same Hook record from overwriting an active
         // `needsAttention` until unlocked by user input, explicit `prompt` or
@@ -2497,26 +2637,7 @@ impl State {
                 parsed_tap.as_ref().map(|parsed| parsed.agent.clone())
             };
             if let Some(inc) = incoming_agent.as_deref() {
-                let clear_all_bg_contexts = crate::agents::native_tracks_background_work(inc);
-                records.retain(|r| {
-                    let r_tier1 = r.signal.id == "omg-program-status" || r.signal.id == TAP;
-                    if r_tier1 {
-                        return true;
-                    }
-                    let same_agent = field(&r.signal.metadata, ';', "omg_agent")
-                        .and_then(crate::agents::normalize_id)
-                        .as_deref()
-                        == Some(inc);
-                    if !same_agent {
-                        return true;
-                    }
-                    let ctx = field(&r.signal.metadata, ';', "omg_context");
-                    if clear_all_bg_contexts {
-                        !ctx.is_some_and(|s| !s.is_empty())
-                    } else {
-                        ctx != Some(SYNTHETIC_BACKGROUND_CONTEXT)
-                    }
-                });
+                purge_stale_background_records(records, inc);
             }
         }
 
@@ -5614,10 +5735,11 @@ mod tests {
 
         // 2. Legacy snapshot replay: even if a replayed snapshot still contains Tier 1 `idle`
         //    alongside a stale `_bg` sentinel OR an orphaned named Antigravity worker UUID
-        //    (e.g. a swarm worker killed mid-turn without firing a `Stop` hook), presentation
-        //    must return `idle` instead of background working.
+        //    (e.g. a swarm worker killed mid-turn without firing a `Stop` hook), `SYNC` `end`
+        //    must purge those stale background records so presentation returns `idle` AND a
+        //    subsequent OSC 7501 `working` does not flash `background: true`.
         let mut replay = State::default();
-        replay.consume(false, "omg-sync", "start");
+        replay.consume(false, SYNC, "begin");
         replay.consume(
             false,
             "omg-agent-antigravity-13366",
@@ -5634,10 +5756,25 @@ mod tests {
             "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pid;omg_state=working;omg_phase=background;omg_conversation=root-swarm;omg_context=fc8a5187-8e0a-47b7-8429-681b591bf799",
         );
         replay.consume(false, "omg-program-status", "state=idle:app=antigravity");
-        replay.consume(false, "omg-sync", "end");
+        replay.consume(false, SYNC, "end");
         let replayed = replay.presentation().unwrap();
         assert_eq!(replayed.state, "idle");
         assert!(!replayed.background);
+        assert!(
+            !replay
+                .snapshot()
+                .records
+                .iter()
+                .any(|r| r.metadata.contains("omg_context=")),
+            "SYNC end with Tier 1 idle must purge stale `_bg` and Antigravity sub-context records"
+        );
+        replay.consume(false, "omg-program-status", "state=working:app=antigravity");
+        let next_turn = replay.presentation().unwrap();
+        assert_eq!(next_turn.state, "working");
+        assert!(
+            !next_turn.background,
+            "subsequent OSC 7501 working after SYNC replay must not flash background: true"
+        );
 
         // Live Antigravity Tier 1 `done` also purges orphaned named swarm worker contexts.
         let mut agy_killed = Vt::new(80, 24).unwrap();
@@ -5702,6 +5839,258 @@ mod tests {
                 .iter()
                 .any(|r| r.metadata.contains("omg_context=agent-worker-1")),
             "named subagent context must be preserved across Tier 1 done"
+        );
+    }
+
+    #[test]
+    fn late_tier2_background_working_ignored_after_tier1_done_or_idle_and_clear_purges() {
+        // 1. Late Antigravity PostToolUse (named worker UUID) and late `_bg` arriving
+        //    after Tier 1 `done` or `idle` are dropped/ignored.
+        for tier1_state in ["done", "idle"] {
+            let mut vt = Vt::new(80, 24).unwrap();
+            vt.write(format!("\x1b]7501;state={tier1_state}:app=antigravity\x07").as_bytes());
+            assert_eq!(vt.activity().presentation().unwrap().state, tier1_state);
+
+            let rev_before = vt.activity().revision();
+            let accepted_named = vt.activity_mut().consume_report(
+                "antigravity",
+                "working",
+                44446,
+                true,
+                false,
+                Some("root-swarm"),
+                Some("/tmp"),
+                Some("fc8a5187-8e0a-47b7-8429-681b591bf799"),
+                None,
+                Some("background"),
+                None,
+                None,
+                None,
+            );
+            assert!(
+                !accepted_named,
+                "late Antigravity named worker must be ignored after Tier 1 {tier1_state}"
+            );
+            let accepted_bg = vt.activity_mut().consume_report(
+                "antigravity",
+                "working",
+                44446,
+                true,
+                false,
+                Some("root-swarm"),
+                Some("/tmp"),
+                Some("_bg"),
+                None,
+                Some("background"),
+                None,
+                None,
+                None,
+            );
+            assert!(
+                !accepted_bg,
+                "late Antigravity _bg must be ignored after Tier 1 {tier1_state}"
+            );
+            assert_eq!(vt.activity().revision(), rev_before);
+            let pres = vt.activity().presentation().unwrap();
+            assert_eq!(pres.state, tier1_state);
+            assert!(!pres.background);
+        }
+
+        // 2. Contrast: Claude named subagent arriving after Tier 1 `done`/`idle` is still
+        //    accepted and surfaces as background working, while Claude `_bg` is ignored.
+        let mut claude = Vt::new(80, 24).unwrap();
+        claude.write(b"\x1b]7501;state=done:app=claude-code\x07");
+        assert!(!claude.activity_mut().consume_report(
+            "claude",
+            "working",
+            55556,
+            true,
+            false,
+            Some("root-claude"),
+            Some("/tmp"),
+            Some("_bg"),
+            None,
+            Some("background"),
+            None,
+            None,
+            None,
+        ));
+        assert!(claude.activity_mut().consume_report(
+            "claude",
+            "working",
+            55556,
+            true,
+            false,
+            Some("root-claude"),
+            Some("/tmp"),
+            Some("agent-worker-late"),
+            None,
+            Some("background"),
+            None,
+            None,
+            None,
+        ));
+        let claude_pres = claude.activity().presentation().unwrap();
+        assert_eq!(claude_pres.state, "working");
+        assert!(claude_pres.background);
+
+        // 3. Tier 1 `state=clear` removing a root record also purges `_bg` and Antigravity
+        //    named sub-contexts so clearing Tier 1 never unmasks a zombie background record.
+        let mut clear_vt = Vt::new(80, 24).unwrap();
+        clear_vt.write(b"\x1b]7501;state=working:app=antigravity\x07");
+        clear_vt.activity_mut().consume_report(
+            "antigravity",
+            "working",
+            44447,
+            true,
+            false,
+            Some("root-swarm"),
+            Some("/tmp"),
+            Some("_bg"),
+            None,
+            Some("background"),
+            None,
+            None,
+            None,
+        );
+        clear_vt.activity_mut().consume_report(
+            "antigravity",
+            "working",
+            44447,
+            true,
+            false,
+            Some("root-swarm"),
+            Some("/tmp"),
+            Some("fc8a5187-8e0a-47b7-8429-681b591bf799"),
+            None,
+            Some("background"),
+            None,
+            None,
+            None,
+        );
+        clear_vt.write(b"\x1b]7501;state=clear\x07");
+        assert!(
+            clear_vt.activity().presentation().is_none(),
+            "Tier 1 state=clear must not unmask zombie Antigravity background records"
+        );
+    }
+
+    #[test]
+    fn wildcard_omg_context_end_clears_all_subcontexts_and_preserves_root() {
+        let mut vt = Vt::new(80, 24).unwrap();
+        // Root record for antigravity (no omg_context)
+        vt.activity_mut().consume_report(
+            "antigravity",
+            "done",
+            66661,
+            true,
+            false,
+            Some("root-swarm"),
+            Some("/tmp"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        // Synthetic `_bg` and two named worker UUIDs (including a different PID)
+        vt.activity_mut().consume_report(
+            "antigravity",
+            "working",
+            66661,
+            true,
+            false,
+            Some("root-swarm"),
+            Some("/tmp"),
+            Some("_bg"),
+            None,
+            Some("background"),
+            None,
+            None,
+            None,
+        );
+        vt.activity_mut().consume_report(
+            "antigravity",
+            "working",
+            66661,
+            true,
+            false,
+            Some("root-swarm"),
+            Some("/tmp"),
+            Some("worker-uuid-1"),
+            None,
+            Some("background"),
+            None,
+            None,
+            None,
+        );
+        vt.activity_mut().consume_report(
+            "antigravity",
+            "working",
+            66662,
+            false,
+            false,
+            Some("root-swarm"),
+            Some("/tmp"),
+            Some("worker-uuid-2"),
+            None,
+            Some("background"),
+            None,
+            None,
+            None,
+        );
+        // Unrelated agent sub-context must remain untouched
+        vt.activity_mut().consume_report(
+            "claude",
+            "working",
+            77771,
+            true,
+            false,
+            Some("claude-conv"),
+            Some("/tmp"),
+            Some("claude-worker-1"),
+            None,
+            Some("background"),
+            None,
+            None,
+            None,
+        );
+
+        let cleared = vt.activity_mut().consume_report(
+            "antigravity",
+            "end",
+            66661,
+            true,
+            false,
+            None,
+            None,
+            Some("*"),
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(cleared);
+        let snap = vt.activity().snapshot();
+        assert!(
+            snap.records.iter().any(|r| {
+                r.metadata.contains("omg_agent=antigravity") && !r.metadata.contains("omg_context=")
+            }),
+            "root antigravity record must be preserved"
+        );
+        assert!(
+            !snap.records.iter().any(|r| {
+                r.metadata.contains("omg_agent=antigravity") && r.metadata.contains("omg_context=")
+            }),
+            "all non-empty antigravity sub-contexts must be cleared by omg_context=*"
+        );
+        assert!(
+            snap.records
+                .iter()
+                .any(|r| r.metadata.contains("omg_context=claude-worker-1")),
+            "other agents' sub-contexts must remain intact"
         );
     }
 

@@ -715,4 +715,14 @@ mod tests {
         assert!(resolve_process_argv(&vec_str(&["python3", "-c", "print('claude')"])).is_none());
         assert!(resolve_process_argv(&vec_str(&["node", "-e", "claude"])).is_none());
     }
+
+    #[test]
+    fn native_tracks_background_work_matches_agent_capabilities() {
+        assert!(native_tracks_background_work("antigravity"));
+        assert!(native_tracks_background_work("agy"));
+        assert!(!native_tracks_background_work("claude"));
+        assert!(!native_tracks_background_work("claude-code"));
+        assert!(!native_tracks_background_work("codex"));
+        assert!(!native_tracks_background_work("unknown-tool"));
+    }
 }

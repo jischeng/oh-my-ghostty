@@ -2680,9 +2680,15 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
            nextProgramActivity.state == .done ||
                nextProgramActivity.state == .idle ||
                nextProgramActivity.state == .error,
-           var reducer = agentReducers[surface.id],
-           reducer.clearSyntheticBackgroundSentinel(forSource: nextProgramActivity.source) {
-            agentReducers[surface.id] = reducer
+           var reducer = agentReducers[surface.id] {
+            let clearsAllBackgroundContexts = SupportedAgent(rawValue: nextProgramActivity.source)?
+                .definition.nativeOSC7501TracksBackground == true
+            let didClear = clearsAllBackgroundContexts
+                ? reducer.clearBackgroundContexts(forSource: nextProgramActivity.source)
+                : reducer.clearSyntheticBackgroundSentinel(forSource: nextProgramActivity.source)
+            if didClear {
+                agentReducers[surface.id] = reducer
+            }
         }
         if nextProgramActivity?.state == .working,
            nextProgramActivity?.phase != .background,

@@ -342,9 +342,12 @@ struct AgentProgramStatus {
         allowsBackgroundOverTerminal: Bool = true
     ) -> TabActivity? {
         if let program {
+            let agentDefinition = SupportedAgent(rawValue: program.source)?.definition
             let allowsSameAgentHookOverride =
-                SupportedAgent(rawValue: program.source)?
-                    .definition.supportsNativeOSC7501Blocked != true
+                agentDefinition?.supportsNativeOSC7501Blocked != true
+            let canOverrideTerminalWithBackground =
+                allowsBackgroundOverTerminal &&
+                agentDefinition?.nativeOSC7501TracksBackground != true
             let sameAgentBackgroundWork = fallback.flatMap { fb -> TabActivity? in
                 fb.source == program.source &&
                     fb.state == .working &&
@@ -359,7 +362,7 @@ struct AgentProgramStatus {
                     return fallback
                 }
                 if let sameAgentBackgroundWork {
-                    if program.state == .done, allowsBackgroundOverTerminal {
+                    if program.state == .done, canOverrideTerminalWithBackground {
                         return sameAgentBackgroundWork
                     }
                     if program.state == .working,
@@ -374,7 +377,7 @@ struct AgentProgramStatus {
                 if fallback.source != program.source {
                     return fallback
                 }
-                if let sameAgentBackgroundWork, allowsBackgroundOverTerminal {
+                if let sameAgentBackgroundWork, canOverrideTerminalWithBackground {
                     return sameAgentBackgroundWork
                 }
                 if fallback.state == .error, allowsSameAgentHookOverride {

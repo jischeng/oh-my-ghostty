@@ -33,6 +33,7 @@
   "nativeStatus": {
     "osc7501": true,
     "osc7501Blocked": true,
+    "osc7501TracksBackground": true,
     "tap": false
   }
 }

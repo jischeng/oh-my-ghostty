@@ -19,11 +19,16 @@ pub struct NativeStatusCapabilities {
     /// Whether the agent natively emits OSC 7501 `state=blocked`
     /// (`kind=permission|question`) for attention prompts.
     pub osc7501_blocked: bool,
+    /// Whether the agent's root OSC 7501 status stays `working` while any
+    /// background subagent/swarm/task is active, and only transitions to
+    /// `done`/`idle` once the entire session tree is idle.
+    pub osc7501_tracks_background: bool,
 }
 
 impl NativeStatusCapabilities {
     pub const NONE: Self = Self {
         osc7501_blocked: false,
+        osc7501_tracks_background: false,
     };
 }
 
@@ -106,6 +111,7 @@ pub const AGENTS: &[AgentSpec] = &[
         }),
         native_status: NativeStatusCapabilities {
             osc7501_blocked: true,
+            osc7501_tracks_background: true,
         },
     },
     AgentSpec {
@@ -310,6 +316,13 @@ pub const AGENTS: &[AgentSpec] = &[
 /// attention states.
 pub fn native_supports_blocked(raw: &str) -> bool {
     resolve(raw).is_some_and(|spec| spec.native_status.osc7501_blocked)
+}
+
+/// Returns whether the resolved agent's Tier 1 OSC 7501 status stays `working`
+/// while background subagents or swarm workers are running, so Tier 1 `done`
+/// or `idle` authoritatively supersedes any orphaned Tier 2 background records.
+pub fn native_tracks_background_work(raw: &str) -> bool {
+    resolve(raw).is_some_and(|spec| spec.native_status.osc7501_tracks_background)
 }
 
 /// Resolves a raw agent identifier, executable name, or alias to its canonical `AgentSpec`.

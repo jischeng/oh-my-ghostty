@@ -773,26 +773,51 @@ struct AgentProgramStatusTests {
         #expect(bgReducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity") == false)
         #expect(bgReducer.currentActivity?.state == .done)
 
-        // Named background subagent contexts still surface over Tier 1 `done`/`idle`.
+        // For Antigravity (`nativeOSC7501TracksBackground == true`), even an orphaned named
+        // subagent context (e.g. a killed swarm worker that never emitted `Stop`) must NOT
+        // override Tier 1 `done`/`idle`, while still surfacing purple when Tier 1 is `working`.
         _ = bgReducer.consume(.init(
             action: .start,
             id: "omg-agent-antigravity-4242",
-            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=sub-named;omg_phase=background"
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=sub-killed;omg_phase=background"
         ))
         #expect(bgReducer.hasExplicitBackgroundWork(forSource: "antigravity") == true)
-        let namedOverIdle = AgentProgramStatus.preferredActivity(
+        let killedWorkerWhileWorking = AgentProgramStatus.preferredActivity(
+            program: agyWorking,
+            fallback: bgReducer.currentActivity,
+            hasStoppedRootHook: bgReducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity"),
+            allowsBackgroundOverTerminal: bgReducer.hasExplicitBackgroundWork(forSource: "antigravity")
+        )
+        #expect(killedWorkerWhileWorking?.state == .working)
+        #expect(killedWorkerWhileWorking?.phase == .background)
+        let killedWorkerOverIdle = AgentProgramStatus.preferredActivity(
             program: agyIdle,
             fallback: bgReducer.currentActivity,
             hasStoppedRootHook: bgReducer.hasStoppedRootWithBackgroundWork(forSource: "antigravity"),
             allowsBackgroundOverTerminal: bgReducer.hasExplicitBackgroundWork(forSource: "antigravity")
         )
+        #expect(killedWorkerOverIdle?.state == .idle)
+        #expect(killedWorkerOverIdle?.phase == nil)
+        #expect(bgReducer.clearBackgroundContexts(forSource: "antigravity") == true)
+        #expect(bgReducer.hasExplicitBackgroundWork(forSource: "antigravity") == false)
+
+        // Contrast: for agents whose Tier 1 does not track background subagents (e.g. Claude),
+        // named background subagent contexts still surface over Tier 1 `done`/`idle`.
+        var claudeReducer = AgentContextSignalReducer()
+        _ = claudeReducer.consume(.init(
+            action: .start,
+            id: "omg-agent-claude-9001",
+            metadata: "type=app;omg_agent=claude;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=sub-named;omg_phase=background"
+        ))
+        let claudeIdle = makeActivity(source: "claude", state: .idle)
+        let namedOverIdle = AgentProgramStatus.preferredActivity(
+            program: claudeIdle,
+            fallback: claudeReducer.currentActivity,
+            hasStoppedRootHook: claudeReducer.hasStoppedRootWithBackgroundWork(forSource: "claude"),
+            allowsBackgroundOverTerminal: claudeReducer.hasExplicitBackgroundWork(forSource: "claude")
+        )
         #expect(namedOverIdle?.state == .working)
         #expect(namedOverIdle?.phase == .background)
-        _ = bgReducer.consume(.init(
-            action: .end,
-            id: "omg-agent-antigravity-4242",
-            metadata: "omg_context=sub-named"
-        ))
 
         // Clearing `_bg` on root `Stop(fullyIdle: true)` restores root `done`.
         _ = bgReducer.consume(.init(

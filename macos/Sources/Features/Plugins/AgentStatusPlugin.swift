@@ -3226,6 +3226,19 @@ struct AgentContextSignalReducer: Sendable {
         return activities.count != before
     }
 
+    /// Removes all background sub-context records for `source` (both synthetic
+    /// `_bg` sentinels and orphaned named subagent contexts such as a killed
+    /// Antigravity swarm worker that never emitted a `Stop` hook).
+    @discardableResult
+    mutating func clearBackgroundContexts(forSource source: String) -> Bool {
+        let before = activities.count
+        activities.removeAll {
+            $0.activity.source == source &&
+                $0.context != nil
+        }
+        return activities.count != before
+    }
+
     func hasActiveLocalContext(
         for agent: SupportedAgent,
         processGroupID: Int,

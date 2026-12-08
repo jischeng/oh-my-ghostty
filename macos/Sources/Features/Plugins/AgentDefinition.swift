@@ -289,16 +289,37 @@ struct AgentDefinition: Codable, Equatable, Sendable {
     struct NativeStatusCapabilities: Codable, Equatable, Sendable {
         let osc7501: Bool
         let osc7501Blocked: Bool
+        let osc7501TracksBackground: Bool
         let tap: Bool
 
         init(
             osc7501: Bool = false,
             osc7501Blocked: Bool = false,
+            osc7501TracksBackground: Bool = false,
             tap: Bool = false
         ) {
             self.osc7501 = osc7501
             self.osc7501Blocked = osc7501Blocked
+            self.osc7501TracksBackground = osc7501TracksBackground
             self.tap = tap
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case osc7501
+            case osc7501Blocked
+            case osc7501TracksBackground
+            case tap
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.osc7501 = try container.decodeIfPresent(Bool.self, forKey: .osc7501) ?? false
+            self.osc7501Blocked = try container.decodeIfPresent(Bool.self, forKey: .osc7501Blocked) ?? false
+            self.osc7501TracksBackground = try container.decodeIfPresent(
+                Bool.self,
+                forKey: .osc7501TracksBackground
+            ) ?? false
+            self.tap = try container.decodeIfPresent(Bool.self, forKey: .tap) ?? false
         }
     }
 
@@ -323,6 +344,10 @@ struct AgentDefinition: Codable, Equatable, Sendable {
 
     var supportsNativeOSC7501Blocked: Bool {
         nativeStatus?.osc7501Blocked == true
+    }
+
+    var nativeOSC7501TracksBackground: Bool {
+        nativeStatus?.osc7501TracksBackground == true
     }
 
     var iconScale: CGFloat {
@@ -362,7 +387,12 @@ struct AgentDefinition: Codable, Equatable, Sendable {
                 events: []
             ),
             nativeStatus: agent == .antigravity
-                ? .init(osc7501: true, osc7501Blocked: true, tap: false)
+                ? .init(
+                    osc7501: true,
+                    osc7501Blocked: true,
+                    osc7501TracksBackground: true,
+                    tap: false
+                )
                 : nil,
             status: nil,
             titleStatus: nil

@@ -370,10 +370,15 @@ impl Snapshot {
                 }
             }
             if matches!(t1.state, "done" | "idle") {
-                if let Some((bg, _)) = t2_candidates.iter().rev().find(|(t2, synthetic_bg)| {
-                    !*synthetic_bg && t2.agent == t1.agent && t2.state == "working" && t2.background
-                }) {
-                    return Some(bg.clone());
+                if !crate::agents::native_tracks_background_work(&t1.agent) {
+                    if let Some((bg, _)) = t2_candidates.iter().rev().find(|(t2, synthetic_bg)| {
+                        !*synthetic_bg
+                            && t2.agent == t1.agent
+                            && t2.state == "working"
+                            && t2.background
+                    }) {
+                        return Some(bg.clone());
+                    }
                 }
             } else if t1.state == "working" && !t1.background {
                 if let Some((bg, _)) = t2_candidates
@@ -2476,11 +2481,11 @@ impl State {
             }
         }
 
-        // When a Tier 1 root record reaches `done`, `idle`, or `error`, drop any
-        // synthetic `_bg` background sentinel for the same agent. Unlike named
-        // subagent contexts (which clear via their own `SubagentStop` hook), `_bg`
-        // is only a placeholder for Antigravity `Stop(fullyIdle: false)` and must
-        // never outlive Tier 1 completing or returning to idle.
+        // When a Tier 1 root record reaches `done`, `idle`, or `error`:
+        // - Always drop synthetic `_bg` background sentinels for the same agent.
+        // - For agents whose Tier 1 OSC 7501 tracks background work (e.g. Antigravity),
+        //   also drop any orphaned named background sub-context records (such as a swarm
+        //   worker killed mid-turn without firing a `Stop` hook).
         if !in_sync_batch
             && tier1
             && !is_background
@@ -2492,6 +2497,7 @@ impl State {
                 parsed_tap.as_ref().map(|parsed| parsed.agent.clone())
             };
             if let Some(inc) = incoming_agent.as_deref() {
+                let clear_all_bg_contexts = crate::agents::native_tracks_background_work(inc);
                 records.retain(|r| {
                     let r_tier1 = r.signal.id == "omg-program-status" || r.signal.id == TAP;
                     if r_tier1 {
@@ -2501,9 +2507,15 @@ impl State {
                         .and_then(crate::agents::normalize_id)
                         .as_deref()
                         == Some(inc);
-                    let is_synthetic_bg = field(&r.signal.metadata, ';', "omg_context")
-                        == Some(SYNTHETIC_BACKGROUND_CONTEXT);
-                    !(same_agent && is_synthetic_bg)
+                    if !same_agent {
+                        return true;
+                    }
+                    let ctx = field(&r.signal.metadata, ';', "omg_context");
+                    if clear_all_bg_contexts {
+                        !ctx.is_some_and(|s| !s.is_empty())
+                    } else {
+                        ctx != Some(SYNTHETIC_BACKGROUND_CONTEXT)
+                    }
                 });
             }
         }
@@ -5600,8 +5612,10 @@ mod tests {
         assert_eq!(idle.state, "idle");
         assert!(!idle.background);
 
-        // 2. Legacy snapshot replay: even if a replayed snapshot still contains both
-        //    Tier 1 `idle` and a stale `_bg` record, presentation must not show background working.
+        // 2. Legacy snapshot replay: even if a replayed snapshot still contains Tier 1 `idle`
+        //    alongside a stale `_bg` sentinel OR an orphaned named Antigravity worker UUID
+        //    (e.g. a swarm worker killed mid-turn without firing a `Stop` hook), presentation
+        //    must return `idle` instead of background working.
         let mut replay = State::default();
         replay.consume(false, "omg-sync", "start");
         replay.consume(
@@ -5614,11 +5628,48 @@ mod tests {
             "omg-agent-antigravity-13366",
             "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pid;omg_state=working;omg_phase=background;omg_conversation=root-swarm;omg_context=_bg",
         );
+        replay.consume(
+            false,
+            "omg-agent-antigravity-13366",
+            "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pid;omg_state=working;omg_phase=background;omg_conversation=root-swarm;omg_context=fc8a5187-8e0a-47b7-8429-681b591bf799",
+        );
         replay.consume(false, "omg-program-status", "state=idle:app=antigravity");
         replay.consume(false, "omg-sync", "end");
         let replayed = replay.presentation().unwrap();
         assert_eq!(replayed.state, "idle");
         assert!(!replayed.background);
+
+        // Live Antigravity Tier 1 `done` also purges orphaned named swarm worker contexts.
+        let mut agy_killed = Vt::new(80, 24).unwrap();
+        agy_killed.write(b"\x1b]7501;state=working:app=antigravity\x07");
+        agy_killed.activity_mut().consume_report(
+            "antigravity",
+            "working",
+            44445,
+            true,
+            false,
+            Some("root-swarm"),
+            Some("/tmp"),
+            Some("fc8a5187-8e0a-47b7-8429-681b591bf799"),
+            None,
+            Some("background"),
+            None,
+            None,
+            None,
+        );
+        agy_killed.write(b"\x1b]7501;state=done:app=antigravity\x07");
+        let agy_killed_done = agy_killed.activity().presentation().unwrap();
+        assert_eq!(agy_killed_done.state, "done");
+        assert!(!agy_killed_done.background);
+        assert!(
+            !agy_killed
+                .activity()
+                .snapshot()
+                .records
+                .iter()
+                .any(|r| r.metadata.contains("fc8a5187-8e0a-47b7-8429-681b591bf799")),
+            "Antigravity Tier 1 done must purge orphaned named swarm worker context"
+        );
 
         // 3. Contrast: a real named subagent context still surfaces over Tier 1 `done`/`idle`
         //    until its own SubagentStop clears it.

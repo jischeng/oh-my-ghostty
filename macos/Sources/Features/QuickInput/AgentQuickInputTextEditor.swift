@@ -64,7 +64,8 @@ struct AgentQuickInputTextEditor: NSViewRepresentable {
             width: 0,
             height: CGFloat.greatestFiniteMagnitude
         )
-        editor.layoutManager?.allowsNonContiguousLayout = true
+        editor.layoutManager?.allowsNonContiguousLayout = false
+        editor.layoutManager?.usesFontLeading = false
         editor.string = text
         configureTypography(for: editor, coordinator: context.coordinator, force: true)
         editor.onPasteImage = onPasteImage

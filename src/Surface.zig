@@ -1332,6 +1332,16 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
             };
         },
 
+        .omg_resize_redraw_settled => {
+            _ = self.rt_app.performAction(
+                .{ .surface = self },
+                .omg_resize_redraw_settled,
+                {},
+            ) catch |err| {
+                log.warn("apprt failed omg_resize_redraw_settled notification err={}", .{err});
+            };
+        },
+
         .present_surface => try self.presentSurface(),
 
         .password_input => |v| try self.passwordInput(v),
@@ -3719,6 +3729,7 @@ pub fn setHibernationEligible(self: *Surface, eligible: bool) void {
 /// OMG: Temporarily freezes renderer frame rebuilds while keeping the last
 /// rendered frame on screen (e.g. during QuickInput external-editor roundtrips).
 pub fn setRenderFreeze(self: *Surface, frozen: bool) void {
+    self.io.setRenderFreezeActive(frozen);
     if (self.renderer.setRenderFreeze(global.io(), frozen)) {
         self.queueRender() catch |err|
             log.warn("failed to wake renderer after render unfreeze err={}", .{err});

@@ -819,7 +819,13 @@ pub fn resetSynchronizedOutput(self: *Termio) void {
         _ = self.terminal_stream.handler.tuiWipeHoldIsActive();
     }
     self.terminal.modes.set(.synchronized_output, false);
+    self.terminal_stream.handler.maybeNotifyResizeRedrawSettled();
     self.renderer_wakeup.notify() catch {};
+}
+
+/// Record whether the host currently holds a `renderFreeze` lease on this surface.
+pub fn setRenderFreezeActive(self: *Termio, frozen: bool) void {
+    self.terminal_stream.handler.render_freeze_active.store(frozen, .release);
 }
 
 /// Clear the screen.
@@ -987,6 +993,7 @@ fn processOutputLocked(self: *Termio, buf: []const u8) void {
             self.mailbox.send(.{ .resize_commit = self.size }, self.renderer_state.mutex);
             self.terminal_stream.handler.termio_messaged = true;
         }
+        self.terminal_stream.handler.maybeNotifyResizeRedrawSettled();
     }
 
     // If our stream handling caused messages to be sent to the mailbox
@@ -1102,7 +1109,6 @@ test "Termio: resetSynchronizedOutput releases held sync output without dropping
         .cols = 40,
         .rows = 10,
     });
-    errdefer term.deinit(alloc);
 
     var mutex: std.Io.Mutex = .init;
     var renderer_state: renderer.State = .{
@@ -1110,10 +1116,8 @@ test "Termio: resetSynchronizedOutput releases held sync output without dropping
         .terminal = &term,
     };
     var renderer_mailbox: renderer.Thread.Mailbox = .{};
-    var wakeup = try xev.Async.init();
-    errdefer wakeup.deinit();
-    var mailbox = try termio.Mailbox.initSPSC(alloc);
-    errdefer mailbox.deinit(alloc);
+    const wakeup = try xev.Async.init();
+    const mailbox = try termio.Mailbox.initSPSC(alloc);
 
     var io: Termio = .{
         .alloc = alloc,
@@ -1220,7 +1224,6 @@ test "Termio: resetSynchronizedOutput releases tui_wipe_hold, processOutput rene
         .cols = 40,
         .rows = 10,
     });
-    errdefer term.deinit(alloc);
 
     var mutex: std.Io.Mutex = .init;
     var renderer_state: renderer.State = .{
@@ -1228,10 +1231,8 @@ test "Termio: resetSynchronizedOutput releases tui_wipe_hold, processOutput rene
         .terminal = &term,
     };
     var renderer_mailbox: renderer.Thread.Mailbox = .{};
-    var wakeup = try xev.Async.init();
-    errdefer wakeup.deinit();
-    var mailbox = try termio.Mailbox.initSPSC(alloc);
-    errdefer mailbox.deinit(alloc);
+    const wakeup = try xev.Async.init();
+    const mailbox = try termio.Mailbox.initSPSC(alloc);
 
     var io: Termio = .{
         .alloc = alloc,
@@ -1336,7 +1337,6 @@ test "Termio: requiresCommittedDockResizeLocked distinguishes plain shell from i
         .cols = 40,
         .rows = 10,
     });
-    errdefer term.deinit(alloc);
 
     var mutex: std.Io.Mutex = .init;
     var renderer_state: renderer.State = .{
@@ -1344,10 +1344,8 @@ test "Termio: requiresCommittedDockResizeLocked distinguishes plain shell from i
         .terminal = &term,
     };
     var renderer_mailbox: renderer.Thread.Mailbox = .{};
-    var wakeup = try xev.Async.init();
-    errdefer wakeup.deinit();
-    var mailbox = try termio.Mailbox.initSPSC(alloc);
-    errdefer mailbox.deinit(alloc);
+    const wakeup = try xev.Async.init();
+    const mailbox = try termio.Mailbox.initSPSC(alloc);
 
     var io: Termio = .{
         .alloc = alloc,
@@ -1468,4 +1466,103 @@ test "Termio: requiresCommittedDockResizeLocked distinguishes plain shell from i
     while (io.mailbox.spsc.queue.pop(global.io())) |msg| msg.deinit();
     io.visual_dock_auto_committed = false;
     try testing.expect(!io.requiresCommittedDockResizeLocked());
+}
+
+test "Termio: awaiting_resize_redraw waits for DEC 2026 and post_resize hold to settle" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+
+    var term = try terminalpkg.Terminal.init(testing.io, alloc, .{
+        .cols = 40,
+        .rows = 10,
+    });
+
+    var mutex: std.Io.Mutex = .init;
+    var renderer_state: renderer.State = .{
+        .mutex = &mutex,
+        .terminal = &term,
+    };
+    var renderer_mailbox: renderer.Thread.Mailbox = .{};
+    const wakeup = try xev.Async.init();
+    const mailbox = try termio.Mailbox.initSPSC(alloc);
+
+    var io: Termio = .{
+        .alloc = alloc,
+        .backend = undefined,
+        .config = undefined,
+        .terminal = term,
+        .renderer_state = &renderer_state,
+        .renderer_wakeup = wakeup,
+        .renderer_mailbox = &renderer_mailbox,
+        .surface_mailbox = undefined,
+        .size = .{
+            .screen = .{ .width = 400, .height = 200 },
+            .cell = .{ .width = 10, .height = 20 },
+            .padding = .{},
+        },
+        .mailbox = mailbox,
+        .terminal_stream = undefined,
+    };
+    io.renderer_state.terminal = &io.terminal;
+    io.terminal_stream = .init(.{
+        .allocator = alloc,
+        .handler = .{
+            .alloc = alloc,
+            .remote_session = false,
+            .size = &io.size,
+            .terminal = &io.terminal,
+            .termio_mailbox = &io.mailbox,
+            .surface_mailbox = undefined,
+            .renderer_state = io.renderer_state,
+            .renderer_mailbox = io.renderer_mailbox,
+            .renderer_wakeup = io.renderer_wakeup,
+            .enquiry_response = "",
+            .osc_color_report_format = .none,
+            .clipboard_write = .deny,
+        },
+    });
+    defer {
+        io.terminal_stream.deinit();
+        io.renderer_wakeup.deinit();
+        io.terminal.deinit(alloc);
+        io.mailbox.deinit(alloc);
+    }
+
+    // Note: keep `render_freeze_active` false in unit test where `surface_mailbox` is undefined,
+    // and verify the `awaiting_resize_redraw` state machine directly.
+    io.setRenderFreezeActive(false);
+
+    // Populate primary screen so post_resize blank-wipe hold can trigger.
+    io.processOutput("line1\r\nline2\r\nline3\r\nline4\r\nline5\r\n");
+    try io.resizeVisual(.{
+        .screen = .{ .width = 400, .height = 160 },
+        .cell = .{ .width = 10, .height = 20 },
+        .padding = .{},
+    }, false);
+    io.terminal_stream.handler.noteChildResizeCommitted();
+    try testing.expect(io.terminal_stream.handler.awaiting_resize_redraw);
+
+    // 1. Incomplete DEC 2026 frame keeps `awaiting_resize_redraw` armed.
+    io.processOutput("\x1b[?2026h\x1b[2J\x1b[H");
+    try testing.expect(io.terminal.modes.get(.synchronized_output));
+    try testing.expect(io.terminal_stream.handler.awaiting_resize_redraw);
+
+    // 2. Closing DEC 2026 on a blank screen engages `post_resize.held_sync_output`,
+    // keeping `awaiting_resize_redraw` armed until Phase 2 repaints.
+    io.processOutput("\x1b[?2026l");
+    try testing.expect(io.terminal_stream.handler.post_resize.held_sync_output);
+    try testing.expect(io.terminal_stream.handler.awaiting_resize_redraw);
+
+    // 3. Phase 2 repaint clears `held_sync_output` and settles `awaiting_resize_redraw`.
+    io.processOutput("\x1b[?2026h\x1b[Hrow1\r\nrow2\r\nrow3\r\nrow4\r\nrow5\x1b[?2026l");
+    try testing.expect(!io.terminal.modes.get(.synchronized_output));
+    try testing.expect(!io.terminal_stream.handler.post_resize.held_sync_output);
+    try testing.expect(!io.terminal_stream.handler.awaiting_resize_redraw);
+
+    // 4. Alternate screen (where `post_resize` is inactive) also arms and settles on redraw.
+    io.processOutput("\x1b[?1049h");
+    io.terminal_stream.handler.noteChildResizeCommitted();
+    try testing.expect(io.terminal_stream.handler.awaiting_resize_redraw);
+    io.processOutput("\x1b[Halt-screen-redraw");
+    try testing.expect(!io.terminal_stream.handler.awaiting_resize_redraw);
 }

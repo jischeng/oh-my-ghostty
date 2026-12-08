@@ -900,6 +900,21 @@ extension Ghostty {
                 }
                 return true
 
+            case GHOSTTY_ACTION_OMG_RESIZE_REDRAW_SETTLED:
+                guard target.tag == GHOSTTY_TARGET_SURFACE,
+                      let surface = target.target.surface,
+                      let view = self.surfaceView(from: surface) else { return false }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        view.handlePostResizeRedrawSettled()
+                    }
+                } else {
+                    DispatchQueue.main.async { [weak view] in
+                        view?.handlePostResizeRedrawSettled()
+                    }
+                }
+                return true
+
             case GHOSTTY_ACTION_COMMAND_FINISHED:
                 commandFinished(app, target: target, v: action.action.command_finished)
 

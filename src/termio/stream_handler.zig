@@ -117,6 +117,13 @@ pub const StreamHandler = struct {
     /// Coalesces non-resize TUI two-phase blank wipes (`Ctrl+O`) inside DEC 2026.
     tui_wipe_hold: TuiWipeHoldState = .{},
 
+    /// True while the host holds a `renderFreeze` lease on this surface.
+    render_freeze_active: std.atomic.Value(bool) = .init(false),
+
+    /// Set when a child resize (`SIGWINCH` / in-band size report) is committed
+    /// and cleared once the first settled redraw completes.
+    awaiting_resize_redraw: bool = false,
+
     /// Maximum byte budget for unknown OSC sequences forwarded via `osc_unknown`
     /// (used for OSC 26 / TAP). Sequences exceeding this limit arrive with
     /// `truncated = true` and are dropped.
@@ -2458,6 +2465,7 @@ pub const StreamHandler = struct {
     /// Refresh the bounded post-resize windows at the exact moment `SIGWINCH` is
     /// sent to the child PTY after live-resize coalescing completes.
     pub fn noteChildResizeCommitted(self: *StreamHandler) void {
+        self.awaiting_resize_redraw = true;
         if (!self.post_resize.active) return;
         if (self.terminal.screens.active_key != .primary) {
             self.cancelPostResize();
@@ -2828,6 +2836,20 @@ pub const StreamHandler = struct {
             return;
         }
         self.post_resize = .{};
+    }
+
+    /// Emit `.omg_resize_redraw_settled` once the first settled redraw after
+    /// a committed child resize completes (outside DEC 2026 and post-resize
+    /// blank-wipe holds) while the host holds `render_freeze_active`.
+    pub fn maybeNotifyResizeRedrawSettled(self: *StreamHandler) void {
+        if (!self.awaiting_resize_redraw) return;
+        if (self.terminal.modes.get(.synchronized_output)) return;
+        if (self.post_resize.held_sync_output) return;
+        if (self.tui_wipe_hold.held_sync_output) return;
+        self.awaiting_resize_redraw = false;
+        if (self.render_freeze_active.load(.acquire)) {
+            self.surfaceMessageWriter(.omg_resize_redraw_settled);
+        }
     }
 
     pub fn finishPostResize(self: *StreamHandler) void {

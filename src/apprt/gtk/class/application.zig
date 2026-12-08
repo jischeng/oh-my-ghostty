@@ -764,6 +764,7 @@ pub const Application = extern struct {
             .command_history_changed,
             .omg_link_check,
             .omg_open_path_candidates,
+            .omg_resize_redraw_settled,
             => {},
 
             .prompt_title => return Action.promptTitle(target, value),

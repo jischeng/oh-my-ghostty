@@ -183,6 +183,9 @@ pub const Message = union(enum) {
     /// The scrollbar state changed for the surface.
     scrollbar: terminal.Scrollbar,
 
+    /// OMG: first settled redraw after a committed child resize completed.
+    omg_resize_redraw_settled: void,
+
     /// Search progress update
     search_total: ?usize,
 

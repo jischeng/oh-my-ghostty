@@ -306,7 +306,14 @@ extension Ghostty {
         /// Test hook invoked whenever the effective render-freeze state changes (`0 -> 1` or `1 -> 0`).
         var onRenderFreezeChangeForTesting: ((Bool) -> Void)?
 
-        private var renderFreezeTokens: [UUID: DispatchWorkItem] = [:]
+        private struct RenderFreezeEntry {
+            let timeoutItem: DispatchWorkItem
+            let releaseOnPostResizeSettle: Bool
+        }
+
+        private var renderFreezeTokens: [UUID: RenderFreezeEntry] = [:]
+        private var postResizeSettleWaiters: [UUID: () -> Void] = [:]
+        private(set) var postResizeSettleGeneration: UInt64 = 0
         private var isRenderFrozen = false
 
         /// Acquires a tokenized render-freeze lease on this surface.
@@ -314,13 +321,19 @@ extension Ghostty {
         /// and automatically releases this token after `timeout` seconds as a hard safety ceiling.
         @MainActor
         @discardableResult
-        func acquireRenderFreeze(timeout: TimeInterval) -> UUID {
+        func acquireRenderFreeze(
+            timeout: TimeInterval,
+            releaseOnPostResizeSettle: Bool = true
+        ) -> UUID {
             let token = UUID()
             let clampedTimeout = max(0, timeout)
             let timeoutItem = DispatchWorkItem { [weak self] in
                 self?.releaseRenderFreeze(token)
             }
-            renderFreezeTokens[token] = timeoutItem
+            renderFreezeTokens[token] = RenderFreezeEntry(
+                timeoutItem: timeoutItem,
+                releaseOnPostResizeSettle: releaseOnPostResizeSettle
+            )
             DispatchQueue.main.asyncAfter(deadline: .now() + clampedTimeout, execute: timeoutItem)
             updateRenderFreezeStateIfNeeded()
             return token
@@ -330,37 +343,118 @@ extension Ghostty {
         /// freeze (`1 -> 0 -> 1` gap), or acquires a new token if it already expired.
         @MainActor
         @discardableResult
-        func renewOrAcquireRenderFreeze(_ token: UUID?, timeout: TimeInterval) -> UUID {
-            if let token, let existingItem = renderFreezeTokens[token] {
-                existingItem.cancel()
+        func renewOrAcquireRenderFreeze(
+            _ token: UUID?,
+            timeout: TimeInterval,
+            releaseOnPostResizeSettle: Bool = true
+        ) -> UUID {
+            if let token, let existingEntry = renderFreezeTokens[token] {
+                existingEntry.timeoutItem.cancel()
                 let clampedTimeout = max(0, timeout)
                 let timeoutItem = DispatchWorkItem { [weak self] in
                     self?.releaseRenderFreeze(token)
                 }
-                renderFreezeTokens[token] = timeoutItem
+                renderFreezeTokens[token] = RenderFreezeEntry(
+                    timeoutItem: timeoutItem,
+                    releaseOnPostResizeSettle: releaseOnPostResizeSettle
+                )
                 DispatchQueue.main.asyncAfter(deadline: .now() + clampedTimeout, execute: timeoutItem)
                 return token
             }
-            return acquireRenderFreeze(timeout: timeout)
+            return acquireRenderFreeze(
+                timeout: timeout,
+                releaseOnPostResizeSettle: releaseOnPostResizeSettle
+            )
         }
 
         /// Releases a previously acquired render-freeze token.
         /// Transitions Zig `render_freeze` to `false` only when active tokens reach `0`.
         @MainActor
         func releaseRenderFreeze(_ token: UUID) {
-            guard let item = renderFreezeTokens.removeValue(forKey: token) else { return }
-            item.cancel()
+            guard let entry = renderFreezeTokens.removeValue(forKey: token) else { return }
+            entry.timeoutItem.cancel()
             updateRenderFreezeStateIfNeeded()
+        }
+
+        /// Releases active post-resize render-freeze leases and wakes any QuickInput
+        /// settle waiters when Zig reports that the first settled redraw after a
+        /// committed child resize has completed.
+        @MainActor
+        func handlePostResizeRedrawSettled() {
+            postResizeSettleGeneration &+= 1
+            let waiters = Array(postResizeSettleWaiters.values)
+            postResizeSettleWaiters.removeAll()
+            for resume in waiters {
+                resume()
+            }
+
+            let tokensToRelease = renderFreezeTokens.compactMap { key, entry in
+                entry.releaseOnPostResizeSettle ? key : nil
+            }
+            guard !tokensToRelease.isEmpty else { return }
+            for token in tokensToRelease {
+                if let entry = renderFreezeTokens.removeValue(forKey: token) {
+                    entry.timeoutItem.cancel()
+                }
+            }
+            updateRenderFreezeStateIfNeeded()
+        }
+
+        /// Waits until `postResizeSettleGeneration` advances past `generation` or
+        /// `timeout` elapses, whichever comes first.
+        @MainActor
+        func waitForPostResizeSettle(since generation: UInt64, timeout: Duration) async {
+            guard postResizeSettleGeneration == generation, timeout > .zero else { return }
+            let waiterID = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    guard postResizeSettleGeneration == generation else {
+                        continuation.resume()
+                        return
+                    }
+                    var resumed = false
+                    let resumeOnce: @MainActor () -> Void = { [weak self] in
+                        guard !resumed else { return }
+                        resumed = true
+                        self?.postResizeSettleWaiters.removeValue(forKey: waiterID)
+                        continuation.resume()
+                    }
+                    postResizeSettleWaiters[waiterID] = resumeOnce
+                    let timeoutSeconds = Double(timeout.components.seconds)
+                        + Double(timeout.components.attoseconds) / 1e18
+                    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, timeoutSeconds)) {
+                        MainActor.assumeIsolated {
+                            resumeOnce()
+                        }
+                    }
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    self?.cancelPostResizeSettleWaiter(waiterID)
+                }
+            }
+        }
+
+        @MainActor
+        private func cancelPostResizeSettleWaiter(_ waiterID: UUID) {
+            if let resume = postResizeSettleWaiters.removeValue(forKey: waiterID) {
+                resume()
+            }
         }
 
         /// Immediately releases all active render-freeze leases on this surface.
         @MainActor
         func releaseAllRenderFreezes() {
+            let waiters = Array(postResizeSettleWaiters.values)
+            postResizeSettleWaiters.removeAll()
+            for resume in waiters {
+                resume()
+            }
             guard !renderFreezeTokens.isEmpty || isRenderFrozen else { return }
-            let items = renderFreezeTokens.values
+            let entries = renderFreezeTokens.values
             renderFreezeTokens.removeAll()
-            for item in items {
-                item.cancel()
+            for entry in entries {
+                entry.timeoutItem.cancel()
             }
             updateRenderFreezeStateIfNeeded()
         }
@@ -809,8 +903,8 @@ extension Ghostty {
         }
 
         deinit {
-            for item in renderFreezeTokens.values {
-                item.cancel()
+            for entry in renderFreezeTokens.values {
+                entry.timeoutItem.cancel()
             }
             renderFreezeTokens.removeAll()
             if isRenderFrozen {

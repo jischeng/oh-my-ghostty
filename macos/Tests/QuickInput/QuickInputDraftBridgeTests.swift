@@ -940,6 +940,30 @@ struct QuickInputDraftBridgeTests {
         #expect(transitions == [true, false, true, false, true, false, true])
         surface.releaseRenderFreeze(sameToken)
         #expect(transitions == [true, false, true, false, true, false, true, false])
+
+        // handlePostResizeRedrawSettled releases post-resize tokens early while
+        // preserving external-editor tokens (`releaseOnPostResizeSettle: false`),
+        // and wakes waitForPostResizeSettle before its fallback timeout.
+        let postResizeToken = surface.acquireRenderFreeze(timeout: 2.0)
+        let editorToken = surface.acquireRenderFreeze(timeout: 2.0, releaseOnPostResizeSettle: false)
+        #expect(transitions == [true, false, true, false, true, false, true, false, true])
+
+        let genBeforeSettle = surface.postResizeSettleGeneration
+        let waitTask = Task { @MainActor in
+            await surface.waitForPostResizeSettle(since: genBeforeSettle, timeout: .seconds(2))
+        }
+        try await Task.sleep(for: .milliseconds(10))
+        surface.handlePostResizeRedrawSettled()
+        await waitTask.value
+        #expect(surface.postResizeSettleGeneration == genBeforeSettle + 1)
+        // Editor token keeps the surface frozen even though postResizeToken was released.
+        #expect(transitions == [true, false, true, false, true, false, true, false, true])
+        // Releasing postResizeToken again is a no-op because handlePostResizeRedrawSettled removed it.
+        surface.releaseRenderFreeze(postResizeToken)
+        #expect(transitions == [true, false, true, false, true, false, true, false, true])
+        // Releasing editorToken now unfreezes.
+        surface.releaseRenderFreeze(editorToken)
+        #expect(transitions == [true, false, true, false, true, false, true, false, true, false])
     }
 
     @Test func quickInputImportFreezeSettleDelayRespectsMinimumAndDockedSlide() {

@@ -382,6 +382,10 @@ pub const Action = union(Key) {
     /// Cmd-click occurred before asynchronous link verification finished.
     omg_open_path_candidates: OmgOpenPathCandidates,
 
+    /// OMG: notify the host that the first settled redraw after a committed
+    /// child resize has completed so post-resize renderFreeze can release early.
+    omg_resize_redraw_settled: void,
+
     /// Sync with: ghostty_action_tag_e
     pub const Key = enum(c_int) {
         quit,
@@ -459,6 +463,7 @@ pub const Action = union(Key) {
         command_history_changed,
         omg_link_check,
         omg_open_path_candidates,
+        omg_resize_redraw_settled,
 
         test "ghostty.h Action.Key" {
             try lib.checkGhosttyHEnum(Key, "GHOSTTY_ACTION_");

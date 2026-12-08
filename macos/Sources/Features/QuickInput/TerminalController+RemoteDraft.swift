@@ -84,7 +84,10 @@ extension TerminalController {
                     root: target.root, generation: target.generation, replacement: text
                 )
                 try checkTarget()
-                freezeToken = surface.acquireRenderFreeze(timeout: Self.quickInputRemoteFreezeTimeout)
+                freezeToken = surface.acquireRenderFreeze(
+                    timeout: Self.quickInputRemoteFreezeTimeout,
+                    releaseOnPostResizeSettle: false
+                )
                 QuickInputDraftBridge.sendKeys(keys, to: terminal)
                 let received = try await QuickInputRemoteDraftBridge.receive(
                     connection: connection, session: target.session, request: request, root: target.root
@@ -111,7 +114,10 @@ extension TerminalController {
                 QuickInputDraftBridge.shared.finish(request)
             }
             try checkTarget()
-            let freezeToken = surface.acquireRenderFreeze(timeout: Self.quickInputLocalFreezeTimeout)
+            let freezeToken = surface.acquireRenderFreeze(
+                timeout: Self.quickInputLocalFreezeTimeout,
+                releaseOnPostResizeSettle: false
+            )
             var releaseFreezeOnExit = true
             defer {
                 if releaseFreezeOnExit {
@@ -244,7 +250,10 @@ extension TerminalController {
                     return
                 }
                 let importForegroundPID = terminal.foregroundPID
-                var freezeToken: UUID? = surface.acquireRenderFreeze(timeout: Self.quickInputRemoteFreezeTimeout)
+                var freezeToken: UUID? = surface.acquireRenderFreeze(
+                    timeout: Self.quickInputRemoteFreezeTimeout,
+                    releaseOnPostResizeSettle: false
+                )
                 @MainActor func releaseFreezeIfNeeded() {
                     if let token = freezeToken {
                         freezeToken = nil

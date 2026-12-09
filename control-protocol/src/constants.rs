@@ -174,6 +174,19 @@ pub mod method {
     pub const SESSION_LIST: &str = "session.list";
     pub const SESSION_ATTACH: &str = "session.attach";
     pub const SESSION_TERMINATE: &str = "session.terminate";
+
+    // v2 Phase 5 unified block & remaining Section 5.3 topology methods
+    pub const TAB_MOVE: &str = "tab.move";
+    pub const PANE_MOVE: &str = "pane.move";
+    pub const PANE_SWAP: &str = "pane.swap";
+    pub const PANE_RESIZE: &str = "pane.resize";
+
+    pub const BLOCK_LIST: &str = "block.list";
+    pub const BLOCK_DESCRIBE: &str = "block.describe";
+    pub const BLOCK_CALL: &str = "block.call";
+    pub const BLOCK_MOVE: &str = "block.move";
+    pub const BLOCK_FLOAT: &str = "block.float";
+    pub const BLOCK_DOCK: &str = "block.dock";
 }
 
 pub const V1_METHODS: &[&str] = &[
@@ -267,6 +280,16 @@ pub const V2_METHODS: &[&str] = &[
     method::SESSION_LIST,
     method::SESSION_ATTACH,
     method::SESSION_TERMINATE,
+    method::TAB_MOVE,
+    method::PANE_MOVE,
+    method::PANE_SWAP,
+    method::PANE_RESIZE,
+    method::BLOCK_LIST,
+    method::BLOCK_DESCRIBE,
+    method::BLOCK_CALL,
+    method::BLOCK_MOVE,
+    method::BLOCK_FLOAT,
+    method::BLOCK_DOCK,
 ];
 
 pub const ALL_METHODS: &[&str] = &[
@@ -347,6 +370,16 @@ pub const ALL_METHODS: &[&str] = &[
     method::SESSION_LIST,
     method::SESSION_ATTACH,
     method::SESSION_TERMINATE,
+    method::TAB_MOVE,
+    method::PANE_MOVE,
+    method::PANE_SWAP,
+    method::PANE_RESIZE,
+    method::BLOCK_LIST,
+    method::BLOCK_DESCRIBE,
+    method::BLOCK_CALL,
+    method::BLOCK_MOVE,
+    method::BLOCK_FLOAT,
+    method::BLOCK_DOCK,
 ];
 
 pub mod topic {

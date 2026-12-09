@@ -1079,3 +1079,392 @@ fn phase4_layer_block_tree_and_session_dtos_and_validation() {
     };
     assert!(widget_block.validate().is_ok());
 }
+
+#[test]
+fn phase5_block_and_topology_schema_and_dtos() {
+    use control_protocol::{
+        method, BlockCallParams, BlockCallResult, BlockContainer, BlockContentInfo,
+        BlockDescribeParams, BlockDescriptor, BlockDockParams, BlockFlavor, BlockFloatParams,
+        BlockFloatResult, BlockListParams, BlockListResult, BlockMoveParams, LayerBlockInfo,
+        LayerBounds, LayerCloseBehavior, LayerEscapePolicy, LayerInfo, LayerOptions,
+        LayerOutsideClickPolicy, PaneMoveParams, PaneResizeParams, PaneSwapParams, TabMoveParams,
+    };
+    use serde_json::json;
+
+    let methods = schema::load_methods_schema();
+    let find_method = |name: &str| {
+        methods
+            .methods
+            .iter()
+            .find(|m| m.name == name)
+            .unwrap_or_else(|| panic!("missing method {name} in methods.json"))
+    };
+
+    assert_eq!(find_method(method::BLOCK_LIST).capability.as_deref(), None);
+    assert_eq!(
+        find_method(method::BLOCK_DESCRIBE).capability.as_deref(),
+        None
+    );
+    assert_eq!(find_method(method::BLOCK_CALL).capability.as_deref(), None);
+    assert_eq!(
+        find_method(method::BLOCK_MOVE).capability.as_deref(),
+        Some("topology.write")
+    );
+    assert_eq!(
+        find_method(method::BLOCK_FLOAT).capability.as_deref(),
+        Some("layer")
+    );
+    assert_eq!(
+        find_method(method::BLOCK_DOCK).capability.as_deref(),
+        Some("topology.write")
+    );
+
+    for topo_method in [
+        method::TAB_MOVE,
+        method::PANE_MOVE,
+        method::PANE_SWAP,
+        method::PANE_RESIZE,
+    ] {
+        let m = find_method(topo_method);
+        assert_eq!(m.since_protocol, 2);
+        assert_eq!(m.capability.as_deref(), Some("topology.write"));
+    }
+
+    // Verify Section 12.1 minimal wire format decodes cleanly into BlockDescriptor
+    let minimal_desc_json = json!({
+        "id": "pane-1",
+        "flavor": "omg.terminal",
+        "container": { "kind": "base", "tab_id": "tab-1" },
+        "label": "tests",
+        "content": { "pane_id": "pane-1", "session_id": "sess-1" }
+    });
+    let minimal_desc: BlockDescriptor = serde_json::from_value(minimal_desc_json).unwrap();
+    assert_eq!(minimal_desc.id, "pane-1");
+    assert_eq!(minimal_desc.flavor, BlockFlavor::Terminal);
+    assert_eq!(
+        minimal_desc.container,
+        BlockContainer::Base {
+            tab_id: "tab-1".to_owned(),
+            pane_id: None,
+        }
+    );
+    assert!(!minimal_desc.is_focused);
+    assert_eq!(minimal_desc.content.pane_id.as_deref(), Some("pane-1"));
+    assert_eq!(minimal_desc.content.session_id.as_deref(), Some("sess-1"));
+
+    // Round-trip base overlay deck block and layer block
+    let editor_desc = BlockDescriptor {
+        id: "block:editor-1".to_owned(),
+        flavor: BlockFlavor::Editor,
+        container: BlockContainer::Base {
+            tab_id: "tab-1".to_owned(),
+            pane_id: Some("pane-1".to_owned()),
+        },
+        label: Some("README.md".to_owned()),
+        is_focused: true,
+        content: BlockContentInfo {
+            pane_id: Some("pane-1".to_owned()),
+            path: Some("/tmp/README.md".to_owned()),
+            line: Some(42),
+            title: Some("README.md".to_owned()),
+            ..BlockContentInfo::default()
+        },
+    };
+    let layer_desc = BlockDescriptor {
+        id: "pane-2".to_owned(),
+        flavor: BlockFlavor::Terminal,
+        container: BlockContainer::Layer {
+            tab_id: "tab-1".to_owned(),
+            layer_id: "layer-1".to_owned(),
+            layer_key: Some("scratch".to_owned()),
+        },
+        label: Some("scratch".to_owned()),
+        is_focused: false,
+        content: BlockContentInfo {
+            pane_id: Some("pane-2".to_owned()),
+            session_id: Some("sess-2".to_owned()),
+            cwd: Some("/tmp".to_owned()),
+            ..BlockContentInfo::default()
+        },
+    };
+
+    let list_res = BlockListResult {
+        blocks: vec![editor_desc.clone(), layer_desc.clone()],
+    };
+    let list_res_json = serde_json::to_value(&list_res).unwrap();
+    assert_eq!(list_res_json["blocks"][0]["container"]["kind"], "base");
+    assert_eq!(list_res_json["blocks"][0]["container"]["pane_id"], "pane-1");
+    assert_eq!(list_res_json["blocks"][1]["container"]["kind"], "layer");
+    assert_eq!(
+        list_res_json["blocks"][1]["container"]["layer_id"],
+        "layer-1"
+    );
+    assert_eq!(
+        serde_json::from_value::<BlockListResult>(list_res_json).unwrap(),
+        list_res
+    );
+
+    // BlockListParams validation
+    let valid_list_p = BlockListParams {
+        tab_id: Some("tab-1".to_owned()),
+        container_kind: Some("layer".to_owned()),
+        layer_id: Some("layer-1".to_owned()),
+        flavor: Some(BlockFlavor::Terminal),
+    };
+    assert!(valid_list_p.validate().is_ok());
+    assert_eq!(
+        serde_json::from_value::<BlockListParams>(serde_json::to_value(&valid_list_p).unwrap())
+            .unwrap(),
+        valid_list_p
+    );
+    assert!(BlockListParams {
+        container_kind: Some("dock".to_owned()),
+        ..BlockListParams::default()
+    }
+    .validate()
+    .is_err());
+
+    // BlockDescribeParams
+    let desc_p = BlockDescribeParams {
+        block_id: "pane-1".to_owned(),
+    };
+    assert!(desc_p.validate().is_ok());
+    assert_eq!(
+        serde_json::from_value::<BlockDescribeParams>(serde_json::to_value(&desc_p).unwrap())
+            .unwrap(),
+        desc_p
+    );
+    assert!(BlockDescribeParams {
+        block_id: "  ".to_owned(),
+    }
+    .validate()
+    .is_err());
+
+    // BlockCallParams / BlockCallResult
+    let call_p = BlockCallParams {
+        block_id: "pane-1".to_owned(),
+        method: "read".to_owned(),
+        params: Some(json!({ "scope": "viewport" })),
+    };
+    assert!(call_p.validate().is_ok());
+    assert_eq!(
+        serde_json::from_value::<BlockCallParams>(serde_json::to_value(&call_p).unwrap()).unwrap(),
+        call_p
+    );
+    assert!(BlockCallParams {
+        block_id: "pane-1".to_owned(),
+        method: "".to_owned(),
+        params: None,
+    }
+    .validate()
+    .is_err());
+
+    let call_r = BlockCallResult {
+        block_id: "pane-1".to_owned(),
+        method: "title".to_owned(),
+        result: json!({ "title": "zsh" }),
+    };
+    assert_eq!(
+        serde_json::from_value::<BlockCallResult>(serde_json::to_value(&call_r).unwrap()).unwrap(),
+        call_r
+    );
+
+    // BlockMoveParams
+    let move_p = BlockMoveParams {
+        block_id: "pane-1".to_owned(),
+        target_tab_id: Some("tab-2".to_owned()),
+        target_pane_id: Some("pane-9".to_owned()),
+        target_layer_id: None,
+        direction: Some("right".to_owned()),
+        focus: true,
+    };
+    assert!(move_p.validate().is_ok());
+    let move_json = serde_json::to_value(&move_p).unwrap();
+    assert!(move_json.get("focus").is_none()); // default true omitted
+    assert_eq!(
+        serde_json::from_value::<BlockMoveParams>(move_json).unwrap(),
+        move_p
+    );
+    assert!(BlockMoveParams {
+        block_id: "pane-1".to_owned(),
+        target_tab_id: None,
+        target_pane_id: Some("pane-2".to_owned()),
+        target_layer_id: Some("layer-1".to_owned()),
+        direction: None,
+        focus: true,
+    }
+    .validate()
+    .is_err());
+    assert!(BlockMoveParams {
+        block_id: "pane-1".to_owned(),
+        target_tab_id: None,
+        target_pane_id: None,
+        target_layer_id: None,
+        direction: None,
+        focus: true,
+    }
+    .validate()
+    .is_err());
+    assert!(BlockMoveParams {
+        block_id: "pane-1".to_owned(),
+        target_tab_id: None,
+        target_pane_id: None,
+        target_layer_id: None,
+        direction: Some("diagonal".to_owned()),
+        focus: true,
+    }
+    .validate()
+    .is_err());
+
+    // BlockFloatParams & BlockFloatResult
+    let float_p = BlockFloatParams {
+        block_id: "pane-1".to_owned(),
+        bounds: Some(LayerBounds::new(0.1, 0.1, 0.8, 0.7)),
+        options: LayerOptions {
+            key: Some("floated-term".to_owned()),
+            focus: false,
+            ..LayerOptions::default()
+        },
+    };
+    assert!(float_p.validate().is_ok());
+    let float_json = serde_json::to_value(&float_p).unwrap();
+    assert_eq!(float_json["block_id"], "pane-1");
+    assert_eq!(float_json["bounds"], json!([0.1, 0.1, 0.8, 0.7]));
+    assert_eq!(float_json["key"], "floated-term");
+    assert_eq!(float_json["focus"], false);
+    assert_eq!(
+        serde_json::from_value::<BlockFloatParams>(float_json).unwrap(),
+        float_p
+    );
+    assert!(BlockFloatParams {
+        block_id: "pane-1".to_owned(),
+        bounds: Some(LayerBounds::new(0.8, 0.0, 0.5, 0.5)),
+        options: LayerOptions::default(),
+    }
+    .validate()
+    .is_err());
+
+    let float_res = BlockFloatResult {
+        block: layer_desc.clone(),
+        layer: LayerInfo {
+            id: "layer-1".to_owned(),
+            tab_id: "tab-1".to_owned(),
+            key: Some("scratch".to_owned()),
+            owner: Some("user".to_owned()),
+            bounds: LayerBounds::new(0.1, 0.1, 0.8, 0.7),
+            z_index: 0,
+            is_focused: true,
+            modal: false,
+            escape: LayerEscapePolicy::Default,
+            outside_click: LayerOutsideClickPolicy::Ignore,
+            on_close: LayerCloseBehavior::Terminate,
+            persist: false,
+            blocks: vec![LayerBlockInfo {
+                id: "pane-2".to_owned(),
+                flavor: BlockFlavor::Terminal,
+                label: Some("scratch".to_owned()),
+                pane_id: Some("pane-2".to_owned()),
+                session_id: Some("sess-2".to_owned()),
+            }],
+        },
+    };
+    assert_eq!(
+        serde_json::from_value::<BlockFloatResult>(serde_json::to_value(&float_res).unwrap())
+            .unwrap(),
+        float_res
+    );
+
+    // BlockDockParams
+    let dock_p = BlockDockParams {
+        block_id: "pane-2".to_owned(),
+        tab_id: Some("tab-1".to_owned()),
+        target_pane_id: Some("pane-1".to_owned()),
+        direction: Some("down".to_owned()),
+        focus: true,
+    };
+    assert!(dock_p.validate().is_ok());
+    assert_eq!(
+        serde_json::from_value::<BlockDockParams>(serde_json::to_value(&dock_p).unwrap()).unwrap(),
+        dock_p
+    );
+    assert!(BlockDockParams {
+        block_id: "pane-2".to_owned(),
+        tab_id: None,
+        target_pane_id: None,
+        direction: Some("sideways".to_owned()),
+        focus: true,
+    }
+    .validate()
+    .is_err());
+
+    // Section 5.3 topology DTOs
+    let tab_move = TabMoveParams {
+        tab_id: "tab-1".to_owned(),
+        window_id: Some("win-2".to_owned()),
+        workspace_id: None,
+        index: Some(0),
+    };
+    assert!(tab_move.validate().is_ok());
+    assert_eq!(
+        serde_json::from_value::<TabMoveParams>(serde_json::to_value(&tab_move).unwrap()).unwrap(),
+        tab_move
+    );
+    assert!(TabMoveParams {
+        tab_id: "tab-1".to_owned(),
+        window_id: None,
+        workspace_id: None,
+        index: None,
+    }
+    .validate()
+    .is_err());
+
+    let pane_move = PaneMoveParams {
+        pane_id: "pane-1".to_owned(),
+        target_tab_id: None,
+        target_pane_id: Some("pane-2".to_owned()),
+        direction: Some("left".to_owned()),
+        focus: false,
+    };
+    assert!(pane_move.validate().is_ok());
+    assert_eq!(
+        serde_json::from_value::<PaneMoveParams>(serde_json::to_value(&pane_move).unwrap())
+            .unwrap(),
+        pane_move
+    );
+
+    let pane_swap = PaneSwapParams {
+        pane_id: "pane-1".to_owned(),
+        target_pane_id: "pane-2".to_owned(),
+    };
+    assert!(pane_swap.validate().is_ok());
+    assert_eq!(
+        serde_json::from_value::<PaneSwapParams>(serde_json::to_value(&pane_swap).unwrap())
+            .unwrap(),
+        pane_swap
+    );
+    assert!(PaneSwapParams {
+        pane_id: "pane-1".to_owned(),
+        target_pane_id: "pane-1".to_owned(),
+    }
+    .validate()
+    .is_err());
+
+    let pane_resize = PaneResizeParams {
+        pane_id: "pane-1".to_owned(),
+        direction: "right".to_owned(),
+        amount: 40,
+    };
+    assert!(pane_resize.validate().is_ok());
+    assert_eq!(
+        serde_json::from_value::<PaneResizeParams>(serde_json::to_value(&pane_resize).unwrap())
+            .unwrap(),
+        pane_resize
+    );
+    assert!(PaneResizeParams {
+        pane_id: "pane-1".to_owned(),
+        direction: "right".to_owned(),
+        amount: 0,
+    }
+    .validate()
+    .is_err());
+}

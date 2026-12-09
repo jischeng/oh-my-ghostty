@@ -693,6 +693,96 @@
       "kind": "request",
       "capability": "topology.write",
       "description": "Terminate a persistent omgd session."
+    },
+    {
+      "name": "tab.move",
+      "family": "tab",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Move a tab to a new index, window, or workspace."
+    },
+    {
+      "name": "pane.move",
+      "family": "pane",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Move a pane to a new split position or tab."
+    },
+    {
+      "name": "pane.swap",
+      "family": "pane",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Swap two panes in place."
+    },
+    {
+      "name": "pane.resize",
+      "family": "pane",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Resize a pane split in a given direction."
+    },
+    {
+      "name": "block.list",
+      "family": "block",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "List unified blocks across base splits, content decks, and floating layers."
+    },
+    {
+      "name": "block.describe",
+      "family": "block",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Describe a single unified block by id."
+    },
+    {
+      "name": "block.call",
+      "family": "block",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Invoke a flavor-specific method on a block (host enforces pane.read/pane.write per sub-method)."
+    },
+    {
+      "name": "block.move",
+      "family": "block",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Move a block within the base split tree or between floating layers."
+    },
+    {
+      "name": "block.float",
+      "family": "block",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "layer",
+      "description": "Move a block from the base split tree into a new floating layer without recreating its terminal surface."
+    },
+    {
+      "name": "block.dock",
+      "family": "block",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Move a block from a floating layer back into the base split tree without recreating its terminal surface."
     }
   ]
 }

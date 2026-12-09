@@ -1536,3 +1536,375 @@ pub struct SessionTerminateResult {
     pub terminated: bool,
     pub session_id: String,
 }
+
+// MARK: - Control Plane v2 Phase 5 Unified Block & Remaining Section 5.3 Topology DTOs
+
+fn validate_split_direction(dir: &str, context: &str) -> Result<(), String> {
+    if matches!(dir, "left" | "right" | "up" | "down") {
+        Ok(())
+    } else {
+        Err(format!(
+            "{context} `direction` must be one of left|right|up|down, got `{dir}`"
+        ))
+    }
+}
+
+/// Container hosting a unified Block: either a Base split tree leaf/deck or a floating Layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BlockContainer {
+    Base {
+        tab_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane_id: Option<String>,
+    },
+    Layer {
+        tab_id: String,
+        layer_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_key: Option<String>,
+    },
+}
+
+/// Flavor-specific metadata describing the content backing a unified Block.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BlockContentInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+}
+
+/// Unified Block descriptor returned by `block.list`, `block.describe`, `block.move`, `block.dock`,
+/// and inside `BlockFloatResult`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockDescriptor {
+    pub id: String,
+    pub flavor: BlockFlavor,
+    pub container: BlockContainer,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub is_focused: bool,
+    #[serde(default)]
+    pub content: BlockContentInfo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BlockListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flavor: Option<BlockFlavor>,
+}
+
+impl BlockListParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(ref kind) = self.container_kind {
+            if !matches!(kind.as_str(), "base" | "layer") {
+                return Err(format!(
+                    "block.list `container_kind` must be one of base|layer, got `{kind}`"
+                ));
+            }
+        }
+        if let Some(ref tab_id) = self.tab_id {
+            if tab_id.trim().is_empty() {
+                return Err("block.list `tab_id` must not be empty".to_owned());
+            }
+        }
+        if let Some(ref layer_id) = self.layer_id {
+            if layer_id.trim().is_empty() {
+                return Err("block.list `layer_id` must not be empty".to_owned());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockListResult {
+    pub blocks: Vec<BlockDescriptor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockDescribeParams {
+    pub block_id: String,
+}
+
+impl BlockDescribeParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.block_id.trim().is_empty() {
+            return Err("block.describe requires a non-empty `block_id`".to_owned());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlockCallParams {
+    pub block_id: String,
+    pub method: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<Value>,
+}
+
+impl BlockCallParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.block_id.trim().is_empty() {
+            return Err("block.call requires a non-empty `block_id`".to_owned());
+        }
+        if self.method.trim().is_empty() {
+            return Err("block.call requires a non-empty `method`".to_owned());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlockCallResult {
+    pub block_id: String,
+    pub method: String,
+    pub result: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockMoveParams {
+    pub block_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_tab_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_pane_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_layer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub focus: bool,
+}
+
+impl BlockMoveParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.block_id.trim().is_empty() {
+            return Err("block.move requires a non-empty `block_id`".to_owned());
+        }
+        if self.target_pane_id.is_some() && self.target_layer_id.is_some() {
+            return Err(
+                "block.move cannot specify both `target_pane_id` and `target_layer_id`".to_owned(),
+            );
+        }
+        if self.target_tab_id.is_none()
+            && self.target_pane_id.is_none()
+            && self.target_layer_id.is_none()
+            && self.direction.is_none()
+        {
+            return Err(
+                "block.move requires at least one of `target_tab_id`, `target_pane_id`, `target_layer_id`, or `direction`"
+                    .to_owned(),
+            );
+        }
+        if let Some(ref tid) = self.target_tab_id {
+            if tid.trim().is_empty() {
+                return Err("block.move `target_tab_id` must not be empty".to_owned());
+            }
+        }
+        if let Some(ref pid) = self.target_pane_id {
+            if pid.trim().is_empty() {
+                return Err("block.move `target_pane_id` must not be empty".to_owned());
+            }
+        }
+        if let Some(ref lid) = self.target_layer_id {
+            if lid.trim().is_empty() {
+                return Err("block.move `target_layer_id` must not be empty".to_owned());
+            }
+        }
+        if let Some(ref dir) = self.direction {
+            validate_split_direction(dir, "block.move")?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlockFloatParams {
+    pub block_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<LayerBounds>,
+    #[serde(flatten)]
+    pub options: LayerOptions,
+}
+
+impl BlockFloatParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.block_id.trim().is_empty() {
+            return Err("block.float requires a non-empty `block_id`".to_owned());
+        }
+        if let Some(ref bounds) = self.bounds {
+            bounds.validate()?;
+        }
+        if let Some(ref k) = self.options.key {
+            if k.trim().is_empty() {
+                return Err("block.float `key` must not be empty".to_owned());
+            }
+        }
+        if let Some(ref k) = self.options.idempotency_key {
+            if k.trim().is_empty() {
+                return Err("block.float `idempotency_key` must not be empty".to_owned());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlockFloatResult {
+    pub block: BlockDescriptor,
+    pub layer: LayerInfo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockDockParams {
+    pub block_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_pane_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub focus: bool,
+}
+
+impl BlockDockParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.block_id.trim().is_empty() {
+            return Err("block.dock requires a non-empty `block_id`".to_owned());
+        }
+        if let Some(ref tid) = self.tab_id {
+            if tid.trim().is_empty() {
+                return Err("block.dock `tab_id` must not be empty".to_owned());
+            }
+        }
+        if let Some(ref pid) = self.target_pane_id {
+            if pid.trim().is_empty() {
+                return Err("block.dock `target_pane_id` must not be empty".to_owned());
+            }
+        }
+        if let Some(ref dir) = self.direction {
+            validate_split_direction(dir, "block.dock")?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabMoveParams {
+    pub tab_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<usize>,
+}
+
+impl TabMoveParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.tab_id.trim().is_empty() {
+            return Err("tab.move requires a non-empty `tab_id`".to_owned());
+        }
+        if self.window_id.is_none() && self.workspace_id.is_none() && self.index.is_none() {
+            return Err(
+                "tab.move requires at least one of `window_id`, `workspace_id`, or `index`"
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneMoveParams {
+    pub pane_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_tab_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_pane_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub focus: bool,
+}
+
+impl PaneMoveParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.pane_id.trim().is_empty() {
+            return Err("pane.move requires a non-empty `pane_id`".to_owned());
+        }
+        if self.target_tab_id.is_none() && self.target_pane_id.is_none() && self.direction.is_none()
+        {
+            return Err(
+                "pane.move requires at least one of `target_tab_id`, `target_pane_id`, or `direction`"
+                    .to_owned(),
+            );
+        }
+        if let Some(ref dir) = self.direction {
+            validate_split_direction(dir, "pane.move")?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneSwapParams {
+    pub pane_id: String,
+    pub target_pane_id: String,
+}
+
+impl PaneSwapParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.pane_id.trim().is_empty() {
+            return Err("pane.swap requires a non-empty `pane_id`".to_owned());
+        }
+        if self.target_pane_id.trim().is_empty() {
+            return Err("pane.swap requires a non-empty `target_pane_id`".to_owned());
+        }
+        if self.pane_id == self.target_pane_id {
+            return Err("pane.swap requires distinct `pane_id` and `target_pane_id`".to_owned());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneResizeParams {
+    pub pane_id: String,
+    pub direction: String,
+    pub amount: u32,
+}
+
+impl PaneResizeParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.pane_id.trim().is_empty() {
+            return Err("pane.resize requires a non-empty `pane_id`".to_owned());
+        }
+        validate_split_direction(&self.direction, "pane.resize")?;
+        if self.amount == 0 {
+            return Err("pane.resize `amount` must be greater than 0".to_owned());
+        }
+        Ok(())
+    }
+}

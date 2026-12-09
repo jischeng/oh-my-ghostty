@@ -1,6 +1,6 @@
 # OMG Lua 可扩展性体系设计（Rex 启发）
 
-- 状态：提案（方向评审中，尚无功能代码）
+- 状态：已确认（经预开发 Review 修订，可按阶段 0 启动实施）
 - 日期：2026-12-09
 - 分支：`feat/lua-extensibility`（基于 `main` fb512bbde）
 - 范围：macOS 宿主、本地控制面、新增 `omg-lua` 运行时；iOS 与远端主机只划定边界
@@ -183,8 +183,8 @@ flowchart TD
 ### 5.1 设计决策
 
 1. **唯一控制面**：继续使用 NDJSON JSON-RPC 2.0 和现有 socket 路径 `control/v1.sock`。文件名只是固定路径，协议版本在连接内协商；保留路径避免已有 shell 中的旧 CLI 和 `$EDITOR=omg edit --wait` 失效。
-2. **v1 完全兼容**：未发送 `session.hello` 的连接按 v1 处理，主体为 `user`，可调用全部 v1 方法，行为不变（修复缺陷除外）。
-3. **双向 JSON-RPC**：v2 连接中宿主也可以向客户端发请求（例如 `action.invoke`），客户端回复。JSON-RPC 2.0 允许双方同时充当请求方；id 空间按方向独立。
+2. **v1 完全兼容**：未发送 `client.hello` 的连接按 v1 处理，主体为 `user`，可调用全部 v1 方法，行为不变（修复缺陷除外）。
+3. **双向 JSON-RPC**：v2 连接中宿主也可以向客户端发请求（例如 `action.invoke`），客户端回复。JSON-RPC 2.0 允许双方同时充当请求方；id 空间按方向独立。宿主侧 `OMGControlFrame` 需从仅解码请求（`decodeRequest`）扩展为通用帧区分：含 `method` 与 `id` 为请求，含 `method` 无 `id` 为通知，含 `result`/`error` 与 `id` 为回复。
 4. **单一事实源 schema**：方法、参数、结果、事件和能力由仓库中的机器可读 schema 描述（建议目录 `control-protocol/schema/`），Swift 契约测试、Rust 类型、`omg api list|describe` 都从它生成或校验。
 5. **废弃 4 字节长度前缀格式**，吸收其概念（见第 5.9 节）。
 
@@ -196,7 +196,7 @@ flowchart TD
 {
   "jsonrpc": "2.0",
   "id": 1,
-  "method": "session.hello",
+  "method": "client.hello",
   "params": {
     "protocol": { "min": 2, "max": 2 },
     "client": {
@@ -238,27 +238,27 @@ flowchart TD
 - 版本不相交时返回 `-32011`，不做猜测性降级（延续架构文档第 4.2 节）。
 - `principal` 由宿主决定，不由客户端声明：
   - 无 token：`user`（同 UID 的 CLI 与脚本）。
-  - 宿主为受监管的 `omg-lua` 实例生成的一次性 token，并校验对端 PID（`LOCAL_PEERPID`）与受监管子进程一致：`user` 实例得到 `user`，第三方实例得到 `plugin:<id>`。
+  - 宿主为受监管的 `omg-lua` 实例生成的一次性 token，并校验对端 PID（`LOCAL_PEERPID`）与受监管子进程一致：`user` 实例得到 `user`，第三方实例得到 `plugin:<id>`。阶段 0 需在 [OMGControlServer.swift](../macos/Sources/Features/Control/OMGControlServer.swift#L163-L180) 的 `acceptPending` 中补读 `getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, ...)` 并记录到 `OMGControlConnection`（当前仅校验 `getpeereid`）。
 - `granted` 是“请求能力 ∩ manifest 声明 ∩ 主体允许”的交集，运行期不能扩大。
 - 宿主在 hello 之后才向该连接发送服务端请求；v1 连接永远不会收到服务端请求。
 
 ### 5.3 方法族
 
-| 族       | 方法                                                                                                   | 说明                                                            |
-| -------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
-| 会话     | `session.hello`、`session.ready`、`session.bye`                                                        | `ready` 携带 generation，用于原子切换重载                       |
-| 元数据   | `api.list`、`api.describe`                                                                             | 从 schema 生成                                                  |
-| 拓扑     | `workspace.*`、`window.*`、`tab.*`、`pane.*`                                                           | 保留 v1，补 `tab.move`、`pane.move`、`pane.swap`、`pane.resize` |
-| 运行     | `run`、`editor.open`、`viewer.open`                                                                    | 保留 v1                                                         |
-| 事件     | `events.subscribe`、`events.unsubscribe`、`events.snapshot`                                            | 取代 `pane.events`（保留为别名）                                |
-| 动作     | `action.register`、`action.unregister`、`action.invoke`、`action.list`                                 | 宿主→客户端的 `action.invoke` 为服务端请求                      |
-| 按键     | `keymap.apply`、`keymap.list`、`keymap.check`、`mode.enter`、`mode.exit`                               | 整体替换，按 generation                                         |
-| 交互     | `ui.pick`、`ui.input`、`ui.notify`                                                                     | 挂起式 RPC                                                      |
-| 浮层     | `layer.open`、`layer.close`、`layer.update`、`layer.raise`、`layer.lower`、`layer.focus`、`layer.list` | 见第 11 节                                                      |
-| Block    | `block.list`、`block.describe`、`block.call`、`block.move`、`block.float`、`block.dock`                | 见第 12 节                                                      |
-| 会话内容 | `session.list`、`session.attach`、`session.terminate`                                                  | `omgd` 会话                                                     |
-| 扩展槽   | `slot.inspector.*`、`slot.tab.*`、`slot.status.*`                                                      | 见第 9 节                                                       |
-| 配置     | `config.reload`、`config.status`                                                                       | 由宿主转交监管器                                                |
+| 族       | 方法                                                                                                   | 说明                                                             |
+| -------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| 连接     | `client.hello`、`client.ready`、`client.bye`                                                           | `ready` 携带 generation，用于原子切换重载；`omg do` 不发 `ready` |
+| 元数据   | `api.list`、`api.describe`                                                                             | 从 schema 生成                                                   |
+| 拓扑     | `workspace.*`、`window.*`、`tab.*`、`pane.*`                                                           | 保留 v1，补 `tab.move`、`pane.move`、`pane.swap`、`pane.resize`  |
+| 运行     | `run`、`editor.open`、`viewer.open`                                                                    | 保留 v1                                                          |
+| 事件     | `events.subscribe`、`events.unsubscribe`、`events.snapshot`                                            | 取代 `pane.events`（保留为别名）                                 |
+| 动作     | `action.register`、`action.unregister`、`action.invoke`、`action.list`                                 | 宿主→客户端的 `action.invoke` 为服务端请求                       |
+| 按键     | `keymap.apply`、`keymap.list`、`keymap.check`、`keybinding.invoke`、`mode.enter`、`mode.exit`          | 整体替换，按 generation；`keybinding.invoke` 为服务端通知        |
+| 交互     | `ui.pick`、`ui.input`、`ui.notify`                                                                     | `pick`/`input` 为挂起式 RPC；`notify` 为非阻塞系统通知           |
+| 浮层     | `layer.open`、`layer.close`、`layer.update`、`layer.raise`、`layer.lower`、`layer.focus`、`layer.list` | 见第 11 节                                                       |
+| Block    | `block.list`、`block.describe`、`block.call`、`block.move`、`block.float`、`block.dock`                | 见第 12 节                                                       |
+| 会话内容 | `session.list`、`session.attach`、`session.terminate`                                                  | `omgd` 会话（与 `client.*` 连接生命周期彻底分离）                |
+| 扩展槽   | `slot.inspector.*`、`slot.tab.*`、`slot.status.*`                                                      | 见第 9 节                                                        |
+| 配置     | `config.reload`、`config.status`                                                                       | 由宿主转交监管器                                                 |
 
 方法名一律 `族.动作`，参数与结果使用 snake_case，与 v1 一致。
 
@@ -267,7 +267,7 @@ flowchart TD
 `ui.pick`、`ui.input`、`pane.wait`、`editor.open --wait` 统一为“挂起式请求”：宿主保留请求，直到产生结果、超时、取消或连接断开。
 
 - 取消：客户端发送通知 `$/cancel {"id": <请求 id>}`；宿主撤下 UI 并以 `-32012` 回复原请求。
-- 超时：`ui.*` 默认 300 秒、上限 3600 秒（与 Rex 一致）；`pane.wait` 必须显式超时或由客户端取消，CLI 默认在 Ctrl-C 时发送取消。
+- 超时：`ui.pick`/`ui.input` 默认 300 秒、上限 3600 秒（与 Rex 一致）；v1 连接的 `pane.wait` 保持原有默认超时不变，v2 下支持显式超时与 `$/cancel` 取消（CLI 默认在 Ctrl-C 时发送取消）。`ui.notify` 为非阻塞通知，不进入弹窗排队。
 - `ui.*` 结果统一为 `{"status":"ok|cancelled|timeout|busy|no_window|unsupported","value":...}`，不把用户取消当作错误。
 - 同一窗口同时只呈现一个 `ui.*`；其他请求排队，排队上限 8，超出返回 `busy`。
 - 连接断开时撤下其所有 UI、按键模式、浮层（非持久浮层）与扩展槽内容。
@@ -311,19 +311,19 @@ flowchart TD
 
 主题目录（未知主题在订阅时返回 `-32602`）：
 
-| 主题前缀     | 事件                                                                          | 现有数据来源                            |
-| ------------ | ----------------------------------------------------------------------------- | --------------------------------------- |
-| `pane.`      | `opened`、`closed`、`focused`、`title_changed`、`cwd_changed`、`bell`         | `SurfaceView` 标题、pwd、聚焦           |
-| `pane.`      | `command_finished`、`child_exited`                                            | 现有三处发出点                          |
-| `pane.`      | `progress_changed`、`process_changed`、`input_blocked_changed`                | OSC 9;4、前台 PID 采样、Secure Input    |
-| `agent.`     | `activity_changed`                                                            | `agentActivities` 五态与 attention 种类 |
-| `tab.`       | `created`、`closed`、`selected`、`title_changed`、`moved`、`activity_changed` | 工作区状态                              |
-| `workspace.` | `created`、`renamed`、`deleted`、`switched`                                   | `TerminalWorkspaceState`                |
-| `window.`    | `created`、`closed`、`focused`                                                | 控制器生命周期                          |
-| `layer.`     | `opened`、`closed`、`focused`、`bounds_changed`                               | 新增                                    |
-| `block.`     | `created`、`closed`、`moved`                                                  | 新增                                    |
-| `config.`    | `reloaded`、`failed`                                                          | 监管器                                  |
-| `keymap.`    | `changed`、`mode_changed`                                                     | 按键路由                                |
+| 主题前缀     | 事件                                                                          | 现有数据来源                                                |
+| ------------ | ----------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `pane.`      | `opened`、`closed`、`focused`、`title_changed`、`cwd_changed`、`bell`         | `SurfaceView` 标题、pwd、聚焦                               |
+| `pane.`      | `command_finished`、`child_exited`                                            | 现有三处发出点（补透出 `duration_ms`，不含 `command` 文本） |
+| `pane.`      | `progress_changed`、`process_changed`、`input_blocked_changed`                | OSC 9;4、前台 PID 采样、Secure Input                        |
+| `agent.`     | `activity_changed`                                                            | `agentActivities` 五态与 attention 种类                     |
+| `tab.`       | `created`、`closed`、`selected`、`title_changed`、`moved`、`activity_changed` | 工作区状态                                                  |
+| `workspace.` | `created`、`renamed`、`deleted`、`switched`                                   | `TerminalWorkspaceState`                                    |
+| `window.`    | `created`、`closed`、`focused`                                                | 控制器生命周期                                              |
+| `layer.`     | `opened`、`closed`、`focused`、`bounds_changed`                               | 新增                                                        |
+| `block.`     | `created`、`closed`、`moved`                                                  | 新增                                                        |
+| `config.`    | `reloaded`、`failed`                                                          | 监管器（`config.ready` 为 `omg-lua` 本地生命周期事件）      |
+| `keymap.`    | `changed`、`mode_changed`                                                     | 按键路由                                                    |
 
 - `agent.activity_changed` 的 `state` 取值严格为 `idle|working|done|needsAttention|error`（[PluginProtocol.swift](../macos/Sources/Features/Plugins/PluginProtocol.swift#L28-L34)）。
 - `pane.process_changed` 复用现有每秒一次的前台进程组采样，只在变化时发出，不新增轮询。
@@ -360,7 +360,7 @@ flowchart TD
 ### 5.9 对 `PluginProtocol.swift`/`PluginHost.swift` 的处置：退役 wire，吸收概念
 
 1. **退役**：4 字节长度前缀帧、`PluginWireMessage`、`PluginHello`/`PluginWelcome`、`PluginMessageRouter` 与相关测试。理由：从未上线、与控制面重复、两套协议会导致能力与审计逻辑分叉。
-2. **吸收**：nonce 握手 → `session.hello` token；能力求交 → v2 授权；`TabActivityStore` 的 owner/revision/TTL 租约 → 扩展槽租约（第 9 节）；失败码 → v2 错误码。
+2. **吸收**：nonce 握手 → `client.hello` token；能力求交 → v2 授权；`TabActivityStore` 的 owner/revision/TTL 租约 → 扩展槽租约（第 9 节）；失败码 → v2 错误码。
 3. **搬迁**：`TabActivityState`、`TabActivity`、`PluginTabIcon`、`TabAttentionKind`、`TabActivityPhase`、`PluginSessionStatus`、`TabActivityStore` 先**原样移动**到新的 fork 文件（例如 `Features/Plugins/TabActivityModel.swift`），不改语义；QuickInput 改用自己的长度常量。
 4. **manifest**：`PluginManifest` 演进为 v2 manifest（第 13.3 节）；`builtin.ssh` 目录项保留。
 5. **同一提交**更新 [check_omg_docs.py](../dist/check_omg_docs.py#L60-L81)：改为从 v2 能力注册表读取能力名，并要求 [PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md) 记录 `protocol == 2`；同步改写该文档的 “API and protocol versioning”、“Wire format”、“Capabilities” 三节（AGENTS.md 要求插件 API 变更同提交更新文档与测试）。
@@ -384,13 +384,14 @@ flowchart TD
 | Luau          | 为不可信代码设计的沙箱、类型检查、活跃维护           | 无 `io`，`os` 只剩时间函数，`setfenv` 受限；Rex 与 Neovim 生态的 Lua 需修改 |
 | Lua 5.4       | 维护中，整数类型                                     | 与 Rex 不兼容（`setfenv`、`unpack`、`module`）                              |
 
-**建议：PUC Lua 5.1.5（mlua `lua51` + `vendored`）。** 配置脚本不是性能热点；5.1 语义与 Rex、Neovim、LuaLS 的默认目标一致；沙箱所需的内存上限、指令计数钩子和每块环境（`setfenv`）都可用。如果将来出现明确的性能需求，LuaJIT 可以作为同语言级别的替换，但必须禁用 FFI 并重新评估钩子。是否改用 Luau 作为第三方插件引擎列为开放问题。
+**已锁定：PUC Lua 5.1.5（mlua `lua51` + `vendored`）。** 配置脚本不是性能热点；5.1 语义与 Rex、Neovim、LuaLS 的默认目标一致；沙箱所需的内存上限、指令计数钩子和每块环境（`setfenv`）都可用。阶段 1 开工前需先做 30 分钟最小 Rust PoC，验证 `mlua`（`lua51` + `vendored` + `async` + `set_hook` + `set_memory_limit`）在 macOS `arm64`/`x86_64` universal 交叉编译下的行为；若遇到阻断再切换至 Lua 5.4 + 轻量 5.1 垫片。是否改用 Luau 作为第三方插件引擎在阶段 6 前复评。
 
 ### 6.3 并发模型
 
 - 单线程 tokio current-thread 运行时加 `LocalSet`；`Lua` 状态不跨线程。
 - 每个动作、事件处理、计时器回调是一个独立协程任务。`omg.ui.pick`、`omg.exec`、`omg.sleep` 等在 Lua 中看起来是同步调用，底层通过 mlua 的 async 函数挂起协程。
-- **CPU 时间片**：指令计数钩子每 10 万条指令检查一次；单个任务连续运行超过 200 ms 不让出即抛出错误并终止该任务，运行时继续服务其他任务。
+  - **Lua 5.1 协程边界保护**：PUC Lua 5.1 不支持跨 C/`pcall`/metamethod 边界 yield。`omg-lua` 启动时以协程安全的纯 Lua 包装替换全局 `pcall`/`xpcall`（使 `pcall(omg.ui.pick, ...)` 可正常工作），并在文档中明确 metamethod 内不得调用异步 `omg.*` API。
+- **CPU 时间片**：指令计数钩子每 10 万条指令检查一次；单个任务连续运行超过 200 ms 不让出即在任务状态上置**粘性取消标记**（`cancelled = true`）并抛出错误，且任何 `pcall`/`xpcall` 在检测到粘性取消标记时必须继续向上冒泡而不吞掉错误，确保超时任务被彻底终止、运行时继续服务其他任务。
 - **墙钟预算**：动作默认 30 秒（与 Rex 一致），等待用户回答 `ui.*` 的时间不计入；超时取消任务及其启动的命令。
 - **内存上限**：`user` 实例默认 512 MiB，第三方实例默认 64 MiB（mlua `set_memory_limit`）。
 
@@ -415,7 +416,7 @@ flowchart TD
 
 - **由谁启动**：宿主中新增的 fork 模块 `LuaRuntimeSupervisor`，在控制面监听成功之后启动（紧邻 [AppDelegate.swift](../macos/Sources/App/AppDelegate.swift#L367-L368) 的启动点，测试环境下不启动）。`omg-lua` 生命周期与 App 相同，不使用 launchd；父进程退出时通过 `getppid` 检测自行退出（沿用 `omgd` relay 做法）。
 - **零成本**：没有 `init.lua` 且没有启用的第三方插件时不启动任何进程，延续架构文档“无外部插件时无额外子进程”的退出条件。
-- **重载是原子的**：`config.reload` 启动新实例；新实例加载成功并发送 `session.ready {generation}` 后，宿主一次性提交其动作、按键表与扩展槽内容，然后终止旧实例。加载失败（语法错误、`init.lua` 顶层抛错）时旧实例和旧内容保持不变，错误通过通知与 `omg config status` 呈现。这与 Rex“保留上一次成功加载”的语义一致，又不需要在同一 Lua 状态中回滚。
+- **重载是原子的**：`config.reload` 启动新实例；新实例加载成功并发送 `client.ready {generation}` 后，宿主一次性提交其动作、按键表与扩展槽内容，然后终止旧实例。加载失败（语法错误、`init.lua` 顶层抛错）时旧实例和旧内容保持不变，错误通过通知与 `omg config status` 呈现。这与 Rex“保留上一次成功加载”的语义一致，又不需要在同一 Lua 状态中回滚。`omg do` 启动的一次性脚本实例不发送 `client.ready`，不参与 generation 切换，也不覆盖常驻 `init.lua` 注册的动作、按键表或扩展槽。
 - **部分错误**：单个 `omg.bind` 或 `omg.action` 参数错误只跳过该条，记录 `文件:行` 警告，其余继续加载（与 Rex 一致）。
 - **崩溃退避**：0.5 秒 × 2^n，上限 30 秒；2 分钟内崩溃 5 次则停用并提示，`omg config reload` 或设置页按钮重新启用。
 - **跨重载状态**：`omg.state` 提供按实例隔离的小型 JSON 键值存储（`<AppSupport>/<channel>/lua/state/<instance>.json`，0600，上限 1 MiB），其余 Lua 全局状态不跨重载。
@@ -476,11 +477,12 @@ flowchart TD
 | `omg.bind`、`omg.unbind`、`omg.mode`                        | 是                | 否                | 无效果        |
 | `omg.action`                                                | 是                | 否                | 是            |
 | `omg.on`、`omg.off`                                         | 是                | 是                | 是            |
-| `omg.ui.*`                                                  | 否                | 动作内            | `unsupported` |
+| `omg.ui.pick`、`omg.ui.input`                               | 否                | 仅动作内          | `unsupported` |
+| `omg.ui.notify`                                             | 否                | 是（含事件内）    | 是            |
 | 拓扑、Layer、Block、扩展槽调用                              | 否（尚无 ready）  | 是                | 是            |
 | `omg.exec`、`omg.after`、`omg.every`、`omg.json`、`omg.log` | 是                | 是                | 是            |
 
-加载期禁止拓扑调用的原因：`ready` 之前宿主尚未提交该 generation；需要启动时布局请使用 `omg.on("config.ready", fn)`。
+加载期禁止拓扑调用的原因：`client.ready` 之前宿主尚未提交该 generation；需要启动时布局请使用 `omg.on("config.ready", fn)`（由 `omg-lua` 在宿主确认 `client.ready` 后在本地触发，不经控制面 `events.subscribe` 订阅）。
 
 ### 7.2 命名空间
 
@@ -557,7 +559,10 @@ omg.bind("cmd+`", "scratch")
 
 omg.on("pane.command_finished", function(ctx, ev)
   if ev.exit_code ~= 0 and ev.duration_ms and ev.duration_ms > 10000 then
-    omg.ui.notify{ title = "Command failed", body = ev.command or "" }
+    omg.ui.notify{
+      title = "Command failed",
+      body = string.format("Exit %d (%.1fs)", ev.exit_code, ev.duration_ms / 1000),
+    }
   end
 end)
 ```
@@ -579,8 +584,8 @@ end)
 
 - `omg.ui.pick`/`omg.ui.input` 参数与 Rex 一致（`items` 最多 2000 项；`multiple`；`allow_other` 返回 `{text=…}`；`icon` 使用 SF Symbols 名的白名单子集）。
 - 呈现复用现有原生命令面板控制器（[OMGCommandPaletteController.swift](../macos/Sources/Features/Command%20Palette/OMGCommandPaletteController.swift#L20)），保持 IME、键盘导航与外观一致。
-- 只能在动作执行期间调用（与 Rex 一致），避免后台脚本随时弹窗。
-- `omg.ui.notify` 走现有通知通道，受系统通知权限约束。
+- `omg.ui.pick` / `omg.ui.input` 只能在动作执行期间调用（与 Rex 一致），避免后台脚本随时弹窗打断用户输入。
+- `omg.ui.notify` 走现有系统通知通道（非阻塞、不抢焦点），在动作与事件回调内均可用，受系统通知权限与速率上限约束。
 
 ### 8.4 事件处理
 
@@ -658,9 +663,9 @@ flowchart TD
 
 阶段顺序：
 
-1. **守卫**：first responder 有 marked text、存在 attached sheet、事件不属于 OMG 终端窗口时一律放行。在分发器统一做一次，各处分散的检查可以逐步收敛。
+1. **守卫**：first responder 有 marked text、存在 attached sheet、处于原生 Tab Overview（`window.tabGroup?.isOverviewVisible == true` 时保留 `Esc` 关闭 Overview，原位于 [AppDelegate.swift](../macos/Sources/App/AppDelegate.swift#L852-L858)）、事件不属于 OMG 终端窗口时一律放行或走系统行为。在分发器统一做一次，各处分散的检查可以逐步收敛。
 2. **捕获者**：快捷键录制按钮、正在呈现的 `ui.*`、焦点在声明式 Layer 组件中时，按键先交给它们。
-3. **编辑器路由**：现有 `EditorCommandRouter`（Monaco、Markdown 预览、Inspector 复制）。
+3. **编辑器路由**：现有 `EditorCommandRouter`（Monaco、Markdown 预览、Inspector 复制）。注意：[EditorCommandRouter.swift](../macos/Sources/Features/Editor/EditorCommandRouter.swift#L180-L191) 当前在分发编辑器前硬编码拦截了 `tabNumberModifiers + 1..9` 切 Tab；阶段 2 必须把该逻辑从 `EditorCommandRouter` 抽离到第 6 阶段绑定表（按 Settings 显式修改 vs 内置默认分层），避免其绕过 `exclusive` 模式或阻止 Lua 覆盖 `⌘1`–`⌘9`。
 4. **Ghostty 核心序列进行中**：focused Surface 的 `keySequence` 或 `keyTables` 非空时放行，由 Zig 核心继续处理。
 5. **OMG 序列与模式**：进行中的 `>` 前缀和模式栈（最新进入的模式先匹配；`exclusive` 模式吞掉未绑定按键；Esc 退出当前模式或取消序列，除非模式绑定了 Esc）。
 6. **绑定表**：按第 10.2 节的优先级匹配用户与内置绑定。
@@ -698,9 +703,9 @@ flowchart TD
 ### 11.1 挂载点
 
 - 在 `TerminalShellNativeView`（fork 自有）中新增 `layerHost`，作为 `centerHost` 之上的兄弟视图，在 `applyFrames()` 中与 center 同帧（[NativeTerminalShell.swift](../macos/Sources/Features/Inspector/NativeTerminalShell.swift#L808)）。
-- 归一化坐标的参考矩形是 center 中的**平铺内容区**（扣除 docked QuickInput、队列 lane 与工作区按钮），由 `AgentQuickInputDockContainer` 已有的几何信息提供。QuickInput 展开时浮层随内容区重排，不覆盖 Dock。
+- 归一化坐标的参考矩形是 `centerHost.bounds`（左右栏之间的中间工作区）。注：Tab 级 [AgentQuickInput.swift](../macos/Sources/Features/QuickInput/AgentQuickInput.swift#L1268-L1276) 的 `AgentQuickInputDockContainer` 高度为 0，真正的 docked composer 按分屏叶子挂载在 [TerminalSplitTreeView.swift](../macos/Sources/Features/Splits/TerminalSplitTreeView.swift#L76)（`AgentQuickInputPaneDock`）内，多 split 时不存在统一的“Tab 级扣除 docked QuickInput 后的矩形”，因此 Layer 统一以 `centerHost.bounds` 为参照，不依赖从 Tab 级扣减 per-pane QuickInput。
 - 不覆盖左右栏，这一点由挂载位置保证，而不是由坐标裁剪保证。
-- 空 Layer 栈时 `layerHost` 不存在于视图树中；`hitTest` 在浮层以外区域直接穿透，复用 QuickInput 浮动卡片的穿透与遮挡协议，并纳入 `centerBackdropRects`。
+- 空 Layer 栈时 `layerHost` 不存在于视图树中；`hitTest` 在浮层以外区域直接穿透，复用 QuickInput 浮动卡片的穿透与遮挡协议（不纳入 `centerBackdropRects`，后者仅服务于 `centerHost` 后方背景补集）。
 
 ### 11.2 数据模型
 
@@ -737,13 +742,15 @@ Layer
 浮层中的终端 Surface 不在 `surfaceTree` 中，但必须被宿主其余功能看到：
 
 - 新增 fork 协议 `TabSurfaceEnumerating`，由 `TerminalController` 通过 extension 实现，返回“Base 树 + 全部 Layer”中的 Surface。控制面 `pane.list`、Agent 状态、标题解析、关闭确认、Secure Input 检查改为通过它枚举。
-- Surface 关闭通知在上游 `BaseTerminalController` 中按 `surfaceTree` 查找；增加一个 adapter 调用点：找不到时交给 `TabLayerStack`。
+- Surface 关闭通知与分屏操作通知在上游 [BaseTerminalController.swift](../macos/Sources/Features/Terminal/BaseTerminalController.swift#L903-L1029) 中按 `surfaceTree` 查找；增加 adapter 调用点：在 `surfaceTree` 找不到时交给 `TabLayerStack`。
+- AppKit `layerHost` 需桥接 SwiftUI `@FocusedValue`（`ghosttySurfaceView`、`ghosttySurfacePwd`、`ghosttySurfaceCellSize`，见 [SurfaceView.swift](../macos/Sources/Ghostty/Surface%20View/SurfaceView.swift#L99-L101)），确保菜单与工具栏命令在焦点位于 Layer 内时正常工作。
 - Vertical Tabs 的标题与 logo 仍只取 focused Surface；焦点在 Layer 内时，Layer 中的 Surface 就是 focused Surface。
 
 ### 11.6 持久化与 `omgd`
 
 - 默认不持久化：Layer 是临时工作面。
 - `persist = true` 的 Layer 写入 `TerminalWorkspaceSessionState` 的旁路表（按 Tab id 记录 Layer 描述、bounds、布局与 Block 描述），**不改变** `SplitTree` 的编码版本。
+- [TerminalWorkspaceSessionState.swift](../macos/Sources/Features/Terminal/Workspaces/TerminalWorkspaceSessionState.swift#L187-L220) 在 `prepareRuntimeQuit(_:)` 与 `remapPaneIDsForRestoreTabs()` 中会重映射 `paneID`；持久化 Layer 旁路表（以及阶段 5 的 `PaneContentDeck` 旁路表）必须在上述两处同步重映射 `paneID`，并允许 `focusedSurface` 落在 Layer 内。
 - 持久化 Layer 中的终端 Block 必须由 `omgd` 托管：恢复时按会话 id 重新 attach，PTY 与历史连续；本地普通 Exec 终端不可恢复进程，所以不允许 `persist` 与非 `omgd` 终端同时出现（参数校验时拒绝）。
 
 ## 12. Block 设计
@@ -788,7 +795,7 @@ Layer
 
 ### 12.3 Block 操作
 
-`block.move`（在 Base 中移动或在 Layer 之间移动）、`block.float`（从 Base 移入新 Layer）、`block.dock`（从 Layer 放回 Base 的指定位置）、`block.call`（按 flavor 定义的方法，终端为 `read`、`send`、`title`、`pwd`、`process`）。终端 Block 在容器之间移动时 Surface 实例与 PTY 不重建。
+`block.move`（在 Base 中移动或在 Layer 之间移动）、`block.float`（从 Base 移入新 Layer）、`block.dock`（从 Layer 放回 Base 的指定位置）、`block.call`（按 flavor 定义的方法，终端为 `read`、`send`、`title`、`pwd`、`process`）。终端 Block 在容器之间移动时 Surface 实例与 PTY 不重建。阶段 5 实施 `block.float`/`dock` 前需先做一次专项 Spike，验证 `Ghostty.SurfaceView` 在 SwiftUI `TerminalSplitLeaf` 与 AppKit `TabLayerStack` 之间跨容器 reparent 时 Metal 渲染层与 `SurfacePresentationLease` 不出现闪烁或提前释放。
 
 ## 13. 安全与信任
 
@@ -896,7 +903,7 @@ Layer
 | 6    | 第三方插件                           | 3、4     |
 | 7    | Rex 兼容层                           | 4        |
 
-**阶段 0：控制面 v2 基础。** schema 与 `control-protocol` crate；`session.hello`、能力与主体；双向请求与 `$/cancel`；有界发送队列与事件合并；`events.*` 与完整主题目录（含 title、cwd、focus、Agent 五态、Tab、工作区）；`api.list|describe`；退役插件 wire、搬迁数据类型、更新 `check_omg_docs.py` 与 PLUGIN_DEVELOPMENT.md，修正第 3.1 节的文档偏差。
+**阶段 0：控制面 v2 基础。** schema 与 `control-protocol` crate（同步接入 `dist/macos/build-session-runtime.py` 与 `dist/macos/omg_release.py`）；`client.hello/ready/bye`、`LOCAL_PEERPID` 校验、能力与主体；双向帧解码与 `$/cancel`；有界发送队列与事件合并；`events.*` 与完整主题目录（含 title、cwd、focus、`command_finished.duration_ms`、Agent 五态、Tab、工作区）；`api.list|describe`；退役插件 wire、搬迁数据类型、更新 `check_omg_docs.py` 与 PLUGIN_DEVELOPMENT.md，修正第 3.1 节的文档偏差。
 退出条件：v1 CLI 全部命令行为不变；慢消费者不导致断开（只产生 overflow）；分帧、超限、畸形消息、取消、握手失败均有 Swift 与 Rust 测试；同一组 schema 测试向量在两侧通过；`check_omg_docs.py` 通过。
 
 **阶段 1：`omg-lua` 与 `init.lua`。** crate 与构建、签名、发布门禁接入；监管器（启动、token、退避、原子重载）；`omg.action`、`omg.on`、`omg.ui.*`、`omg.exec`、计时器、`omg.json`、`omg.log`、`omg.state`；命令面板 `ExtensionCommandStore`；`omg config *`、`omg do`。
@@ -919,6 +926,8 @@ Layer
 
 **阶段 7：Rex 兼容层。** `omg.compat.rex` 与动作映射表；用 Rex 文档中的示例配置作为测试夹具。
 退出条件：兼容矩阵中标为“是”的行全部有测试。
+
+> **Swarm 并行执行纪律**：每次只启动单个阶段，禁止跨阶段并行；涉及新增 Swift 文件对 `project.pbxproj` 的修改收口到单一整合任务，避免工程文件冲突；严格遵守 AGENTS.md 的串行构建与单 Tart VM（`omg-vm xctest`）约束，仅纯 Rust `cargo test` 允许并行。
 
 ## 16. 对既有文档的修订（随对应阶段同提交落地）
 
@@ -948,26 +957,28 @@ Layer
 
 选择器调整：
 
-- `dist/omg_test_plan.py` 新增 `extensibility` 模块，映射 `macos/Sources/Features/Extensibility/**` 与相关测试。
-- `lua-runtime/**`、`control-protocol/**` 加入非 Swift 路径（并新增对应 Rust 选择），避免触发全部 Swift 套件。
+- `dist/omg_test_plan.py` 新增 `extensibility` 模块，映射 `macos/Sources/Features/Extensibility/**`、`control-protocol/schema/**`（及共享契约 fixtures）与相关测试，确保修改 schema 时必跑 Swift 契约测试。
+- 仅 `lua-runtime/**`、`control-protocol/src/**` 加入 `NO_SWIFT_GLOBS`（并新增对应 Rust 选择），避免纯 Rust 实现改动触发全部 Swift 套件。
 - `omg_release.py` 的运行时门禁增加两个 crate 的 `fmt`、`clippy`、`test`；`dist/test_omg_release.py` 同步前缀。
 
-## 18. 需要用户决定的开放问题
+## 18. 已锁定决策记录（预开发 Review 确认）
 
-| #   | 问题                                            | 建议                |
-| --- | ----------------------------------------------- | ------------------- |
-| 1   | Lua 引擎                                        | PUC Lua 5.1.5       |
-| 2   | Lua 绑定是否优先于 Ghostty keybind 与菜单快捷键 | 是，并强制冲突报告  |
-| 3   | `init.lua` 是否自动重载                         | 否，显式重载        |
-| 4   | 命令面板与 `ui.*` 是否迁入 Layer 栈             | 暂不迁移            |
-| 5   | 非终端 Block 进入 Base 的方式                   | 覆盖式叶子          |
-| 6   | 是否在 `init.lua` 中支持 `omg.on`               | 是                  |
-| 7   | 第三方插件能否获得 `process.exec`               | 能，但单独确认      |
-| 8   | socket 路径是否保持 `control/v1.sock`           | 保持                |
-| 9   | Layer 默认是否持久化                            | 默认临时            |
-| 10  | 是否引入共享 Rust crate 与 schema 单一事实源    | 是                  |
-| 11  | Lua 能否写 OMG 设置（`omg.set`）                | 首批只读            |
-| 12  | Luau 是否作为第三方插件引擎                     | 暂不，阶段 6 前复评 |
+以下 12 项决策按建议值锁定，作为各阶段实施与 Swarm 开发基线：
+
+| #   | 问题                                            | 锁定结论                                       |
+| --- | ----------------------------------------------- | ---------------------------------------------- |
+| 1   | Lua 引擎                                        | PUC Lua 5.1.5（加协程安全 `pcall` 与粘性取消） |
+| 2   | Lua 绑定是否优先于 Ghostty keybind 与菜单快捷键 | 是，并强制冲突报告                             |
+| 3   | `init.lua` 是否自动重载                         | 否，显式重载                                   |
+| 4   | 命令面板与 `ui.*` 是否迁入 Layer 栈             | 暂不迁移                                       |
+| 5   | 非终端 Block 进入 Base 的方式                   | 覆盖式叶子                                     |
+| 6   | 是否在 `init.lua` 中支持 `omg.on`               | 是                                             |
+| 7   | 第三方插件能否获得 `process.exec`               | 能，但单独确认                                 |
+| 8   | socket 路径是否保持 `control/v1.sock`           | 保持                                           |
+| 9   | Layer 默认是否持久化                            | 默认临时                                       |
+| 10  | 是否引入共享 Rust crate 与 schema 单一事实源    | 是                                             |
+| 11  | Lua 能否写 OMG 设置（`omg.set`）                | 首批只读                                       |
+| 12  | Luau 是否作为第三方插件引擎                     | 暂不，阶段 6 前复评                            |
 
 说明：
 

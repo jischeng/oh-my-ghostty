@@ -106,6 +106,19 @@ enum OMGControlProtocol {
         case sessionList = "session.list"
         case sessionAttach = "session.attach"
         case sessionTerminate = "session.terminate"
+
+        // Phase 5 Unified Blocks & Remaining Section 5.3 Topology methods
+        case blockList = "block.list"
+        case blockDescribe = "block.describe"
+        case blockCall = "block.call"
+        case blockMove = "block.move"
+        case blockFloat = "block.float"
+        case blockDock = "block.dock"
+
+        case tabMove = "tab.move"
+        case paneMove = "pane.move"
+        case paneSwap = "pane.swap"
+        case paneResize = "pane.resize"
     }
 }
 

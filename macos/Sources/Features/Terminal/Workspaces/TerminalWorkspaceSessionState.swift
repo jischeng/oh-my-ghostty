@@ -161,6 +161,9 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
     /// Sidecar table for `persist = true` floating Layers in this tab (Section 11.6).
     /// Keeps `surfaceTree.version == 1` unchanged.
     var persistedLayers: [TabLayerPersistedDescriptor]?
+    /// Sidecar table for Base `PaneContentDeck` overlays per pane (Section 12.2).
+    /// Keeps `surfaceTree.version == 1` unchanged.
+    var paneContentDecks: [PaneContentDeckPersistedEntry]?
     static let paneIDsPreRemappedKey = CodingUserInfoKey(
         rawValue: "omg.workspace.pane-ids-pre-remapped"
     )!
@@ -181,6 +184,8 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
         quickInputState = controller.persistedQuickInputState()
         let savedLayers = controller.tabLayerStack.persistedLayerDescriptors()
         persistedLayers = savedLayers.isEmpty ? nil : savedLayers
+        let savedDecks = PaneContentDeckStore.shared.persistedDescriptors(forPaneIDs: tree.map(\.id))
+        paneContentDecks = savedDecks.isEmpty ? nil : savedDecks
     }
 
     var paneIDs: [UUID]? {
@@ -196,6 +201,12 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
                 layers[idx].prepareRuntimeQuit(replacements)
             }
             persistedLayers = layers
+        }
+        if var decks = paneContentDecks {
+            for idx in decks.indices {
+                decks[idx].prepareRuntimeQuit(replacements)
+            }
+            paneContentDecks = decks
         }
         if let focusedSurface, let id = UUID(uuidString: focusedSurface), let replacement = replacements[id] {
             self.focusedSurface = replacement.pane.uuidString
@@ -214,6 +225,12 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
                 layers[idx].remapPaneIDs(using: &mapping)
             }
             persistedLayers = layers
+        }
+        if var decks = paneContentDecks {
+            for idx in decks.indices {
+                decks[idx].remapPaneIDs(using: mapping)
+            }
+            paneContentDecks = decks
         }
         if let focusedSurface {
             self.focusedSurface = mapping[focusedSurface]

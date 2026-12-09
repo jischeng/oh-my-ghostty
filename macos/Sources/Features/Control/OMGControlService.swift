@@ -147,6 +147,7 @@ final class OMGControlService {
     private static let logger = Logger(subsystem: "com.jischeng.omg", category: "control")
 
     private var fallbackLayerStacksByTab: [String: TabLayerStack] = [:]
+    let blockCoordinator: BlockCoordinator
 
     private struct EditorWaiter {
         let workspace: ObjectIdentifier
@@ -252,7 +253,8 @@ final class OMGControlService {
         exitedCacheTTL: TimeInterval = 600,
         inspectorBridge: ExtensionInspectorBridge? = nil,
         tabDecorationProvider: ExtensionTabDecorationProvider = .shared,
-        statusBridge: ExtensionStatusBridge = .shared
+        statusBridge: ExtensionStatusBridge = .shared,
+        blockCoordinator: BlockCoordinator? = nil
     ) {
         self.opener = opener
         self.backend = backend
@@ -264,8 +266,12 @@ final class OMGControlService {
         self.inspectorBridge = inspectorBridge ?? ExtensionInspectorBridge(registry: defaultRegistry)
         self.tabDecorationProvider = tabDecorationProvider
         self.statusBridge = statusBridge
+        self.blockCoordinator = blockCoordinator ?? BlockCoordinator(deckStore: .shared)
         self.keymapStore.eventEmitter = { [weak self] topic, data in
             self?.emitEvent(topic: topic, data: data)
+        }
+        self.blockCoordinator.onEvent = { [weak self] event in
+            self?.notifyBlockEvent(event)
         }
         wireSlotCallbacks()
     }
@@ -836,6 +842,51 @@ final class OMGControlService {
                     "layer_id": .string(layerID.uuidString),
                     "tab_id": .string(tabID.uuidString),
                     "bounds": .array(bounds.asArray.map(OMGControlJSON.double)),
+                ])
+            )
+        }
+    }
+
+    func notifyBlockEvent(_ event: OMGBlockEvent) {
+        switch event {
+        case .created(let descriptor):
+            guard let data = try? OMGControlJSON.from(descriptor) else { return }
+            emitEvent(
+                topic: .blockCreated,
+                objectID: descriptor.id,
+                tabID: descriptor.container.tabID,
+                layerID: descriptor.container.layerID,
+                blockID: descriptor.id,
+                data: data
+            )
+        case .closed(let blockID, let flavor, let container):
+            guard let containerJSON = try? OMGControlJSON.from(container) else { return }
+            emitEvent(
+                topic: .blockClosed,
+                objectID: blockID,
+                tabID: container.tabID,
+                layerID: container.layerID,
+                blockID: blockID,
+                data: .object([
+                    "block_id": .string(blockID),
+                    "flavor": .string(flavor.rawValue),
+                    "container": containerJSON,
+                ])
+            )
+        case .moved(let blockID, let flavor, let from, let to):
+            guard let fromJSON = try? OMGControlJSON.from(from),
+                  let toJSON = try? OMGControlJSON.from(to) else { return }
+            emitEvent(
+                topic: .blockMoved,
+                objectID: blockID,
+                tabID: to.tabID,
+                layerID: to.layerID,
+                blockID: blockID,
+                data: .object([
+                    "block_id": .string(blockID),
+                    "flavor": .string(flavor.rawValue),
+                    "from": fromJSON,
+                    "to": toJSON,
                 ])
             )
         }
@@ -1697,6 +1748,123 @@ final class OMGControlService {
                 let params = try request.decodeParams(OMGControlSessionTerminateParams.self)
                 let terminated = try backend.terminateOmgdSession(params)
                 let result = try OMGControlJSON.from(terminated)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .blockList:
+                let params = try request.decodeParams(OMGControlBlockListParams.self)
+                let blocks = blockCoordinator.listBlocks(
+                    params: params,
+                    backend: backend,
+                    controllers: backend.allLiveControllers(),
+                    fallbackLayerStacks: fallbackLayerStacksByTab
+                )
+                let result = try OMGControlJSON.from(OMGControlBlockListResult(blocks: blocks))
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .blockDescribe:
+                let params = try request.decodeParams(OMGControlBlockDescribeParams.self)
+                let descriptor = try blockCoordinator.describeBlock(
+                    blockID: params.blockID,
+                    backend: backend,
+                    controllers: backend.allLiveControllers(),
+                    fallbackLayerStacks: fallbackLayerStacksByTab
+                )
+                let result = try OMGControlJSON.from(descriptor)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .blockCall:
+                let params = try request.decodeParams(OMGControlBlockCallParams.self)
+                let callResult = try blockCoordinator.callBlock(
+                    params: params,
+                    backend: backend,
+                    controllers: backend.allLiveControllers(),
+                    fallbackLayerStacks: fallbackLayerStacksByTab,
+                    checkCapability: { capability in
+                        if session.protocolVersion >= OMGControlProtocol.protocolVersionV2,
+                           !session.grantedCapabilities.contains(capability) {
+                            throw OMGControlError.capabilityDenied(
+                                "block.call `\(params.method)` requires capability `\(capability.rawValue)`"
+                            )
+                        }
+                    }
+                )
+                let result = try OMGControlJSON.from(callResult)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .blockMove:
+                let params = try request.decodeParams(OMGControlBlockMoveParams.self)
+                let moved = try blockCoordinator.moveBlock(
+                    params: params,
+                    backend: backend,
+                    controllers: backend.allLiveControllers(),
+                    fallbackLayerStacks: fallbackLayerStacksByTab
+                )
+                let result = try OMGControlJSON.from(moved)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .blockFloat:
+                let params = try request.decodeParams(OMGControlBlockFloatParams.self)
+                let floated = try blockCoordinator.floatBlock(
+                    params: params,
+                    controllers: backend.allLiveControllers(),
+                    owner: session.principal.descriptionString,
+                    ownerConnectionID: ObjectIdentifier(connection)
+                )
+                let result = try OMGControlJSON.from(floated)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .blockDock:
+                let params = try request.decodeParams(OMGControlBlockDockParams.self)
+                let docked = try blockCoordinator.dockBlock(
+                    params: params,
+                    controllers: backend.allLiveControllers()
+                )
+                let result = try OMGControlJSON.from(docked)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .tabMove:
+                let params = try request.decodeParams(OMGControlTabMoveParams.self)
+                let moved = try backend.moveTab(params)
+                let result = try OMGControlJSON.from(moved)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .paneMove:
+                let params = try request.decodeParams(OMGControlPaneMoveParams.self)
+                let moved = try blockCoordinator.movePane(
+                    params: params,
+                    controllers: backend.allLiveControllers()
+                )
+                let pane = backend.paneInfo(id: moved.surface.id.uuidString, callerPane: nil, callerTab: nil)
+                let result: OMGControlJSON = if let pane {
+                    try OMGControlJSON.from(pane)
+                } else {
+                    .object(["pane_id": .string(moved.surface.id.uuidString)])
+                }
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .paneSwap:
+                let params = try request.decodeParams(OMGControlPaneSwapParams.self)
+                let swapped = try blockCoordinator.swapPanes(
+                    params: params,
+                    controllers: backend.allLiveControllers()
+                )
+                let result: OMGControlJSON = .object([
+                    "pane_id": .string(swapped.first.id.uuidString),
+                    "target_pane_id": .string(swapped.second.id.uuidString),
+                ])
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .paneResize:
+                let params = try request.decodeParams(OMGControlPaneResizeParams.self)
+                let resized = try blockCoordinator.resizePane(
+                    params: params,
+                    controllers: backend.allLiveControllers()
+                )
+                let result: OMGControlJSON = .object([
+                    "pane_id": .string(resized.id.uuidString),
+                    "direction": .string(params.direction),
+                    "amount": .int(Int(params.amount)),
+                ])
                 connection.send(OMGControlResponse.success(request.id, result).frame())
             }
         } catch let error as OMGControlError {

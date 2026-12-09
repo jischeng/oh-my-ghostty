@@ -130,6 +130,8 @@ protocol OMGControlHostBackend: AnyObject {
     func insertQuickInputDraft(text: String, paneID: String?, replace: Bool) throws -> String
     func liveLayerStack(forTabID tabID: String?) throws -> TabLayerStack?
     func allLiveLayerStacks() -> [TabLayerStack]
+    func allLiveControllers() -> [TerminalController]
+    func moveTab(_ params: OMGControlTabMoveParams) throws -> OMGControlTabInfo
     func listOmgdSessions(_ params: OMGControlSessionListParams) throws -> [OMGControlSessionInfo]
     func attachOmgdSession(
         _ params: OMGControlSessionAttachParams,
@@ -151,6 +153,14 @@ extension OMGControlHostBackend {
 
     func allLiveLayerStacks() -> [TabLayerStack] {
         []
+    }
+
+    func allLiveControllers() -> [TerminalController] {
+        []
+    }
+
+    func moveTab(_ params: OMGControlTabMoveParams) throws -> OMGControlTabInfo {
+        throw OMGControlError.unavailable("tab.move is unavailable in this host backend")
     }
 
     func listOmgdSessions(_ params: OMGControlSessionListParams) throws -> [OMGControlSessionInfo] {
@@ -1057,6 +1067,27 @@ final class OMGControlLiveHostBackend: OMGControlHostBackend {
 
     func allLiveLayerStacks() -> [TabLayerStack] {
         TerminalFocusRouter.allTerminalControllers(coordinator: coordinator).map(\.tabLayerStack)
+    }
+
+    func allLiveControllers() -> [TerminalController] {
+        TerminalFocusRouter.allTerminalControllers(coordinator: coordinator)
+    }
+
+    func moveTab(_ params: OMGControlTabMoveParams) throws -> OMGControlTabInfo {
+        let controller = try resolveTabController(tab: params.tabID, callerPane: nil, callerTab: nil)
+        if let workspaceID = params.workspaceID, !workspaceID.isEmpty {
+            _ = try switchWorkspace(workspaceID)
+        }
+        if let index = params.index,
+           let window = controller.window,
+           let tabGroup = window.tabGroup {
+            let clamped = max(0, min(index, max(0, tabGroup.windows.count - 1)))
+            if let currentIdx = tabGroup.windows.firstIndex(of: window), currentIdx != clamped {
+                tabGroup.removeWindow(window)
+                tabGroup.addWindow(window)
+            }
+        }
+        return try focusTab(id: controller.tabSessionID.uuidString)
     }
 
     func listOmgdSessions(_ params: OMGControlSessionListParams) throws -> [OMGControlSessionInfo] {

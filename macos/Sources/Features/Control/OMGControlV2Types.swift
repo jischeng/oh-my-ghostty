@@ -853,6 +853,363 @@ struct OMGControlSessionTerminateResult: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Phase 5 Unified Block & Topology DTOs (aligned with control-protocol)
+
+enum OMGControlBlockContainer: Codable, Equatable, Sendable {
+    case base(tabID: String, paneID: String?)
+    case layer(tabID: String, layerID: String, layerKey: String?)
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case tabID = "tab_id"
+        case paneID = "pane_id"
+        case layerID = "layer_id"
+        case layerKey = "layer_key"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        let tabID = try container.decode(String.self, forKey: .tabID)
+        switch kind {
+        case "base":
+            let paneID = try container.decodeIfPresent(String.self, forKey: .paneID)
+            self = .base(tabID: tabID, paneID: paneID)
+        case "layer":
+            let layerID = try container.decode(String.self, forKey: .layerID)
+            let layerKey = try container.decodeIfPresent(String.self, forKey: .layerKey)
+            self = .layer(tabID: tabID, layerID: layerID, layerKey: layerKey)
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Unknown block container kind `\(kind)`"
+            )
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .base(let tabID, let paneID):
+            try container.encode("base", forKey: .kind)
+            try container.encode(tabID, forKey: .tabID)
+            try container.encodeIfPresent(paneID, forKey: .paneID)
+        case .layer(let tabID, let layerID, let layerKey):
+            try container.encode("layer", forKey: .kind)
+            try container.encode(tabID, forKey: .tabID)
+            try container.encode(layerID, forKey: .layerID)
+            try container.encodeIfPresent(layerKey, forKey: .layerKey)
+        }
+    }
+
+    var kindString: String {
+        switch self {
+        case .base: "base"
+        case .layer: "layer"
+        }
+    }
+
+    var tabID: String {
+        switch self {
+        case .base(let tabID, _), .layer(let tabID, _, _): tabID
+        }
+    }
+
+    var layerID: String? {
+        switch self {
+        case .base: nil
+        case .layer(_, let layerID, _): layerID
+        }
+    }
+}
+
+struct OMGControlBlockContentInfo: Codable, Equatable, Sendable {
+    var paneID: String?
+    var sessionID: String?
+    var path: String?
+    var line: UInt32?
+    var title: String?
+    var cwd: String?
+    var owner: String?
+
+    init(
+        paneID: String? = nil,
+        sessionID: String? = nil,
+        path: String? = nil,
+        line: UInt32? = nil,
+        title: String? = nil,
+        cwd: String? = nil,
+        owner: String? = nil
+    ) {
+        self.paneID = paneID
+        self.sessionID = sessionID
+        self.path = path
+        self.line = line
+        self.title = title
+        self.cwd = cwd
+        self.owner = owner
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case paneID = "pane_id"
+        case sessionID = "session_id"
+        case path
+        case line
+        case title
+        case cwd
+        case owner
+    }
+}
+
+struct OMGControlBlockDescriptor: Codable, Equatable, Sendable {
+    var id: String
+    var flavor: OMGBlockFlavor
+    var container: OMGControlBlockContainer
+    var label: String?
+    var isFocused: Bool
+    var content: OMGControlBlockContentInfo
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case flavor
+        case container
+        case label
+        case isFocused = "is_focused"
+        case content
+    }
+}
+
+struct OMGControlBlockListParams: Codable, Equatable, Sendable {
+    var tabID: String?
+    var containerKind: String?
+    var layerID: String?
+    var flavor: OMGBlockFlavor?
+
+    init(
+        tabID: String? = nil,
+        containerKind: String? = nil,
+        layerID: String? = nil,
+        flavor: OMGBlockFlavor? = nil
+    ) {
+        self.tabID = tabID
+        self.containerKind = containerKind
+        self.layerID = layerID
+        self.flavor = flavor
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case tabID = "tab_id"
+        case containerKind = "container_kind"
+        case layerID = "layer_id"
+        case flavor
+    }
+}
+
+struct OMGControlBlockListResult: Codable, Equatable, Sendable {
+    var blocks: [OMGControlBlockDescriptor]
+}
+
+struct OMGControlBlockDescribeParams: Codable, Equatable, Sendable {
+    var blockID: String
+
+    enum CodingKeys: String, CodingKey {
+        case blockID = "block_id"
+    }
+}
+
+struct OMGControlBlockCallParams: Codable, Equatable, Sendable {
+    var blockID: String
+    var method: String
+    var params: OMGControlJSON?
+
+    enum CodingKeys: String, CodingKey {
+        case blockID = "block_id"
+        case method
+        case params
+    }
+}
+
+struct OMGControlBlockCallResult: Codable, Equatable, Sendable {
+    var blockID: String
+    var method: String
+    var result: OMGControlJSON
+
+    enum CodingKeys: String, CodingKey {
+        case blockID = "block_id"
+        case method
+        case result
+    }
+}
+
+struct OMGControlBlockMoveParams: Codable, Equatable, Sendable {
+    var blockID: String
+    var targetTabID: String?
+    var targetPaneID: String?
+    var targetLayerID: String?
+    var direction: String?
+    var focus: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case blockID = "block_id"
+        case targetTabID = "target_tab_id"
+        case targetPaneID = "target_pane_id"
+        case targetLayerID = "target_layer_id"
+        case direction
+        case focus
+    }
+}
+
+struct OMGControlBlockFloatParams: Codable, Equatable, Sendable {
+    var blockID: String
+    var bounds: TabLayerBounds?
+    var modal: Bool?
+    var escape: TabLayerEscapePolicy?
+    var outsideClick: TabLayerOutsideClickPolicy?
+    var onClose: TabLayerCloseBehavior?
+    var persist: Bool?
+    var focus: Bool?
+    var key: String?
+    var idempotencyKey: String?
+
+    init(
+        blockID: String,
+        bounds: TabLayerBounds? = nil,
+        modal: Bool? = nil,
+        escape: TabLayerEscapePolicy? = nil,
+        outsideClick: TabLayerOutsideClickPolicy? = nil,
+        onClose: TabLayerCloseBehavior? = nil,
+        persist: Bool? = nil,
+        focus: Bool? = nil,
+        key: String? = nil,
+        idempotencyKey: String? = nil
+    ) {
+        self.blockID = blockID
+        self.bounds = bounds
+        self.modal = modal
+        self.escape = escape
+        self.outsideClick = outsideClick
+        self.onClose = onClose
+        self.persist = persist
+        self.focus = focus
+        self.key = key
+        self.idempotencyKey = idempotencyKey
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case blockID = "block_id"
+        case bounds
+        case modal
+        case escape
+        case outsideClick = "outside_click"
+        case onClose = "on_close"
+        case persist
+        case focus
+        case key
+        case idempotencyKey = "idempotency_key"
+    }
+
+    var layerOptions: TabLayerOptions {
+        TabLayerOptions(
+            modal: modal ?? false,
+            escape: escape ?? .default,
+            outsideClick: outsideClick ?? .default,
+            onClose: onClose ?? .terminate,
+            persist: persist ?? false,
+            focus: focus ?? true,
+            key: key,
+            idempotencyKey: idempotencyKey
+        )
+    }
+}
+
+struct OMGControlBlockFloatResult: Codable, Equatable, Sendable {
+    var block: OMGControlBlockDescriptor
+    var layer: OMGControlLayerInfo
+}
+
+struct OMGControlBlockDockParams: Codable, Equatable, Sendable {
+    var blockID: String
+    var tabID: String?
+    var targetPaneID: String?
+    var direction: String?
+    var focus: Bool?
+
+    init(
+        blockID: String,
+        tabID: String? = nil,
+        targetPaneID: String? = nil,
+        direction: String? = nil,
+        focus: Bool? = nil
+    ) {
+        self.blockID = blockID
+        self.tabID = tabID
+        self.targetPaneID = targetPaneID
+        self.direction = direction
+        self.focus = focus
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case blockID = "block_id"
+        case tabID = "tab_id"
+        case targetPaneID = "target_pane_id"
+        case direction
+        case focus
+    }
+}
+
+struct OMGControlTabMoveParams: Codable, Equatable, Sendable {
+    var tabID: String
+    var windowID: String?
+    var workspaceID: String?
+    var index: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case tabID = "tab_id"
+        case windowID = "window_id"
+        case workspaceID = "workspace_id"
+        case index
+    }
+}
+
+struct OMGControlPaneMoveParams: Codable, Equatable, Sendable {
+    var paneID: String
+    var targetTabID: String?
+    var targetPaneID: String?
+    var direction: String?
+    var focus: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case paneID = "pane_id"
+        case targetTabID = "target_tab_id"
+        case targetPaneID = "target_pane_id"
+        case direction
+        case focus
+    }
+}
+
+struct OMGControlPaneSwapParams: Codable, Equatable, Sendable {
+    var paneID: String
+    var targetPaneID: String
+
+    enum CodingKeys: String, CodingKey {
+        case paneID = "pane_id"
+        case targetPaneID = "target_pane_id"
+    }
+}
+
+struct OMGControlPaneResizeParams: Codable, Equatable, Sendable {
+    var paneID: String
+    var direction: String
+    var amount: UInt32
+
+    enum CodingKeys: String, CodingKey {
+        case paneID = "pane_id"
+        case direction
+        case amount
+    }
+}
+
 // MARK: - Method Capability & API Catalog
 
 enum OMGControlAPICatalog {
@@ -862,6 +1219,7 @@ enum OMGControlAPICatalog {
         switch method {
         case .ping, .doctor, .clientHello, .clientReady, .clientBye, .apiList, .apiDescribe,
              .workspaceList, .windowList, .tabList, .paneList, .sessionList,
+             .blockList, .blockDescribe, .blockCall,
              .actionList, .configReload, .configStatus, .settingsGet,
              .keymapApply, .keymapList, .keymapCheck, .modeEnter, .modeExit:
             return nil
@@ -873,14 +1231,16 @@ enum OMGControlAPICatalog {
              .slotTabDecorate, .slotTabClear, .slotTabMenu,
              .slotStatusSet, .slotStatusClear:
             return .slots
-        case .layerOpen, .layerClose, .layerUpdate, .layerRaise, .layerLower, .layerFocus, .layerList:
+        case .layerOpen, .layerClose, .layerUpdate, .layerRaise, .layerLower, .layerFocus, .layerList,
+             .blockFloat:
             return .layer
         case .eventsSubscribe, .eventsUnsubscribe, .eventsSnapshot, .paneEvents:
             return .events
         case .workspaceSwitch, .workspaceNew,
              .windowNew, .windowFocus, .windowClose,
-             .tabNew, .tabFocus, .tabClose,
-             .paneSplit, .paneFocus, .paneClose, .paneZoom,
+             .tabNew, .tabFocus, .tabClose, .tabMove,
+             .paneSplit, .paneFocus, .paneClose, .paneZoom, .paneMove, .paneSwap, .paneResize,
+             .blockMove, .blockDock,
              .sessionAttach, .sessionTerminate,
              .quickTerminalToggle, .quickTerminalShow, .quickTerminalHide,
              .editorOpen, .viewerOpen:
@@ -1049,6 +1409,16 @@ enum OMGControlAPICatalog {
         case .sessionList: "List persistent omgd sessions"
         case .sessionAttach: "Attach an existing omgd session into a tab, split, or layer"
         case .sessionTerminate: "Terminate a persistent omgd session"
+        case .blockList: "List unified blocks across Base split trees, PaneContentDeck overlays, and floating layers"
+        case .blockDescribe: "Describe a single block by ID"
+        case .blockCall: "Invoke a flavor-specific method on a block"
+        case .blockMove: "Move a block within Base or across containers without recreating its surface"
+        case .blockFloat: "Float a Base terminal block into a new floating layer without recreating its surface"
+        case .blockDock: "Dock a floating layer terminal block back into Base without recreating its surface"
+        case .tabMove: "Move a tab within or across windows and workspaces"
+        case .paneMove: "Move a Base terminal pane to another split position or tab"
+        case .paneSwap: "Swap two Base terminal panes in place"
+        case .paneResize: "Resize a Base terminal pane in a direction"
         }
     }
 }

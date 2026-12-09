@@ -1,7 +1,7 @@
 import AppKit
 
 extension TerminalSurfaceResizeInteraction {
-    static let postResizeCommitFreezeDuration: TimeInterval = 0.220
+    static let postResizeCommitFreezeDuration: TimeInterval = 0.300
 
     /// Acquires a bounded post-resize render-freeze lease on every surface in
     /// `window` that requires committed dock/layout resizes, returning the

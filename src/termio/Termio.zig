@@ -829,8 +829,7 @@ pub fn setRenderFreezeActive(self: *Termio, frozen: bool) void {
     if (!frozen) {
         self.renderer_state.mutex.lockUncancelable(global.io());
         defer self.renderer_state.mutex.unlock(global.io());
-        self.terminal_stream.handler.awaiting_resize_redraw = false;
-        self.terminal_stream.handler.awaiting_resize_saw_hold = false;
+        self.terminal_stream.handler.clearAwaitingResizeRedraw();
     }
 }
 
@@ -1673,4 +1672,130 @@ test "Termio: remote SSH awaiting_resize_redraw handles single-packet DEC 2026, 
     try testing.expect(!io.terminal.modes.get(.synchronized_output));
     try testing.expect(!io.terminal_stream.handler.awaiting_resize_redraw);
     try testing.expect(!io.terminal_stream.handler.awaiting_resize_saw_hold);
+}
+
+test "Termio: agy 3-phase primary-screen resize (Phase 0 -> Phase 1 -> Phase 2) holds until Phase 2 settles" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+
+    var term = try terminalpkg.Terminal.init(testing.io, alloc, .{
+        .cols = 60,
+        .rows = 24,
+    });
+
+    var mutex: std.Io.Mutex = .init;
+    var renderer_state: renderer.State = .{
+        .mutex = &mutex,
+        .terminal = &term,
+    };
+    var renderer_mailbox: renderer.Thread.Mailbox = .{};
+    const wakeup = try xev.Async.init();
+    const mailbox = try termio.Mailbox.initSPSC(alloc);
+
+    var io: Termio = .{
+        .alloc = alloc,
+        .backend = undefined,
+        .config = undefined,
+        .terminal = term,
+        .renderer_state = &renderer_state,
+        .renderer_wakeup = wakeup,
+        .renderer_mailbox = &renderer_mailbox,
+        .surface_mailbox = undefined,
+        .size = .{
+            .screen = .{ .width = 600, .height = 480 },
+            .cell = .{ .width = 10, .height = 20 },
+            .padding = .{},
+        },
+        .mailbox = mailbox,
+        .terminal_stream = undefined,
+    };
+    io.renderer_state.terminal = &io.terminal;
+    io.terminal_stream = .init(.{
+        .allocator = alloc,
+        .handler = .{
+            .alloc = alloc,
+            .remote_session = false,
+            .size = &io.size,
+            .terminal = &io.terminal,
+            .termio_mailbox = &io.mailbox,
+            .surface_mailbox = undefined,
+            .renderer_state = io.renderer_state,
+            .renderer_mailbox = io.renderer_mailbox,
+            .renderer_wakeup = io.renderer_wakeup,
+            .enquiry_response = "",
+            .osc_color_report_format = .none,
+            .clipboard_write = .deny,
+        },
+    });
+    defer {
+        io.terminal_stream.deinit();
+        io.renderer_wakeup.deinit();
+        io.terminal.deinit(alloc);
+        io.mailbox.deinit(alloc);
+    }
+
+    io.setRenderFreezeActive(false);
+
+    // Populate scrollback with visible cursor and DEC 2026 history (matching agy at rest).
+    io.processOutput("\x1b[?2026h");
+    for (0..40) |_| {
+        io.processOutput("history-line-content\r\n");
+    }
+    io.processOutput("prompt > \x1b[?25h\x1b[?2026l");
+    try testing.expect(io.terminal.modes.get(.cursor_visible));
+
+    // Visual resize + SIGWINCH commit.
+    try io.resizeVisual(.{
+        .screen = .{ .width = 600, .height = 400 },
+        .cell = .{ .width = 10, .height = 20 },
+        .padding = .{},
+    }, false);
+    io.terminal_stream.handler.noteChildResizeCommitted();
+    try testing.expect(io.terminal_stream.handler.post_resize.pre_cursor_visible);
+    try testing.expect(io.terminal_stream.handler.awaiting_resize_redraw);
+    try testing.expect(io.terminal_stream.handler.child_resize_committed_at != null);
+
+    // Phase 0 (+1..2ms): DEC 2026 + CSI J + stale layout with cursor still visible.
+    // Must NOT settle early within primary_early_settle_guard_ms (30ms).
+    io.processOutput("\x1b[?2026h\r\x1b[10A\x1b[J\nstale-phase-0-layout\x1b[?2026l");
+    try testing.expect(io.terminal.modes.get(.cursor_visible));
+    try testing.expect(!io.terminal.modes.get(.synchronized_output));
+    try testing.expect(io.terminal_stream.handler.awaiting_resize_redraw);
+
+    // Phase 1 (+11..19ms): DEC 2026 + ?25l + CSI J + bottom status bar + ?2026l.
+    // Must hold synchronized_output AND keep awaiting_resize_redraw armed.
+    io.processOutput(
+        "\x1b[?2026h\x1b[?25l\x1b[0 q\r\x1b[12A\x1b[J? for shortcuts ... auto\r\x1b[m\x1b[?2026l",
+    );
+    try testing.expect(!io.terminal.modes.get(.cursor_visible));
+    try testing.expect(io.terminal.modes.get(.synchronized_output));
+    try testing.expect(io.terminal_stream.handler.post_resize.held_sync_output);
+    try testing.expect(io.terminal_stream.handler.awaiting_resize_redraw);
+
+    // Phase 2 (+155..175ms): CSI 2J CSI 3J CSI H + DEC 2026 full reprint + ?25h + ?2026l.
+    // Must release synchronized_output AND settle awaiting_resize_redraw immediately.
+    io.processOutput(
+        "\x1b[2J\x1b[3J\x1b[H\x1b[?2026hreprint-1\r\nreprint-2\r\nreprint-3\r\nreprint-4\r\nreprint-5\x1b[?25h\x1b[?2026l",
+    );
+    try testing.expect(io.terminal.modes.get(.cursor_visible));
+    try testing.expect(!io.terminal.modes.get(.synchronized_output));
+    try testing.expect(!io.terminal_stream.handler.post_resize.held_sync_output);
+    try testing.expect(!io.terminal_stream.handler.awaiting_resize_redraw);
+    try testing.expect(io.terminal_stream.handler.child_resize_committed_at == null);
+
+    // After the 30ms early-settle guard elapses, a primary-screen redraw without CSI 2J settles.
+    try io.resizeVisual(.{
+        .screen = .{ .width = 600, .height = 360 },
+        .cell = .{ .width = 10, .height = 20 },
+        .padding = .{},
+    }, false);
+    io.terminal_stream.handler.noteChildResizeCommitted();
+    io.terminal_stream.handler.child_resize_committed_at = std.Io.Timestamp.now(global.io(), .awake).addDuration(
+        .fromMilliseconds(-(StreamHandler.primary_early_settle_guard_ms + 5)),
+    );
+    io.processOutput(
+        "\x1b[?2026h\r\x1b[2A\x1b[Jnormal-1\r\nnormal-2\r\nnormal-3\r\nnormal-4\r\nnormal-5\x1b[?2026l",
+    );
+    try testing.expect(!io.terminal_stream.handler.awaiting_resize_redraw);
+    try testing.expect(io.terminal_stream.handler.child_resize_committed_at == null);
 }

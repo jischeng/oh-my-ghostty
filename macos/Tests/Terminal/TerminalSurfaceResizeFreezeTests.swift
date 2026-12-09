@@ -196,7 +196,7 @@ struct TerminalSurfaceResizeFreezeTests {
         // 1. Rapid Cmd+B roundtrip (hide -> mid-slide add split -> show) returns to exact starting width:
         //    - primary stays continuously frozen during reversal (no 1 -> 0 -> 1 gap)
         //    - newly added secondary surface is frozen on renewal
-        //    - completion back at starting widths releases immediately without acquiring 220ms post-resize freeze.
+        //    - completion back at starting widths releases immediately without acquiring 300ms post-resize freeze.
         let t0 = CACurrentMediaTime()
         update(leadingVisible: false)
         #expect(primaryEvents == ["freeze"])
@@ -215,7 +215,7 @@ struct TerminalSurfaceResizeFreezeTests {
         #expect(primaryEvents == ["freeze"])
         #expect(secondaryEvents == ["freeze"])
 
-        // Completing the roundtrip back to starting widths unfreezes immediately (no 220ms wait).
+        // Completing the roundtrip back to starting widths unfreezes immediately (no 300ms wait).
         shell.stepTransitionForTesting(now: t1 + 0.25)
         #expect(primaryEvents == ["freeze", "unfreeze", "resizeEnd"])
         #expect(secondaryEvents == ["freeze", "unfreeze"])

@@ -129,6 +129,22 @@ pub const StreamHandler = struct {
     /// do not unfreeze early on a partial un-synchronized first packet.
     awaiting_resize_saw_hold: bool = false,
 
+    /// Tracks whether a full display clear (`CSI 2J` / `CSI 3J`) arrived while
+    /// `awaiting_resize_redraw` was armed so a completed Phase 2 repaint can
+    /// settle immediately even within `primary_early_settle_guard_ms`.
+    awaiting_resize_saw_full_clear: bool = false,
+
+    /// Timestamp when `noteChildResizeCommitted()` armed `awaiting_resize_redraw`.
+    child_resize_committed_at: ?std.Io.Timestamp = null,
+
+    /// Minimum elapsed time after `noteChildResizeCommitted()` before a
+    /// primary-screen redraw without a full clear (`CSI 2J` / `CSI 3J`) can
+    /// settle early when the cursor was visible before resize. Prevents `agy`'s
+    /// intermittent `+1..2ms` Phase 0 frame (which keeps the cursor visible)
+    /// from releasing `render_freeze` before Phase 1's `+11..19ms` `\x1b[?25l`
+    /// arrives.
+    pub const primary_early_settle_guard_ms: i64 = 30;
+
     /// Maximum byte budget for unknown OSC sequences forwarded via `osc_unknown`
     /// (used for OSC 26 / TAP). Sequences exceeding this limit arrive with
     /// `truncated = true` and are dropped.
@@ -176,6 +192,7 @@ pub const StreamHandler = struct {
         scroll_deadline: ?std.Io.Timestamp = null,
         had_scrollback: bool = false,
         pre_cursor_y: terminal.size.CellCountInt = 0,
+        pre_cursor_visible: bool = false,
         saw_erase_below: bool = false,
         erase_below_y: ?terminal.size.CellCountInt = null,
         saw_full_clear: bool = false,
@@ -2430,6 +2447,10 @@ pub const StreamHandler = struct {
             self.post_resize.pre_cursor_y
         else
             0;
+        const existing_pre_cursor_visible = if (self.post_resize.active)
+            self.post_resize.pre_cursor_visible
+        else
+            false;
         const tui_active = self.tui_wipe_hold.active;
         const tui_had_content = tui_active and self.tui_wipe_hold.had_substantial_content;
         const tui_held_sync = tui_active and self.tui_wipe_hold.held_sync_output;
@@ -2464,6 +2485,7 @@ pub const StreamHandler = struct {
             .scroll_deadline = scroll_deadline,
             .had_scrollback = existing_had_sb or (pre_sb.total > pre_sb.len) or tui_had_content,
             .pre_cursor_y = @max(existing_pre_cursor_y, pre_cursor_y),
+            .pre_cursor_visible = existing_pre_cursor_visible or self.terminal.modes.get(.cursor_visible),
             .saw_erase_below = existing_saw_erase,
             .erase_below_y = existing_erase_below_y,
             .saw_full_clear = existing_saw_clear,
@@ -2479,24 +2501,33 @@ pub const StreamHandler = struct {
     /// Refresh the bounded post-resize windows at the exact moment `SIGWINCH` is
     /// sent to the child PTY after live-resize coalescing completes.
     pub fn noteChildResizeCommitted(self: *StreamHandler) void {
+        const now = std.Io.Timestamp.now(global.io(), .awake);
         self.awaiting_resize_redraw = true;
         self.awaiting_resize_saw_hold =
             self.terminal.modes.get(.synchronized_output) or
             self.post_resize.held_sync_output or
             self.tui_wipe_hold.held_sync_output;
+        self.awaiting_resize_saw_full_clear = false;
+        self.child_resize_committed_at = now;
         if (!self.post_resize.active) return;
         if (self.terminal.screens.active_key != .primary) {
             self.cancelPostResize();
             return;
         }
 
-        const now = std.Io.Timestamp.now(global.io(), .awake);
         self.post_resize.deadline = now.addDuration(.fromMilliseconds(self.postResizeIdleWindowMs()));
         self.post_resize.hard_deadline = now.addDuration(.fromMilliseconds(self.postResizeHardLimitMs()));
         self.post_resize.scroll_deadline = now.addDuration(.fromMilliseconds(self.postResizeScrollRestoreMs()));
         if (self.post_resize.held_sync_output and self.terminal.modes.get(.synchronized_output)) {
             self.messageWriter(.{ .start_synchronized_output = {} });
         }
+    }
+
+    pub fn clearAwaitingResizeRedraw(self: *StreamHandler) void {
+        self.awaiting_resize_redraw = false;
+        self.awaiting_resize_saw_hold = false;
+        self.awaiting_resize_saw_full_clear = false;
+        self.child_resize_committed_at = null;
     }
 
     /// Update saved post-resize scroll state when the user explicitly scrolls
@@ -2582,6 +2613,9 @@ pub const StreamHandler = struct {
     pub fn shouldHoldPostResizeBlankWipe(self: *StreamHandler) bool {
         if (!self.postResizeHoldIsActive()) return false;
         if (!self.post_resize.saw_full_clear and !self.post_resize.saw_erase_below) return false;
+        if (self.post_resize.pre_cursor_visible and !self.terminal.modes.get(.cursor_visible)) {
+            return true;
+        }
 
         const had_substantial_content = self.post_resize.had_scrollback or
             self.post_resize.pre_cursor_y >= 4;
@@ -2694,6 +2728,12 @@ pub const StreamHandler = struct {
     }
 
     fn noteEraseDisplay(self: *StreamHandler, mode: terminal.EraseDisplay) void {
+        if (self.awaiting_resize_redraw) {
+            switch (mode) {
+                .complete, .scrollback, .scroll_complete => self.awaiting_resize_saw_full_clear = true,
+                .below, .above => {},
+            }
+        }
         if (self.postResizeIsActive()) {
             if (!self.isLikelyPostResizeTuiWipe()) return;
             const hold_active = self.postResizeHoldIsActive();
@@ -2876,8 +2916,19 @@ pub const StreamHandler = struct {
             return;
         }
         if (self.isRemoteSshSession() and !self.awaiting_resize_saw_hold) return;
-        self.awaiting_resize_redraw = false;
-        self.awaiting_resize_saw_hold = false;
+        if (self.terminal.screens.active_key == .primary and
+            !self.post_resize.saw_full_clear and
+            !self.awaiting_resize_saw_full_clear and
+            self.post_resize.pre_cursor_visible)
+        {
+            if (self.child_resize_committed_at) |committed_at| {
+                const now = std.Io.Timestamp.now(global.io(), .awake);
+                if (committed_at.durationTo(now).toMilliseconds() < primary_early_settle_guard_ms) {
+                    return;
+                }
+            }
+        }
+        self.clearAwaitingResizeRedraw();
         if (self.render_freeze_active.load(.acquire)) {
             self.surfaceMessageWriter(.omg_resize_redraw_settled);
         }
@@ -4261,6 +4312,61 @@ test "StreamHandler: post-resize holds large partial-screen CSI J (>50% viewport
     try testing.expect(env.handler().post_resize.held_sync_output);
 
     env.stream.nextSlice("\x1b[?2026h\x1b[6;1Hphase-2-tui-content\x1b[?2026l");
+    try testing.expect(!env.terminal.modes.get(.synchronized_output));
+    try testing.expect(!env.handler().post_resize.held_sync_output);
+}
+
+test "StreamHandler: post-resize holds agy Phase 1 hidden-cursor wipe with status bar until Phase 2 restores cursor" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+
+    var env: PostResizeTestHarness = undefined;
+    try env.init(alloc, 60, 30);
+    defer env.deinit(alloc);
+
+    // Populate scrollback (> 30 rows) and establish TUI state with visible cursor.
+    env.stream.nextSlice("\x1b[?2026h");
+    try env.writeLines(60);
+    env.stream.nextSlice("prompt-line\x1b[?25h\x1b[?2026l");
+    try testing.expect(env.terminal.modes.get(.cursor_visible));
+    try testing.expect(env.terminal.screens.active.pages.total_rows > env.terminal.screens.active.pages.rows);
+
+    // Resize captures pre_cursor_visible = true.
+    try env.resize(alloc, 60, 26, true);
+    try testing.expect(env.handler().post_resize.pre_cursor_visible);
+
+    // Phase 1: hides cursor, erases below (even <= 50% of viewport), prints non-blank
+    // status bar directly on start_y, and closes DEC 2026 while keeping cursor hidden.
+    env.stream.nextSlice(
+        "\x1b[?2026h\x1b[?25l\x1b[0 q\x1b[16;1H\x1b[J? for shortcuts ... auto\r\x1b[m\x1b[?2026l",
+    );
+    try testing.expect(!env.terminal.modes.get(.cursor_visible));
+    try testing.expect(env.handler().post_resize.saw_erase_below);
+    try testing.expect(env.terminal.modes.get(.synchronized_output));
+    try testing.expect(env.handler().post_resize.held_sync_output);
+
+    // Renewing post_resize via another resize while cursor is hidden preserves pre_cursor_visible.
+    try env.resize(alloc, 60, 24, false);
+    try testing.expect(env.handler().post_resize.pre_cursor_visible);
+    try testing.expect(env.terminal.modes.get(.synchronized_output));
+    try testing.expect(env.handler().post_resize.held_sync_output);
+
+    // Phase 2: CSI 2J CSI 3J CSI H + atomic DEC 2026 full reprint restoring cursor releases hold.
+    env.stream.nextSlice(
+        "\x1b[2J\x1b[3J\x1b[H\x1b[?2026hrow1\r\nrow2\r\nrow3\r\nrow4\r\nrow5\x1b[?25h\x1b[?2026l",
+    );
+    try testing.expect(env.terminal.modes.get(.cursor_visible));
+    try testing.expect(!env.terminal.modes.get(.synchronized_output));
+    try testing.expect(!env.handler().post_resize.held_sync_output);
+
+    // Zero false positive when cursor was already hidden before resize (pre_cursor_visible == false).
+    env.stream.nextSlice("\x1b[?25l");
+    env.handler().cancelPostResize();
+    try env.resize(alloc, 60, 22, true);
+    try testing.expect(!env.handler().post_resize.pre_cursor_visible);
+    env.stream.nextSlice(
+        "\x1b[?2026h\x1b[16;1H\x1b[Jstatus-bar-stays-visible\r\x1b[?2026l",
+    );
     try testing.expect(!env.terminal.modes.get(.synchronized_output));
     try testing.expect(!env.handler().post_resize.held_sync_output);
 }

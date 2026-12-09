@@ -209,6 +209,16 @@ final class OMGControlService {
             }
         }
     }
+    /// Phase 3 Inspector slot bridge (declarative panes, lazy visibility, plugin actions).
+    var inspectorBridge: ExtensionInspectorBridge {
+        didSet { wireSlotCallbacks() }
+    }
+    /// Phase 3 Vertical Tabs decoration & context menu provider.
+    var tabDecorationProvider: ExtensionTabDecorationProvider = .shared {
+        didSet { wireSlotCallbacks() }
+    }
+    /// Phase 3 virtual Agent status bridge (`omg-lua-<owner>`).
+    var statusBridge: ExtensionStatusBridge = .shared
     /// Optional supervisor for the managed user `omg-lua` process.
     weak var luaSupervisor: LuaRuntimeSupervisor?
     private var eventBridge: OMGControlEventBridge?
@@ -237,7 +247,10 @@ final class OMGControlService {
         tokenVerifier: TokenVerifier? = nil,
         sendQueueLimits: OMGControlSendQueueLimits = .default,
         exitedCacheCapacity: Int = 200,
-        exitedCacheTTL: TimeInterval = 600
+        exitedCacheTTL: TimeInterval = 600,
+        inspectorBridge: ExtensionInspectorBridge? = nil,
+        tabDecorationProvider: ExtensionTabDecorationProvider = .shared,
+        statusBridge: ExtensionStatusBridge = .shared
     ) {
         self.opener = opener
         self.backend = backend
@@ -245,9 +258,14 @@ final class OMGControlService {
         self.sendQueueLimits = sendQueueLimits
         self.server = OMGControlServer(sendQueueLimits: sendQueueLimits)
         self.exitedPanes = OMGControlExitedPaneCache(capacity: exitedCacheCapacity, ttl: exitedCacheTTL)
+        let defaultRegistry = (NSApp?.delegate as? AppDelegate)?.inspectorRegistry ?? InspectorRegistry()
+        self.inspectorBridge = inspectorBridge ?? ExtensionInspectorBridge(registry: defaultRegistry)
+        self.tabDecorationProvider = tabDecorationProvider
+        self.statusBridge = statusBridge
         self.keymapStore.eventEmitter = { [weak self] topic, data in
             self?.emitEvent(topic: topic, data: data)
         }
+        wireSlotCallbacks()
     }
 
     nonisolated static func configure(_ configuration: inout Ghostty.SurfaceConfiguration, pane: UUID) {
@@ -406,6 +424,7 @@ final class OMGControlService {
 
     func notifyPaneClosed(paneID: UUID) {
         guard closedPaneTokens.insert(paneID).inserted else { return }
+        statusBridge.revoke(paneID: paneID)
         lastCommandExitCode.removeValue(forKey: paneID)
         let info = backend.paneInfo(id: paneID.uuidString, callerPane: nil, callerTab: nil)
         let observers = paneObservers.removeValue(forKey: paneID) ?? [:]
@@ -657,6 +676,10 @@ final class OMGControlService {
     }
 
     func notifyTabClosed(tabID: String, windowID: String?, workspaceID: String?) {
+        if let uuid = UUID(uuidString: tabID) {
+            inspectorBridge.revoke(tabID: uuid)
+            tabDecorationProvider.revoke(tabID: uuid)
+        }
         var data: [String: OMGControlJSON] = ["tab_id": .string(tabID)]
         if let windowID { data["window_id"] = .string(windowID) }
         if let workspaceID { data["workspace_id"] = .string(workspaceID) }
@@ -852,6 +875,9 @@ final class OMGControlService {
         }
         actionRegistry.revokeActions(for: key)
         keymapStore.revoke(for: key)
+        inspectorBridge.revoke(connectionID: key)
+        tabDecorationProvider.revoke(connectionID: key)
+        statusBridge.revoke(connectionID: key)
         uiPromptCoordinator.cancelAll(for: key)
         luaSupervisor?.handleConnectionClosed(key)
     }
@@ -1475,6 +1501,83 @@ final class OMGControlService {
             case .modeExit:
                 let params = try request.decodeParams(OMGControlModeExitParams.self)
                 let result = keymapStore.exitMode(all: params.all ?? false)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .slotInspectorRegister:
+                let params = try request.decodeParams(OMGControlSlotInspectorRegisterParams.self)
+                let owner = ExtensionSlotOwner.from(
+                    principal: session.principal,
+                    connectionID: ObjectIdentifier(connection)
+                )
+                let result = try handleSlotInspectorRegister(owner: owner, params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .slotInspectorUnregister:
+                let params = try request.decodeParams(OMGControlSlotInspectorUnregisterParams.self)
+                let owner = ExtensionSlotOwner.from(
+                    principal: session.principal,
+                    connectionID: ObjectIdentifier(connection)
+                )
+                let result = try handleSlotInspectorUnregister(owner: owner, params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .slotInspectorUpdate:
+                let params = try request.decodeParams(OMGControlSlotInspectorUpdateParams.self)
+                let owner = ExtensionSlotOwner.from(
+                    principal: session.principal,
+                    connectionID: ObjectIdentifier(connection)
+                )
+                let result = try handleSlotInspectorUpdate(owner: owner, params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .slotTabDecorate:
+                let params = try request.decodeParams(OMGControlSlotTabDecorateParams.self)
+                let owner = ExtensionSlotOwner.from(
+                    principal: session.principal,
+                    connectionID: ObjectIdentifier(connection)
+                )
+                let result = try handleSlotTabDecorate(owner: owner, params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .slotTabClear:
+                let params = try request.decodeParams(OMGControlSlotTabClearParams.self)
+                let owner = ExtensionSlotOwner.from(
+                    principal: session.principal,
+                    connectionID: ObjectIdentifier(connection)
+                )
+                let result = try handleSlotTabClear(owner: owner, params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .slotTabMenu:
+                let params = try request.decodeParams(OMGControlSlotTabMenuParams.self)
+                let owner = ExtensionSlotOwner.from(
+                    principal: session.principal,
+                    connectionID: ObjectIdentifier(connection)
+                )
+                let result = try handleSlotTabMenu(owner: owner, params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .slotStatusSet:
+                let params = try request.decodeParams(OMGControlSlotStatusSetParams.self)
+                let owner = ExtensionSlotOwner.from(
+                    principal: session.principal,
+                    connectionID: ObjectIdentifier(connection)
+                )
+                let result = try handleSlotStatusSet(owner: owner, params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .slotStatusClear:
+                let params = try request.decodeParams(OMGControlSlotStatusClearParams.self)
+                let owner = ExtensionSlotOwner.from(
+                    principal: session.principal,
+                    connectionID: ObjectIdentifier(connection)
+                )
+                let result = try handleSlotStatusClear(owner: owner, params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .quickInputInsert:
+                let params = try request.decodeParams(OMGControlQuickInputInsertParams.self)
+                let result = try handleQuickInputInsert(params: params)
                 connection.send(OMGControlResponse.success(request.id, result).frame())
             }
         } catch let error as OMGControlError {
@@ -2306,6 +2409,14 @@ final class OMGControlService {
             controller.toggleQuickInput()
             return .object(["ok": .bool(true)])
 
+        case "quick_input.insert":
+            guard case .string(let text) = argDict["text"] else {
+                throw OMGControlError.invalidParams("`quick_input.insert` requires `text`")
+            }
+            let paneID: String? = if case .string(let value) = argDict["pane_id"] { value } else { nil }
+            let replace: Bool = if case .bool(let flag) = argDict["replace"] { flag } else { false }
+            return try handleQuickInputInsert(params: .init(text: text, paneID: paneID, replace: replace))
+
         case "inspector.toggle":
             guard let controller = TerminalController.preferredParent else {
                 throw OMGControlError.unavailable("No active terminal window")
@@ -2516,6 +2627,332 @@ final class OMGControlService {
             return .object(mapped)
         }
         return nil
+    }
+
+    // MARK: - Phase 3 Extension Slots & QuickInput
+
+    private func wireSlotCallbacks() {
+        inspectorBridge.onVisibilityChanged = { [weak self] owner, event in
+            self?.sendInspectorVisibilityNotification(owner: owner, event: event)
+        }
+        inspectorBridge.onAction = { [weak self] owner, event in
+            self?.sendInspectorActionNotification(owner: owner, event: event)
+        }
+        tabDecorationProvider.onMenuAction = { [weak self] item, tab in
+            guard let self else { return }
+            let ctx = OMGControlActionContext(
+                workspaceID: tab.workspaceID.uuidString,
+                windowID: tab.windowSessionID.uuidString,
+                tabID: tab.tabSessionID.uuidString,
+                paneID: tab.focusedSurface?.id.uuidString,
+                origin: "menu"
+            )
+            Task { @MainActor in
+                _ = try? await self.invokeAction(named: item.action, args: item.args, ctx: ctx)
+            }
+        }
+    }
+
+    private func sendInspectorVisibilityNotification(
+        owner: ExtensionSlotOwner,
+        event: ExtensionInspectorBridge.VisibilityEvent
+    ) {
+        guard let connID = owner.connectionID,
+              let ownerSession = sessions[connID],
+              ownerSession.protocolVersion >= OMGControlProtocol.protocolVersionV2 else {
+            return
+        }
+        let ctxJSON = Self.inspectorContextJSON(event.context)
+        let payload = OMGControlSlotInspectorVisibilityParams(
+            paneID: event.paneID,
+            tabID: event.tabID.uuidString,
+            visible: event.visible,
+            ctx: ctxJSON
+        )
+        guard let params = try? OMGControlJSON.from(payload) else { return }
+        let notification = OMGControlNotification(method: "slot.inspector.visibility", params: params)
+        guard let frame = try? notification.frame() else { return }
+        ownerSession.connection.send(frame)
+    }
+
+    private func sendInspectorActionNotification(
+        owner: ExtensionSlotOwner,
+        event: ExtensionInspectorBridge.ActionEvent
+    ) {
+        guard let connID = owner.connectionID,
+              let ownerSession = sessions[connID],
+              ownerSession.protocolVersion >= OMGControlProtocol.protocolVersionV2 else {
+            return
+        }
+        let ctxJSON = Self.inspectorContextJSON(event.context)
+        let payload = OMGControlSlotInspectorActionParams(
+            paneID: event.paneID,
+            tabID: event.tabID.uuidString,
+            action: event.action,
+            itemID: event.itemID,
+            payload: event.payload,
+            ctx: ctxJSON
+        )
+        guard let params = try? OMGControlJSON.from(payload) else { return }
+        let notification = OMGControlNotification(method: "slot.inspector.action", params: params)
+        guard let frame = try? notification.frame() else { return }
+        ownerSession.connection.send(frame)
+    }
+
+    private static func inspectorContextJSON(_ context: InspectorPaneContext) -> OMGControlJSON {
+        var dict: [String: OMGControlJSON] = [
+            "tab_id": .string(context.tabID.uuidString),
+            "title": .string(context.title),
+        ]
+        if let surfaceID = context.surfaceID {
+            dict["pane_id"] = .string(surfaceID.uuidString)
+        }
+        if let cwd = context.workingDirectory {
+            dict["cwd"] = .string(cwd)
+        }
+        return .object(dict)
+    }
+
+    private func handleSlotInspectorRegister(
+        owner: ExtensionSlotOwner,
+        params: OMGControlSlotInspectorRegisterParams
+    ) throws -> OMGControlJSON {
+        do {
+            try inspectorBridge.registerPane(
+                owner: owner,
+                id: params.id,
+                title: params.title,
+                icon: params.icon,
+                preferredWidth: params.preferredWidth.map { CGFloat($0) },
+                minimumWidth: params.minimumWidth.map { CGFloat($0) }
+            )
+            return .object(["ok": .bool(true), "id": .string(params.id)])
+        } catch let error as InspectorRegistry.RegistryError {
+            throw Self.mapInspectorRegistryError(error)
+        }
+    }
+
+    private func handleSlotInspectorUnregister(
+        owner: ExtensionSlotOwner,
+        params: OMGControlSlotInspectorUnregisterParams
+    ) throws -> OMGControlJSON {
+        do {
+            try inspectorBridge.unregisterPane(owner: owner, id: params.id)
+            return .object(["ok": .bool(true), "id": .string(params.id)])
+        } catch let error as InspectorRegistry.RegistryError {
+            throw Self.mapInspectorRegistryError(error)
+        }
+    }
+
+    private func handleSlotInspectorUpdate(
+        owner: ExtensionSlotOwner,
+        params: OMGControlSlotInspectorUpdateParams
+    ) throws -> OMGControlJSON {
+        let tabUUID: UUID?
+        if let rawTabID = params.tabID {
+            guard let parsed = UUID(uuidString: rawTabID) else {
+                throw OMGControlError.invalidParams("Invalid `tab_id`: `\(rawTabID)`")
+            }
+            tabUUID = parsed
+        } else {
+            tabUUID = nil
+        }
+
+        do {
+            try inspectorBridge.updateContent(
+                owner: owner,
+                paneID: params.paneID,
+                tabID: tabUUID,
+                content: params.content,
+                revision: params.revision,
+                ttlMilliseconds: params.ttlMs
+            )
+            return .object([
+                "ok": .bool(true),
+                "pane_id": .string(params.paneID),
+                "revision": .int(Int(clamping: params.revision)),
+            ])
+        } catch let error as InspectorNodeValidationError {
+            throw Self.mapInspectorValidationError(error)
+        } catch let error as ExtensionSlotLeaseError {
+            throw Self.mapSlotLeaseError(error)
+        } catch let error as InspectorRegistry.RegistryError {
+            throw Self.mapInspectorRegistryError(error)
+        }
+    }
+
+    private func handleSlotTabDecorate(
+        owner: ExtensionSlotOwner,
+        params: OMGControlSlotTabDecorateParams
+    ) throws -> OMGControlJSON {
+        guard let tabUUID = UUID(uuidString: params.tabID) else {
+            throw OMGControlError.invalidParams("Invalid `tab_id`: `\(params.tabID)`")
+        }
+        let decoration = ExtensionTabDecoration(
+            icon: params.icon,
+            badge: params.badge,
+            subtitle: params.subtitle,
+            tooltip: params.tooltip
+        )
+        do {
+            let lease = try tabDecorationProvider.decorate(
+                owner: owner,
+                tabID: tabUUID,
+                revision: params.revision,
+                ttlMilliseconds: params.ttlMs,
+                decoration: decoration
+            )
+            return .object([
+                "ok": .bool(true),
+                "tab_id": .string(params.tabID),
+                "revision": .int(Int(clamping: lease.revision)),
+            ])
+        } catch let error as ExtensionSlotLeaseError {
+            throw Self.mapSlotLeaseError(error)
+        }
+    }
+
+    private func handleSlotTabClear(
+        owner: ExtensionSlotOwner,
+        params: OMGControlSlotTabClearParams
+    ) throws -> OMGControlJSON {
+        let tabUUID: UUID?
+        if let rawTabID = params.tabID {
+            guard let parsed = UUID(uuidString: rawTabID) else {
+                throw OMGControlError.invalidParams("Invalid `tab_id`: `\(rawTabID)`")
+            }
+            tabUUID = parsed
+        } else {
+            tabUUID = nil
+        }
+        let cleared = tabDecorationProvider.clearDecoration(ownerID: owner.id, tabID: tabUUID)
+        return .object(["ok": .bool(true), "cleared": .bool(cleared)])
+    }
+
+    private func handleSlotTabMenu(
+        owner: ExtensionSlotOwner,
+        params: OMGControlSlotTabMenuParams
+    ) throws -> OMGControlJSON {
+        var mapped: [ExtensionTabMenuItem] = []
+        mapped.reserveCapacity(params.items.count)
+        for item in params.items {
+            let id = item.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let action = item.action.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty, !title.isEmpty, !action.isEmpty else {
+                throw OMGControlError.invalidParams("`slot.tab.menu` items require non-empty `id`, `title`, and `action`")
+            }
+            mapped.append(ExtensionTabMenuItem(
+                id: id,
+                title: title,
+                action: action,
+                icon: item.icon,
+                args: item.args
+            ))
+        }
+        do {
+            let lease = try tabDecorationProvider.setMenuItems(owner: owner, items: mapped)
+            return .object(["ok": .bool(true), "count": .int(lease.value.count)])
+        } catch let error as ExtensionSlotLeaseError {
+            throw Self.mapSlotLeaseError(error)
+        }
+    }
+
+    private func handleSlotStatusSet(
+        owner: ExtensionSlotOwner,
+        params: OMGControlSlotStatusSetParams
+    ) throws -> OMGControlJSON {
+        guard let paneUUID = UUID(uuidString: params.paneID) else {
+            throw OMGControlError.invalidParams("Invalid `pane_id`: `\(params.paneID)`")
+        }
+        guard let state = TabActivityState(rawValue: params.state) else {
+            throw OMGControlError.invalidParams(
+                "Invalid `state`: `\(params.state)` (expected idle, working, done, needsAttention, or error)"
+            )
+        }
+        do {
+            let lease = try statusBridge.setStatus(
+                owner: owner,
+                paneID: paneUUID,
+                state: state,
+                message: params.message,
+                revision: params.revision,
+                ttlMilliseconds: params.ttlMs
+            )
+            return .object([
+                "ok": .bool(true),
+                "pane_id": .string(params.paneID),
+                "context_id": .string(lease.value.contextID),
+                "revision": .int(Int(clamping: lease.revision)),
+            ])
+        } catch let error as ExtensionSlotLeaseError {
+            throw Self.mapSlotLeaseError(error)
+        }
+    }
+
+    private func handleSlotStatusClear(
+        owner: ExtensionSlotOwner,
+        params: OMGControlSlotStatusClearParams
+    ) throws -> OMGControlJSON {
+        guard let paneUUID = UUID(uuidString: params.paneID) else {
+            throw OMGControlError.invalidParams("Invalid `pane_id`: `\(params.paneID)`")
+        }
+        let cleared = statusBridge.clearStatus(ownerID: owner.id, paneID: paneUUID)
+        return .object([
+            "ok": .bool(true),
+            "pane_id": .string(params.paneID),
+            "cleared": .bool(cleared),
+        ])
+    }
+
+    private func handleQuickInputInsert(params: OMGControlQuickInputInsertParams) throws -> OMGControlJSON {
+        guard params.text.utf8.count <= 65_536 else {
+            throw OMGControlError.invalidParams("`quick_input.insert` text exceeds 65536 bytes")
+        }
+        let paneID = try backend.insertQuickInputDraft(
+            text: params.text,
+            paneID: params.paneID,
+            replace: params.replace ?? false
+        )
+        return .object([
+            "ok": .bool(true),
+            "pane_id": .string(paneID),
+        ])
+    }
+
+    private static func mapInspectorRegistryError(_ error: InspectorRegistry.RegistryError) -> OMGControlError {
+        switch error {
+        case .invalidDescriptor:
+            return .invalidParams("Invalid inspector pane descriptor")
+        case .duplicatePaneID:
+            return .failed("Inspector pane ID is already registered")
+        case .ownerMismatch:
+            return .capabilityDenied("Inspector pane is owned by another principal")
+        case .paneNotFound:
+            return .notFound("Inspector pane not found")
+        }
+    }
+
+    private static func mapInspectorValidationError(_ error: InspectorNodeValidationError) -> OMGControlError {
+        switch error {
+        case .nodeCountExceeded(let limit):
+            return .invalidParams("Declarative Inspector content exceeds maximum node count (\(limit))")
+        case .depthExceeded(let limit):
+            return .invalidParams("Declarative Inspector content exceeds maximum depth (\(limit))")
+        case .textLengthExceeded(let limit):
+            return .invalidParams("Declarative Inspector text exceeds maximum length (\(limit) bytes)")
+        case .invalidProgress:
+            return .invalidParams("Invalid declarative Inspector progress value")
+        }
+    }
+
+    private static func mapSlotLeaseError(_ error: ExtensionSlotLeaseError) -> OMGControlError {
+        switch error {
+        case .staleRevision(let expected, let received):
+            return .generationConflict("Stale slot revision \(received); expected > \(expected)")
+        case .invalidTTL(let ttl):
+            return .invalidParams("Invalid slot TTL \(ttl) ms")
+        }
     }
 }
 

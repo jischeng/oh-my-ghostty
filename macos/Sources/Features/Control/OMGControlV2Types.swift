@@ -429,6 +429,141 @@ struct OMGControlAPIDescribeResult: Codable, Equatable, Sendable {
     var capability: OMGControlAPICapabilityDescriptor?
 }
 
+// MARK: - Phase 3 Extension Slots & QuickInput DTOs
+
+struct OMGControlSlotInspectorRegisterParams: Codable, Equatable, Sendable {
+    var id: String
+    var title: String
+    var icon: String?
+    var preferredWidth: Double?
+    var minimumWidth: Double?
+    var generation: UInt64?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, icon, generation
+        case preferredWidth = "preferred_width"
+        case minimumWidth = "minimum_width"
+    }
+}
+
+struct OMGControlSlotInspectorUnregisterParams: Codable, Equatable, Sendable {
+    var id: String
+}
+
+struct OMGControlSlotInspectorUpdateParams: Codable, Equatable, Sendable {
+    var paneID: String
+    var tabID: String?
+    var content: InspectorNode
+    var revision: UInt64
+    var ttlMs: UInt64?
+
+    enum CodingKeys: String, CodingKey {
+        case content, revision
+        case paneID = "pane_id"
+        case tabID = "tab_id"
+        case ttlMs = "ttl_ms"
+    }
+}
+
+struct OMGControlSlotInspectorVisibilityParams: Codable, Equatable, Sendable {
+    var paneID: String
+    var tabID: String?
+    var visible: Bool
+    var ctx: OMGControlJSON?
+
+    enum CodingKeys: String, CodingKey {
+        case visible, ctx
+        case paneID = "pane_id"
+        case tabID = "tab_id"
+    }
+}
+
+struct OMGControlSlotInspectorActionParams: Codable, Equatable, Sendable {
+    var paneID: String
+    var tabID: String?
+    var action: String
+    var itemID: String?
+    var payload: OMGControlJSON?
+    var ctx: OMGControlJSON?
+
+    enum CodingKeys: String, CodingKey {
+        case action, payload, ctx
+        case paneID = "pane_id"
+        case tabID = "tab_id"
+        case itemID = "item_id"
+    }
+}
+
+struct OMGControlSlotTabDecorateParams: Codable, Equatable, Sendable {
+    var tabID: String
+    var revision: UInt64
+    var ttlMs: UInt64?
+    var icon: String?
+    var badge: String?
+    var subtitle: String?
+    var tooltip: String?
+
+    enum CodingKeys: String, CodingKey {
+        case revision, icon, badge, subtitle, tooltip
+        case tabID = "tab_id"
+        case ttlMs = "ttl_ms"
+    }
+}
+
+struct OMGControlSlotTabClearParams: Codable, Equatable, Sendable {
+    var tabID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case tabID = "tab_id"
+    }
+}
+
+struct OMGControlSlotTabMenuItemParams: Codable, Equatable, Sendable {
+    var id: String
+    var title: String
+    var action: String
+    var icon: String?
+    var args: OMGControlJSON?
+}
+
+struct OMGControlSlotTabMenuParams: Codable, Equatable, Sendable {
+    var items: [OMGControlSlotTabMenuItemParams]
+    var generation: UInt64?
+}
+
+struct OMGControlSlotStatusSetParams: Codable, Equatable, Sendable {
+    var paneID: String
+    var state: String
+    var message: String?
+    var revision: UInt64?
+    var ttlMs: UInt64?
+
+    enum CodingKeys: String, CodingKey {
+        case state, message, revision
+        case paneID = "pane_id"
+        case ttlMs = "ttl_ms"
+    }
+}
+
+struct OMGControlSlotStatusClearParams: Codable, Equatable, Sendable {
+    var paneID: String
+
+    enum CodingKeys: String, CodingKey {
+        case paneID = "pane_id"
+    }
+}
+
+struct OMGControlQuickInputInsertParams: Codable, Equatable, Sendable {
+    var text: String
+    var paneID: String?
+    var replace: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case text, replace
+        case paneID = "pane_id"
+    }
+}
+
 // MARK: - Method Capability & API Catalog
 
 enum OMGControlAPICatalog {
@@ -443,8 +578,12 @@ enum OMGControlAPICatalog {
             return nil
         case .actionRegister, .actionUnregister, .actionInvoke:
             return .actions
-        case .uiPick, .uiInput, .uiNotify:
+        case .uiPick, .uiInput, .uiNotify, .quickInputInsert:
             return .uiPrompt
+        case .slotInspectorRegister, .slotInspectorUnregister, .slotInspectorUpdate,
+             .slotTabDecorate, .slotTabClear, .slotTabMenu,
+             .slotStatusSet, .slotStatusClear:
+            return .slots
         case .eventsSubscribe, .eventsUnsubscribe, .eventsSnapshot, .paneEvents:
             return .events
         case .workspaceSwitch, .workspaceNew,
@@ -599,6 +738,15 @@ enum OMGControlAPICatalog {
         case .keymapCheck: "Check keymap conflicts across all 4 tiers and unknown actions"
         case .modeEnter: "Push a named key mode onto the active mode stack"
         case .modeExit: "Pop the current key mode or clear the mode stack"
+        case .slotInspectorRegister: "Register a declarative extension Inspector pane"
+        case .slotInspectorUnregister: "Unregister an extension Inspector pane"
+        case .slotInspectorUpdate: "Push declarative content to an extension Inspector pane"
+        case .slotTabDecorate: "Set an extension decoration lease for a vertical tab"
+        case .slotTabClear: "Clear extension decoration lease(s) for vertical tabs"
+        case .slotTabMenu: "Register extension menu items for vertical tab context menus"
+        case .slotStatusSet: "Set a virtual Agent status lease for a terminal pane"
+        case .slotStatusClear: "Clear a virtual Agent status lease for a terminal pane"
+        case .quickInputInsert: "Insert draft text into QuickInput without submitting to the PTY"
         }
     }
 }

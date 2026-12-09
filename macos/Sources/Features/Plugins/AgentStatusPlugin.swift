@@ -3173,6 +3173,7 @@ struct AgentContextSignalReducer: Sendable {
 
     static let maximumTrackedContexts = 32
     static let syntheticBackgroundContext = "_bg"
+    static let virtualExtensionContextPrefix = "omg-lua-"
     private static let startupValidationGrace: TimeInterval = 4
     private var activities: [Record] = []
 
@@ -3573,6 +3574,57 @@ struct AgentContextSignalReducer: Sendable {
         return currentRecord.map { .set($0.activity) } ?? .clear
     }
 
+    /// Inserts or updates a virtual extension status context (`omg-lua-<owner>`)
+    /// in the per-surface 32-context normalization pipeline (`slot.status.set`).
+    mutating func setVirtualExtensionStatus(
+        contextID: String,
+        state: TabActivityState,
+        message: String?,
+        label: String? = nil,
+        now: Date = Date()
+    ) -> AgentActivityUpdate? {
+        guard contextID.hasPrefix(Self.virtualExtensionContextPrefix) else { return nil }
+        let activity = TabActivity(
+            source: contextID,
+            state: state,
+            phase: nil,
+            attentionKind: nil,
+            label: label ?? contextID,
+            message: message,
+            detail: nil,
+            progress: nil,
+            icon: nil
+        )
+        activities.removeAll { $0.id == contextID && $0.context == nil }
+        if activities.count >= Self.maximumTrackedContexts {
+            activities.removeFirst(activities.count - Self.maximumTrackedContexts + 1)
+        }
+        activities.append(Record(
+            id: contextID,
+            context: nil,
+            activity: activity,
+            scope: .local,
+            liveness: nil,
+            updatedAt: now,
+            terminated: false,
+            isFallbackTier: true
+        ))
+        return currentRecord.map { .set($0.activity) } ?? .clear
+    }
+
+    /// Removes a virtual extension status context (`omg-lua-<owner>`) on clear,
+    /// TTL expiry, or client disconnect (`slot.status.clear`).
+    mutating func clearVirtualExtensionStatus(contextID: String) -> AgentActivityUpdate? {
+        guard contextID.hasPrefix(Self.virtualExtensionContextPrefix) else { return nil }
+        let previous = currentRecord?.activity
+        let previousID = currentRecord?.id
+        activities.removeAll { $0.id == contextID }
+        guard previousID != currentRecord?.id || previous != currentRecord?.activity else {
+            return nil
+        }
+        return currentRecord.map { .set($0.activity) } ?? .clear
+    }
+
     private var selectedIndex: Int? {
         guard !activities.isEmpty else { return nil }
         let useRemote = hasRemoteActivity
@@ -3587,9 +3639,15 @@ struct AgentContextSignalReducer: Sendable {
             let rec = activities[idx]
             return !rec.isFallbackTier || !typedAgents.contains(rec.activity.source)
         }
+        let hasRealAgent = candidateIndices.contains { idx in
+            !activities[idx].id.hasPrefix(Self.virtualExtensionContextPrefix)
+        }
+        let effectiveCandidates = hasRealAgent
+            ? candidateIndices.filter { !activities[$0].id.hasPrefix(Self.virtualExtensionContextPrefix) }
+            : candidateIndices
         var bestIndex: Int?
         var bestPriority = -1
-        for index in candidateIndices {
+        for index in effectiveCandidates {
             let priority = AgentActivitySelection.priority(activities[index].activity)
             if priority >= bestPriority {
                 bestPriority = priority

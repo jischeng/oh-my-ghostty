@@ -82,6 +82,17 @@ enum OMGControlProtocol {
         case keymapCheck = "keymap.check"
         case modeEnter = "mode.enter"
         case modeExit = "mode.exit"
+
+        // Phase 3 Extension Slots & QuickInput methods
+        case slotInspectorRegister = "slot.inspector.register"
+        case slotInspectorUnregister = "slot.inspector.unregister"
+        case slotInspectorUpdate = "slot.inspector.update"
+        case slotTabDecorate = "slot.tab.decorate"
+        case slotTabClear = "slot.tab.clear"
+        case slotTabMenu = "slot.tab.menu"
+        case slotStatusSet = "slot.status.set"
+        case slotStatusClear = "slot.status.clear"
+        case quickInputInsert = "quick_input.insert"
     }
 }
 

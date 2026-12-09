@@ -2516,6 +2516,32 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         applyAgentActivityUpdate(activity.map(AgentActivityUpdate.set) ?? .clear, for: surface.id)
     }
 
+    /// Routes a Phase 3 `slot.status.set`/`slot.status.clear` virtual context (`omg-lua-<owner>`)
+    /// through the per-surface 32-context `agentReducers` -> `agentActivities` pipeline.
+    func applyVirtualExtensionStatus(
+        contextID: String,
+        state: TabActivityState?,
+        message: String?,
+        for surfaceID: UUID
+    ) {
+        guard surfaceTree.contains(where: { $0.id == surfaceID }) else { return }
+        var reducer = agentReducers[surfaceID] ?? AgentActivityReducer()
+        let update: AgentActivityUpdate?
+        if let state {
+            update = reducer.setVirtualExtensionStatus(
+                contextID: contextID,
+                state: state,
+                message: message
+            )
+        } else {
+            update = reducer.clearVirtualExtensionStatus(contextID: contextID)
+        }
+        agentReducers[surfaceID] = reducer
+        if let update {
+            applyAgentActivityUpdate(update, for: surfaceID)
+        }
+    }
+
     private func applyAgentActivityUpdate(
         _ update: AgentActivityUpdate,
         for surfaceID: UUID,

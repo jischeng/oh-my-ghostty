@@ -127,7 +127,14 @@ protocol OMGControlHostBackend: AnyObject {
     func readPaneOutputIfAllowed(paneID: UUID, lines: Int?, maxBytes: Int?) -> (text: String, truncated: Bool)?
 
     func quickTerminal(action: QuickTerminalControlAction) throws -> Bool
+    func insertQuickInputDraft(text: String, paneID: String?, replace: Bool) throws -> String
     func appVersionInfo() -> (appVersion: String, ghosttyVersion: String, buildMode: String)
+}
+
+extension OMGControlHostBackend {
+    func insertQuickInputDraft(text: String, paneID: String?, replace: Bool) throws -> String {
+        throw OMGControlError.unavailable("QuickInput draft insertion is unavailable in this host backend")
+    }
 }
 
 enum QuickTerminalControlAction {
@@ -694,6 +701,26 @@ final class OMGControlLiveHostBackend: OMGControlHostBackend {
             if quick.visible { quick.animateOut() }
         }
         return quick.visible
+    }
+
+    func insertQuickInputDraft(text: String, paneID: String?, replace: Bool) throws -> String {
+        let (surface, owner) = try resolveSurfaceAndController(
+            pane: paneID,
+            callerPane: nil,
+            callerTab: nil
+        )
+        guard let controller = owner as? TerminalController else {
+            throw OMGControlError.unsupported("QuickInput is only supported on terminal tab panes")
+        }
+        if !controller.quickInputModel.isPresented || controller.quickInputModel.targetSurfaceID != surface.id {
+            controller.presentQuickInput(for: surface, requestFocus: false)
+        }
+        if controller.quickInputModel.isEditingQueuedItem {
+            controller.quickInputModel.cancelQueuedItemEdit()
+        }
+        // Draft-only insertion: never submits to PTY (docs/omg-extensibility-design.md Section 9.6).
+        controller.quickInputModel.useHistoryText(text, mode: replace ? .replace : .append)
+        return surface.id.uuidString
     }
 
     // MARK: - Private Helpers

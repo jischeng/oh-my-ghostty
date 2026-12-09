@@ -53,7 +53,7 @@ final class ExtensionStatusBridge {
     }
 
     static func virtualContextID(for owner: ExtensionSlotOwner) -> String {
-        "\(AgentActivityReducer.virtualExtensionContextPrefix)\(owner.sanitizedToken)"
+        "\(AgentContextSignalReducer.virtualExtensionContextPrefix)\(owner.sanitizedToken)"
     }
 
     /// Sets a virtual Agent status lease for `paneID` and projects the winning

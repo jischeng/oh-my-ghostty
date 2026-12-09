@@ -4,6 +4,7 @@ import SwiftUI
 
 private let tabPresentationDidChangeNotification = Notification.Name("GhosttyTabPresentationDidChange")
 
+@MainActor
 struct NativeTabSidebarConfiguration {
     let controller: TerminalController
     let layoutState: VerticalTabWindowLayoutState

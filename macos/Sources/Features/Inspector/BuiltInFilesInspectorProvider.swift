@@ -460,7 +460,8 @@ final class BuiltInFilesInspectorProvider {
              .selectAgentHistorySession, .clearAgentHistorySelection,
              .resumeAgentHistorySession, .forkAgentHistorySession,
              .jumpToHistoryItem,
-             .gitAction:
+             .gitAction,
+             .plugin:
             break
         }
     }
@@ -1099,6 +1100,8 @@ final class BuiltInFilesInspectorProvider {
             "agentHistory sessions=\(history.sessions.count)"
         case .git(let git):
             "git repo=\(git.repository?.worktreePath ?? "<none>") tab=\(git.activeTab.rawValue)"
+        case .declarative:
+            "declarative"
         }
     }
 

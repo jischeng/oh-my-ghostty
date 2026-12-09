@@ -127,9 +127,10 @@ enum TerminalTabPresentationResolver {
 
     static func resolve(_ controller: TerminalController, index: Int, selected: Bool,
                         activities: TabActivityStore?,
-                        icons: AnyGhosttyTabIconProvider = .init(CompositeGhosttyTabIconProvider.withExtensions),
+                        icons: AnyGhosttyTabIconProvider? = nil,
                         style: Style = .chrome,
                         includeRemoteHost: Bool = true) -> GhosttyTabPresentation? {
+        let icons = icons ?? .init(CompositeGhosttyTabIconProvider.withExtensions)
         guard let surface = controller.focusedSurface ?? controller.surfaceTree.first else { return nil }
         let settings = OhMyGhosttySettings.shared
         let session = controller.paneSessionContext(for: surface)

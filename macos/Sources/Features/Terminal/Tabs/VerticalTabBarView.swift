@@ -709,11 +709,11 @@ final class GhosttyTabOrganizationModel: ObservableObject {
     private let metadataProvider: AnyGhosttyTabMetadataProvider
 
     init(
-        metadataProvider: AnyGhosttyTabMetadataProvider = .init(
+        metadataProvider: AnyGhosttyTabMetadataProvider? = nil
+    ) {
+        self.metadataProvider = metadataProvider ?? .init(
             CompositeGhosttyTabMetadataProvider.withExtensions
         )
-    ) {
-        self.metadataProvider = metadataProvider
     }
 
     func groups(

@@ -441,10 +441,10 @@ struct ExtensionSlotTests {
     // MARK: 4. slot.status.set Virtual Context omg-lua-<owner> & Pipeline Arbitration
 
     @Test func statusBridgeVirtualContextNormalizesAndCleansUp() throws {
-        var reducers: [UUID: AgentActivityReducer] = [:]
+        var reducers: [UUID: AgentContextSignalReducer] = [:]
         var latestActivities: [UUID: TabActivity] = [:]
         let bridge = ExtensionStatusBridge(autoScheduleExpiry: false) { paneID, contextID, state, message in
-            var reducer = reducers[paneID] ?? AgentActivityReducer()
+            var reducer = reducers[paneID] ?? AgentContextSignalReducer()
             let update: AgentActivityUpdate?
             if let state {
                 update = reducer.setVirtualExtensionStatus(contextID: contextID, state: state, message: message)
@@ -491,7 +491,7 @@ struct ExtensionSlotTests {
         #expect(latestActivities[paneID]?.state == .working)
 
         // Real Agent signal in the same 32-context reducer outranks virtual extension status.
-        var reducer = reducers[paneID] ?? AgentActivityReducer()
+        var reducer = reducers[paneID] ?? AgentContextSignalReducer()
         let agentSignal = Ghostty.ContextSignal(
             action: .start,
             id: "omg-agent-claude-12345",
@@ -528,11 +528,13 @@ struct ExtensionSlotTests {
             tabDecorationProvider: tabProvider,
             statusBridge: statusBridge
         )
-        let socketPath = "/tmp/omg-p3-slot-test-\(UUID().uuidString.prefix(8)).sock"
+        let socketDir = URL(fileURLWithPath: "/tmp")
+            .appendingPathComponent("omg-p3-slot-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let socketPath = socketDir.appendingPathComponent("v1.sock").path
         service.start(path: socketPath)
         defer {
             service.stop()
-            unlink(socketPath)
+            try? FileManager.default.removeItem(at: socketDir)
         }
 
         guard let client = SlotTestClient(socketPath: socketPath) else {
@@ -585,11 +587,13 @@ struct ExtensionSlotTests {
             tabDecorationProvider: tabProvider,
             statusBridge: statusBridge
         )
-        let socketPath = "/tmp/omg-p3-rpc-test-\(UUID().uuidString.prefix(8)).sock"
+        let socketDir = URL(fileURLWithPath: "/tmp")
+            .appendingPathComponent("omg-p3-rpc-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let socketPath = socketDir.appendingPathComponent("v1.sock").path
         service.start(path: socketPath)
         defer {
             service.stop()
-            unlink(socketPath)
+            try? FileManager.default.removeItem(at: socketDir)
         }
 
         guard let client = SlotTestClient(socketPath: socketPath) else {

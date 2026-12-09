@@ -2525,7 +2525,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         for surfaceID: UUID
     ) {
         guard surfaceTree.contains(where: { $0.id == surfaceID }) else { return }
-        var reducer = agentReducers[surfaceID] ?? AgentActivityReducer()
+        var reducer = agentReducers[surfaceID] ?? AgentContextSignalReducer()
         let update: AgentActivityUpdate?
         if let state {
             update = reducer.setVirtualExtensionStatus(

@@ -284,6 +284,23 @@ cargo test --manifest-path control-protocol/Cargo.toml --no-fail-fast
 Changes to `control-protocol/schema/**` also select the Swift `extensibility`
 module so the shared contract fixtures are verified on both Rust and Swift.
 
+### Lua runtime
+
+`lua-runtime/` builds the macOS `omg-lua` binary (PUC Lua 5.1 via `mlua` +
+`control-protocol`). Run its checks whenever `lua-runtime/` or
+`dist/macos/build-lua-runtime.py` changes:
+
+```bash
+cargo fmt --manifest-path lua-runtime/Cargo.toml --check
+cargo clippy --manifest-path lua-runtime/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path lua-runtime/Cargo.toml --no-fail-fast
+```
+
+`lua-runtime/**` is listed in `NO_SWIFT_GLOBS` so pure Rust changes inside
+`lua-runtime/` do not trigger the full Swift suite; changes to host integration
+under `macos/Sources/Features/Extensibility/**` select the `extensibility`
+Swift module.
+
 ### Session runtime
 
 The bundled runtime embeds `libghostty-vt`, so its revision changes whenever

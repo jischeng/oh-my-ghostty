@@ -145,6 +145,7 @@ NO_SWIFT_GLOBS = (
     "dist/omg_zig_tests.py", "dist/test_omg_zig_tests.py",
     "control-protocol/src/**", "control-protocol/tests/**",
     "control-protocol/Cargo.toml", "control-protocol/Cargo.lock",
+    "lua-runtime/**",
 )
 SMOKE_SUITE = "GhosttyTests/OhMyGhosttyVersionTests"
 SUITE_TYPE = re.compile(r"\b(?:struct|class|enum)\s+(\w+(?:Tests|Suite))\b")

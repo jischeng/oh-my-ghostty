@@ -42,7 +42,9 @@ DRAFT_MARKER = "<!-- TODO(release-notes): replace draft bullets with user-facing
 # untouched; `test_omg_release.py` keeps this list and that script in step.
 RUNTIME_GATE_PREFIXES = (
     "control-protocol/",
+    "lua-runtime/",
     "session-runtime/",
+    "dist/macos/build-lua-runtime.py",
     "dist/macos/build-session-runtime.py",
     "dist/macos/build-mobile-support.py",
     "dist/macos/check-session-runtime.py",
@@ -553,6 +555,7 @@ def runtime_gate_commands(root: Path) -> list[list[str]]:
     zig = f"zig@{omg_zig_tests.zon_value(root, 'minimum_zig_version')}"
     manifest = ["--manifest-path", "session-runtime/Cargo.toml"]
     control_manifest = ["--manifest-path", "control-protocol/Cargo.toml"]
+    lua_manifest = ["--manifest-path", "lua-runtime/Cargo.toml"]
     return [
         # The crate links the libghostty-vt in zig-out/lib. Build it first, or
         # the tests exercise whichever terminal core was built there last.
@@ -570,6 +573,9 @@ def runtime_gate_commands(root: Path) -> list[list[str]]:
         ["cargo", "fmt", *control_manifest, "--check"],
         ["cargo", "clippy", *control_manifest, "--all-targets", "--", "-D", "warnings"],
         ["cargo", "test", *control_manifest, "--no-fail-fast"],
+        ["cargo", "fmt", *lua_manifest, "--check"],
+        ["cargo", "clippy", *lua_manifest, "--all-targets", "--", "-D", "warnings"],
+        ["cargo", "test", *lua_manifest, "--no-fail-fast"],
         ["bash", "dist/macos/dev-tool.sh", "python3", "-m", "unittest", "discover", "-s", "session-runtime/tests", "-p", "test_*.py"],
     ]
 

@@ -281,6 +281,16 @@ class PlannerTests(unittest.TestCase):
         self.assertFalse(result["run_swift"])
         self.assertEqual(result["unknown_paths"], [])
 
+    def test_lua_runtime_changes_do_not_launch_xcode(self):
+        result = self.plan(paths=[
+            "lua-runtime/Cargo.toml",
+            "lua-runtime/Cargo.lock",
+            "lua-runtime/src/main.rs",
+            "lua-runtime/lua/omg/compat/rex.lua",
+        ])
+        self.assertFalse(result["run_swift"])
+        self.assertEqual(result["unknown_paths"], [])
+
     def test_ai_channel_selects_ai_and_its_dependents(self):
         result = self.plan(paths=["macos/Sources/Features/AI/AITitleService.swift"])
         self.assertEqual(result["root_modules"], ["ai"])

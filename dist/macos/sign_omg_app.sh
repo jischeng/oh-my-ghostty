@@ -129,6 +129,15 @@ if [[ -e "$cli_bin" || -L "$cli_bin" ]]; then
   sign_target "$cli_bin" "com.jischeng.omg.cli"
 fi
 
+lua_bin="$app_path/Contents/Resources/bin/omg-lua"
+if [[ -e "$lua_bin" || -L "$lua_bin" ]]; then
+  [[ ! -L "$lua_bin" && -f "$lua_bin" && -x "$lua_bin" ]] || {
+    echo "Contents/Resources/bin/omg-lua must be an executable regular file" >&2
+    exit 1
+  }
+  sign_target "$lua_bin" "com.jischeng.omg.lua"
+fi
+
 for framework in "$app_path/Contents/Frameworks"/*.framework; do
   [[ -e "$framework" ]] || continue
   [[ "$(basename "$framework")" == "Sparkle.framework" ]] && continue

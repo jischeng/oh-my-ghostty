@@ -3834,3 +3834,48 @@ be double-quoted to include spaces; unprefixed text keeps the free-text match.
 Reads are bounded and cancellable, results are paginated, and filtered commits
 are displayed without implying direct ancestry between search hits. Clearing
 search restores the cached unfiltered history unless its scope was invalidated.
+
+## Lua API Reference (`omg.*` and `omg.compat.rex`)
+
+The bundled `omg-lua` runtime (`lua-runtime/`) embeds PUC Lua 5.1.5 with coroutine-safe `pcall`/`xpcall`, sticky cancellation, a 200 ms CPU instruction-slice limit, and memory limits (512 MiB for the `user` instance, 64 MiB for `plugin:<id>` instances). All `omg.*` APIs follow a non-throwing convention: on failure they return `nil, err`, where `err` is a table `{ code, message }` implementing `__tostring`.
+
+During `init.lua` load (`serve`), declarative registration APIs (`omg.action`, `omg.bind`, `omg.unbind`, `omg.mode`, `omg.on`, `omg.inspector.pane`, `omg.tab.menu`) are active, while live host RPCs (layers, blocks, topology, `omg.wait`, `omg.ui.notify`) must run inside callbacks, actions, or `omg.on("config.ready", fn)`. `omg.ui.pick` and `omg.ui.input` are only active inside `serve`-mode action callbacks (returning `{ status = "unsupported" }` elsewhere). Third-party `plugin:<id>` instances cannot bind keys or declare modes, have `io`/`debug`/`dofile`/`loadfile`/`load`/`package.loadlib` removed, restrict `require` to the plugin directory and bundled Lua resources, and require explicit host capability grants (with `process.exec` gating `omg.exec`).
+
+### `omg.*` Namespaces
+
+| Namespace / Function | Summary |
+| --- | --- |
+| `omg.action{ name, title, run, description?, category?, keywords?, args?, repeats?, palette? }` | Register a command-palette / invocable action during load or `omg do`. Plugin actions are auto-prefixed with `<plugin_id>.`. |
+| `omg.invoke(name, args?)` | Invoke a built-in or registered action via `action.invoke`. |
+| `omg.bind(key, action\|fn, args?, opts?)` / `omg.unbind(key)` | Bind or unbind keys (`cmd+shift+p`, `ctrl+b>c`, `mode/key`, `code:KeyA`; `opts = { when?, passthrough? }`). User instance only. |
+| `omg.mode(name, opts?)` / `omg.mode.enter` / `omg.mode.exit` | Declare key modes (`{ exclusive?, on_enter?, on_exit? }`) and enter/exit modes at runtime. |
+| `omg.bindings()` / `omg.modes()` | Inspect registered bindings and modes for the current generation. |
+| `omg.on(topic, fn)` / `omg.off(id)` | Subscribe/unsubscribe to control-plane event topics plus local `config.ready` and `events.resynced`. |
+| `omg.wait(topic, opts?)` | Await the next matching event (`opts = { timeout?, timeout_ms?, pane_id?, tab_id?, filter? }`). Returns `event` or `nil, err` (`code = "timeout"`). |
+| `omg.ui.pick(opts)` / `omg.ui.input(opts)` / `omg.ui.notify(opts)` | Interactive picker/input prompts (action-only; pause action wall-clock budget while open) and non-blocking notifications. |
+| `omg.ui.{section, text, markdown, fields, list, button, toggle, progress, separator, empty}` | Declarative UI node builders for Inspector panes and `omg.widget` blocks. |
+| `omg.inspector.{pane, refresh}` | Register lazy declarative Inspector panes (`id`, `title`, `icon`, `render`, `on_action`) and trigger re-renders. |
+| `omg.tab.{decorate, clear, menu}` | Lease-scoped Vertical Tab decorations (never overriding Agent status) and context-menu extensions. |
+| `omg.status.{set, clear}` | Set/clear virtual Agent status (`omg-lua-<owner>`) on a pane. |
+| `omg.quick_input.{toggle, insert}` | Toggle QuickInput or insert draft text (never auto-submits to PTY). |
+| `omg.layout.{block, horizontal, vertical}` | Build `BlockTreeNode` layouts (`omg.terminal`, `omg.editor`, `omg.viewer`, `omg.widget`). |
+| `omg.layer.{open, toggle, close, update, raise, lower, focus, list}` | Manage per-tab floating layers with normalized bounds `[x, y, w, h]`. |
+| `omg.session.{list, attach, terminate}` | Inspect and control persistent `omgd` sessions. |
+| `omg.block.{list, describe, call, move, float, dock}` | Unified block inspection, flavor method calls (`read`, `send`, `title`, `pwd`, `process`, `size`), and container transitions. |
+| `omg.exec(argv, opts?)` / `omg.exec.start(argv, opts?)` | Run local subprocesses in their own process group with timeout, output cap, and cancellation (`handle:pid()`, `handle:wait()`, `handle:kill()`). Requires `process.exec` for plugins. |
+| `omg.after(ms, fn)` / `omg.every(ms, fn)` / `omg.sleep(ms)` / `omg.stop(id)` | Non-blocking timers and coroutine sleep. |
+| `omg.json.{encode, decode}` / `omg.log.{debug, info, warn, error}` | JSON serialization and structured stderr logging. |
+| `omg.state.{get, set, delete, keys}` | Per-instance persistent JSON key-value store (mode `0600`). |
+| `omg.settings.get(key)` / `omg.call(method, params?)` | Read-only host settings lookup and raw control-plane v2 RPC call. |
+
+### Rex Compatibility Layer (`omg.compat.rex`)
+
+`lua-runtime/lua/omg/compat/rex.lua` is staged into `Contents/Resources/lua/omg/compat/rex.lua` by `dist/macos/build-lua-runtime.py` and is also embedded inside `omg-lua` as a fallback when `--resources-lua` is omitted (`--resources-lua` takes precedence when present). Loading it with `require("omg.compat.rex")` sets the global `rex` table and returns it.
+
+- **Action translation (`rex._action_map`)**: `rex.bind`, `rex.invoke`, `rex.client.perform`, and `rex.client.queue` translate Rex action names (such as `client.tab.new` -> `tab.new`, `client.mode.enter` -> `mode.enter`, `pane.split` -> `pane.split`). Unmapped names emit a load/call-time warning via `omg.log.warn` (also recorded in `rex._warnings`) and pass through unchanged. Lua function bindings do not support Rex's `return true` passthrough; pass `{ passthrough = true }` instead.
+- **Icon mapping (`rex._icon_map`)**: `rex.ui.pick` and `rex.ui.input` translate Rex icon names to SF Symbols and fall back to `rex._default_icon` (`"circle"`) for unknown icons while preserving omitted (`nil`) icons.
+- **Layout & flavors (`rex._flavor_map`)**: `rex.layout.block` maps `com.superlogical.terminal.shell` to `omg.terminal` and accepts both table and positional arguments. `rex.layout.horizontal` and `rex.layout.vertical` delegate to `omg.layout.*`.
+- **Sessions & layers**: `rex.session.new_window` -> `tab.new`, `new_split` -> `pane.split`, `new_layer` (bounds `[x, y, w, h]`) -> `omg.layer.open`, `close_layer` / `resize_layer` / `raise_layer` / `lower_layer` -> `omg.layer.*`, `focus_next` / `focus_previous` / `focus_direction` -> `pane.focus`, `zoom_block` -> `pane.zoom`, `swap_blocks` -> `pane.swap`, `move_block` -> `omg.block.move`, `float_block` -> `omg.block.float`, `detach_block` -> `omgd` detach (`session.detach` or `layer.close{ on_close = "detach" }`), and `set_session_label` / `set_window_label` / `set_block_label` -> workspace/tab/block label RPCs.
+- **Blocks (`rex._block_method_map`)**: `rex.block(id)` returns a handle and `rex.block.call` maps terminal methods `format` -> `read`, `write`/`input` -> `send`, `title`, `pwd`, `process`, `size`; unknown methods return `nil, err` with `code = "unsupported"`.
+- **Events, exec, timers, utilities**: `rex.on` / `rex.off` / `rex.wait` (available in `init.lua` as a superset over Rex), `rex.exec` / `rex.exec.start`, `rex.after` / `rex.every` / `rex.sleep` / `rex.stop`, `rex.json.{encode, decode}`, and `rex.log` delegate directly to `omg.*`. `rex.set` performs best-effort mapping with warnings (OMG settings are read-only in Lua; `resume.*` returns `unsupported`).
+- **Explicitly unsupported APIs**: `rex.exec.session`, `rex.host`, `rex.server`, `rex.servers`, `rex.call`, `rex.match.*`, `rex.session.own_block`, and `rex.session.list_clients` return `nil, err` with `err.code == "unsupported"` and `err.status == "unsupported"`. Binary `--block-dir` plugins and `$REX_*` CLI tools are not supported.

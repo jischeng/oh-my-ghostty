@@ -579,9 +579,10 @@ struct AgentQuickInputDockContainerTests {
             NotificationCenter.default.removeObserver(endToken)
         }
 
+        let terminal = ResizeTrackingView()
         func update(height: CGFloat) {
             container.update(
-                content: AnyView(Color.clear),
+                content: AnyView(MountProbe { terminal }),
                 composer: AnyView(Color.clear),
                 queue: AnyView(Color.clear),
                 composerHeight: height,
@@ -596,37 +597,54 @@ struct AgentQuickInputDockContainerTests {
         #expect(!container.isAnimatingTransition)
         #expect(beginCount == 0)
         #expect(endCount == 0)
+        terminal.frameChangeCount = 0
 
-        // Expanding docked Quick Input animates with ease-out and wraps in a resize transaction.
+        // Expanding docked Quick Input slides composer visually over full-height contentHost
+        // without per-tick contentHost resizing, then shrinks contentHost once at completion.
         let openStart = CACurrentMediaTime()
         update(height: 165)
         #expect(container.isAnimatingTransition)
         #expect(beginCount == 1)
         #expect(endCount == 0)
+        #expect(container.contentHost.frame == NSRect(x: 0, y: 0, width: 800, height: 600))
+        #expect(terminal.frameChangeCount == 0)
 
         container.stepTransitionForTesting(now: openStart + 0.055)
         #expect(container.isAnimatingTransition)
-        #expect(container.contentHost.frame.minY > 100 && container.contentHost.frame.minY < 165)
+        #expect(container.contentHost.frame == NSRect(x: 0, y: 0, width: 800, height: 600))
+        #expect(terminal.frameChangeCount == 0)
+        #expect(container.composerHost.frame.maxY > 100 && container.composerHost.frame.maxY < 165)
         #expect(!container.composerHost.isHidden)
 
         container.stepTransitionForTesting(now: openStart + 0.25)
         #expect(!container.isAnimatingTransition)
         #expect(container.contentHost.frame == NSRect(x: 0, y: 165, width: 800, height: 435))
         #expect(container.composerHost.frame == NSRect(x: 0, y: 0, width: 800, height: 165))
+        #expect(terminal.frameChangeCount == 1)
         #expect(beginCount == 1)
         #expect(endCount == 1)
 
-        // Collapsing docked Quick Input animates back to full height and commits once.
+        // Collapsing docked Quick Input expands contentHost once behind the sliding composer
+        // so zero visual gap appears, performs zero per-tick resizes, and commits once.
         let closeStart = CACurrentMediaTime()
         update(height: 0)
         #expect(container.isAnimatingTransition)
+        #expect(container.contentHost.frame == NSRect(x: 0, y: 0, width: 800, height: 600))
+        #expect(terminal.frameChangeCount == 2)
         #expect(beginCount == 2)
         #expect(endCount == 1)
+
+        container.stepTransitionForTesting(now: closeStart + 0.055)
+        #expect(container.isAnimatingTransition)
+        #expect(container.contentHost.frame == NSRect(x: 0, y: 0, width: 800, height: 600))
+        #expect(container.composerHost.frame.maxY > 0 && container.composerHost.frame.maxY < 65)
+        #expect(terminal.frameChangeCount == 2)
 
         container.stepTransitionForTesting(now: closeStart + 0.25)
         #expect(!container.isAnimatingTransition)
         #expect(container.contentHost.frame == NSRect(x: 0, y: 0, width: 800, height: 600))
         #expect(container.composerHost.isHidden)
+        #expect(terminal.frameChangeCount == 2)
         #expect(beginCount == 2)
         #expect(endCount == 2)
     }
@@ -698,12 +716,14 @@ struct AgentQuickInputDockContainerTests {
         // Unrelated SwiftUI re-renders with the same composerHeight (e.g. frame probes / draft import)
         // must NOT cancel the animation or prematurely end the resize transaction.
         container.stepTransitionForTesting(now: openStart + 0.04)
-        let midY = container.contentHost.frame.minY
-        #expect(midY > 0 && midY < 165)
+        let midComposerY = container.composerHost.frame.minY
+        #expect(midComposerY > -165 && midComposerY < 0)
+        #expect(container.contentHost.frame == NSRect(x: 0, y: 0, width: 800, height: 600))
         update(height: 165)
         #expect(container.isAnimatingTransition)
         #expect(container.isDocked)
-        #expect(container.contentHost.frame.minY == midY)
+        #expect(container.composerHost.frame.minY == midComposerY)
+        #expect(container.contentHost.frame == NSRect(x: 0, y: 0, width: 800, height: 600))
         #expect(endCount == 0)
 
         // Mid-flight reversal (closing before expand completes) preserves full composer height.
@@ -1426,5 +1446,69 @@ struct AgentQuickInputDockContainerTests {
         #expect(events == ["freeze", "resizeEnd"])
         surface.releaseAllRenderFreezes()
         #expect(events == ["freeze", "resizeEnd", "unfreeze"])
+    }
+
+    @Test func focusingQuickInputEditorScopesLayoutWithoutLayingOutWindowSiblings() async throws {
+        final class LayoutSpyView: NSView {
+            var layoutCount = 0
+            override func layout() {
+                super.layout()
+                layoutCount += 1
+            }
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let unrelatedSibling = LayoutSpyView(frame: NSRect(x: 0, y: 0, width: 200, height: 600))
+        let container = AgentQuickInputDockContainer.Container(
+            frame: NSRect(x: 200, y: 0, width: 600, height: 600)
+        )
+        root.addSubview(unrelatedSibling)
+        root.addSubview(container)
+        window.contentView = root
+        window.makeKeyAndOrderFront(nil)
+        defer { window.contentView = nil; window.close() }
+
+        var draft = ""
+        let binding = Binding<String>(get: { draft }, set: { draft = $0 })
+        var siblingLayoutsAtFocus: Int?
+        container.update(
+            content: AnyView(Color.clear),
+            composer: AnyView(
+                AgentQuickInputTextEditor(
+                    text: binding,
+                    placeholder: "test",
+                    isPresented: true,
+                    focusRequestID: 1,
+                    font: .systemFont(ofSize: 13),
+                    onPasteImage: nil,
+                    onSend: {},
+                    onQueue: {},
+                    onCancel: {},
+                    onPresentationReady: {
+                        siblingLayoutsAtFocus = unrelatedSibling.layoutCount
+                    }
+                )
+            ),
+            queue: AnyView(Color.clear),
+            composerHeight: 165,
+            queueHeight: 0,
+            layoutMode: .dockedOrFloatingFallback
+        )
+        root.layoutSubtreeIfNeeded()
+
+        // Mark an unrelated window sibling dirty right before the async focus block runs.
+        unrelatedSibling.layoutCount = 0
+        unrelatedSibling.needsLayout = true
+
+        try await waitForAppKit(timeout: .seconds(1)) { siblingLayoutsAtFocus != nil }
+        #expect(window.firstResponder is ComposerTextView)
+        #expect(siblingLayoutsAtFocus == 0)
     }
 }

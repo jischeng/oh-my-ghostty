@@ -423,6 +423,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             }
 
             hasAppliedInitialLayout = true
+            let previousContentSize = contentHost.frame.size
             let wasComposerHidden = composerHost.isHidden
             let backdropChanged = applyAccessoryFrames(notifyBackdrop: false)
             if didToggleComposer,
@@ -441,7 +442,9 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             composerHost.rootView = composer
             queueHost.rootView = queue
             if backdropChanged {
-                contentHost.layoutSubtreeIfNeeded()
+                if contentHost.frame.size != previousContentSize {
+                    contentHost.layoutSubtreeIfNeeded()
+                }
                 notifyEnclosingTerminalShellBackdrop()
             }
         }
@@ -618,7 +621,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             let backdropChanged = applyAccessoryFrames(notifyBackdrop: false)
-            if contentHost.frame.size != previousContentSize || backdropChanged {
+            if contentHost.frame.size != previousContentSize {
                 contentHost.layoutSubtreeIfNeeded()
             }
             if backdropChanged {
@@ -669,11 +672,15 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                     if isDockedAnimating {
                         nextComposerHeight = min(max(0, presentedComposerHeight), maxDockedHeight)
                         let fullHeight = min(max(composerAnimFullHeight, nextComposerHeight), maxDockedHeight)
+                        // Decouple the 110ms slide from per-tick SurfaceView resizing:
+                        // keep contentHost full-height behind the sliding composer so
+                        // expanding slides over it (shrinking once in onComplete behind
+                        // the render freeze) and collapsing reveals full content with zero gap.
                         contentFrame = NSRect(
                             x: 0,
-                            y: nextComposerHeight,
+                            y: 0,
                             width: safeWidth,
-                            height: max(0, safeHeight - nextComposerHeight)
+                            height: safeHeight
                         )
                         composerFrame = NSRect(
                             x: 0,
@@ -702,7 +709,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                     composerHost.alphaValue = 1
                     surfacePresentation?.setVisualDockContext(
                         outerSize: bounds.size,
-                        dockedHeight: nextComposerHeight
+                        dockedHeight: isDockedAnimating ? 0 : nextComposerHeight
                     )
                 } else {
                     contentFrame = NSRect(x: 0, y: 0, width: safeWidth, height: safeHeight)

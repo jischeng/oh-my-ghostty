@@ -1469,7 +1469,7 @@ private struct AgentQuickInputPaneDockHost<Content: View>: View {
             composerHeight: isTargetedPane ? model.dockHeight : 0,
             queueHeight: 0,
             onComposerDidHide: {
-                if !isTargetedPane {
+                if !isTargetedPane, keepFloatingBackdropActive {
                     keepFloatingBackdropActive = false
                 }
             },
@@ -1478,11 +1478,21 @@ private struct AgentQuickInputPaneDockHost<Content: View>: View {
             surfacePresentation: surfaceView.presentation
         )
         .onAppear {
-            keepFloatingBackdropActive = isTargetedPane
+            let next = isTargetedPane && !isDocked
+            if keepFloatingBackdropActive != next {
+                keepFloatingBackdropActive = next
+            }
         }
         .onChange(of: isTargetedPane) { targeted in
-            if targeted {
+            if targeted && !isDocked && !keepFloatingBackdropActive {
                 keepFloatingBackdropActive = true
+            }
+        }
+        .onChange(of: isDocked) { docked in
+            if !docked && isTargetedPane && !keepFloatingBackdropActive {
+                keepFloatingBackdropActive = true
+            } else if docked && keepFloatingBackdropActive {
+                keepFloatingBackdropActive = false
             }
         }
     }

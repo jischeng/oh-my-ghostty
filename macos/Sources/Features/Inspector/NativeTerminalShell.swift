@@ -88,7 +88,6 @@ final class ShellLayoutTransitionAnimator {
         let complete = onComplete
         if rawProgress >= 1 {
             stop()
-            tick?(1)
             complete?()
         } else {
             tick?(eased)

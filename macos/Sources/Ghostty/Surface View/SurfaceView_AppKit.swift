@@ -1066,6 +1066,15 @@ extension Ghostty {
                 // DispatchQueue required since this may be called by SwiftUI off
                 // the main thread and Published changes need to be on the main
                 // thread. This caused a crash on macOS <= 14.
+                if let current = self.surfaceSize,
+                   current.columns == size.columns,
+                   current.rows == size.rows,
+                   current.width_px == size.width_px,
+                   current.height_px == size.height_px,
+                   current.cell_width_px == size.cell_width_px,
+                   current.cell_height_px == size.cell_height_px {
+                    return
+                }
                 self.surfaceSize = size
             }
         }

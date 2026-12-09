@@ -666,4 +666,29 @@ struct NativeTerminalShellTests {
         #expect(!shell.isAnimatingTransition)
         #expect(shell.centerHost.frame.minX == 201)
     }
+
+    @Test func shellLayoutTransitionAnimatorCompletesWithoutDuplicateFinalTick() {
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let animator = ShellLayoutTransitionAnimator()
+        var ticks: [CGFloat] = []
+        var completeCount = 0
+
+        let start = CACurrentMediaTime()
+        animator.start(
+            in: view,
+            duration: 0.11,
+            onTick: { eased in ticks.append(eased) },
+            onComplete: { completeCount += 1 }
+        )
+
+        animator.step(now: start + 0.055)
+        #expect(animator.isRunning)
+        #expect(ticks.count == 1)
+        #expect(completeCount == 0)
+
+        animator.step(now: start + 0.2)
+        #expect(!animator.isRunning)
+        #expect(ticks.count == 1)
+        #expect(completeCount == 1)
+    }
 }

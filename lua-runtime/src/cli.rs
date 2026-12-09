@@ -18,6 +18,7 @@ pub struct ServeArgs {
     pub token: Option<String>,
     pub state_dir: Option<PathBuf>,
     pub resources_lua: Option<PathBuf>,
+    pub plugin_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +71,7 @@ fn parse_serve(mut iter: impl Iterator<Item = String>) -> Result<Command, String
     let mut token: Option<String> = None;
     let mut state_dir: Option<PathBuf> = None;
     let mut resources_lua: Option<PathBuf> = None;
+    let mut plugin_dir: Option<PathBuf> = None;
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -90,6 +92,9 @@ fn parse_serve(mut iter: impl Iterator<Item = String>) -> Result<Command, String
             "--resources-lua" => {
                 resources_lua = Some(PathBuf::from(next_value(&mut iter, "--resources-lua")?));
             }
+            "--plugin-dir" => {
+                plugin_dir = Some(PathBuf::from(next_value(&mut iter, "--plugin-dir")?));
+            }
             other => return Err(format!("unexpected argument `{other}` for `serve`")),
         }
     }
@@ -100,7 +105,11 @@ fn parse_serve(mut iter: impl Iterator<Item = String>) -> Result<Command, String
         instance.ok_or_else(|| "`serve` requires `--instance <user|plugin:id>`".to_owned())?;
     let generation = generation.ok_or_else(|| "`serve` requires `--generation <N>`".to_owned())?;
 
-    if instance != "user" && !instance.starts_with("plugin:") {
+    let valid_instance = instance == "user"
+        || instance
+            .strip_prefix("plugin:")
+            .is_some_and(|id| !id.is_empty());
+    if !valid_instance {
         return Err(format!(
             "invalid `--instance` `{instance}`: expected `user` or `plugin:<id>`"
         ));
@@ -114,6 +123,7 @@ fn parse_serve(mut iter: impl Iterator<Item = String>) -> Result<Command, String
         token,
         state_dir,
         resources_lua,
+        plugin_dir,
     }))
 }
 
@@ -194,7 +204,7 @@ fn parse_run(mut iter: impl Iterator<Item = String>) -> Result<Command, String> 
 }
 
 pub fn usage() -> &'static str {
-    "Usage:\n  omg-lua serve --socket <path> --config <init.lua> --instance <user|plugin:id> --generation <N> [--token <tok>] [--state-dir <dir>] [--resources-lua <dir>]\n  omg-lua check <path> [--resources-lua <dir>]\n  omg-lua run <script> [--action <name>] [--socket <path>] [--state-dir <dir>] [--resources-lua <dir>] [-- <args...>]"
+    "Usage:\n  omg-lua serve --socket <path> --config <init.lua> --instance <user|plugin:id> --generation <N> [--token <tok>] [--state-dir <dir>] [--resources-lua <dir>] [--plugin-dir <dir>]\n  omg-lua check <path> [--resources-lua <dir>]\n  omg-lua run <script> [--action <name>] [--socket <path>] [--state-dir <dir>] [--resources-lua <dir>] [-- <args...>]"
 }
 
 #[cfg(test)]
@@ -236,8 +246,56 @@ mod tests {
                 token: Some("secret".to_owned()),
                 state_dir: Some(PathBuf::from("/tmp/state")),
                 resources_lua: Some(PathBuf::from("/tmp/res/lua")),
+                plugin_dir: None,
             })
         );
+    }
+
+    #[test]
+    fn parse_serve_plugin_and_rejects_empty_plugin_id() {
+        let cmd = parse_args(s(&[
+            "omg-lua",
+            "serve",
+            "--socket",
+            "/tmp/v1.sock",
+            "--config",
+            "/tmp/plugins/com.example.ports/init.lua",
+            "--instance",
+            "plugin:com.example.ports",
+            "--generation",
+            "1",
+            "--plugin-dir",
+            "/tmp/plugins/com.example.ports",
+        ]))
+        .unwrap();
+        assert_eq!(
+            cmd,
+            Command::Serve(ServeArgs {
+                socket: PathBuf::from("/tmp/v1.sock"),
+                config: PathBuf::from("/tmp/plugins/com.example.ports/init.lua"),
+                instance: "plugin:com.example.ports".to_owned(),
+                generation: 1,
+                token: None,
+                state_dir: None,
+                resources_lua: None,
+                plugin_dir: Some(PathBuf::from("/tmp/plugins/com.example.ports")),
+            })
+        );
+
+        let err = parse_args(s(&[
+            "omg-lua",
+            "serve",
+            "--socket",
+            "/tmp/v1.sock",
+            "--config",
+            "/tmp/init.lua",
+            "--instance",
+            "plugin:",
+            "--generation",
+            "1",
+        ]))
+        .unwrap_err();
+        assert!(err.contains("invalid `--instance`"));
     }
 
     #[test]

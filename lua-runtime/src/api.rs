@@ -1,8 +1,9 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use control_protocol::capability;
 use control_protocol::constants::is_known_topic;
 use control_protocol::RpcError;
 use mlua::{
@@ -93,6 +94,7 @@ pub struct RuntimeState {
     pub mode: RuntimeMode,
     pub instance: String,
     pub instance_kind: InstanceKind,
+    pub granted_capabilities: RefCell<HashSet<String>>,
     pub phase: Cell<LoadPhase>,
     pub peer: Option<RpcPeer>,
     pub exec_ctx: Rc<ExecContext>,
@@ -130,6 +132,7 @@ impl RuntimeState {
             mode,
             instance,
             instance_kind,
+            granted_capabilities: RefCell::new(HashSet::new()),
             phase: Cell::new(initial_phase),
             peer,
             exec_ctx,
@@ -147,6 +150,19 @@ impl RuntimeState {
             diagnostics: RefCell::new(Vec::new()),
             events_dirty_tx,
         })
+    }
+
+    pub fn set_granted_capabilities(&self, caps: impl IntoIterator<Item = String>) {
+        let mut set = self.granted_capabilities.borrow_mut();
+        set.clear();
+        set.extend(caps);
+    }
+
+    pub fn has_capability(&self, cap: &str) -> bool {
+        match self.instance_kind {
+            InstanceKind::User => true,
+            InstanceKind::Plugin => self.granted_capabilities.borrow().contains(cap),
+        }
     }
 
     pub fn inc_active_tasks(&self) {
@@ -300,9 +316,20 @@ fn register_action_api(lua: &Lua, omg: &Table, state: Rc<RuntimeState>) -> mlua:
                 raw_name
             }
             InstanceKind::Plugin => {
+                if raw_name.trim().is_empty() {
+                    let msg = "omg.action requires a non-empty string `name`".to_owned();
+                    st.record_diagnostic(loc, msg.clone());
+                    return make_lua_error(lua, "invalid_params", msg);
+                }
                 let plugin_id = st.instance.strip_prefix("plugin:").unwrap_or(&st.instance);
                 let prefix = format!("{plugin_id}.");
-                if raw_name.starts_with(&prefix) {
+                if let Some(suffix) = raw_name.strip_prefix(&prefix) {
+                    if suffix.trim().is_empty() {
+                        let msg =
+                            format!("omg.action `name` `{raw_name}` must have a non-empty suffix");
+                        st.record_diagnostic(loc, msg.clone());
+                        return make_lua_error(lua, "invalid_params", msg);
+                    }
                     raw_name
                 } else {
                     format!("{prefix}{raw_name}")
@@ -846,6 +873,13 @@ fn register_exec_api(lua: &Lua, omg: &Table, state: Rc<RuntimeState>) -> mlua::R
 
     let st_start = state.clone();
     let start_fn = lua.create_function(move |lua, (argv, opts): (Value, Option<Value>)| {
+        if !st_start.has_capability(capability::PROCESS_EXEC) {
+            return make_lua_error(
+                lua,
+                "capability_denied",
+                "omg.exec.start requires the `process.exec` capability",
+            );
+        }
         let (argv, opts) = match parse_exec_args(argv, opts) {
             Ok(v) => v,
             Err(msg) => {
@@ -889,6 +923,13 @@ fn register_exec_api(lua: &Lua, omg: &Table, state: Rc<RuntimeState>) -> mlua::R
         move |lua, (_self, argv, opts): (Value, Value, Option<Value>)| {
             let st = st_call.clone();
             async move {
+                if !st.has_capability(capability::PROCESS_EXEC) {
+                    return make_lua_error(
+                        &lua,
+                        "capability_denied",
+                        "omg.exec requires the `process.exec` capability",
+                    );
+                }
                 let (argv, opts) = match parse_exec_args(argv, opts) {
                     Ok(v) => v,
                     Err(msg) => {
@@ -1276,4 +1317,121 @@ fn register_call_and_settings_api(
     omg.set("settings", settings_tbl)?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox::{configure_sandbox, run_lua_func_async};
+
+    #[tokio::test]
+    async fn plugin_exec_gated_by_process_exec_capability() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                // 1. Without process.exec grant -> both omg.exec and omg.exec.start return capability_denied
+                let lua = Lua::new();
+                let ctx = ExecContext::new();
+                configure_sandbox(&lua, InstanceKind::Plugin, None, None, ctx.clone()).unwrap();
+                let state = RuntimeState::new(
+                    RuntimeMode::Serve,
+                    "plugin:com.example.demo".to_owned(),
+                    None,
+                    ctx.clone(),
+                    StateStore::in_memory(),
+                    None,
+                );
+                state.set_granted_capabilities(vec![
+                    capability::EVENTS.to_owned(),
+                    capability::ACTIONS.to_owned(),
+                ]);
+                register_omg_api(&lua, state.clone()).unwrap();
+
+                let f_denied: Function = lua
+                    .load(
+                        r#"
+                        return function()
+                          local r1, e1 = omg.exec({ "/bin/echo", "nope" })
+                          assert(r1 == nil and e1 ~= nil and e1.code == "capability_denied", tostring(e1))
+                          local r2, e2 = omg.exec.start({ "/bin/echo", "nope" })
+                          assert(r2 == nil and e2 ~= nil and e2.code == "capability_denied", tostring(e2))
+                          return true
+                        end
+                        "#,
+                    )
+                    .eval()
+                    .unwrap();
+                let k1 = lua.create_registry_value(f_denied).unwrap();
+                let t1 = ctx.new_task(TaskKind::Action);
+                let v1 = run_lua_func_async(&lua, &ctx, &t1, &k1, MultiValue::new())
+                    .await
+                    .unwrap();
+                assert_eq!(v1.as_boolean(), Some(true));
+
+                // 2. With process.exec grant -> both omg.exec and omg.exec.start succeed
+                state.set_granted_capabilities(vec![
+                    capability::ACTIONS.to_owned(),
+                    capability::PROCESS_EXEC.to_owned(),
+                ]);
+                let f_allowed: Function = lua
+                    .load(
+                        r#"
+                        return function()
+                          local r1, e1 = omg.exec({ "/bin/echo", "allowed" })
+                          assert(r1 ~= nil and e1 == nil and r1.ok == true)
+                          assert(r1.stdout:gsub("%s+$", "") == "allowed")
+                          local h, e2 = omg.exec.start({ "/bin/echo", "started" })
+                          assert(h ~= nil and e2 == nil)
+                          local r2 = h:wait()
+                          assert(r2 ~= nil and r2.ok == true and r2.stdout:gsub("%s+$", "") == "started")
+                          return true
+                        end
+                        "#,
+                    )
+                    .eval()
+                    .unwrap();
+                let k2 = lua.create_registry_value(f_allowed).unwrap();
+                let t2 = ctx.new_task(TaskKind::Action);
+                let v2 = run_lua_func_async(&lua, &ctx, &t2, &k2, MultiValue::new())
+                    .await
+                    .unwrap();
+                assert_eq!(v2.as_boolean(), Some(true));
+            })
+            .await;
+    }
+
+    #[test]
+    fn plugin_action_auto_prefixed_and_not_double_prefixed() {
+        let lua = Lua::new();
+        let ctx = ExecContext::new();
+        configure_sandbox(&lua, InstanceKind::Plugin, None, None, ctx.clone()).unwrap();
+        let state = RuntimeState::new(
+            RuntimeMode::Serve,
+            "plugin:com.example.ports".to_owned(),
+            None,
+            ctx,
+            StateStore::in_memory(),
+            None,
+        );
+        register_omg_api(&lua, state.clone()).unwrap();
+
+        lua.load(
+            r#"
+            local ok1 = omg.action{ name = "show", title = "Show Ports", run = function() end }
+            assert(ok1 == true)
+            local ok2 = omg.action{ name = "com.example.ports.refresh", title = "Refresh", run = function() end }
+            assert(ok2 == true)
+            local ok3, err3 = omg.action{ name = "", title = "Empty", run = function() end }
+            assert(ok3 == nil and err3.code == "invalid_params")
+            "#,
+        )
+        .exec()
+        .unwrap();
+
+        let order = state.action_order.borrow().clone();
+        assert_eq!(
+            order,
+            vec!["com.example.ports.show", "com.example.ports.refresh"]
+        );
+    }
 }

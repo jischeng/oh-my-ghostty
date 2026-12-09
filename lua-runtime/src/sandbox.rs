@@ -1,13 +1,14 @@
 use std::cell::{Cell, RefCell};
+use std::fs;
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use control_protocol::RpcId;
-use mlua::{HookTriggers, Lua, RegistryKey, Thread, Value};
+use mlua::{ChunkMode, HookTriggers, Lua, RegistryKey, Thread, Value};
 use tokio::sync::Notify;
 
 use crate::exec::spawn_kill_group_graceful;
@@ -333,8 +334,8 @@ pub fn configure_sandbox(
 ) -> mlua::Result<()> {
     lua.set_memory_limit(instance_kind.memory_limit_bytes())?;
 
-    // Configure package.path
-    configure_package_path(lua, config_dir, resources_lua)?;
+    // Configure package.path (and strict require sandbox for third-party plugins)
+    configure_package_path(lua, instance_kind, config_dir, resources_lua)?;
 
     // Restrict dangerous stdlib functions
     apply_stdlib_restrictions(lua, instance_kind)?;
@@ -380,28 +381,168 @@ pub fn configure_sandbox(
 
 fn configure_package_path(
     lua: &Lua,
+    instance_kind: InstanceKind,
     config_dir: Option<&Path>,
     resources_lua: Option<&Path>,
 ) -> mlua::Result<()> {
     let package: mlua::Table = lua.globals().get("package")?;
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(dir) = config_dir {
-        let lua_dir = dir.join("lua");
-        parts.push(format!("{}/?.lua", lua_dir.display()));
-        parts.push(format!("{}/?/init.lua", lua_dir.display()));
-    }
-    if let Some(res) = resources_lua {
-        parts.push(format!("{}/?.lua", res.display()));
-        parts.push(format!("{}/?/init.lua", res.display()));
-    }
-    if !parts.is_empty() {
-        let existing: String = package.get("path").unwrap_or_default();
-        if !existing.is_empty() {
-            parts.push(existing);
+    match instance_kind {
+        InstanceKind::User => {
+            let mut parts: Vec<String> = Vec::new();
+            if let Some(dir) = config_dir {
+                let lua_dir = dir.join("lua");
+                parts.push(format!("{}/?.lua", lua_dir.display()));
+                parts.push(format!("{}/?/init.lua", lua_dir.display()));
+            }
+            if let Some(res) = resources_lua {
+                parts.push(format!("{}/?.lua", res.display()));
+                parts.push(format!("{}/?/init.lua", res.display()));
+            }
+            if !parts.is_empty() {
+                let existing: String = package.get("path").unwrap_or_default();
+                if !existing.is_empty() {
+                    parts.push(existing);
+                }
+                package.set("path", parts.join(";"))?;
+            }
         }
-        package.set("path", parts.join(";"))?;
+        InstanceKind::Plugin => {
+            let mut parts: Vec<String> = Vec::new();
+            let mut allowed_roots: Vec<PathBuf> = Vec::new();
+            if let Some(dir) = config_dir {
+                parts.push(format!("{}/?.lua", dir.display()));
+                parts.push(format!("{}/?/init.lua", dir.display()));
+                allowed_roots.push(dir.to_path_buf());
+            }
+            if let Some(res) = resources_lua {
+                parts.push(format!("{}/?.lua", res.display()));
+                parts.push(format!("{}/?/init.lua", res.display()));
+                allowed_roots.push(res.to_path_buf());
+            }
+
+            // Strictly replace package.path and clear C loading surfaces.
+            package.set("path", parts.join(";"))?;
+            package.set("cpath", "")?;
+            package.set("loadlib", Value::Nil)?;
+
+            // Replace package.loaders with ONLY [1] preload and [2] canonicalized safe file loader.
+            // Even if plugin code mutates `package.path`, the Rust loader only searches the
+            // immutable `allowed_roots` and rejects traversal / escaping symlinks.
+            let new_loaders = lua.create_table()?;
+            if let Ok(old_loaders) = package.get::<mlua::Table>("loaders") {
+                if let Ok(preload_loader) = old_loaders.get::<Value>(1) {
+                    new_loaders.set(1, preload_loader)?;
+                }
+            }
+            let safe_loader = create_plugin_safe_loader(lua, allowed_roots)?;
+            new_loaders.set(2, safe_loader)?;
+            package.set("loaders", new_loaders)?;
+        }
     }
     Ok(())
+}
+
+fn validate_plugin_module_name(modname: &str) -> Result<Vec<&str>, String> {
+    if modname.is_empty() {
+        return Err("module name must not be empty".to_owned());
+    }
+    if modname.contains('\0')
+        || modname.contains('/')
+        || modname.contains('\\')
+        || modname.contains("..")
+    {
+        return Err(format!(
+            "module `{modname}` rejected by plugin sandbox: path traversal or separator not allowed"
+        ));
+    }
+    let segments: Vec<&str> = modname.split('.').collect();
+    if segments
+        .iter()
+        .any(|seg| seg.is_empty() || *seg == "." || *seg == "..")
+    {
+        return Err(format!(
+            "module `{modname}` rejected by plugin sandbox: invalid module segment"
+        ));
+    }
+    Ok(segments)
+}
+
+fn create_plugin_safe_loader(
+    lua: &Lua,
+    allowed_roots: Vec<PathBuf>,
+) -> mlua::Result<mlua::Function> {
+    lua.create_function(move |lua, modname: String| -> mlua::Result<Value> {
+        let segments = match validate_plugin_module_name(&modname) {
+            Ok(segs) => segs,
+            Err(msg) => return Err(mlua::Error::RuntimeError(msg)),
+        };
+
+        let mut rel = PathBuf::new();
+        for seg in &segments {
+            rel.push(seg);
+        }
+
+        let mut tried = Vec::new();
+
+        for root in &allowed_roots {
+            let Ok(canonical_root) = fs::canonicalize(root) else {
+                continue;
+            };
+
+            let mut file_cand = root.join(&rel);
+            file_cand.set_extension("lua");
+            let init_cand = root.join(&rel).join("init.lua");
+
+            for cand in [file_cand, init_cand] {
+                if fs::symlink_metadata(&cand).is_err() {
+                    tried.push(format!("\n\tno file '{}'", cand.display()));
+                    continue;
+                }
+
+                let canonical_cand = match fs::canonicalize(&cand) {
+                    Ok(p) => p,
+                    Err(_) => {
+                        return Err(mlua::Error::RuntimeError(format!(
+                            "module `{modname}` denied: unresolvable symlink or path"
+                        )));
+                    }
+                };
+
+                if !canonical_cand.starts_with(&canonical_root) {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "module `{modname}` denied: path escapes plugin directory"
+                    )));
+                }
+
+                if !canonical_cand.is_file() {
+                    tried.push(format!("\n\tno file '{}'", cand.display()));
+                    continue;
+                }
+
+                let bytes = fs::read(&canonical_cand).map_err(|e| {
+                    mlua::Error::RuntimeError(format!(
+                        "failed to read module `{modname}`: {e}"
+                    ))
+                })?;
+
+                if bytes.first() == Some(&0x1b) {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "module `{modname}` denied: binary Lua bytecode is not permitted in plugin sandbox"
+                    )));
+                }
+
+                let chunk_name = format!("@{}", canonical_cand.display());
+                let func = lua
+                    .load(&bytes)
+                    .set_mode(ChunkMode::Text)
+                    .set_name(&chunk_name)
+                    .into_function()?;
+                return Ok(Value::Function(func));
+            }
+        }
+
+        Ok(Value::String(lua.create_string(tried.concat())?))
+    })
 }
 
 fn apply_stdlib_restrictions(lua: &Lua, instance_kind: InstanceKind) -> mlua::Result<()> {
@@ -437,7 +578,7 @@ fn apply_stdlib_restrictions(lua: &Lua, instance_kind: InstanceKind) -> mlua::Re
         }
     }
 
-    // Disable io.popen (for user) or entire io (for plugin)
+    // Disable io.popen (for user) or entire io/debug/dofile/loadfile/package.loadlib/cpath (for plugin)
     if instance_kind == InstanceKind::Plugin {
         globals.set("io", Value::Nil)?;
         globals.set("debug", Value::Nil)?;
@@ -445,7 +586,39 @@ fn apply_stdlib_restrictions(lua: &Lua, instance_kind: InstanceKind) -> mlua::Re
         globals.set("loadfile", Value::Nil)?;
         if let Ok(pkg) = globals.get::<mlua::Table>("package") {
             pkg.set("loadlib", Value::Nil)?;
+            pkg.set("cpath", "")?;
         }
+
+        // Restrict loadstring / load to text-only chunks (reject Lua 5.1 binary bytecode).
+        let text_loadstring = lua.create_function(
+            |lua,
+             (chunk, chunkname): (mlua::String, Option<String>)|
+             -> mlua::Result<mlua::MultiValue> {
+                let bytes = chunk.as_bytes();
+                if bytes.first() == Some(&0x1b) {
+                    return Ok(mlua::MultiValue::from_vec(vec![
+                        Value::Nil,
+                        Value::String(lua.create_string(
+                            "binary Lua bytecode is not permitted in plugin sandbox",
+                        )?),
+                    ]));
+                }
+                let mut loader = lua.load(&*bytes).set_mode(ChunkMode::Text);
+                if let Some(name) = chunkname {
+                    loader = loader.set_name(&name);
+                }
+                match loader.into_function() {
+                    Ok(func) => Ok(mlua::MultiValue::from_vec(vec![Value::Function(func)])),
+                    Err(err) => Ok(mlua::MultiValue::from_vec(vec![
+                        Value::Nil,
+                        Value::String(lua.create_string(err.to_string())?),
+                    ])),
+                }
+            },
+        )?;
+        globals.set("loadstring", text_loadstring)?;
+        // Block `load` with reader function (could feed binary chunks incrementally)
+        globals.set("load", Value::Nil)?;
     } else if let Ok(io_tbl) = globals.get::<mlua::Table>("io") {
         let io_popen = lua.create_function(|_, _: mlua::MultiValue| -> mlua::Result<()> {
             Err(mlua::Error::RuntimeError(
@@ -544,7 +717,7 @@ pcall = function(fn, ...)
     _rethrow_if_cancelled()
     return _unpack(res, 1, res.n)
   end
-  local co = _co_create(fn)
+  local co = _co_create(function(...) return fn(...) end)
   _attach_hook(co)
   return _drive_pcall(co, ...)
 end
@@ -562,7 +735,7 @@ xpcall = function(fn, err_handler, ...)
     _rethrow_if_cancelled()
     return ok, val
   end
-  local co = _co_create(fn)
+  local co = _co_create(function(...) return fn(...) end)
   _attach_hook(co)
   local res = _pack(_drive_pcall(co, ...))
   _rethrow_if_cancelled()
@@ -728,5 +901,165 @@ mod tests {
                 assert_eq!(task.cancel_reason().as_deref(), Some("action_timeout"));
             })
             .await;
+    }
+
+    #[test]
+    fn plugin_sandbox_blocks_dangerous_stdlib_and_allows_safe_os_time() {
+        let lua = Lua::new();
+        let ctx = ExecContext::new();
+        configure_sandbox(&lua, InstanceKind::Plugin, None, None, ctx).unwrap();
+
+        let ok: bool = lua
+            .load(
+                r#"
+                assert(io == nil, "io must be nil")
+                assert(debug == nil, "debug must be nil")
+                assert(dofile == nil, "dofile must be nil")
+                assert(loadfile == nil, "loadfile must be nil")
+                assert(load == nil, "load must be nil")
+                assert(package.loadlib == nil, "package.loadlib must be nil")
+                assert(package.cpath == "", "package.cpath must be empty")
+                assert(#package.loaders == 2, "package.loaders must only have preload + safe loader")
+
+                -- Unsafe os functions removed
+                assert(os.execute == nil, "os.execute must be nil")
+                assert(os.exit == nil, "os.exit must be nil")
+                assert(os.remove == nil, "os.remove must be nil")
+                assert(os.rename == nil, "os.rename must be nil")
+                assert(os.getenv == nil, "os.getenv must be nil")
+                assert(os.tmpname == nil, "os.tmpname must be nil")
+                assert(os.setlocale == nil, "os.setlocale must be nil")
+
+                -- Safe os time functions remain usable
+                assert(type(os.clock()) == "number")
+                local t = os.time()
+                assert(type(t) == "number")
+                assert(type(os.date("%Y", t)) == "string")
+                assert(os.difftime(t + 5, t) == 5)
+
+                -- Text loadstring works, binary bytecode is rejected
+                local f, err = loadstring("return 2 + 2")
+                assert(f ~= nil and err == nil and f() == 4)
+                local bf, berr = loadstring("\27LuaQ\0\1\4\4\4\8\0")
+                assert(bf == nil and tostring(berr):find("bytecode") ~= nil)
+                return true
+                "#,
+            )
+            .eval()
+            .unwrap();
+        assert!(ok);
+    }
+
+    #[test]
+    fn plugin_require_restricts_to_plugin_dir_and_resources_and_blocks_traversal_and_symlinks() {
+        let base =
+            std::env::temp_dir().join(format!("omg-lua-plugin-req-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let plugin_dir = base.join("plugin");
+        let resources_dir = base.join("resources");
+        let outside_dir = base.join("outside");
+        fs::create_dir_all(plugin_dir.join("sub")).unwrap();
+        fs::create_dir_all(&resources_dir).unwrap();
+        fs::create_dir_all(&outside_dir).unwrap();
+
+        fs::write(plugin_dir.join("helper.lua"), "return { from = 'plugin' }").unwrap();
+        fs::write(
+            plugin_dir.join("sub/init.lua"),
+            "return { from = 'plugin_init' }",
+        )
+        .unwrap();
+        fs::write(
+            resources_dir.join("bundled.lua"),
+            "return { from = 'resources' }",
+        )
+        .unwrap();
+        fs::write(
+            outside_dir.join("secret.lua"),
+            "return { from = 'outside_secret' }",
+        )
+        .unwrap();
+
+        // Symlink inside plugin_dir pointing outside plugin_dir
+        std::os::unix::fs::symlink(
+            outside_dir.join("secret.lua"),
+            plugin_dir.join("escape_link.lua"),
+        )
+        .unwrap();
+
+        let lua = Lua::new();
+        let ctx = ExecContext::new();
+        configure_sandbox(
+            &lua,
+            InstanceKind::Plugin,
+            Some(&plugin_dir),
+            Some(&resources_dir),
+            ctx,
+        )
+        .unwrap();
+
+        let ok: bool = lua
+            .load(
+                r#"
+                -- Allowed: module in plugin_dir, init.lua in subdir, and bundled resources_lua
+                assert(require("helper").from == "plugin")
+                assert(require("sub").from == "plugin_init")
+                assert(require("bundled").from == "resources")
+
+                -- Blocked: path traversal
+                local ok1, err1 = pcall(require, "../outside/secret")
+                assert(not ok1, "path traversal must fail")
+                assert(tostring(err1):find("sandbox") ~= nil or tostring(err1):find("traversal") ~= nil)
+
+                local ok2, err2 = pcall(require, "..outside.secret")
+                assert(not ok2, "dot-dot traversal must fail")
+
+                -- Blocked: symlink escaping plugin_dir
+                local ok3, err3 = pcall(require, "escape_link")
+                assert(not ok3, "escaping symlink must fail")
+                assert(tostring(err3):find("escapes plugin directory") ~= nil, tostring(err3))
+
+                -- Blocked: mutating package.path cannot bypass the Rust loader
+                package.path = package.path .. ";" .. "/tmp/?.lua"
+                local ok4, _ = pcall(require, "secret")
+                assert(not ok4, "outside module must not be found even if package.path is mutated")
+
+                return true
+                "#,
+            )
+            .eval()
+            .unwrap();
+        assert!(ok);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn plugin_enforces_64mib_memory_limit() {
+        assert_eq!(InstanceKind::Plugin.memory_limit_bytes(), 64 * 1024 * 1024);
+        assert_eq!(InstanceKind::User.memory_limit_bytes(), 512 * 1024 * 1024);
+
+        let lua = Lua::new();
+        let ctx = ExecContext::new();
+        configure_sandbox(&lua, InstanceKind::Plugin, None, None, ctx).unwrap();
+
+        // Attempt to allocate > 64 MiB of strings (~80 MiB) inside plugin VM
+        let err = lua
+            .load(
+                r#"
+                local chunks = {}
+                local one_mb = string.rep("a", 1024 * 1024)
+                for i = 1, 80 do
+                  chunks[i] = one_mb .. tostring(i)
+                end
+                return #chunks
+                "#,
+            )
+            .exec()
+            .expect_err("plugin allocating > 64 MiB must fail with memory error");
+        assert!(
+            matches!(err, mlua::Error::MemoryError(_))
+                || err.to_string().to_lowercase().contains("memory"),
+            "expected memory error, got: {err:?}"
+        );
     }
 }

@@ -139,6 +139,7 @@ end)
                 token: Some("tok-123".to_owned()),
                 state_dir: Some(state_dir.clone()),
                 resources_lua: Some(res_lua.clone()),
+                plugin_dir: None,
             };
 
             let serve_handle = tokio::task::spawn_local(async move {
@@ -647,6 +648,7 @@ assert(#omg.modes() == 1)
                 token: None,
                 state_dir: None,
                 resources_lua: None,
+                plugin_dir: None,
             };
 
             let serve_handle = tokio::task::spawn_local(async move {
@@ -884,6 +886,7 @@ omg.action{
                 token: None,
                 state_dir: None,
                 resources_lua: None,
+                plugin_dir: None,
             };
             let serve_handle = tokio::task::spawn_local(async move {
                 run_serve_with_options(&serve_args, fast_peer_config(), false).await
@@ -1412,6 +1415,7 @@ omg.action{
                 generation: 1,
                 state_dir: Some(state_dir),
                 resources_lua: None,
+                plugin_dir: None,
             };
             let serve_handle = tokio::task::spawn_local(async move {
                 run_serve_with_options(&serve_args, fast_peer_config(), false).await
@@ -1845,6 +1849,7 @@ omg.action{
                 generation: 1,
                 state_dir: Some(state_dir),
                 resources_lua: None,
+                plugin_dir: None,
             };
             let serve_handle = tokio::task::spawn_local(async move {
                 run_serve_with_options(&serve_args, fast_peer_config(), false).await
@@ -2083,6 +2088,314 @@ omg.action{
                 .unwrap()
                 .unwrap();
             assert!(serve_res.is_ok(), "serve should exit cleanly: {serve_res:?}");
+
+            let _ = fs::remove_dir_all(&dir);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn e2e_phase6_plugin_sandbox_restricted_capabilities_and_isolation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let dir = temp_test_dir("phase6_plugin_sandbox");
+            let sock = dir.join("v1.sock");
+            let state_dir = dir.join("state");
+            let plugin_dir = dir.join("plugins/com.example.ports");
+            let res_lua = dir.join("resources_lua");
+            let outside_dir = dir.join("outside");
+            fs::create_dir_all(plugin_dir.join("lib")).unwrap();
+            fs::create_dir_all(&res_lua).unwrap();
+            fs::create_dir_all(&outside_dir).unwrap();
+
+            fs::write(plugin_dir.join("lib/util.lua"), "return { v = 'util_ok' }").unwrap();
+            fs::write(res_lua.join("sdk.lua"), "return { v = 'sdk_ok' }").unwrap();
+            fs::write(outside_dir.join("secret.lua"), "return { v = 'leaked' }").unwrap();
+            std::os::unix::fs::symlink(
+                outside_dir.join("secret.lua"),
+                plugin_dir.join("bad_link.lua"),
+            )
+            .unwrap();
+
+            let init_lua = plugin_dir.join("init.lua");
+            fs::write(
+                &init_lua,
+                r#"
+local util = require("lib.util")
+local sdk = require("sdk")
+
+-- Traversal and escaping symlink must fail
+local ok_trav = pcall(require, "../outside/secret")
+assert(not ok_trav, "traversal require must be blocked")
+local ok_sym = pcall(require, "bad_link")
+assert(not ok_sym, "escaping symlink require must be blocked")
+
+-- Dangerous stdlib globals must be absent
+assert(io == nil and debug == nil and dofile == nil and loadfile == nil)
+assert(package.loadlib == nil and package.cpath == "")
+assert(os.getenv == nil and os.remove == nil and os.execute == nil and os.exit == nil)
+assert(type(os.time()) == "number")
+
+-- Plugins cannot directly bind or unbind keys
+local bind_ok, bind_err = omg.bind("cmd+shift+k", "pane.zoom")
+assert(bind_ok == nil and bind_err.code == "capability_denied")
+local unbind_ok, unbind_err = omg.unbind("cmd+shift+k")
+assert(unbind_ok == nil and unbind_err.code == "capability_denied")
+
+-- Unprefixed action gets auto-prefixed with `com.example.ports.`
+omg.action{
+  name = "inspect",
+  title = "Inspect Ports",
+  run = function(ctx)
+    local exec_res, exec_err = omg.exec({ "/bin/echo", "blocked" })
+    local start_res, start_err = omg.exec.start({ "/bin/echo", "blocked" })
+    omg.state.set("last_util", util.v)
+    return {
+      util = util.v,
+      sdk = sdk.v,
+      exec_denied = (exec_res == nil and exec_err ~= nil and exec_err.code == "capability_denied"),
+      start_denied = (start_res == nil and start_err ~= nil and start_err.code == "capability_denied"),
+      state_val = omg.state.get("last_util"),
+    }
+  end,
+}
+
+-- Already-prefixed action must not be double-prefixed
+omg.action{
+  name = "com.example.ports.status",
+  title = "Ports Status",
+  run = function()
+    return { status = "ok" }
+  end,
+}
+"#,
+            )
+            .unwrap();
+
+            let listener = UnixListener::bind(&sock).unwrap();
+            let serve_args = ServeArgs {
+                socket: sock.clone(),
+                config: init_lua,
+                instance: "plugin:com.example.ports".to_owned(),
+                generation: 2,
+                token: Some("plugin-tok-1".to_owned()),
+                state_dir: Some(state_dir.clone()),
+                resources_lua: Some(res_lua),
+                plugin_dir: Some(plugin_dir),
+            };
+            let serve_handle = tokio::task::spawn_local(async move {
+                run_serve_with_options(&serve_args, fast_peer_config(), false).await
+            });
+
+            let (stream, _) = listener.accept().await.unwrap();
+            let (host, mut rx) = RpcPeer::from_stream(stream, fast_peer_config());
+
+            // 1. client.hello -> reply with plugin principal & restricted capabilities (NO process.exec)
+            let hello = match rx.recv().await.unwrap() {
+                IncomingMessage::Request(r) => r,
+                other => panic!("expected hello, got {other:?}"),
+            };
+            assert_eq!(hello.method, method::CLIENT_HELLO);
+            let hp = hello.params.unwrap();
+            assert_eq!(hp["client"]["instance"], "plugin:com.example.ports");
+            assert_eq!(hp["token"], "plugin-tok-1");
+            host.reply(
+                hello.id,
+                json!({
+                    "protocol": 2,
+                    "principal": { "kind": "plugin", "id": "com.example.ports" },
+                    "granted": ["events", "actions", "slots"],
+                    "host": { "app_version": "0.30.0", "channel": "dev" },
+                    "limits": { "max_frame_bytes": 1048576, "max_pending_events": 4096 }
+                }),
+            )
+            .unwrap();
+
+            // 2. Collect action.register + client.ready; verify NO keymap.apply
+            let mut registered_actions = Vec::new();
+            let mut saw_keymap_apply = false;
+            let mut saw_ready = false;
+            while !saw_ready {
+                let req = match rx.recv().await.unwrap() {
+                    IncomingMessage::Request(r) => r,
+                    other => panic!("expected request during startup, got {other:?}"),
+                };
+                match req.method.as_str() {
+                    "action.register" => {
+                        let name = req.params.as_ref().unwrap()["name"]
+                            .as_str()
+                            .unwrap()
+                            .to_owned();
+                        registered_actions.push(name);
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    method::KEYMAP_APPLY => {
+                        saw_keymap_apply = true;
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    method::CLIENT_READY => {
+                        saw_ready = true;
+                        assert_eq!(req.params.as_ref().unwrap()["generation"], 2);
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    other => panic!("unexpected startup RPC `{other}`"),
+                }
+            }
+
+            assert!(!saw_keymap_apply, "plugin must not send keymap.apply");
+            assert_eq!(
+                registered_actions,
+                vec!["com.example.ports.inspect", "com.example.ports.status"]
+            );
+
+            // 3. Invoke com.example.ports.inspect
+            let res = host
+                .call(
+                    "action.invoke",
+                    Some(json!({
+                        "name": "com.example.ports.inspect",
+                        "ctx": { "origin": "palette" }
+                    })),
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(res["util"], "util_ok");
+            assert_eq!(res["sdk"], "sdk_ok");
+            assert_eq!(res["exec_denied"], true);
+            assert_eq!(res["start_denied"], true);
+            assert_eq!(res["state_val"], "util_ok");
+
+            // 4. Verify plugin state file isolation & 0600 permissions
+            let state_file = state_dir.join("plugin_com.example.ports.json");
+            assert!(state_file.exists(), "expected {}", state_file.display());
+            let mode = fs::metadata(&state_file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+            let state_json: Value =
+                serde_json::from_str(&fs::read_to_string(&state_file).unwrap()).unwrap();
+            assert_eq!(state_json["last_util"], "util_ok");
+
+            host.close();
+            drop(host);
+            let serve_res = tokio::time::timeout(Duration::from_secs(3), serve_handle)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(serve_res.is_ok(), "serve should exit cleanly: {serve_res:?}");
+
+            let _ = fs::remove_dir_all(&dir);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn e2e_phase6_plugin_with_process_exec_grant_can_exec() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let dir = temp_test_dir("phase6_plugin_exec");
+            let sock = dir.join("v1.sock");
+            let plugin_dir = dir.join("plugins/com.example.runner");
+            fs::create_dir_all(&plugin_dir).unwrap();
+
+            let init_lua = plugin_dir.join("init.lua");
+            fs::write(
+                &init_lua,
+                r#"
+omg.action{
+  name = "run_echo",
+  title = "Run Echo",
+  run = function()
+    local r1 = omg.exec({ "/bin/echo", "from_plugin" })
+    local h = omg.exec.start({ "/bin/echo", "from_start" })
+    local r2 = h:wait()
+    return {
+      ok1 = r1.ok,
+      out1 = r1.stdout:gsub("%s+$", ""),
+      ok2 = r2.ok,
+      out2 = r2.stdout:gsub("%s+$", ""),
+    }
+  end,
+}
+"#,
+            )
+            .unwrap();
+
+            let listener = UnixListener::bind(&sock).unwrap();
+            let serve_args = ServeArgs {
+                socket: sock.clone(),
+                config: init_lua,
+                instance: "plugin:com.example.runner".to_owned(),
+                generation: 1,
+                token: Some("plugin-tok-exec".to_owned()),
+                state_dir: None,
+                resources_lua: None,
+                plugin_dir: Some(plugin_dir),
+            };
+            let serve_handle = tokio::task::spawn_local(async move {
+                run_serve_with_options(&serve_args, fast_peer_config(), false).await
+            });
+
+            let (stream, _) = listener.accept().await.unwrap();
+            let (host, mut rx) = RpcPeer::from_stream(stream, fast_peer_config());
+
+            let hello = match rx.recv().await.unwrap() {
+                IncomingMessage::Request(r) => r,
+                other => panic!("expected hello, got {other:?}"),
+            };
+            host.reply(
+                hello.id,
+                json!({
+                    "protocol": 2,
+                    "principal": { "kind": "plugin", "id": "com.example.runner" },
+                    "granted": ["actions", "process.exec"],
+                    "host": { "app_version": "0.30.0", "channel": "dev" },
+                    "limits": { "max_frame_bytes": 1048576, "max_pending_events": 4096 }
+                }),
+            )
+            .unwrap();
+
+            loop {
+                let req = match rx.recv().await.unwrap() {
+                    IncomingMessage::Request(r) => r,
+                    other => panic!("expected startup request, got {other:?}"),
+                };
+                let is_ready = req.method == method::CLIENT_READY;
+                host.reply(req.id, json!({ "ok": true })).unwrap();
+                if is_ready {
+                    break;
+                }
+            }
+
+            let res = host
+                .call(
+                    "action.invoke",
+                    Some(json!({
+                        "name": "com.example.runner.run_echo",
+                        "ctx": { "origin": "palette" }
+                    })),
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(res["ok1"], true);
+            assert_eq!(res["out1"], "from_plugin");
+            assert_eq!(res["ok2"], true);
+            assert_eq!(res["out2"], "from_start");
+
+            host.close();
+            drop(host);
+            let serve_res = tokio::time::timeout(Duration::from_secs(3), serve_handle)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                serve_res.is_ok(),
+                "serve should exit cleanly: {serve_res:?}"
+            );
 
             let _ = fs::remove_dir_all(&dir);
         })

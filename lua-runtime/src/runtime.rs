@@ -6,10 +6,10 @@ use std::rc::Rc;
 
 use control_protocol::{
     capability, error_code, method, CancelParams, ClientByeParams, ClientHelloParams, ClientInfo,
-    ClientReadyParams, EventNotificationParams, EventsOverflowParams, EventsSnapshotParams,
-    EventsSubscribeParams, EventsSubscribeResult, EventsUnsubscribeParams, KeybindingInvokeParams,
-    ProtocolRange, RpcError, RpcId, RpcRequest, SlotInspectorActionParams,
-    SlotInspectorVisibilityParams, PROTOCOL_VERSION_V2,
+    ClientReadyParams, ClientWelcomeResult, EventNotificationParams, EventsOverflowParams,
+    EventsSnapshotParams, EventsSubscribeParams, EventsSubscribeResult, EventsUnsubscribeParams,
+    KeybindingInvokeParams, ProtocolRange, RpcError, RpcId, RpcRequest, SlotInspectorActionParams,
+    SlotInspectorVisibilityParams, ALL_CAPABILITIES, PROTOCOL_VERSION_V2,
 };
 use mlua::{Lua, LuaSerdeExt, MultiValue, Value};
 use serde_json::{json, Value as JsonValue};
@@ -128,26 +128,9 @@ pub async fn run_serve_with_options(
     let (peer, mut incoming_rx) = RpcPeer::connect(&args.socket, peer_config).await?;
 
     // 1. Handshake: client.hello
-    let capabilities = if args.instance == "user" {
-        vec![
-            capability::EVENTS.to_owned(),
-            capability::ACTIONS.to_owned(),
-            capability::UI_PROMPT.to_owned(),
-            capability::SLOTS.to_owned(),
-            capability::LAYER.to_owned(),
-            capability::TOPOLOGY_WRITE.to_owned(),
-            capability::PANE_READ.to_owned(),
-            capability::PANE_WRITE.to_owned(),
-            capability::PROCESS_EXEC.to_owned(),
-        ]
-    } else {
-        vec![
-            capability::EVENTS.to_owned(),
-            capability::ACTIONS.to_owned(),
-            capability::UI_PROMPT.to_owned(),
-            capability::SLOTS.to_owned(),
-        ]
-    };
+    // Request all known v2 capabilities; the host computes the authoritative intersection
+    // (requested ∩ manifest ∩ user_approved) and returns it in `welcome.granted`.
+    let capabilities: Vec<String> = ALL_CAPABILITIES.iter().map(|c| (*c).to_owned()).collect();
 
     let hello_params = ClientHelloParams {
         protocol: ProtocolRange {
@@ -166,33 +149,53 @@ pub async fn run_serve_with_options(
     };
     let hello_val = serde_json::to_value(hello_params)
         .map_err(|e| format!("failed to encode client.hello: {e}"))?;
-    peer.call(method::CLIENT_HELLO, Some(hello_val))
+    let hello_resp = peer
+        .call(method::CLIENT_HELLO, Some(hello_val))
         .await
         .map_err(|e| format!("client.hello failed ({}): {}", e.code, e.message))?;
+    let welcome: ClientWelcomeResult = serde_json::from_value(hello_resp)
+        .map_err(|e| format!("invalid client.hello response: {e}"))?;
 
     // 2. Initialize Lua sandbox + state + omg.* API
     let lua = Lua::new();
     let exec_ctx = ExecContext::new();
-    let instance_kind = InstanceKind::from_instance_str(&args.instance);
+    let effective_instance = if welcome.principal.kind == "plugin" {
+        match &welcome.principal.id {
+            Some(pid) if !pid.is_empty() => format!("plugin:{pid}"),
+            _ => args.instance.clone(),
+        }
+    } else {
+        args.instance.clone()
+    };
+    let instance_kind = if welcome.principal.kind == "plugin" {
+        InstanceKind::Plugin
+    } else {
+        InstanceKind::from_instance_str(&effective_instance)
+    };
+    let sandbox_dir = match instance_kind {
+        InstanceKind::Plugin => args.plugin_dir.as_deref().or_else(|| args.config.parent()),
+        InstanceKind::User => args.config.parent(),
+    };
     configure_sandbox(
         &lua,
         instance_kind,
-        args.config.parent(),
+        sandbox_dir,
         args.resources_lua.as_deref(),
         exec_ctx.clone(),
     )
     .map_err(|e| format!("sandbox init failed: {e}"))?;
 
-    let state_store = StateStore::open(args.state_dir.as_deref(), &args.instance)?;
+    let state_store = StateStore::open(args.state_dir.as_deref(), &effective_instance)?;
     let (events_dirty_tx, mut events_dirty_rx) = mpsc::unbounded_channel::<()>();
     let state = RuntimeState::new(
         RuntimeMode::Serve,
-        args.instance.clone(),
+        effective_instance,
         Some(peer.clone()),
         exec_ctx.clone(),
         state_store,
         Some(events_dirty_tx),
     );
+    state.set_granted_capabilities(welcome.granted);
     register_omg_api(&lua, state.clone()).map_err(|e| format!("api init failed: {e}"))?;
 
     // 3. Load init.lua

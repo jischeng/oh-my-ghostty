@@ -215,4 +215,34 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn plugin_state_is_isolated_with_sanitized_filename_and_0600_mode() {
+        let dir =
+            std::env::temp_dir().join(format!("omg-lua-plugin-state-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+
+        let mut user_store = StateStore::open(Some(&dir), "user").unwrap();
+        user_store
+            .set("secret".to_owned(), json!("user-only"))
+            .unwrap();
+
+        let mut plugin_a = StateStore::open(Some(&dir), "plugin:com.example/ports").unwrap();
+        plugin_a.set("port".to_owned(), json!(8080)).unwrap();
+
+        let plugin_file = dir.join("plugin_com.example_ports.json");
+        assert!(plugin_file.exists(), "expected {}", plugin_file.display());
+        let mode = fs::metadata(&plugin_file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        // Plugin store does not see user store keys
+        assert!(plugin_a.get("secret").is_none());
+        assert_eq!(plugin_a.get("port"), Some(&json!(8080)));
+
+        // Reopen plugin store and verify persistence
+        let plugin_a_reloaded = StateStore::open(Some(&dir), "plugin:com.example/ports").unwrap();
+        assert_eq!(plugin_a_reloaded.get("port"), Some(&json!(8080)));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

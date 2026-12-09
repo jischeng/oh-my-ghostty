@@ -229,11 +229,12 @@ final class LuaRuntimeSupervisor {
         eventEmitter: EventEmitter? = nil,
         failureNotifier: FailureNotifier? = nil
     ) {
-        self.channel = OMGControlSocketPath.normalizedChannel(channel)
-        self.configURL = configURL ?? LuaRuntimePaths.initLuaURL(channel: self.channel)
-        self.stateDirURL = stateDirURL ?? LuaRuntimePaths.stateDirectoryURL(channel: self.channel)
+        let normalizedChannel = OMGControlSocketPath.normalizedChannel(channel)
+        self.channel = normalizedChannel
+        self.configURL = configURL ?? LuaRuntimePaths.initLuaURL(channel: normalizedChannel)
+        self.stateDirURL = stateDirURL ?? LuaRuntimePaths.stateDirectoryURL(channel: normalizedChannel)
         self.resourcesLuaURL = resourcesLuaURL ?? LuaRuntimePaths.bundledLuaResourcesURL()
-        self.socketPathProvider = socketPathProvider ?? { OMGControlSocketPath.path(channel: self.channel) }
+        self.socketPathProvider = socketPathProvider ?? { OMGControlSocketPath.path(channel: normalizedChannel) }
         self.binaryPathProvider = binaryPathProvider ?? { LuaRuntimePaths.executableBinaryPath() }
         self.launcher = launcher
         self.fileManager = fileManager

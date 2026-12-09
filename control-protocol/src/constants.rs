@@ -116,6 +116,20 @@ pub mod method {
 
     pub const EDITOR_OPEN: &str = "editor.open";
     pub const VIEWER_OPEN: &str = "viewer.open";
+
+    // v2 Phase 1 extensibility methods
+    pub const ACTION_REGISTER: &str = "action.register";
+    pub const ACTION_UNREGISTER: &str = "action.unregister";
+    pub const ACTION_LIST: &str = "action.list";
+    pub const ACTION_INVOKE: &str = "action.invoke";
+
+    pub const UI_PICK: &str = "ui.pick";
+    pub const UI_INPUT: &str = "ui.input";
+    pub const UI_NOTIFY: &str = "ui.notify";
+
+    pub const CONFIG_RELOAD: &str = "config.reload";
+    pub const CONFIG_STATUS: &str = "config.status";
+    pub const SETTINGS_GET: &str = "settings.get";
 }
 
 pub const V1_METHODS: &[&str] = &[
@@ -148,6 +162,16 @@ pub const V1_METHODS: &[&str] = &[
     method::QUICK_TERMINAL_HIDE,
     method::EDITOR_OPEN,
     method::VIEWER_OPEN,
+    method::ACTION_REGISTER,
+    method::ACTION_UNREGISTER,
+    method::ACTION_LIST,
+    method::ACTION_INVOKE,
+    method::UI_PICK,
+    method::UI_INPUT,
+    method::UI_NOTIFY,
+    method::CONFIG_RELOAD,
+    method::CONFIG_STATUS,
+    method::SETTINGS_GET,
 ];
 
 pub const V2_METHODS: &[&str] = &[
@@ -162,6 +186,16 @@ pub const V2_METHODS: &[&str] = &[
     method::CANCEL,
     method::EVENT,
     method::EVENTS_OVERFLOW,
+    method::ACTION_REGISTER,
+    method::ACTION_UNREGISTER,
+    method::ACTION_LIST,
+    method::ACTION_INVOKE,
+    method::UI_PICK,
+    method::UI_INPUT,
+    method::UI_NOTIFY,
+    method::CONFIG_RELOAD,
+    method::CONFIG_STATUS,
+    method::SETTINGS_GET,
 ];
 
 pub const ALL_METHODS: &[&str] = &[
@@ -205,6 +239,16 @@ pub const ALL_METHODS: &[&str] = &[
     method::QUICK_TERMINAL_HIDE,
     method::EDITOR_OPEN,
     method::VIEWER_OPEN,
+    method::ACTION_REGISTER,
+    method::ACTION_UNREGISTER,
+    method::ACTION_LIST,
+    method::ACTION_INVOKE,
+    method::UI_PICK,
+    method::UI_INPUT,
+    method::UI_NOTIFY,
+    method::CONFIG_RELOAD,
+    method::CONFIG_STATUS,
+    method::SETTINGS_GET,
 ];
 
 pub mod topic {

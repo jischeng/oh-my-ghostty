@@ -256,5 +256,18 @@ struct OMGControlContractFixtureTests {
         #expect(
             Set(protoSchema.agentActivityStates) == Set(TabActivityState.allCases.map(\.rawValue))
         )
+
+        // 4. Every Swift OMGControlProtocol.Method is documented in control-protocol/schema/methods.json.
+        struct MethodsSchema: Decodable {
+            struct Entry: Decodable { let name: String }
+            let methods: [Entry]
+        }
+        let methodsSchema = try JSONDecoder().decode(
+            MethodsSchema.self,
+            from: try Self.loadSchemaFile("control-protocol/schema/methods.json")
+        )
+        let schemaMethods = Set(methodsSchema.methods.map(\.name))
+        let swiftMethods = Set(OMGControlProtocol.Method.allCases.map(\.rawValue))
+        #expect(swiftMethods.isSubset(of: schemaMethods))
     }
 }

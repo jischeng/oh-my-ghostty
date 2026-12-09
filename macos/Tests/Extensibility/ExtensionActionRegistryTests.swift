@@ -113,8 +113,10 @@ struct ExtensionActionRegistryTests {
     }
 
     @Test func invokeForwardsLuaActionToOwningConnectionViaControlService() async throws {
-        let socketPath = "/tmp/omg-ext-action-\(UUID().uuidString.prefix(8)).sock"
-        defer { unlink(socketPath) }
+        let socketDir = URL(fileURLWithPath: "/tmp")
+            .appendingPathComponent("omg-ext-action-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let socketPath = socketDir.appendingPathComponent("v1.sock").path
+        defer { try? FileManager.default.removeItem(at: socketDir) }
 
         let store = ExtensionCommandStore()
         let registry = ExtensionActionRegistry(commandStore: store)

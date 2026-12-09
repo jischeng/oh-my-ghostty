@@ -360,6 +360,96 @@
       "kind": "request",
       "capability": "topology.write",
       "description": "Open a file or URL in the native OMG viewer."
+    },
+    {
+      "name": "action.register",
+      "family": "action",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "actions",
+      "description": "Register a Lua or extension action on the host."
+    },
+    {
+      "name": "action.unregister",
+      "family": "action",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "actions",
+      "description": "Unregister a previously registered extension action."
+    },
+    {
+      "name": "action.list",
+      "family": "action",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "List built-in and extension-registered actions."
+    },
+    {
+      "name": "action.invoke",
+      "family": "action",
+      "since_protocol": 2,
+      "direction": "bidirectional",
+      "kind": "request",
+      "capability": "actions",
+      "description": "Invoke a built-in or extension-registered action."
+    },
+    {
+      "name": "ui.pick",
+      "family": "ui",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "ui.prompt",
+      "description": "Present a hanging picker prompt in the command palette."
+    },
+    {
+      "name": "ui.input",
+      "family": "ui",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "ui.prompt",
+      "description": "Present a hanging text input prompt in the command palette."
+    },
+    {
+      "name": "ui.notify",
+      "family": "ui",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "ui.prompt",
+      "description": "Send a non-blocking, rate-limited user notification."
+    },
+    {
+      "name": "config.reload",
+      "family": "config",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Atomically reload the channel-isolated Lua configuration."
+    },
+    {
+      "name": "config.status",
+      "family": "config",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Inspect the current Lua runtime supervisor generation and status."
+    },
+    {
+      "name": "settings.get",
+      "family": "settings",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Read a channel-isolated OMG setting value (read-only)."
     }
   ]
 }

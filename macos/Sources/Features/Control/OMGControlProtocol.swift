@@ -61,6 +61,20 @@ enum OMGControlProtocol {
 
         case editorOpen = "editor.open"
         case viewerOpen = "viewer.open"
+
+        // Phase 1 Extensibility methods
+        case actionRegister = "action.register"
+        case actionUnregister = "action.unregister"
+        case actionList = "action.list"
+        case actionInvoke = "action.invoke"
+
+        case uiPick = "ui.pick"
+        case uiInput = "ui.input"
+        case uiNotify = "ui.notify"
+
+        case configReload = "config.reload"
+        case configStatus = "config.status"
+        case settingsGet = "settings.get"
     }
 }
 

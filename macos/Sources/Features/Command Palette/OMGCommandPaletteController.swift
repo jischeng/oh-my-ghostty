@@ -16,6 +16,75 @@ struct NativeCommandPalette: NSViewControllerRepresentable {
     }
 }
 
+/// Configures `CommandPaletteController` to present an interactive `ui.pick` or `ui.input` prompt.
+struct CommandPalettePromptConfiguration {
+    let promptID: UUID
+    let placeholder: String
+    let initialValue: String?
+    let isTextInputOnly: Bool
+    let allowOther: Bool
+    let multiple: Bool
+    let onOutcome: (OMGControlUIPromptUserOutcome) -> Void
+}
+
+struct NativePromptPalette: NSViewControllerRepresentable {
+    let prompt: OMGControlActiveUIPrompt
+    let onOutcome: (OMGControlUIPromptUserOutcome) -> Void
+
+    func makeNSViewController(context: Context) -> CommandPaletteController {
+        let controller = CommandPaletteController()
+        applyPrompt(to: controller)
+        return controller
+    }
+
+    func updateNSViewController(_ controller: CommandPaletteController, context: Context) {
+        applyPrompt(to: controller)
+    }
+
+    private func applyPrompt(to controller: CommandPaletteController) {
+        let placeholder = prompt.placeholder ?? prompt.title ?? "Enter a value…"
+        switch prompt.kind {
+        case .input:
+            controller.configurePrompt(
+                options: [],
+                configuration: CommandPalettePromptConfiguration(
+                    promptID: prompt.id,
+                    placeholder: placeholder,
+                    initialValue: prompt.initialValue,
+                    isTextInputOnly: true,
+                    allowOther: true,
+                    multiple: false,
+                    onOutcome: onOutcome
+                )
+            )
+
+        case .pick(let items, let multiple, let allowOther):
+            let options = items.map { item in
+                CommandOption(
+                    id: item.id,
+                    title: item.title,
+                    subtitle: item.subtitle,
+                    description: item.description,
+                    leadingIcon: item.icon,
+                    badge: item.badge
+                ) {}
+            }
+            controller.configurePrompt(
+                options: options,
+                configuration: CommandPalettePromptConfiguration(
+                    promptID: prompt.id,
+                    placeholder: placeholder,
+                    initialValue: prompt.initialValue,
+                    isTextInputOnly: false,
+                    allowOther: allowOther,
+                    multiple: multiple,
+                    onOutcome: onOutcome
+                )
+            )
+        }
+    }
+}
+
 final class CommandPaletteController: NSViewController, NSSearchFieldDelegate,
     NSTableViewDataSource, NSTableViewDelegate {
     let searchField = NSSearchField()
@@ -25,6 +94,8 @@ final class CommandPaletteController: NSViewController, NSSearchFieldDelegate,
     private var options: [CommandOption] = []
     private(set) var results: [CommandOption] = []
     private var finish: ((CommandOption?) -> Void)?
+    private var promptConfiguration: CommandPalettePromptConfiguration?
+    private var activePromptID: UUID?
     private var isFinishing = false
     private var outsideClickMonitor: Any?
     private weak var previousFirstResponder: NSResponder?
@@ -106,11 +177,37 @@ final class CommandPaletteController: NSViewController, NSSearchFieldDelegate,
     }
 
     func update(options: [CommandOption], finish: @escaping (CommandOption?) -> Void) {
+        self.promptConfiguration = nil
+        self.activePromptID = nil
         self.finish = finish
         // The caller may recreate option IDs on a body update. Always replace
         // callbacks, but don't disturb the field editor or its marked text.
         self.options = options
-        if isViewLoaded { refreshResults() }
+        if isViewLoaded {
+            searchField.placeholderString = "Execute a command…"
+            scrollView.isHidden = false
+            refreshResults()
+        }
+    }
+
+    func configurePrompt(options: [CommandOption], configuration: CommandPalettePromptConfiguration) {
+        let isNewPrompt = activePromptID != configuration.promptID
+        self.promptConfiguration = configuration
+        self.activePromptID = configuration.promptID
+        self.finish = nil
+        self.options = options
+        if isNewPrompt {
+            self.isFinishing = false
+        }
+        if isViewLoaded {
+            searchField.placeholderString = configuration.placeholder
+            if isNewPrompt {
+                searchField.stringValue = configuration.initialValue ?? ""
+            }
+            scrollView.isHidden = configuration.isTextInputOnly
+            emptyLabel.isHidden = configuration.isTextInputOnly || !results.isEmpty
+            refreshResults(queryChanged: isNewPrompt)
+        }
     }
 
     func controlTextDidChange(_ notification: Notification) { refreshResults(queryChanged: true) }
@@ -126,8 +223,26 @@ final class CommandPaletteController: NSViewController, NSSearchFieldDelegate,
         case #selector(NSResponder.cancelOperation(_:)):
             complete(nil)
         case #selector(NSResponder.insertNewline(_:)):
-            let row = tableView.selectedRow
-            complete(results.indices.contains(row) ? results[row] : nil)
+            if let promptConfig = promptConfiguration {
+                if promptConfig.isTextInputOnly {
+                    completePrompt(.inputText(searchField.stringValue))
+                } else {
+                    let row = tableView.selectedRow
+                    if results.indices.contains(row) {
+                        let chosenID = results[row].id
+                        completePrompt(promptConfig.multiple ? .selectedIDs([chosenID]) : .selectedID(chosenID))
+                    } else if promptConfig.allowOther, !query.isEmpty {
+                        completePrompt(.customText(query))
+                    } else if let first = results.first {
+                        completePrompt(promptConfig.multiple ? .selectedIDs([first.id]) : .selectedID(first.id))
+                    } else {
+                        completePrompt(.cancelled)
+                    }
+                }
+            } else {
+                let row = tableView.selectedRow
+                complete(results.indices.contains(row) ? results[row] : nil)
+            }
         default:
             return false
         }
@@ -173,10 +288,25 @@ final class CommandPaletteController: NSViewController, NSSearchFieldDelegate,
     }
 
     private func complete(_ option: CommandOption?) {
+        if let promptConfig = promptConfiguration {
+            if let option {
+                completePrompt(promptConfig.multiple ? .selectedIDs([option.id]) : .selectedID(option.id))
+            } else {
+                completePrompt(.cancelled)
+            }
+            return
+        }
         guard !isFinishing else { return }
         isFinishing = true
         restoreFocus()
         finish?(option)
+    }
+
+    private func completePrompt(_ outcome: OMGControlUIPromptUserOutcome) {
+        guard !isFinishing else { return }
+        isFinishing = true
+        restoreFocus()
+        promptConfiguration?.onOutcome(outcome)
     }
 
     private func restoreFocus() {

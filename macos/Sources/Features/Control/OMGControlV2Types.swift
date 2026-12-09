@@ -437,8 +437,13 @@ enum OMGControlAPICatalog {
     static func requiredCapability(for method: OMGControlProtocol.Method) -> OMGControlCapability? {
         switch method {
         case .ping, .doctor, .clientHello, .clientReady, .clientBye, .apiList, .apiDescribe,
-             .workspaceList, .windowList, .tabList, .paneList:
+             .workspaceList, .windowList, .tabList, .paneList,
+             .actionList, .configReload, .configStatus, .settingsGet:
             return nil
+        case .actionRegister, .actionUnregister, .actionInvoke:
+            return .actions
+        case .uiPick, .uiInput, .uiNotify:
+            return .uiPrompt
         case .eventsSubscribe, .eventsUnsubscribe, .eventsSnapshot, .paneEvents:
             return .events
         case .workspaceSwitch, .workspaceNew,
@@ -462,7 +467,13 @@ enum OMGControlAPICatalog {
     static func methodDescriptor(for method: OMGControlProtocol.Method) -> OMGControlAPIMethodDescriptor {
         let name = method.rawValue
         let family = name.contains(".") ? String(name.split(separator: ".").first ?? "") : name
-        let cancellable = (method == .paneWait || method == .run || method == .editorOpen)
+        let cancellable = (
+            method == .paneWait ||
+                method == .run ||
+                method == .editorOpen ||
+                method == .uiPick ||
+                method == .uiInput
+        )
         return OMGControlAPIMethodDescriptor(
             name: name,
             family: family,
@@ -572,6 +583,16 @@ enum OMGControlAPICatalog {
         case .quickTerminalHide: "Hide the quick terminal"
         case .editorOpen: "Open a file in the OMG editor"
         case .viewerOpen: "Open a file or URL in the OMG viewer"
+        case .actionRegister: "Register a custom Lua or plugin action"
+        case .actionUnregister: "Unregister a previously registered custom action"
+        case .actionList: "List built-in and registered extension actions"
+        case .actionInvoke: "Invoke a built-in or registered extension action"
+        case .uiPick: "Present an interactive picker in the command palette"
+        case .uiInput: "Present a text input prompt in the command palette"
+        case .uiNotify: "Post a non-blocking system notification"
+        case .configReload: "Atomically reload init.lua configuration"
+        case .configStatus: "Inspect Lua runtime supervisor status and last error"
+        case .settingsGet: "Read OMG settings (read-only)"
         }
     }
 }

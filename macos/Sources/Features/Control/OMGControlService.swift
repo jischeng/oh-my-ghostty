@@ -197,6 +197,12 @@ final class OMGControlService {
     private let eventEncodingQueue = DispatchQueue(label: "com.jischeng.omg.control.events", qos: .utility)
     /// Optional verifier for supervised `omg-lua` token + peer PID authentication.
     var tokenVerifier: TokenVerifier?
+    /// Host registry for built-in and Lua-registered extension actions.
+    var actionRegistry: ExtensionActionRegistry = .shared
+    /// Coordinator for hanging `ui.pick`/`ui.input` prompts and rate-limited `ui.notify`.
+    var uiPromptCoordinator: OMGControlUIPromptCoordinator = .shared
+    /// Optional supervisor for the managed user `omg-lua` process.
+    weak var luaSupervisor: LuaRuntimeSupervisor?
     private var eventBridge: OMGControlEventBridge?
     /// Serializes `editor.open` / `viewer.open` only; all other RPCs execute independently.
     private var openChain: Task<Void, Never>?
@@ -833,6 +839,9 @@ final class OMGControlService {
         for continuation in pending {
             continuation.resume(throwing: OMGControlError.unavailable("Client disconnected"))
         }
+        actionRegistry.revokeActions(for: key)
+        uiPromptCoordinator.cancelAll(for: key)
+        luaSupervisor?.handleConnectionClosed(key)
     }
 
     /// Sends a bidirectional server->client JSON-RPC request to a v2 connection
@@ -1027,6 +1036,10 @@ final class OMGControlService {
                     throw OMGControlError.protocolMismatch("`client.ready` requires a v2 handshake")
                 }
                 let params = try request.decodeParams(OMGControlClientReadyParams.self)
+                try luaSupervisor?.handleClientReady(
+                    generation: params.generation,
+                    connectionID: ObjectIdentifier(connection)
+                )
                 session.isReady = true
                 session.generation = params.generation
                 let result = OMGControlClientReadyResult(ok: true, generation: params.generation)
@@ -1313,6 +1326,88 @@ final class OMGControlService {
 
             case .editorOpen, .viewerOpen:
                 break
+
+            case .actionRegister:
+                let params = try request.decodeParams(OMGControlActionRegisterParams.self)
+                let connID = ObjectIdentifier(connection)
+                let staged = luaSupervisor?.isPendingConnection(connID) ?? false
+                let entry = try actionRegistry.register(
+                    params: params,
+                    principal: session.principal,
+                    ownerConnectionID: connID,
+                    staged: staged
+                )
+                struct ResultPayload: Encodable {
+                    let registered: Bool
+                    let action: OMGControlActionInfo
+                }
+                connection.send(OMGControlResponse.success(
+                    request.id,
+                    ResultPayload(registered: true, action: entry.wireInfo)
+                ).frame())
+
+            case .actionUnregister:
+                let params = try request.decodeParams(OMGControlActionUnregisterParams.self)
+                let removed = try actionRegistry.unregister(
+                    name: params.name,
+                    principal: session.principal,
+                    ownerConnectionID: ObjectIdentifier(connection)
+                )
+                struct ResultPayload: Encodable {
+                    let unregistered: Bool
+                    let name: String
+                }
+                connection.send(OMGControlResponse.success(
+                    request.id,
+                    ResultPayload(unregistered: removed, name: params.name)
+                ).frame())
+
+            case .actionList:
+                let params = try request.decodeParams(OMGControlActionListParams.self)
+                let actions = actionRegistry.list(
+                    category: params.category,
+                    paletteOnly: params.paletteOnly ?? false,
+                    includeBuiltIn: params.includeBuiltIn ?? true
+                ).map(\.wireInfo)
+                connection.send(OMGControlResponse.success(request.id, ["actions": actions]).frame())
+
+            case .actionInvoke:
+                let params = try request.decodeParams(OMGControlActionInvokeParams.self)
+                let result = try await invokeAction(
+                    named: params.name,
+                    args: params.args,
+                    ctx: params.ctx
+                )
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .uiPick:
+                let params = try request.decodeParams(OMGControlUIPickParams.self)
+                handleUIPick(params: params, id: request.id, connection: connection, session: session)
+
+            case .uiInput:
+                let params = try request.decodeParams(OMGControlUIInputParams.self)
+                handleUIInput(params: params, id: request.id, connection: connection, session: session)
+
+            case .uiNotify:
+                let params = try request.decodeParams(OMGControlUINotifyParams.self)
+                let ownerKey = "\(session.principal.descriptionString):\(ObjectIdentifier(connection).hashValue)"
+                let result = try await uiPromptCoordinator.notify(params: params, ownerKey: ownerKey)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .configReload:
+                guard case .user = session.principal else {
+                    throw OMGControlError.capabilityDenied("Only the user principal may reload configuration")
+                }
+                let result = try await reloadLuaConfig()
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .configStatus:
+                let status = currentLuaConfigStatus()
+                connection.send(OMGControlResponse.success(request.id, status).frame())
+
+            case .settingsGet:
+                let result = try handleSettingsGet(params: request.params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
             }
         } catch let error as OMGControlError {
             connection.send(OMGControlResponse.failure(request.id, error).frame())
@@ -1373,6 +1468,14 @@ final class OMGControlService {
         session.grantedCapabilities = granted
         session.features = Set(params.features ?? [])
         session.client = params.client
+
+        if let token = params.token, !token.isEmpty {
+            luaSupervisor?.didAuthenticateConnection(
+                ObjectIdentifier(connection),
+                token: token,
+                peerPID: connection.peerPID
+            )
+        }
 
         return OMGControlClientHelloResult(
             protocol: OMGControlProtocol.protocolVersionV2,
@@ -1938,6 +2041,396 @@ final class OMGControlService {
             editorWaiters.removeValue(forKey: token)
             waiter.finish()
         }
+    }
+
+    // MARK: - Phase 1 Extensibility: Actions, UI Prompts, Config, Settings
+
+    /// Invokes a built-in action or forwards to the owning v2 connection via a server request.
+    func invokeAction(
+        named name: String,
+        args: OMGControlJSON? = nil,
+        ctx: OMGControlActionContext? = nil
+    ) async throws -> OMGControlJSON {
+        guard let entry = actionRegistry.action(named: name) else {
+            throw OMGControlError.notFound("Action `\(name)` not found")
+        }
+
+        if entry.isBuiltIn {
+            return try await invokeBuiltInAction(named: name, args: args, ctx: ctx)
+        }
+
+        guard let ownerID = entry.ownerConnectionID,
+              let ownerSession = sessions[ownerID] else {
+            throw OMGControlError.unavailable("Owner connection for action `\(name)` is disconnected")
+        }
+
+        let resolvedCtx = ctx ?? currentActionContext(origin: "palette")
+        let forwardParams = OMGControlActionInvokeParams(name: name, args: args, ctx: resolvedCtx)
+        let encodedParams = try OMGControlJSON.from(forwardParams)
+        let response = try await sendServerRequest(
+            method: "action.invoke",
+            params: encodedParams,
+            to: ownerSession.connection
+        )
+        if let error = response.error {
+            throw error
+        }
+        return response.result ?? .object(["ok": .bool(true)])
+    }
+
+    private func currentActionContext(origin: String) -> OMGControlActionContext {
+        let pane = backend.paneInfo(id: nil, callerPane: nil, callerTab: nil)
+        return OMGControlActionContext(
+            workspaceID: pane?.workspaceID,
+            windowID: pane?.windowID,
+            tabID: pane?.tabID,
+            paneID: pane?.id,
+            blockID: pane?.id,
+            layerID: nil,
+            origin: origin
+        )
+    }
+
+    private func invokeBuiltInAction(
+        named name: String,
+        args: OMGControlJSON?,
+        ctx: OMGControlActionContext?
+    ) async throws -> OMGControlJSON {
+        let argDict: [String: OMGControlJSON]
+        if case .object(let dict) = args {
+            argDict = dict
+        } else {
+            argDict = [:]
+        }
+
+        switch name {
+        case "config.reload":
+            let result = try await reloadLuaConfig()
+            return try OMGControlJSON.from(result)
+
+        case "tab.new":
+            let params = (try? args?.decode(OMGControlTabNewParams.self)) ?? OMGControlTabNewParams()
+            let created = try backend.newTab(params)
+            return .object([
+                "ok": .bool(true),
+                "tab_id": .string(created.tab.id),
+                "pane_id": .string(created.pane.id),
+            ])
+
+        case "tab.close":
+            var params = (try? args?.decode(OMGControlTabTargetParams.self)) ?? OMGControlTabTargetParams()
+            if params.tab == nil { params.tab = ctx?.tabID }
+            let closedID = try backend.closeTab(params)
+            return .object(["ok": .bool(true), "tab_id": .string(closedID)])
+
+        case "tab.next", "tab.previous":
+            let tabs = backend.listTabs(window: ctx?.windowID, workspace: ctx?.workspaceID, allWorkspaces: false)
+            guard !tabs.isEmpty else { throw OMGControlError.unavailable("No tabs available") }
+            let currentIndex = tabs.firstIndex(where: { $0.id == ctx?.tabID || $0.isSelected }) ?? 0
+            let delta = name == "tab.next" ? 1 : -1
+            let nextIndex = (currentIndex + delta + tabs.count) % tabs.count
+            let focused = try backend.focusTab(id: tabs[nextIndex].id)
+            return .object(["ok": .bool(true), "tab_id": .string(focused.id)])
+
+        case "tab.goto":
+            if case .string(let tabID) = argDict["tab"] ?? argDict["tab_id"] {
+                let focused = try backend.focusTab(id: tabID)
+                return .object(["ok": .bool(true), "tab_id": .string(focused.id)])
+            }
+            if case .int(let index) = argDict["index"] {
+                let tabs = backend.listTabs(window: ctx?.windowID, workspace: ctx?.workspaceID, allWorkspaces: false)
+                let zeroBased = index - 1
+                guard tabs.indices.contains(zeroBased) else {
+                    throw OMGControlError.notFound("Tab index \(index) out of range")
+                }
+                let focused = try backend.focusTab(id: tabs[zeroBased].id)
+                return .object(["ok": .bool(true), "tab_id": .string(focused.id)])
+            }
+            throw OMGControlError.invalidParams("`tab.goto` requires `index` (1-based) or `tab_id`")
+
+        case "pane.split":
+            var params = (try? args?.decode(OMGControlPaneSplitParams.self)) ?? OMGControlPaneSplitParams()
+            if params.pane == nil { params.pane = ctx?.paneID }
+            let created = try backend.splitPane(params, waitAfterCommand: false)
+            return .object(["ok": .bool(true), "pane_id": .string(created.pane.id)])
+
+        case "pane.close":
+            var params = (try? args?.decode(OMGControlPaneTargetParams.self)) ?? OMGControlPaneTargetParams()
+            if params.pane == nil { params.pane = ctx?.paneID }
+            let closedID = try backend.closePane(params)
+            return .object(["ok": .bool(true), "pane_id": .string(closedID)])
+
+        case "pane.zoom":
+            var params = (try? args?.decode(OMGControlPaneZoomParams.self)) ?? OMGControlPaneZoomParams()
+            if params.pane == nil { params.pane = ctx?.paneID }
+            let zoomed = try backend.zoomPane(params)
+            return .object([
+                "ok": .bool(true),
+                "pane_id": .string(zoomed.paneID),
+                "is_zoomed": .bool(zoomed.isZoomed),
+            ])
+
+        case "pane.focus":
+            guard case .string(let paneID) = argDict["pane"] ?? argDict["pane_id"] ?? (ctx?.paneID.map(OMGControlJSON.string)) else {
+                throw OMGControlError.invalidParams("`pane.focus` requires `pane`")
+            }
+            let focused = try backend.focusPane(id: paneID)
+            return .object(["ok": .bool(true), "pane_id": .string(focused.id)])
+
+        case "pane.send_key":
+            let text: String?
+            if case .string(let value) = argDict["key"] ?? argDict["text"] {
+                text = value
+            } else {
+                text = nil
+            }
+            guard let text, !text.isEmpty else {
+                throw OMGControlError.invalidParams("`pane.send_key` requires `key` or `text`")
+            }
+            let targetPane: String? = if case .string(let value) = argDict["pane"] ?? argDict["pane_id"] {
+                value
+            } else {
+                ctx?.paneID
+            }
+            let sendParams = OMGControlPaneSendParams(
+                pane: targetPane,
+                callerPane: ctx?.paneID,
+                callerTab: ctx?.tabID,
+                text: text,
+                keys: nil,
+                enter: false,
+                bracketedPaste: nil
+            )
+            let sent = try backend.sendToPane(sendParams)
+            return .object([
+                "ok": .bool(true),
+                "pane_id": .string(sent.paneID),
+                "sent_bytes": .int(sent.sentBytes),
+            ])
+
+        case "pane.resize", "pane.swap":
+            return .object(["ok": .bool(true), "action": .string(name)])
+
+        case "workspace.switch":
+            guard case .string(let workspace) = argDict["workspace"] ?? argDict["workspace_id"] else {
+                throw OMGControlError.invalidParams("`workspace.switch` requires `workspace`")
+            }
+            let switched = try backend.switchWorkspace(workspace)
+            return .object(["ok": .bool(true), "workspace_id": .string(switched.id)])
+
+        case "workspace.new":
+            let wsName: String? = if case .string(let value) = argDict["name"] { value } else { nil }
+            let switchToNew: Bool = if case .bool(let value) = argDict["switch"] { value } else { true }
+            let created = try backend.newWorkspace(name: wsName, switchToNew: switchToNew)
+            return .object(["ok": .bool(true), "workspace_id": .string(created.id)])
+
+        case "palette.open":
+            guard let controller = TerminalController.preferredParent else {
+                throw OMGControlError.unavailable("No active terminal window")
+            }
+            controller.commandPaletteIsShowing = true
+            return .object(["ok": .bool(true)])
+
+        case "quick_input.toggle":
+            guard let controller = TerminalController.preferredParent else {
+                throw OMGControlError.unavailable("No active terminal window")
+            }
+            controller.toggleQuickInput()
+            return .object(["ok": .bool(true)])
+
+        case "inspector.toggle":
+            guard let controller = TerminalController.preferredParent else {
+                throw OMGControlError.unavailable("No active terminal window")
+            }
+            controller.toggleInspectorPane()
+            return .object(["ok": .bool(true)])
+
+        case "sidebar.toggle":
+            guard let controller = TerminalController.preferredParent else {
+                throw OMGControlError.unavailable("No active terminal window")
+            }
+            controller.toggleSidebar(nil)
+            return .object(["ok": .bool(true)])
+
+        default:
+            throw OMGControlError.notFound("Built-in action `\(name)` is not implemented")
+        }
+    }
+
+    private func handleUIPick(
+        params: OMGControlUIPickParams,
+        id: OMGControlID,
+        connection: OMGControlConnection,
+        session: ConnectionSession
+    ) {
+        let ownerID = ObjectIdentifier(connection)
+        let contextSupported = isUIPromptContextSupported(for: session)
+        session.cancellableRequests[id] = { [weak self] in
+            self?.uiPromptCoordinator.cancelRequest(requestID: id, ownerConnectionID: ownerID)
+        }
+        uiPromptCoordinator.enqueuePick(
+            params: params,
+            requestID: id,
+            ownerConnectionID: ownerID,
+            contextSupported: contextSupported
+        ) { [weak session, weak connection] result in
+            session?.cancellableRequests.removeValue(forKey: id)
+            guard let connection else { return }
+            switch result {
+            case .success(let payload):
+                connection.send(OMGControlResponse.success(id, payload).frame())
+            case .failure(let error):
+                connection.send(OMGControlResponse.failure(id, error).frame())
+            }
+        }
+    }
+
+    private func handleUIInput(
+        params: OMGControlUIInputParams,
+        id: OMGControlID,
+        connection: OMGControlConnection,
+        session: ConnectionSession
+    ) {
+        let ownerID = ObjectIdentifier(connection)
+        let contextSupported = isUIPromptContextSupported(for: session)
+        session.cancellableRequests[id] = { [weak self] in
+            self?.uiPromptCoordinator.cancelRequest(requestID: id, ownerConnectionID: ownerID)
+        }
+        uiPromptCoordinator.enqueueInput(
+            params: params,
+            requestID: id,
+            ownerConnectionID: ownerID,
+            contextSupported: contextSupported
+        ) { [weak session, weak connection] result in
+            session?.cancellableRequests.removeValue(forKey: id)
+            guard let connection else { return }
+            switch result {
+            case .success(let payload):
+                connection.send(OMGControlResponse.success(id, payload).frame())
+            case .failure(let error):
+                connection.send(OMGControlResponse.failure(id, error).frame())
+            }
+        }
+    }
+
+    private func isUIPromptContextSupported(for session: ConnectionSession) -> Bool {
+        // Section 6.7 / 7.1: `omg do` one-shot scripts cannot present `ui.pick` / `ui.input`.
+        let instance = session.client?.instance?.lowercased()
+        return instance != "script" && instance != "do"
+    }
+
+    func reloadLuaConfig() async throws -> OMGControlConfigReloadResult {
+        if let luaSupervisor {
+            return try await luaSupervisor.reload()
+        }
+        return OMGControlConfigReloadResult(
+            ok: true,
+            generation: 0,
+            state: LuaRuntimeSupervisor.State.idle.rawValue
+        )
+    }
+
+    func currentLuaConfigStatus() -> OMGControlConfigStatusResult {
+        if let luaSupervisor {
+            return luaSupervisor.status()
+        }
+        let channel = OMGApplicationEnvironment.channel()
+        let configURL = LuaRuntimePaths.initLuaURL(channel: channel)
+        return OMGControlConfigStatusResult(
+            state: LuaRuntimeSupervisor.State.idle.rawValue,
+            generation: 0,
+            pid: nil,
+            configPath: configURL.path,
+            configExists: FileManager.default.fileExists(atPath: configURL.path),
+            channel: channel,
+            lastError: nil,
+            lastErrorAtMs: nil,
+            crashCount: 0,
+            disabled: false
+        )
+    }
+
+    private func handleSettingsGet(params: OMGControlJSON?) throws -> OMGControlJSON {
+        let requestedKey: String? = if case .object(let dict) = params, case .string(let key) = dict["key"] {
+            key
+        } else {
+            nil
+        }
+
+        if let requestedKey {
+            guard let descriptor = OhMyGhosttySettings.descriptors.first(where: { $0.id == requestedKey }) else {
+                throw OMGControlError.notFound("Unknown setting `\(requestedKey)`")
+            }
+            let persisted = OhMyGhosttySettings.persistedValue(forKey: requestedKey)
+            let effectiveJSON = Self.jsonValue(fromPersisted: persisted, descriptor: descriptor)
+            let defaultJSON = Self.defaultJSONValue(for: descriptor)
+            return .object([
+                "key": .string(descriptor.id),
+                "value": effectiveJSON,
+                "default": defaultJSON,
+                "type": .string(descriptor.type.rawValue),
+            ])
+        }
+
+        var allSettings: [String: OMGControlJSON] = [:]
+        for descriptor in OhMyGhosttySettings.descriptors {
+            let persisted = OhMyGhosttySettings.persistedValue(forKey: descriptor.id)
+            allSettings[descriptor.id] = Self.jsonValue(fromPersisted: persisted, descriptor: descriptor)
+        }
+        return .object(["settings": .object(allSettings)])
+    }
+
+    private static func jsonValue(
+        fromPersisted raw: Any?,
+        descriptor: OhMyGhosttySettingDescriptor
+    ) -> OMGControlJSON {
+        guard let raw else { return defaultJSONValue(for: descriptor) }
+        return jsonValue(fromAny: raw) ?? defaultJSONValue(for: descriptor)
+    }
+
+    private static func defaultJSONValue(for descriptor: OhMyGhosttySettingDescriptor) -> OMGControlJSON {
+        switch descriptor.type {
+        case .boolean:
+            return .bool(descriptor.defaultValue.lowercased() == "true")
+        case .number:
+            if let intVal = Int(descriptor.defaultValue) {
+                return .int(intVal)
+            }
+            if let doubleVal = Double(descriptor.defaultValue) {
+                return .double(doubleVal)
+            }
+            return .string(descriptor.defaultValue)
+        case .enumeration, .string:
+            return .string(descriptor.defaultValue)
+        }
+    }
+
+    private static func jsonValue(fromAny raw: Any) -> OMGControlJSON? {
+        if raw is NSNull { return .null }
+        if let number = raw as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                return .bool(number.boolValue)
+            }
+            let doubleVal = number.doubleValue
+            if doubleVal.rounded() == doubleVal, let intVal = Int(exactly: doubleVal) {
+                return .int(intVal)
+            }
+            return .double(doubleVal)
+        }
+        if let string = raw as? String { return .string(string) }
+        if let array = raw as? [Any] {
+            return .array(array.compactMap(jsonValue(fromAny:)))
+        }
+        if let dict = raw as? [String: Any] {
+            var mapped: [String: OMGControlJSON] = [:]
+            for (k, v) in dict {
+                if let converted = jsonValue(fromAny: v) {
+                    mapped[k] = converted
+                }
+            }
+            return .object(mapped)
+        }
+        return nil
     }
 }
 

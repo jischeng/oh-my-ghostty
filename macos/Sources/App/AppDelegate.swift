@@ -366,6 +366,8 @@ class AppDelegate: NSObject,
         MobileDeviceProvisioner.shared.startAutoRefreshMonitor()
         if !OMGApplicationEnvironment.isRunningTests {
             OMGControlService.shared.start()
+            LuaRuntimeSupervisor.shared.attach(to: OMGControlService.shared)
+            LuaRuntimeSupervisor.shared.startIfNeeded()
             let supportURL = OMGApplicationEnvironment.applicationSupportURL()
             DispatchQueue.global(qos: .utility).async {
                 SSHReplayStore.pruneExpired(applicationSupportURL: supportURL)
@@ -645,6 +647,7 @@ class AppDelegate: NSObject,
             TerminalWorkspaceCoordinator.shared.commitTermination()
             TerminalWorkspaceSessionStore.shared.capture()
             SessionRuntimeConnections.shared.shutdown()
+            LuaRuntimeSupervisor.shared.stop()
             OMGControlService.shared.stop()
             TerminalWorkspaceCoordinator.shared.savePresentation()
             TerminalWorkspaceStore.shared.flush()

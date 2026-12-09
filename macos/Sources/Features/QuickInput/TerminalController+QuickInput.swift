@@ -262,86 +262,167 @@ extension TerminalController {
             )
             return
         }
-        let foregroundCommands = surface.surfaceModel?.foregroundPID.flatMap {
-            Self.processGroupCommandLines($0)
-        }
-        // Also cover plain SSH before the asynchronous session poll catches up.
-        if let foregroundCommands,
-           ForegroundSSHProcessDetector.observe(in: foregroundCommands) != .none {
+        if setting != "auto", QuickInputDraftBridge.keys(setting) == nil {
             reportStatus(strings.t(
-                "This SSH session has no draft bridge. Connect through OMG SSH to import remote drafts.",
-                "此 SSH 会话没有草稿桥接。请通过 OMG SSH 连接后再导入远程草稿。"
+                "Invalid draft-import shortcut. Check Quick Input settings.",
+                "草稿导入快捷键无效，请检查 Quick Input 设置。"
             ))
             return
         }
-        // Draft import must work independently of Agent Status hooks and
-        // conversation discovery, including a freshly started agent.
-        let foregroundAgent = foregroundCommands.flatMap {
-            LocalAgentProcessDetector.detect(in: $0)
-        }
-        let agent = foregroundAgent ?? detectedAgentInstances[surface.id]?.agent
-            ?? agentActivities[surface.id].flatMap { SupportedAgent(rawValue: $0.source) }
-            ?? agentResumeDescriptor(for: surface)?.agent
-        guard !surface.blocksProgrammaticInput else {
-            reportStatus(strings.quickInputPasswordLockedMessage)
-            return
-        }
-        guard let keys = QuickInputDraftBridge.importKeys(
-            setting: setting, agent: agent, hasAgentActivity: agentActivities[surface.id] != nil
-        ) else {
-            reportStatus(setting == "auto"
-                ? strings.t(
-                    "No active Agent detected in this terminal.",
-                    "当前终端未检测到运行中的 Agent。"
-                )
-                : strings.t(
-                    "Invalid draft-import shortcut. Check Quick Input settings.",
-                    "草稿导入快捷键无效，请检查 Quick Input 设置。"
-                ))
-            return
-        }
-        guard let terminal = surface.surfaceModel else {
+        guard let initialTerminal = surface.surfaceModel else {
             reportStatus(strings.t(
                 "The target terminal is no longer available.",
                 "目标终端已不可用。"
             ))
             return
         }
-        guard let request = try? QuickInputDraftBridge.shared.begin(surfaceID: surface.id) else {
-            reportStatus(strings.t(
-                "Draft bridge is not configured for this terminal. Open a new terminal and ensure Python 3 is available.",
-                "当前终端未配置草稿桥接。请新建终端并确认 Python 3 可用。"
-            ))
-            return
-        }
-        let importForegroundPID = terminal.foregroundPID
+        let initialForegroundPID = initialTerminal.foregroundPID
         quickInputModel.draftImportGeneration &+= 1
         let generation = quickInputModel.draftImportGeneration
         quickInputModel.isAutomaticDraftImport = automatic
         let pollCount = automatic ? 40 : 200
-        var freezeToken: UUID? = surface.acquireRenderFreeze(
-            timeout: Self.quickInputLocalFreezeTimeout,
-            releaseOnPostResizeSettle: false
-        )
         quickInputDraftImportTask = Task { @MainActor [weak self, weak surface] in
+            var request: QuickInputDraftBridge.Request?
+            var freezeToken: UUID?
             defer {
                 if let token = freezeToken {
                     freezeToken = nil
                     surface?.releaseRenderFreeze(token)
                 }
-                QuickInputDraftBridge.shared.finish(request)
+                if let request {
+                    QuickInputDraftBridge.finishInBackground(request)
+                }
                 if self?.quickInputModel.draftImportGeneration == generation {
                     self?.quickInputModel.isAutomaticDraftImport = false
                     self?.quickInputDraftImportTask = nil
                 }
             }
+
+            let foregroundCommands: String?
+            if let initialForegroundPID {
+                foregroundCommands = await Self.probeProcessGroupCommandLines(initialForegroundPID)
+            } else {
+                foregroundCommands = nil
+            }
+
+            guard !Task.isCancelled,
+                  let self, let surface,
+                  self.quickInputModel.draftImportGeneration == generation,
+                  self.quickInputModel.isPresented,
+                  self.quickInputModel.targetSurfaceID == surface.id,
+                  self.surfaceTree.contains(where: { $0 === surface }) else {
+                return
+            }
+            if automatic {
+                guard !self.quickInputModel.isEditingQueuedItem,
+                      self.quickInputModel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    return
+                }
+            }
+            let currentStrings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
+            @MainActor func reportTaskStatus(_ message: String) {
+                if !automatic {
+                    self.quickInputModel.setStatusMessage(message)
+                }
+            }
+            guard !ProgrammaticInputGuard.isGlobalSecureInputActive,
+                  !surface.blocksProgrammaticInput else {
+                reportTaskStatus(currentStrings.quickInputPasswordLockedMessage)
+                return
+            }
+            guard self.paneSessionContext(for: surface)?.isSSHSession != true,
+                  !surface.readonly,
+                  surface.runtimeDescriptor == nil || surface.runtimeConnectionState == .ready,
+                  let probedTerminal = surface.surfaceModel,
+                  initialForegroundPID == nil || probedTerminal.foregroundPID == initialForegroundPID else {
+                return
+            }
+            // Also cover plain SSH before the asynchronous session poll catches up.
+            if let foregroundCommands,
+               ForegroundSSHProcessDetector.observe(in: foregroundCommands) != .none {
+                reportTaskStatus(currentStrings.t(
+                    "This SSH session has no draft bridge. Connect through OMG SSH to import remote drafts.",
+                    "此 SSH 会话没有草稿桥接。请通过 OMG SSH 连接后再导入远程草稿。"
+                ))
+                return
+            }
+            // Draft import must work independently of Agent Status hooks and
+            // conversation discovery, including a freshly started agent.
+            let foregroundAgent = foregroundCommands.flatMap {
+                LocalAgentProcessDetector.detect(in: $0)
+            }
+            let agent = foregroundAgent ?? self.detectedAgentInstances[surface.id]?.agent
+                ?? self.agentActivities[surface.id].flatMap { SupportedAgent(rawValue: $0.source) }
+                ?? self.agentResumeDescriptor(for: surface)?.agent
+            guard let keys = QuickInputDraftBridge.importKeys(
+                setting: setting, agent: agent, hasAgentActivity: self.agentActivities[surface.id] != nil
+            ) else {
+                reportTaskStatus(setting == "auto"
+                    ? currentStrings.t(
+                        "No active Agent detected in this terminal.",
+                        "当前终端未检测到运行中的 Agent。"
+                    )
+                    : currentStrings.t(
+                        "Invalid draft-import shortcut. Check Quick Input settings.",
+                        "草稿导入快捷键无效，请检查 Quick Input 设置。"
+                    ))
+                return
+            }
+
+            let begunRequest: QuickInputDraftBridge.Request
+            do {
+                begunRequest = try await QuickInputDraftBridge.shared.beginAsync(surfaceID: surface.id)
+            } catch is CancellationError {
+                return
+            } catch {
+                reportTaskStatus(currentStrings.t(
+                    "Draft bridge is not configured for this terminal. Open a new terminal and ensure Python 3 is available.",
+                    "当前终端未配置草稿桥接。请新建终端并确认 Python 3 可用。"
+                ))
+                return
+            }
+            request = begunRequest
+
+            guard !Task.isCancelled,
+                  self.quickInputModel.draftImportGeneration == generation,
+                  self.quickInputModel.isPresented,
+                  self.quickInputModel.targetSurfaceID == surface.id,
+                  self.surfaceTree.contains(where: { $0 === surface }) else {
+                return
+            }
+            if automatic {
+                guard !self.quickInputModel.isEditingQueuedItem,
+                      self.quickInputModel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    return
+                }
+            }
+            guard !ProgrammaticInputGuard.isGlobalSecureInputActive,
+                  !surface.blocksProgrammaticInput else {
+                reportTaskStatus(currentStrings.quickInputPasswordLockedMessage)
+                return
+            }
+            guard self.paneSessionContext(for: surface)?.isSSHSession != true,
+                  !surface.readonly,
+                  surface.runtimeDescriptor == nil || surface.runtimeConnectionState == .ready,
+                  let terminal = surface.surfaceModel,
+                  initialForegroundPID == nil || terminal.foregroundPID == initialForegroundPID else {
+                return
+            }
+
+            let importForegroundPID = terminal.foregroundPID
+            freezeToken = surface.acquireRenderFreeze(
+                timeout: Self.quickInputLocalFreezeTimeout,
+                releaseOnPostResizeSettle: false
+            )
+            QuickInputDraftBridge.sendKeys(keys, to: terminal)
+
             do {
                 let received = try await QuickInputDraftBridge.shared.awaitResponse(
-                    request,
+                    begunRequest,
                     pollCount: pollCount
                 ) {
                     guard !Task.isCancelled,
-                          let self, let surface,
+                          !ProgrammaticInputGuard.isGlobalSecureInputActive,
                           !surface.blocksProgrammaticInput,
                           self.quickInputModel.isPresented,
                           self.quickInputModel.targetSurfaceID == surface.id,
@@ -350,7 +431,9 @@ extension TerminalController {
                     }
                 }
                 if let text = received {
-                    guard let self, let surface, !surface.blocksProgrammaticInput,
+                    guard !Task.isCancelled,
+                          !ProgrammaticInputGuard.isGlobalSecureInputActive,
+                          !surface.blocksProgrammaticInput,
                           terminal.foregroundPID == importForegroundPID else { return }
                     if automatic {
                         guard self.quickInputModel.isPresented,
@@ -376,7 +459,7 @@ extension TerminalController {
                 return
             } catch {}
 
-            guard !automatic, let self, let surface, self.quickInputModel.isPresented,
+            guard !automatic, self.quickInputModel.isPresented,
                   self.quickInputModel.targetSurfaceID == surface.id else { return }
             let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
             self.quickInputModel.setStatusMessage(strings.t(
@@ -384,7 +467,6 @@ extension TerminalController {
                 "未收到草稿，请检查外部编辑器快捷键，并在配置后重新打开终端。"
             ))
         }
-        QuickInputDraftBridge.sendKeys(keys, to: terminal)
     }
 
     func presentQuickInput(
@@ -968,8 +1050,19 @@ extension TerminalController {
                 let hookMatches = foreground.map {
                     self.agentReducers[surfaceID]?.validationIdentity?.matchesProcessGroup($0) == true
                 } ?? false
-                let detected = hookMatches ? nil : foreground.flatMap(Self.processGroupCommandLines)
-                    .flatMap { LocalAgentProcessDetector.detect(in: $0) }
+                let foregroundCommands: String?
+                if !hookMatches, let foreground {
+                    foregroundCommands = await Self.probeProcessGroupCommandLines(foreground)
+                    guard !Task.isCancelled,
+                          self.agentActivities[surfaceID]?.state == .done,
+                          self.surfaceTree.contains(where: { $0 === surface }),
+                          !surface.processExited,
+                          !surface.blocksProgrammaticInput,
+                          surface.surfaceModel?.foregroundPID == foreground else { return }
+                } else {
+                    foregroundCommands = nil
+                }
+                let detected = foregroundCommands.flatMap { LocalAgentProcessDetector.detect(in: $0) }
                 guard hookMatches || detected?.rawValue == self.agentActivities[surfaceID]?.source else {
                     let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
                     self.quickInputModel.setStatusMessage(strings.t(

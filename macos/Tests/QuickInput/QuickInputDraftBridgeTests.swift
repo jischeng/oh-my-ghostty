@@ -172,7 +172,9 @@ struct QuickInputDraftBridgeTests {
         controller.quickInputModel.dismiss()
         controller.toggleQuickInput()
         #expect(controller.quickInputModel.isPresented)
-        #expect(controller.quickInputDraftImportTask == nil)
+        try await waitForAppKit(timeout: .seconds(2)) {
+            controller.quickInputDraftImportTask == nil
+        }
         #expect(controller.quickInputModel.statusMessage == nil)
     }
 
@@ -515,7 +517,7 @@ struct QuickInputDraftBridgeTests {
         )?.map(\.key) == [.g])
     }
 
-    @Test func preflightImportRejectionsReportStatusMessages() throws {
+    @Test func preflightImportRejectionsReportStatusMessages() async throws {
         let app = try #require(NSApp.delegate as? AppDelegate)
         let settings = OhMyGhosttySettings.shared
         let previous = settings.quickInputImportShortcut
@@ -535,8 +537,10 @@ struct QuickInputDraftBridgeTests {
         // 1. Plain shell / no active agent in auto mode
         settings.quickInputImportShortcut = "auto"
         controller.importQuickInputDraftFromTerminal(for: surface.id)
+        try await waitForAppKit(timeout: .seconds(2)) {
+            controller.quickInputDraftImportTask == nil
+        }
         #expect(controller.quickInputModel.statusMessage != nil)
-        #expect(controller.quickInputDraftImportTask == nil)
 
         // 2. Disabled setting
         controller.quickInputModel.setStatusMessage(nil)
@@ -565,8 +569,10 @@ struct QuickInputDraftBridgeTests {
         let unconfiguredSurface = try #require(unconfiguredController.focusedSurface)
         settings.quickInputImportShortcut = "control+g"
         unconfiguredController.importQuickInputDraftFromTerminal(for: unconfiguredSurface.id)
+        try await waitForAppKit(timeout: .seconds(2)) {
+            unconfiguredController.quickInputDraftImportTask == nil
+        }
         #expect(unconfiguredController.quickInputModel.statusMessage != nil)
-        #expect(unconfiguredController.quickInputDraftImportTask == nil)
     }
 
     @Test func remoteDraftResponsePreservesTextAndRejectsInvalidPayloads() throws {
@@ -1034,10 +1040,9 @@ struct QuickInputDraftBridgeTests {
             transitions.append(frozen)
         }
 
-        // 1. Local draft import freezes synchronously before Ctrl+G, imports draft, and unfreezes after settle.
+        // 1. Local draft import freezes before Ctrl+G, imports draft, and unfreezes after settle.
         controller.presentQuickInput(for: surface, requestFocus: true, autoImportDraft: false)
         controller.importQuickInputDraftFromTerminal(for: surface.id, automatic: true)
-        #expect(transitions == [true])
         try await waitForAppKit(timeout: .seconds(2)) {
             controller.quickInputModel.draft == "initial draft"
         }
@@ -1064,5 +1069,120 @@ struct QuickInputDraftBridgeTests {
         #expect(transitions.last == true)
         controller.dismissQuickInput()
         #expect(transitions.last == false)
+    }
+
+    @Test func presentQuickInputReturnsImmediatelyWhileProcessProbeRunsOffMainActorAndCancelsCleanly() async throws {
+        final class ProbeState: @unchecked Sendable {
+            private let lock = NSLock()
+            var started = false
+            var ranOffMainThread = false
+            var cancelled = false
+
+            func markStarted(offMain: Bool) {
+                lock.lock()
+                started = true
+                ranOffMainThread = offMain
+                lock.unlock()
+            }
+
+            func markCancelled() {
+                lock.lock()
+                cancelled = true
+                lock.unlock()
+            }
+
+            var snapshot: (started: Bool, offMain: Bool, cancelled: Bool) {
+                lock.lock()
+                defer { lock.unlock() }
+                return (started, ranOffMainThread, cancelled)
+            }
+        }
+
+        let app = try #require(NSApp.delegate as? AppDelegate)
+        let settings = OhMyGhosttySettings.shared
+        let previous = settings.quickInputImportShortcut
+        settings.quickInputImportShortcut = "auto"
+        defer { settings.quickInputImportShortcut = previous }
+
+        var configuration = Ghostty.SurfaceConfiguration()
+        configuration.command = "/bin/sleep 30"
+        configuration.workingDirectory = "/tmp"
+        let controller = TerminalController(app.ghostty, withBaseConfig: configuration, tabLayout: .vertical)
+        defer {
+            TerminalController.processGroupProbeForTesting = nil
+            controller.dismissQuickInput()
+            controller.window?.delegate = nil
+            controller.window?.close()
+        }
+        let surface = try #require(controller.focusedSurface)
+        try await waitForAppKit(timeout: .seconds(2)) {
+            surface.surfaceModel?.foregroundPID != nil
+        }
+
+        let probeState = ProbeState()
+        TerminalController.processGroupProbeForTesting = { _ in
+            probeState.markStarted(offMain: !Thread.isMainThread)
+            return await withTaskCancellationHandler {
+                try? await Task.sleep(for: .seconds(10))
+                return nil
+            } onCancel: {
+                probeState.markCancelled()
+            }
+        }
+
+        var freezeTransitions: [Bool] = []
+        surface.onRenderFreezeChangeForTesting = { frozen in
+            freezeTransitions.append(frozen)
+        }
+
+        controller.quickInputModel.dismiss()
+        controller.toggleQuickInput()
+        // QuickInput opens immediately without waiting for the probe.
+        #expect(controller.quickInputModel.isPresented)
+        #expect(controller.quickInputModel.targetSurfaceID == surface.id)
+        #expect(controller.quickInputDraftImportTask != nil)
+        #expect(controller.quickInputModel.isAutomaticDraftImport)
+        #expect(freezeTransitions.isEmpty)
+
+        try await waitForAppKit(timeout: .seconds(2)) {
+            probeState.snapshot.started
+        }
+        #expect(probeState.snapshot.offMain)
+
+        // Cancelling mid-probe tears down the in-flight task cleanly.
+        controller.cancelQuickInputDraftImport()
+        #expect(controller.quickInputDraftImportTask == nil)
+        #expect(!controller.quickInputModel.isAutomaticDraftImport)
+        try await waitForAppKit(timeout: .seconds(2)) {
+            probeState.snapshot.cancelled
+        }
+        #expect(freezeTransitions.isEmpty)
+        #expect(controller.quickInputModel.statusMessage == nil)
+    }
+
+    @Test func beginAsyncWritesRequestAndProcessGroupCommandLinesAsyncSupportsCancellation() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bridge = QuickInputDraftBridge(temporaryDirectory: root)
+        let surfaceID = UUID()
+        var config = Ghostty.SurfaceConfiguration()
+        bridge.configure(&config, surfaceID: surfaceID)
+
+        let request = try await bridge.beginAsync(surfaceID: surfaceID)
+        #expect(FileManager.default.fileExists(atPath: request.input.path))
+        QuickInputDraftBridge.finishInBackground(request)
+        try await waitForAppKit(timeout: .seconds(2)) {
+            !FileManager.default.fileExists(atPath: request.input.path)
+        }
+
+        let commands = await TerminalController.processGroupCommandLinesAsync(Int(getpgrp()))
+        #expect(commands != nil)
+
+        let cancelledTask = Task {
+            await TerminalController.processGroupCommandLinesAsync(Int(getpgrp()))
+        }
+        cancelledTask.cancel()
+        let cancelledResult = await cancelledTask.value
+        #expect(cancelledResult == nil)
     }
 }

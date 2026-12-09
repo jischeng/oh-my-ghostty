@@ -1861,8 +1861,84 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         ), for: surfaceID)
     }
 
+    private final class ProcessCancellationBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var process: Process?
+        private var cancelled = false
+
+        func launch(_ process: Process) throws -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if cancelled { return false }
+            try process.run()
+            self.process = process
+            return true
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            let running = process
+            process = nil
+            lock.unlock()
+            if let running, running.isRunning {
+                running.terminate()
+            }
+        }
+
+        func clear() {
+            lock.lock()
+            process = nil
+            lock.unlock()
+        }
+
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+    }
+
+    static var processGroupProbeForTesting: (@Sendable (Int) async -> String?)?
+
+    static func probeProcessGroupCommandLines(
+        _ processGroupID: Int
+    ) async -> String? {
+        if let provider = processGroupProbeForTesting {
+            return await provider(processGroupID)
+        }
+        return await processGroupCommandLinesAsync(processGroupID)
+    }
+
+    nonisolated static func processGroupCommandLinesAsync(
+        _ processGroupID: Int
+    ) async -> String? {
+        guard !Task.isCancelled else { return nil }
+        let box = ProcessCancellationBox()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let result = runProcessGroupCommandLines(
+                        processGroupID,
+                        cancellationBox: box
+                    )
+                    continuation.resume(returning: result)
+                }
+            }
+        } onCancel: {
+            box.cancel()
+        }
+    }
+
     nonisolated static func processGroupCommandLines(
         _ processGroupID: Int
+    ) -> String? {
+        runProcessGroupCommandLines(processGroupID, cancellationBox: nil)
+    }
+
+    nonisolated private static func runProcessGroupCommandLines(
+        _ processGroupID: Int,
+        cancellationBox: ProcessCancellationBox?
     ) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
@@ -1873,9 +1949,18 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let output = Pipe()
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
+        defer {
+            try? output.fileHandleForReading.close()
+            try? output.fileHandleForWriting.close()
+        }
         do {
-            try process.run()
+            if let cancellationBox {
+                guard try cancellationBox.launch(process) else { return nil }
+            } else {
+                try process.run()
+            }
             defer {
+                cancellationBox?.clear()
                 if process.isRunning {
                     process.terminate()
                     process.waitUntilExit()
@@ -1885,10 +1970,12 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             var captured = Data()
             while let chunk = try handle.read(upToCount: 8 * 1024),
                   !chunk.isEmpty {
+                if cancellationBox?.isCancelled == true { return nil }
                 let remaining = max(0, 64 * 1024 - captured.count)
                 if remaining > 0 { captured.append(chunk.prefix(remaining)) }
             }
             process.waitUntilExit()
+            if cancellationBox?.isCancelled == true { return nil }
             guard process.terminationStatus == 0 else { return nil }
             guard var text = String(data: captured, encoding: .utf8) else { return nil }
             if processGroupID > 1, let pid = pid_t(exactly: processGroupID) {

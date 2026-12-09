@@ -170,7 +170,12 @@ final class QuickInputDraftBridge {
         }
     }
 
-    struct Request {
+    private nonisolated static let ioQueue = DispatchQueue(
+        label: "com.omg.quick-input-draft-bridge.io",
+        qos: .userInitiated
+    )
+
+    struct Request: Sendable {
         let id: String
         let input: URL
         let output: URL
@@ -178,9 +183,50 @@ final class QuickInputDraftBridge {
         let lock: URL
     }
 
-    func begin(surfaceID: UUID, replacement: String? = nil) throws -> Request {
+    private func configuredDirectory(for surfaceID: UUID) -> URL? {
         guard let directory = configuredSurfaces[surfaceID],
-              installedDirectories.contains(directory) else { throw CocoaError(.fileNoSuchFile) }
+              installedDirectories.contains(directory) else { return nil }
+        return directory
+    }
+
+    func begin(surfaceID: UUID, replacement: String? = nil) throws -> Request {
+        guard let directory = configuredDirectory(for: surfaceID) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return try Self.writeRequest(in: directory, surfaceID: surfaceID, replacement: replacement)
+    }
+
+    func beginAsync(surfaceID: UUID, replacement: String? = nil) async throws -> Request {
+        guard let directory = configuredDirectory(for: surfaceID) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        try Task.checkCancellation()
+        let request: Request = try await withCheckedThrowingContinuation { continuation in
+            Self.ioQueue.async {
+                do {
+                    let created = try Self.writeRequest(
+                        in: directory,
+                        surfaceID: surfaceID,
+                        replacement: replacement
+                    )
+                    continuation.resume(returning: created)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        if Task.isCancelled {
+            Self.finishInBackground(request)
+            throw CancellationError()
+        }
+        return request
+    }
+
+    nonisolated private static func writeRequest(
+        in directory: URL,
+        surfaceID: UUID,
+        replacement: String?
+    ) throws -> Request {
         let id = UUID().uuidString
         let input = directory.appendingPathComponent("\(surfaceID.uuidString).request")
         let output = directory.appendingPathComponent("\(id).response")
@@ -231,6 +277,16 @@ final class QuickInputDraftBridge {
     }
 
     func finish(_ request: Request) {
+        Self.cleanup(request)
+    }
+
+    nonisolated static func finishInBackground(_ request: Request) {
+        ioQueue.async {
+            cleanup(request)
+        }
+    }
+
+    nonisolated private static func cleanup(_ request: Request) {
         if let data = try? Data(contentsOf: request.input),
            let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            payload["id"] as? String == request.id {

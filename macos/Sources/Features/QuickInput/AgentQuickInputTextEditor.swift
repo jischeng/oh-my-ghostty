@@ -142,16 +142,7 @@ struct AgentQuickInputTextEditor: NSViewRepresentable {
                       (window.windowController as? TerminalController)?.workspacePresentationIsParked != true else { return }
                 // Resolve the composer/dock reservation before AppKit scrolls
                 // the newly focused editor into view, without laying out the whole window.
-                if let dockContainer = scrollView.enclosingDockContainer() {
-                    if dockContainer.composerHost.bounds.width > 0
-                        && dockContainer.composerHost.bounds.height > 0 {
-                        dockContainer.composerHost.layoutSubtreeIfNeeded()
-                    } else {
-                        dockContainer.layoutSubtreeIfNeeded()
-                    }
-                } else {
-                    scrollView.superview?.layoutSubtreeIfNeeded()
-                }
+                Self.layoutForFocus(scrollView: scrollView)
                 guard scrollView.bounds.width > 0, scrollView.bounds.height > 0 else { return }
                 coordinator.handledFocusRequestID = request
                 coordinator.pendingFocusRequestID = nil
@@ -164,6 +155,19 @@ struct AgentQuickInputTextEditor: NSViewRepresentable {
             }
         } else if !isPresented {
             context.coordinator.pendingFocusRequestID = nil
+        }
+    }
+
+    static func layoutForFocus(scrollView: NSScrollView) {
+        if let dockContainer = scrollView.enclosingDockContainer() {
+            if dockContainer.composerHost.bounds.width > 0
+                && dockContainer.composerHost.bounds.height > 0 {
+                dockContainer.composerHost.layoutSubtreeIfNeeded()
+            } else {
+                dockContainer.layoutSubtreeIfNeeded()
+            }
+        } else {
+            scrollView.superview?.layoutSubtreeIfNeeded()
         }
     }
 

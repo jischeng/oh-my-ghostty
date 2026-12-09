@@ -1457,9 +1457,17 @@ struct AgentQuickInputDockContainerTests {
             }
         }
 
+        func findScrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            for sub in view.subviews {
+                if let found = findScrollView(in: sub) { return found }
+            }
+            return nil
+        }
+
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
-            styleMask: [.borderless],
+            styleMask: [.titled],
             backing: .buffered,
             defer: false
         )
@@ -1477,7 +1485,7 @@ struct AgentQuickInputDockContainerTests {
 
         var draft = ""
         let binding = Binding<String>(get: { draft }, set: { draft = $0 })
-        var siblingLayoutsAtFocus: Int?
+        var focusReady = false
         container.update(
             content: AnyView(Color.clear),
             composer: AnyView(
@@ -1491,9 +1499,7 @@ struct AgentQuickInputDockContainerTests {
                     onSend: {},
                     onQueue: {},
                     onCancel: {},
-                    onPresentationReady: {
-                        siblingLayoutsAtFocus = unrelatedSibling.layoutCount
-                    }
+                    onPresentationReady: { focusReady = true }
                 )
             ),
             queue: AnyView(Color.clear),
@@ -1503,12 +1509,22 @@ struct AgentQuickInputDockContainerTests {
         )
         root.layoutSubtreeIfNeeded()
 
-        // Mark an unrelated window sibling dirty right before the async focus block runs.
+        let scrollView = try #require(findScrollView(in: container.composerHost))
+        let dirtyComposerChild = LayoutSpyView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+        container.composerHost.addSubview(dirtyComposerChild)
+
+        // Synchronously verify `layoutForFocus(scrollView:)` lays out only the composer subtree
+        // without flushing unrelated dirty siblings in `window.contentView`.
         unrelatedSibling.layoutCount = 0
         unrelatedSibling.needsLayout = true
+        dirtyComposerChild.layoutCount = 0
+        dirtyComposerChild.needsLayout = true
+        AgentQuickInputTextEditor.layoutForFocus(scrollView: scrollView)
+        #expect(dirtyComposerChild.layoutCount == 1)
+        #expect(unrelatedSibling.layoutCount == 0)
+        #expect(unrelatedSibling.needsLayout)
 
-        try await waitForAppKit(timeout: .seconds(1)) { siblingLayoutsAtFocus != nil }
+        try await waitForAppKit(timeout: .seconds(1)) { focusReady }
         #expect(window.firstResponder is ComposerTextView)
-        #expect(siblingLayoutsAtFocus == 0)
     }
 }

@@ -15,6 +15,12 @@ pub const MAX_PENDING_EVENTS: usize = 4_096;
 pub const SEND_QUEUE_MAX_BYTES: usize = 8 * 1_024 * 1_024;
 /// Hard byte cap for priority responses/requests before disconnect (32 MiB).
 pub const SEND_QUEUE_HARD_LIMIT_BYTES: usize = 32 * 1_024 * 1_024;
+/// Maximum total nodes in a declarative `InspectorNode` tree.
+pub const INSPECTOR_MAX_NODES: usize = 512;
+/// Maximum nesting depth in a declarative `InspectorNode` tree.
+pub const INSPECTOR_MAX_DEPTH: usize = 16;
+/// Maximum byte length of a single text/markdown string in an `InspectorNode`.
+pub const INSPECTOR_MAX_TEXT_BYTES: usize = 16 * 1_024;
 
 pub mod error_code {
     pub const PARSE_ERROR: i64 = -32_700;
@@ -138,6 +144,19 @@ pub mod method {
     pub const KEYBINDING_INVOKE: &str = "keybinding.invoke";
     pub const MODE_ENTER: &str = "mode.enter";
     pub const MODE_EXIT: &str = "mode.exit";
+
+    // v2 Phase 3 extension slot & quick input methods
+    pub const SLOT_INSPECTOR_REGISTER: &str = "slot.inspector.register";
+    pub const SLOT_INSPECTOR_UNREGISTER: &str = "slot.inspector.unregister";
+    pub const SLOT_INSPECTOR_UPDATE: &str = "slot.inspector.update";
+    pub const SLOT_INSPECTOR_VISIBILITY: &str = "slot.inspector.visibility";
+    pub const SLOT_INSPECTOR_ACTION: &str = "slot.inspector.action";
+    pub const SLOT_TAB_DECORATE: &str = "slot.tab.decorate";
+    pub const SLOT_TAB_CLEAR: &str = "slot.tab.clear";
+    pub const SLOT_TAB_MENU: &str = "slot.tab.menu";
+    pub const SLOT_STATUS_SET: &str = "slot.status.set";
+    pub const SLOT_STATUS_CLEAR: &str = "slot.status.clear";
+    pub const QUICK_INPUT_INSERT: &str = "quick_input.insert";
 }
 
 pub const V1_METHODS: &[&str] = &[
@@ -210,6 +229,17 @@ pub const V2_METHODS: &[&str] = &[
     method::KEYBINDING_INVOKE,
     method::MODE_ENTER,
     method::MODE_EXIT,
+    method::SLOT_INSPECTOR_REGISTER,
+    method::SLOT_INSPECTOR_UNREGISTER,
+    method::SLOT_INSPECTOR_UPDATE,
+    method::SLOT_INSPECTOR_VISIBILITY,
+    method::SLOT_INSPECTOR_ACTION,
+    method::SLOT_TAB_DECORATE,
+    method::SLOT_TAB_CLEAR,
+    method::SLOT_TAB_MENU,
+    method::SLOT_STATUS_SET,
+    method::SLOT_STATUS_CLEAR,
+    method::QUICK_INPUT_INSERT,
 ];
 
 pub const ALL_METHODS: &[&str] = &[
@@ -269,6 +299,17 @@ pub const ALL_METHODS: &[&str] = &[
     method::KEYBINDING_INVOKE,
     method::MODE_ENTER,
     method::MODE_EXIT,
+    method::SLOT_INSPECTOR_REGISTER,
+    method::SLOT_INSPECTOR_UNREGISTER,
+    method::SLOT_INSPECTOR_UPDATE,
+    method::SLOT_INSPECTOR_VISIBILITY,
+    method::SLOT_INSPECTOR_ACTION,
+    method::SLOT_TAB_DECORATE,
+    method::SLOT_TAB_CLEAR,
+    method::SLOT_TAB_MENU,
+    method::SLOT_STATUS_SET,
+    method::SLOT_STATUS_CLEAR,
+    method::QUICK_INPUT_INSERT,
 ];
 
 pub mod topic {

@@ -391,3 +391,272 @@ fn shared_key_notation_fixtures_decode_and_canonicalize() {
         );
     }
 }
+
+#[test]
+fn phase3_inspector_node_and_slot_dtos_round_trip_and_validate() {
+    use control_protocol::{
+        InspectorActionRole, InspectorFieldItem, InspectorListItem, InspectorNode,
+        InspectorRowAction, InspectorTextStyle, InspectorTextTone, QuickInputInsertParams,
+        SlotInspectorActionParams, SlotInspectorRegisterParams, SlotInspectorUnregisterParams,
+        SlotInspectorUpdateParams, SlotInspectorVisibilityParams, SlotStatusClearParams,
+        SlotStatusSetParams, SlotTabClearParams, SlotTabDecorateParams, SlotTabMenuParams,
+        TabMenuItem, INSPECTOR_MAX_DEPTH, INSPECTOR_MAX_NODES, INSPECTOR_MAX_TEXT_BYTES,
+    };
+    use serde_json::json;
+
+    let tree = InspectorNode::Section {
+        title: Some("Ports".to_owned()),
+        collapsible: true,
+        collapsed: false,
+        children: vec![
+            InspectorNode::Text {
+                text: "Active listeners".to_owned(),
+                style: InspectorTextStyle::Headline,
+                tone: InspectorTextTone::Accent,
+            },
+            InspectorNode::Markdown {
+                markdown: "**Listening** on `127.0.0.1`".to_owned(),
+            },
+            InspectorNode::Fields {
+                items: vec![InspectorFieldItem {
+                    id: Some("host".to_owned()),
+                    label: "Host".to_owned(),
+                    value: "localhost".to_owned(),
+                    monospaced: true,
+                }],
+            },
+            InspectorNode::List {
+                items: vec![InspectorListItem {
+                    id: "3000".to_owned(),
+                    title: "localhost:3000".to_owned(),
+                    subtitle: Some("node".to_owned()),
+                    icon: Some("network".to_owned()),
+                    badge: Some("TCP".to_owned()),
+                    action: Some("select".to_owned()),
+                    actions: vec![
+                        InspectorRowAction {
+                            id: "open".to_owned(),
+                            title: "Open".to_owned(),
+                            icon: Some("arrow.up.right".to_owned()),
+                            role: InspectorActionRole::Default,
+                            payload: None,
+                        },
+                        InspectorRowAction {
+                            id: "kill".to_owned(),
+                            title: "Kill".to_owned(),
+                            icon: None,
+                            role: InspectorActionRole::Destructive,
+                            payload: Some(json!({ "signal": "SIGTERM" })),
+                        },
+                    ],
+                }],
+            },
+            InspectorNode::Button {
+                title: "Refresh".to_owned(),
+                action: "refresh".to_owned(),
+                icon: Some("arrow.clockwise".to_owned()),
+                role: InspectorActionRole::Primary,
+                disabled: false,
+                payload: None,
+            },
+            InspectorNode::Toggle {
+                title: "Auto-refresh".to_owned(),
+                value: true,
+                action: "toggle_auto".to_owned(),
+                disabled: false,
+            },
+            InspectorNode::Progress {
+                label: Some("Scanning".to_owned()),
+                value: Some(0.5),
+                total: Some(1.0),
+            },
+            InspectorNode::Separator,
+            InspectorNode::Empty {
+                title: "Nothing else".to_owned(),
+                message: Some("All clear".to_owned()),
+                icon: Some("checkmark".to_owned()),
+            },
+        ],
+    };
+
+    tree.validate().expect("valid inspector node tree");
+    let encoded = serde_json::to_value(&tree).unwrap();
+    assert_eq!(encoded["kind"], "section");
+    assert_eq!(encoded["children"][0]["kind"], "text");
+    assert_eq!(encoded["children"][0]["style"], "headline");
+    assert_eq!(encoded["children"][0]["tone"], "accent");
+    assert_eq!(encoded["children"][7]["kind"], "separator");
+    let decoded: InspectorNode = serde_json::from_value(encoded).unwrap();
+    assert_eq!(decoded, tree);
+
+    // Bounds validation: text too long
+    let long_text = InspectorNode::Text {
+        text: "a".repeat(INSPECTOR_MAX_TEXT_BYTES + 1),
+        style: InspectorTextStyle::Body,
+        tone: InspectorTextTone::Default,
+    };
+    assert!(long_text.validate().is_err());
+
+    // Bounds validation: depth exceeded
+    let mut deep = InspectorNode::Separator;
+    for _ in 0..INSPECTOR_MAX_DEPTH {
+        deep = InspectorNode::Section {
+            title: None,
+            collapsible: false,
+            collapsed: false,
+            children: vec![deep],
+        };
+    }
+    assert!(deep.validate().is_err());
+
+    // Bounds validation: node count exceeded
+    let too_many = InspectorNode::Section {
+        title: None,
+        collapsible: false,
+        collapsed: false,
+        children: (0..INSPECTOR_MAX_NODES)
+            .map(|_| InspectorNode::Separator)
+            .collect(),
+    };
+    assert!(too_many.validate().is_err());
+
+    // Round-trip all Phase 3 slot & quick_input DTOs
+    let reg = SlotInspectorRegisterParams {
+        id: "ports".to_owned(),
+        title: "Ports".to_owned(),
+        icon: Some("network".to_owned()),
+        preferred_width: Some(320.0),
+        minimum_width: Some(200.0),
+        generation: Some(2),
+    };
+    assert_eq!(
+        serde_json::from_value::<SlotInspectorRegisterParams>(serde_json::to_value(&reg).unwrap())
+            .unwrap(),
+        reg
+    );
+
+    let unreg = SlotInspectorUnregisterParams {
+        id: "ports".to_owned(),
+    };
+    assert_eq!(
+        serde_json::from_value::<SlotInspectorUnregisterParams>(
+            serde_json::to_value(&unreg).unwrap()
+        )
+        .unwrap(),
+        unreg
+    );
+
+    let upd = SlotInspectorUpdateParams {
+        pane_id: "ports".to_owned(),
+        tab_id: Some("tab-1".to_owned()),
+        content: tree,
+        revision: 4,
+        ttl_ms: Some(30_000),
+    };
+    assert_eq!(
+        serde_json::from_value::<SlotInspectorUpdateParams>(serde_json::to_value(&upd).unwrap())
+            .unwrap(),
+        upd
+    );
+
+    let vis = SlotInspectorVisibilityParams {
+        pane_id: "ports".to_owned(),
+        tab_id: Some("tab-1".to_owned()),
+        visible: true,
+        ctx: Some(json!({ "origin": "inspector", "tab_id": "tab-1" })),
+    };
+    assert_eq!(
+        serde_json::from_value::<SlotInspectorVisibilityParams>(
+            serde_json::to_value(&vis).unwrap()
+        )
+        .unwrap(),
+        vis
+    );
+
+    let act = SlotInspectorActionParams {
+        pane_id: "ports".to_owned(),
+        tab_id: Some("tab-1".to_owned()),
+        action: "kill".to_owned(),
+        item_id: Some("3000".to_owned()),
+        payload: Some(json!({ "force": false })),
+        ctx: Some(json!({ "origin": "inspector" })),
+    };
+    assert_eq!(
+        serde_json::from_value::<SlotInspectorActionParams>(serde_json::to_value(&act).unwrap())
+            .unwrap(),
+        act
+    );
+
+    let dec = SlotTabDecorateParams {
+        tab_id: "tab-1".to_owned(),
+        revision: 1,
+        ttl_ms: Some(10_000),
+        icon: Some("bolt".to_owned()),
+        badge: Some("3".to_owned()),
+        subtitle: Some("ready".to_owned()),
+        tooltip: Some("3 ports".to_owned()),
+    };
+    assert_eq!(
+        serde_json::from_value::<SlotTabDecorateParams>(serde_json::to_value(&dec).unwrap())
+            .unwrap(),
+        dec
+    );
+
+    let clr = SlotTabClearParams {
+        tab_id: Some("tab-1".to_owned()),
+    };
+    assert_eq!(
+        serde_json::from_value::<SlotTabClearParams>(serde_json::to_value(&clr).unwrap()).unwrap(),
+        clr
+    );
+
+    let menu = SlotTabMenuParams {
+        items: vec![TabMenuItem {
+            id: "open_ports".to_owned(),
+            title: "Show Ports".to_owned(),
+            action: "show_ports".to_owned(),
+            icon: Some("network".to_owned()),
+            args: Some(json!({ "focus": true })),
+        }],
+        generation: Some(2),
+    };
+    assert_eq!(
+        serde_json::from_value::<SlotTabMenuParams>(serde_json::to_value(&menu).unwrap()).unwrap(),
+        menu
+    );
+
+    let status_set = SlotStatusSetParams {
+        pane_id: "pane-1".to_owned(),
+        state: AgentActivityState::NeedsAttention,
+        message: Some("Approval needed".to_owned()),
+        revision: Some(5),
+        ttl_ms: Some(60_000),
+    };
+    let status_val = serde_json::to_value(&status_set).unwrap();
+    assert_eq!(status_val["state"], "needsAttention");
+    assert_eq!(
+        serde_json::from_value::<SlotStatusSetParams>(status_val).unwrap(),
+        status_set
+    );
+
+    let status_clr = SlotStatusClearParams {
+        pane_id: "pane-1".to_owned(),
+    };
+    assert_eq!(
+        serde_json::from_value::<SlotStatusClearParams>(serde_json::to_value(&status_clr).unwrap())
+            .unwrap(),
+        status_clr
+    );
+
+    let qi = QuickInputInsertParams {
+        text: "git status".to_owned(),
+        pane_id: Some("pane-1".to_owned()),
+        replace: false,
+    };
+    let qi_val = serde_json::to_value(&qi).unwrap();
+    assert!(qi_val.get("replace").is_none());
+    assert_eq!(
+        serde_json::from_value::<QuickInputInsertParams>(qi_val).unwrap(),
+        qi
+    );
+}

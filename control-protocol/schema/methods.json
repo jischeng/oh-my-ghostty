@@ -504,6 +504,105 @@
       "kind": "request",
       "capability": null,
       "description": "Pop the top key mode (or all modes) from the active mode stack."
+    },
+    {
+      "name": "slot.inspector.register",
+      "family": "slot",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "slots",
+      "description": "Register a declarative Inspector pane for the current connection."
+    },
+    {
+      "name": "slot.inspector.unregister",
+      "family": "slot",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "slots",
+      "description": "Unregister a previously registered Inspector pane."
+    },
+    {
+      "name": "slot.inspector.update",
+      "family": "slot",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "slots",
+      "description": "Push declarative InspectorNode content for a registered Inspector pane."
+    },
+    {
+      "name": "slot.inspector.visibility",
+      "family": "slot",
+      "since_protocol": 2,
+      "direction": "host_to_client",
+      "kind": "notification",
+      "capability": "slots",
+      "description": "Notify an Inspector pane owner when its pane appears or disappears for a tab."
+    },
+    {
+      "name": "slot.inspector.action",
+      "family": "slot",
+      "since_protocol": 2,
+      "direction": "host_to_client",
+      "kind": "notification",
+      "capability": "slots",
+      "description": "Forward a user interaction from a declarative Inspector pane to its owner."
+    },
+    {
+      "name": "slot.tab.decorate",
+      "family": "slot",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "slots",
+      "description": "Set a leased accessory decoration (icon, badge, subtitle, tooltip) on a vertical tab."
+    },
+    {
+      "name": "slot.tab.clear",
+      "family": "slot",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "slots",
+      "description": "Clear the caller's tab decoration lease for a tab (or all tabs when omitted)."
+    },
+    {
+      "name": "slot.tab.menu",
+      "family": "slot",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "slots",
+      "description": "Register or replace the caller's vertical tab context menu items."
+    },
+    {
+      "name": "slot.status.set",
+      "family": "slot",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "slots",
+      "description": "Set a leased virtual Agent status (idle|working|done|needsAttention|error) on a pane."
+    },
+    {
+      "name": "slot.status.clear",
+      "family": "slot",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "slots",
+      "description": "Clear the caller's virtual Agent status lease for a pane."
+    },
+    {
+      "name": "quick_input.insert",
+      "family": "quick_input",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "ui.prompt",
+      "description": "Insert draft text into QuickInput without submitting to the PTY."
     }
   ]
 }

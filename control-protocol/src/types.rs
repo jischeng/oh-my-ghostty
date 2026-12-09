@@ -3,7 +3,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::constants::{error_code, JSONRPC_VERSION, MAX_FRAME_BYTES};
+use crate::constants::{
+    error_code, INSPECTOR_MAX_DEPTH, INSPECTOR_MAX_NODES, INSPECTOR_MAX_TEXT_BYTES,
+    JSONRPC_VERSION, MAX_FRAME_BYTES,
+};
 
 /// JSON-RPC 2.0 request/response identifier (integer or string).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -505,4 +508,408 @@ pub struct ModeEnterParams {
 pub struct ModeExitParams {
     #[serde(default)]
     pub all: bool,
+}
+
+// MARK: - Control Plane v2 Phase 3 Extension Slot & QuickInput DTOs
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InspectorTextStyle {
+    #[default]
+    Body,
+    Caption,
+    Headline,
+    Monospaced,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InspectorTextTone {
+    #[default]
+    Default,
+    Secondary,
+    Accent,
+    Success,
+    Warning,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InspectorActionRole {
+    #[default]
+    Default,
+    Primary,
+    Destructive,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InspectorFieldItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub label: String,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub monospaced: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InspectorRowAction {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "is_default_action_role")]
+    pub role: InspectorActionRole,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InspectorListItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<InspectorRowAction>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InspectorNode {
+    Section {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        collapsible: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        collapsed: bool,
+        #[serde(default)]
+        children: Vec<InspectorNode>,
+    },
+    Text {
+        text: String,
+        #[serde(default, skip_serializing_if = "is_default_text_style")]
+        style: InspectorTextStyle,
+        #[serde(default, skip_serializing_if = "is_default_text_tone")]
+        tone: InspectorTextTone,
+    },
+    Markdown {
+        markdown: String,
+    },
+    Fields {
+        #[serde(default)]
+        items: Vec<InspectorFieldItem>,
+    },
+    List {
+        #[serde(default)]
+        items: Vec<InspectorListItem>,
+    },
+    Button {
+        title: String,
+        action: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
+        #[serde(default, skip_serializing_if = "is_default_action_role")]
+        role: InspectorActionRole,
+        #[serde(default, skip_serializing_if = "is_false")]
+        disabled: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        payload: Option<Value>,
+    },
+    Toggle {
+        title: String,
+        value: bool,
+        action: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        disabled: bool,
+    },
+    Progress {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        total: Option<f64>,
+    },
+    Separator,
+    Empty {
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
+    },
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+fn is_default_text_style(v: &InspectorTextStyle) -> bool {
+    *v == InspectorTextStyle::Body
+}
+
+fn is_default_text_tone(v: &InspectorTextTone) -> bool {
+    *v == InspectorTextTone::Default
+}
+
+fn is_default_action_role(v: &InspectorActionRole) -> bool {
+    *v == InspectorActionRole::Default
+}
+
+impl InspectorNode {
+    /// Validate node count, nesting depth, and text length bounds.
+    pub fn validate(&self) -> Result<(), String> {
+        let mut count = 0usize;
+        self.validate_inner(1, &mut count)
+    }
+
+    fn validate_inner(&self, depth: usize, count: &mut usize) -> Result<(), String> {
+        if depth > INSPECTOR_MAX_DEPTH {
+            return Err(format!(
+                "inspector node nesting exceeds maximum depth of {INSPECTOR_MAX_DEPTH}"
+            ));
+        }
+        *count += 1;
+        if *count > INSPECTOR_MAX_NODES {
+            return Err(format!(
+                "inspector node tree exceeds maximum of {INSPECTOR_MAX_NODES} nodes"
+            ));
+        }
+
+        match self {
+            InspectorNode::Section {
+                title, children, ..
+            } => {
+                if let Some(t) = title {
+                    check_text_len("section.title", t)?;
+                }
+                for child in children {
+                    child.validate_inner(depth + 1, count)?;
+                }
+            }
+            InspectorNode::Text { text, .. } => {
+                check_text_len("text.text", text)?;
+            }
+            InspectorNode::Markdown { markdown } => {
+                check_text_len("markdown.markdown", markdown)?;
+            }
+            InspectorNode::Fields { items } => {
+                if items.len() > INSPECTOR_MAX_NODES {
+                    return Err(format!(
+                        "fields.items exceeds maximum of {INSPECTOR_MAX_NODES} items"
+                    ));
+                }
+                for item in items {
+                    check_text_len("fields.label", &item.label)?;
+                    check_text_len("fields.value", &item.value)?;
+                }
+            }
+            InspectorNode::List { items } => {
+                if items.len() > INSPECTOR_MAX_NODES {
+                    return Err(format!(
+                        "list.items exceeds maximum of {INSPECTOR_MAX_NODES} items"
+                    ));
+                }
+                for item in items {
+                    if item.id.is_empty() {
+                        return Err("list item `id` must not be empty".to_owned());
+                    }
+                    check_text_len("list.title", &item.title)?;
+                    if let Some(sub) = &item.subtitle {
+                        check_text_len("list.subtitle", sub)?;
+                    }
+                    if let Some(badge) = &item.badge {
+                        check_text_len("list.badge", badge)?;
+                    }
+                    for act in &item.actions {
+                        if act.id.is_empty() {
+                            return Err("list row action `id` must not be empty".to_owned());
+                        }
+                        check_text_len("list.actions.title", &act.title)?;
+                    }
+                }
+            }
+            InspectorNode::Button { title, action, .. } => {
+                if action.is_empty() {
+                    return Err("button `action` must not be empty".to_owned());
+                }
+                check_text_len("button.title", title)?;
+            }
+            InspectorNode::Toggle { title, action, .. } => {
+                if action.is_empty() {
+                    return Err("toggle `action` must not be empty".to_owned());
+                }
+                check_text_len("toggle.title", title)?;
+            }
+            InspectorNode::Progress {
+                label,
+                value,
+                total,
+            } => {
+                if let Some(l) = label {
+                    check_text_len("progress.label", l)?;
+                }
+                if let Some(v) = value {
+                    if !v.is_finite() || *v < 0.0 {
+                        return Err(
+                            "progress `value` must be a non-negative finite number".to_owned()
+                        );
+                    }
+                }
+                if let Some(t) = total {
+                    if !t.is_finite() || *t <= 0.0 {
+                        return Err("progress `total` must be a positive finite number".to_owned());
+                    }
+                }
+            }
+            InspectorNode::Separator => {}
+            InspectorNode::Empty { title, message, .. } => {
+                check_text_len("empty.title", title)?;
+                if let Some(msg) = message {
+                    check_text_len("empty.message", msg)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn check_text_len(field: &str, text: &str) -> Result<(), String> {
+    if text.len() > INSPECTOR_MAX_TEXT_BYTES {
+        return Err(format!(
+            "{field} exceeds maximum length of {INSPECTOR_MAX_TEXT_BYTES} bytes ({} bytes)",
+            text.len()
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SlotInspectorRegisterParams {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotInspectorUnregisterParams {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SlotInspectorUpdateParams {
+    pub pane_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+    pub content: InspectorNode,
+    pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SlotInspectorVisibilityParams {
+    pub pane_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+    pub visible: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SlotInspectorActionParams {
+    pub pane_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotTabDecorateParams {
+    pub tab_id: String,
+    pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SlotTabClearParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TabMenuItem {
+    pub id: String,
+    pub title: String,
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SlotTabMenuParams {
+    #[serde(default)]
+    pub items: Vec<TabMenuItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotStatusSetParams {
+    pub pane_id: String,
+    pub state: AgentActivityState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotStatusClearParams {
+    pub pane_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickInputInsertParams {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub replace: bool,
 }

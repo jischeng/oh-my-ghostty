@@ -434,3 +434,75 @@ pub struct DoctorResult {
     pub pane_count: usize,
     pub active_connections: usize,
 }
+
+// MARK: - Control Plane v2 Phase 2 Keymap & Mode DTOs
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeyBindingEntry {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback_id: Option<String>,
+    #[serde(default)]
+    pub when: crate::keys::KeyWhen,
+    #[serde(default)]
+    pub passthrough: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyUnbindEntry {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyModeEntry {
+    pub name: String,
+    #[serde(default)]
+    pub exclusive: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_enter_callback_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_exit_callback_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeymapApplyParams {
+    pub generation: u64,
+    #[serde(default)]
+    pub bindings: Vec<KeyBindingEntry>,
+    #[serde(default)]
+    pub unbinds: Vec<KeyUnbindEntry>,
+    #[serde(default)]
+    pub modes: Vec<KeyModeEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeybindingInvokeParams {
+    pub callback_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModeEnterParams {
+    pub name: String,
+    #[serde(default)]
+    pub once: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ModeExitParams {
+    #[serde(default)]
+    pub all: bool,
+}

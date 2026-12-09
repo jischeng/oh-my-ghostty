@@ -3,6 +3,7 @@
 
 pub mod codec;
 pub mod constants;
+pub mod keys;
 pub mod schema;
 pub mod types;
 
@@ -13,11 +14,16 @@ pub use constants::{
     MAX_READ_BYTES, PROTOCOL_VERSION_V1, PROTOCOL_VERSION_V2, SEND_QUEUE_HARD_LIMIT_BYTES,
     SEND_QUEUE_MAX_BYTES, V1_METHODS, V2_METHODS,
 };
+pub use keys::{
+    is_valid_mode_name, KeyBindingKind, KeyBindingSpec, KeyChord, KeyCode, KeyModifier,
+    KeyParseError, KeyWhen,
+};
 pub use types::{
     AgentActivityState, ApiDescribeParams, ApiListParams, CancelParams, ClientByeParams,
     ClientHelloParams, ClientInfo, ClientReadyParams, ClientWelcomeResult, DoctorResult,
     EventNotificationParams, EventsOverflowParams, EventsSnapshotParams, EventsSubscribeParams,
-    EventsSubscribeResult, EventsUnsubscribeParams, HostInfo, Pane, Principal, ProtocolLimits,
-    ProtocolRange, ReadResult, RpcError, RpcFrame, RpcId, RpcNotification, RpcRequest, RpcResponse,
-    Tab, WaitResult, Window, Workspace,
+    EventsSubscribeResult, EventsUnsubscribeParams, HostInfo, KeyBindingEntry, KeyModeEntry,
+    KeyUnbindEntry, KeybindingInvokeParams, KeymapApplyParams, ModeEnterParams, ModeExitParams,
+    Pane, Principal, ProtocolLimits, ProtocolRange, ReadResult, RpcError, RpcFrame, RpcId,
+    RpcNotification, RpcRequest, RpcResponse, Tab, WaitResult, Window, Workspace,
 };

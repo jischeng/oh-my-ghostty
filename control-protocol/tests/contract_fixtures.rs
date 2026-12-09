@@ -272,3 +272,122 @@ fn shared_contract_fixtures_decode_and_validate() {
         }
     }
 }
+
+#[derive(Deserialize)]
+struct KeysFixturesDoc {
+    schema_version: u32,
+    valid_specs: Vec<ValidKeySpecFixture>,
+    invalid_specs: Vec<InvalidKeySpecFixture>,
+}
+
+#[derive(Deserialize)]
+struct ValidKeySpecFixture {
+    name: String,
+    input: String,
+    canonical: String,
+    kind: String,
+    #[serde(default)]
+    mode: Option<String>,
+    chords: Vec<ExpectedChordFixture>,
+}
+
+#[derive(Deserialize)]
+struct ExpectedChordFixture {
+    modifiers: Vec<String>,
+    key_kind: String,
+    key: String,
+    canonical: String,
+}
+
+#[derive(Deserialize)]
+struct InvalidKeySpecFixture {
+    name: String,
+    input: String,
+    expected_error_kind: String,
+}
+
+fn key_fixtures_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("schema/fixtures/keys.json")
+}
+
+#[test]
+fn shared_key_notation_fixtures_decode_and_canonicalize() {
+    let raw = fs::read_to_string(key_fixtures_path()).expect("read keys.json");
+    let doc: KeysFixturesDoc = serde_json::from_str(&raw).expect("parse keys.json");
+    assert_eq!(doc.schema_version, 1);
+    assert!(!doc.valid_specs.is_empty());
+    assert!(!doc.invalid_specs.is_empty());
+
+    for fixture in &doc.valid_specs {
+        let parsed = control_protocol::KeyBindingSpec::parse(&fixture.input).unwrap_or_else(|e| {
+            panic!(
+                "failed to parse `{}` ({}): {e}",
+                fixture.input, fixture.name
+            )
+        });
+        assert_eq!(
+            parsed.canonical(),
+            fixture.canonical,
+            "canonical mismatch on {}",
+            fixture.name
+        );
+        assert_eq!(
+            parsed.kind().as_str(),
+            fixture.kind,
+            "kind mismatch on {}",
+            fixture.name
+        );
+        assert_eq!(
+            parsed.mode, fixture.mode,
+            "mode mismatch on {}",
+            fixture.name
+        );
+        assert_eq!(
+            parsed.chords.len(),
+            fixture.chords.len(),
+            "chord count mismatch on {}",
+            fixture.name
+        );
+        for (actual, expected) in parsed.chords.iter().zip(fixture.chords.iter()) {
+            let actual_mods: Vec<&str> = actual.modifiers.iter().map(|m| m.as_str()).collect();
+            let expected_mods: Vec<&str> = expected.modifiers.iter().map(String::as_str).collect();
+            assert_eq!(actual_mods, expected_mods, "modifiers on {}", fixture.name);
+            assert_eq!(
+                actual.key.kind_str(),
+                expected.key_kind,
+                "key_kind on {}",
+                fixture.name
+            );
+            assert_eq!(
+                actual.key.value_str(),
+                expected.key,
+                "key value on {}",
+                fixture.name
+            );
+            assert_eq!(
+                actual.canonical(),
+                expected.canonical,
+                "chord canonical on {}",
+                fixture.name
+            );
+        }
+
+        // Re-parsing the canonical string must be idempotent.
+        let reparsed = control_protocol::KeyBindingSpec::parse(&parsed.canonical())
+            .expect("canonical must reparse");
+        assert_eq!(reparsed, parsed, "round-trip mismatch on {}", fixture.name);
+    }
+
+    for fixture in &doc.invalid_specs {
+        let err = control_protocol::KeyBindingSpec::parse(&fixture.input).expect_err(&format!(
+            "expected parse failure on `{}` ({})",
+            fixture.input, fixture.name
+        ));
+        assert_eq!(
+            err.error_kind(),
+            fixture.expected_error_kind,
+            "error_kind mismatch on {}",
+            fixture.name
+        );
+    }
+}

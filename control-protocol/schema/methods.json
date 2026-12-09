@@ -450,6 +450,60 @@
       "kind": "request",
       "capability": null,
       "description": "Read a channel-isolated OMG setting value (read-only)."
+    },
+    {
+      "name": "keymap.apply",
+      "family": "keymap",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Stage a full keymap replacement (bindings, unbinds, modes) for a runtime generation."
+    },
+    {
+      "name": "keymap.list",
+      "family": "keymap",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "List merged active keybindings, modes, and their sources."
+    },
+    {
+      "name": "keymap.check",
+      "family": "keymap",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Compute keybinding conflicts, shadowing across all sources, and unknown action warnings."
+    },
+    {
+      "name": "keybinding.invoke",
+      "family": "keymap",
+      "since_protocol": 2,
+      "direction": "host_to_client",
+      "kind": "notification",
+      "capability": null,
+      "description": "Notify the owning Lua runtime to execute a registered function keybinding callback."
+    },
+    {
+      "name": "mode.enter",
+      "family": "mode",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Push a named key mode onto the active mode stack."
+    },
+    {
+      "name": "mode.exit",
+      "family": "mode",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Pop the top key mode (or all modes) from the active mode stack."
     }
   ]
 }

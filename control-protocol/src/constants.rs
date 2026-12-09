@@ -130,6 +130,14 @@ pub mod method {
     pub const CONFIG_RELOAD: &str = "config.reload";
     pub const CONFIG_STATUS: &str = "config.status";
     pub const SETTINGS_GET: &str = "settings.get";
+
+    // v2 Phase 2 keymap & mode methods
+    pub const KEYMAP_APPLY: &str = "keymap.apply";
+    pub const KEYMAP_LIST: &str = "keymap.list";
+    pub const KEYMAP_CHECK: &str = "keymap.check";
+    pub const KEYBINDING_INVOKE: &str = "keybinding.invoke";
+    pub const MODE_ENTER: &str = "mode.enter";
+    pub const MODE_EXIT: &str = "mode.exit";
 }
 
 pub const V1_METHODS: &[&str] = &[
@@ -196,6 +204,12 @@ pub const V2_METHODS: &[&str] = &[
     method::CONFIG_RELOAD,
     method::CONFIG_STATUS,
     method::SETTINGS_GET,
+    method::KEYMAP_APPLY,
+    method::KEYMAP_LIST,
+    method::KEYMAP_CHECK,
+    method::KEYBINDING_INVOKE,
+    method::MODE_ENTER,
+    method::MODE_EXIT,
 ];
 
 pub const ALL_METHODS: &[&str] = &[
@@ -249,6 +263,12 @@ pub const ALL_METHODS: &[&str] = &[
     method::CONFIG_RELOAD,
     method::CONFIG_STATUS,
     method::SETTINGS_GET,
+    method::KEYMAP_APPLY,
+    method::KEYMAP_LIST,
+    method::KEYMAP_CHECK,
+    method::KEYBINDING_INVOKE,
+    method::MODE_ENTER,
+    method::MODE_EXIT,
 ];
 
 pub mod topic {

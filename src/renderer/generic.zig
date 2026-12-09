@@ -1977,7 +1977,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             // frame presentations so the frozen drawable stays untouched; still
             // allow synchronous CoreAnimation bounds-change redraws (`sync == true`)
             // so `IOSurfaceLayer` never lacks a backing surface after resize.
-            if (!sync and !prepare_hidden and self.render_freeze.load(.acquire)) return;
+            if (shouldSkipFrozenDraw(self, sync, prepare_hidden)) return;
 
             if (sync) {
                 waitForPendingResize(self, global.io(), 15);
@@ -3984,6 +3984,14 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
     };
 }
 
+fn shouldSkipFrozenDraw(
+    sync_state: anytype,
+    sync: bool,
+    prepare_hidden: bool,
+) bool {
+    return !sync and !prepare_hidden and sync_state.render_freeze.load(.acquire);
+}
+
 fn shouldWaitForPendingResize(sync: anytype, pending: u64) bool {
     if (pending == 0) return false;
     if (@hasField(@TypeOf(sync.*), "render_freeze")) {
@@ -4309,4 +4317,31 @@ test "generic renderer: render_freeze holds resize until unfrozen and cells rebu
     completeTargetScreenResize(&mock, global.io(), mock.target_screen_size.load(.acquire), true);
     try testing.expectEqual(@as(u64, 0), mock.sync_held_screen_size.load(.acquire));
     try testing.expectEqual(new_packed, mock.completed_screen_size.load(.acquire));
+}
+
+test "generic renderer: render_freeze skips async draws while allowing sync bounds-change redraws" {
+    const testing = std.testing;
+
+    const DrawMock = struct {
+        render_freeze: std.atomic.Value(bool) = .init(false),
+    };
+
+    var mock: DrawMock = .{};
+
+    // Unfrozen: both async display-link and sync bounds-change draws run.
+    try testing.expect(!shouldSkipFrozenDraw(&mock, false, false));
+    try testing.expect(!shouldSkipFrozenDraw(&mock, true, false));
+    try testing.expect(!shouldSkipFrozenDraw(&mock, false, true));
+
+    // Frozen: skip async (!sync) display-link draws, allow sync bounds-change
+    // redraws and explicit hidden-tab preparation.
+    mock.render_freeze.store(true, .release);
+    try testing.expect(shouldSkipFrozenDraw(&mock, false, false));
+    try testing.expect(!shouldSkipFrozenDraw(&mock, true, false));
+    try testing.expect(!shouldSkipFrozenDraw(&mock, false, true));
+    try testing.expect(!shouldSkipFrozenDraw(&mock, true, true));
+
+    // Unfrozen again: async draws resume.
+    mock.render_freeze.store(false, .release);
+    try testing.expect(!shouldSkipFrozenDraw(&mock, false, false));
 }

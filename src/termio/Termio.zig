@@ -826,6 +826,12 @@ pub fn resetSynchronizedOutput(self: *Termio) void {
 /// Record whether the host currently holds a `renderFreeze` lease on this surface.
 pub fn setRenderFreezeActive(self: *Termio, frozen: bool) void {
     self.terminal_stream.handler.render_freeze_active.store(frozen, .release);
+    if (!frozen) {
+        self.renderer_state.mutex.lockUncancelable(global.io());
+        defer self.renderer_state.mutex.unlock(global.io());
+        self.terminal_stream.handler.awaiting_resize_redraw = false;
+        self.terminal_stream.handler.awaiting_resize_saw_hold = false;
+    }
 }
 
 /// Clear the screen.
@@ -1565,4 +1571,106 @@ test "Termio: awaiting_resize_redraw waits for DEC 2026 and post_resize hold to 
     try testing.expect(io.terminal_stream.handler.awaiting_resize_redraw);
     io.processOutput("\x1b[Halt-screen-redraw");
     try testing.expect(!io.terminal_stream.handler.awaiting_resize_redraw);
+}
+
+test "Termio: remote SSH awaiting_resize_redraw handles single-packet DEC 2026, plain fallback, and pre-existing sync hold" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+
+    var term = try terminalpkg.Terminal.init(testing.io, alloc, .{
+        .cols = 40,
+        .rows = 10,
+    });
+
+    var mutex: std.Io.Mutex = .init;
+    var renderer_state: renderer.State = .{
+        .mutex = &mutex,
+        .terminal = &term,
+    };
+    var renderer_mailbox: renderer.Thread.Mailbox = .{};
+    const wakeup = try xev.Async.init();
+    const mailbox = try termio.Mailbox.initSPSC(alloc);
+
+    var io: Termio = .{
+        .alloc = alloc,
+        .backend = undefined,
+        .config = undefined,
+        .terminal = term,
+        .renderer_state = &renderer_state,
+        .renderer_wakeup = wakeup,
+        .renderer_mailbox = &renderer_mailbox,
+        .surface_mailbox = undefined,
+        .size = .{
+            .screen = .{ .width = 400, .height = 200 },
+            .cell = .{ .width = 10, .height = 20 },
+            .padding = .{},
+        },
+        .mailbox = mailbox,
+        .terminal_stream = undefined,
+    };
+    io.renderer_state.terminal = &io.terminal;
+    io.terminal_stream = .init(.{
+        .allocator = alloc,
+        .handler = .{
+            .alloc = alloc,
+            .remote_session = false,
+            .remote_ssh_session = true,
+            .size = &io.size,
+            .terminal = &io.terminal,
+            .termio_mailbox = &io.mailbox,
+            .surface_mailbox = undefined,
+            .renderer_state = io.renderer_state,
+            .renderer_mailbox = io.renderer_mailbox,
+            .renderer_wakeup = io.renderer_wakeup,
+            .enquiry_response = "",
+            .osc_color_report_format = .none,
+            .clipboard_write = .deny,
+        },
+    });
+    defer {
+        io.terminal_stream.deinit();
+        io.renderer_wakeup.deinit();
+        io.terminal.deinit(alloc);
+        io.mailbox.deinit(alloc);
+    }
+
+    try testing.expect(io.terminal_stream.handler.isRemoteSshSession());
+
+    // 1. Complete DEC 2026 frame in a single read() chunk sets `awaiting_resize_saw_hold`
+    // mid-stream and settles `awaiting_resize_redraw` immediately on remote SSH sessions.
+    io.setRenderFreezeActive(false);
+    io.terminal_stream.handler.noteChildResizeCommitted();
+    try testing.expect(io.terminal_stream.handler.awaiting_resize_redraw);
+    try testing.expect(!io.terminal_stream.handler.awaiting_resize_saw_hold);
+    io.processOutput("\x1b[?2026h\x1b[Hrow1\r\nrow2\r\nrow3\r\nrow4\r\nrow5\x1b[?2026l");
+    try testing.expect(!io.terminal.modes.get(.synchronized_output));
+    try testing.expect(!io.terminal_stream.handler.awaiting_resize_redraw);
+    try testing.expect(!io.terminal_stream.handler.awaiting_resize_saw_hold);
+
+    // 2. Plain non-DEC-2026 SSH packet must NOT settle early; host fallback
+    // (`setRenderFreezeActive(false)`) clears `awaiting_resize_redraw`.
+    io.setRenderFreezeActive(true);
+    io.terminal_stream.handler.noteChildResizeCommitted();
+    try testing.expect(io.terminal_stream.handler.awaiting_resize_redraw);
+    io.processOutput("plain-ssh-output\r\n");
+    try testing.expect(io.terminal_stream.handler.awaiting_resize_redraw);
+    try testing.expect(!io.terminal_stream.handler.awaiting_resize_saw_hold);
+
+    io.setRenderFreezeActive(false);
+    try testing.expect(!io.terminal_stream.handler.render_freeze_active.load(.acquire));
+    try testing.expect(!io.terminal_stream.handler.awaiting_resize_redraw);
+    try testing.expect(!io.terminal_stream.handler.awaiting_resize_saw_hold);
+
+    // 3. Pre-existing active DEC 2026 sync hold is preserved across
+    // `noteChildResizeCommitted()` so `resetSynchronizedOutput()` settles it.
+    io.processOutput("\x1b[?2026h\x1b[2J\x1b[H");
+    try testing.expect(io.terminal.modes.get(.synchronized_output));
+    io.terminal_stream.handler.noteChildResizeCommitted();
+    try testing.expect(io.terminal_stream.handler.awaiting_resize_redraw);
+    try testing.expect(io.terminal_stream.handler.awaiting_resize_saw_hold);
+
+    io.resetSynchronizedOutput();
+    try testing.expect(!io.terminal.modes.get(.synchronized_output));
+    try testing.expect(!io.terminal_stream.handler.awaiting_resize_redraw);
+    try testing.expect(!io.terminal_stream.handler.awaiting_resize_saw_hold);
 }

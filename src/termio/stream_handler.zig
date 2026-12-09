@@ -2303,6 +2303,9 @@ pub const StreamHandler = struct {
                 !self.tui_wipe_hold.held_sync_output;
             self.terminal.modes.set(.synchronized_output, true);
             self.seen_synchronized_output = true;
+            if (self.awaiting_resize_redraw) {
+                self.awaiting_resize_saw_hold = true;
+            }
             self.post_resize.held_sync_output = false;
             self.tui_wipe_hold.held_sync_output = false;
             self.tui_wipe_hold.deadline = null;
@@ -2471,7 +2474,10 @@ pub const StreamHandler = struct {
     /// sent to the child PTY after live-resize coalescing completes.
     pub fn noteChildResizeCommitted(self: *StreamHandler) void {
         self.awaiting_resize_redraw = true;
-        self.awaiting_resize_saw_hold = false;
+        self.awaiting_resize_saw_hold =
+            self.terminal.modes.get(.synchronized_output) or
+            self.post_resize.held_sync_output or
+            self.tui_wipe_hold.held_sync_output;
         if (!self.post_resize.active) return;
         if (self.terminal.screens.active_key != .primary) {
             self.cancelPostResize();
@@ -2598,6 +2604,9 @@ pub const StreamHandler = struct {
     fn holdPostResizeSyncOutput(self: *StreamHandler, now: std.Io.Timestamp) void {
         self.terminal.modes.set(.synchronized_output, true);
         self.post_resize.held_sync_output = true;
+        if (self.awaiting_resize_redraw) {
+            self.awaiting_resize_saw_hold = true;
+        }
         const candidate = now.addDuration(.fromMilliseconds(self.postResizeIdleWindowMs()));
         self.post_resize.deadline = if (self.post_resize.hard_deadline) |hd|
             if (candidate.durationTo(hd).toNanoseconds() < 0) hd else candidate
@@ -2635,6 +2644,9 @@ pub const StreamHandler = struct {
     fn holdTuiWipeSyncOutput(self: *StreamHandler, now: std.Io.Timestamp) void {
         self.terminal.modes.set(.synchronized_output, true);
         self.tui_wipe_hold.held_sync_output = true;
+        if (self.awaiting_resize_redraw) {
+            self.awaiting_resize_saw_hold = true;
+        }
         if (self.tui_wipe_hold.deadline == null) {
             self.tui_wipe_hold.deadline = now.addDuration(
                 .fromMilliseconds(@intCast(TuiWipeHoldState.hold_limit_ms)),

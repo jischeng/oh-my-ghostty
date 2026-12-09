@@ -246,9 +246,17 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             transitionAnimator.isRunning || (requestedComposerHeight > 0 && shouldAnimateTransitions)
         }
 
+        private var activeTransitionFreezeTokens: [(surface: Ghostty.SurfaceView, token: UUID)] = []
+
         deinit {
             if let activeWindow = activeResizeTransactionWindow {
                 TerminalSurfaceResizeInteraction.end(in: activeWindow)
+            }
+            let leftoverTokens = activeTransitionFreezeTokens
+            if !leftoverTokens.isEmpty {
+                DispatchQueue.main.async {
+                    TerminalSurfaceResizeInteraction.releasePostResizeRenderFreezeTokens(leftoverTokens)
+                }
             }
             if let mouseDownMonitor {
                 NSEvent.removeMonitor(mouseDownMonitor)
@@ -515,6 +523,19 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                     activeResizeTransactionWindow = window
                     TerminalSurfaceResizeInteraction.begin(in: window)
                 }
+                if activeTransitionFreezeTokens.isEmpty {
+                    activeTransitionFreezeTokens = TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreezeTokens(
+                        in: contentHost,
+                        timeout: 0.50,
+                        releaseOnPostResizeSettle: false
+                    )
+                } else {
+                    activeTransitionFreezeTokens = TerminalSurfaceResizeInteraction.renewPostResizeRenderFreezeTokens(
+                        activeTransitionFreezeTokens,
+                        timeout: 0.50,
+                        releaseOnPostResizeSettle: false
+                    )
+                }
 
                 transitionAnimator.start(
                     in: self,
@@ -532,6 +553,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                             for: self.requestedComposerHeight
                         )
                         self.acquirePostResizeRenderFreezeIfNeeded()
+                        self.releaseTransitionFreezeTokens()
                         self.applyAccessoryFramesSynchronously()
                         self.endResizeTransactionIfNeeded()
                         self.scheduleFrameProbeReportsIfNeeded()
@@ -610,9 +632,20 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             )
         }
 
+        private func releaseTransitionFreezeTokens() {
+            guard !activeTransitionFreezeTokens.isEmpty else { return }
+            let tokens = activeTransitionFreezeTokens
+            activeTransitionFreezeTokens.removeAll()
+            TerminalSurfaceResizeInteraction.releasePostResizeRenderFreezeTokens(tokens)
+        }
+
         private func endResizeTransactionIfNeeded() {
-            guard let window = activeResizeTransactionWindow else { return }
+            guard let window = activeResizeTransactionWindow else {
+                releaseTransitionFreezeTokens()
+                return
+            }
             activeResizeTransactionWindow = nil
+            releaseTransitionFreezeTokens()
             TerminalSurfaceResizeInteraction.end(in: window)
         }
 

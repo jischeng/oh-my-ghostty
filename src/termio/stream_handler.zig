@@ -922,7 +922,13 @@ pub const StreamHandler = struct {
             // BubbleTea v2 (`googleCursedRenderer`, used by `agy`) wraps its
             // screen redraws and `writePrepend` history reprints in
             // `\x1b[?25l` .. `\x1b[?25h` instead of DEC mode 2026.
-            .cursor_visible => if (enabled) self.notePostResizeCursorVisible(),
+            .cursor_visible => {
+                if (enabled) {
+                    self.notePostResizeCursorVisible();
+                } else if (self.awaiting_resize_redraw) {
+                    self.awaiting_resize_saw_hold = true;
+                }
+            },
 
             .linefeed => {
                 self.messageWriter(.{ .linefeed_mode = enabled });
@@ -2863,7 +2869,8 @@ pub const StreamHandler = struct {
         if (!self.awaiting_resize_redraw) return;
         if (self.terminal.modes.get(.synchronized_output) or
             self.post_resize.held_sync_output or
-            self.tui_wipe_hold.held_sync_output)
+            self.tui_wipe_hold.held_sync_output or
+            !self.terminal.modes.get(.cursor_visible))
         {
             self.awaiting_resize_saw_hold = true;
             return;

@@ -12,7 +12,20 @@ extension TerminalSurfaceResizeInteraction {
         timeout: TimeInterval = postResizeCommitFreezeDuration,
         releaseOnPostResizeSettle: Bool = true
     ) -> [(surface: Ghostty.SurfaceView, token: UUID)] {
-        guard let contentView = window?.contentView else { return [] }
+        acquirePostResizeRenderFreezeTokens(
+            in: window?.contentView,
+            timeout: timeout,
+            releaseOnPostResizeSettle: releaseOnPostResizeSettle
+        )
+    }
+
+    @MainActor
+    static func acquirePostResizeRenderFreezeTokens(
+        in rootView: NSView?,
+        timeout: TimeInterval = postResizeCommitFreezeDuration,
+        releaseOnPostResizeSettle: Bool = true
+    ) -> [(surface: Ghostty.SurfaceView, token: UUID)] {
+        guard let rootView else { return [] }
         var acquired: [(surface: Ghostty.SurfaceView, token: UUID)] = []
         func visit(_ view: NSView) {
             if let surface = view as? Ghostty.SurfaceView {
@@ -29,7 +42,7 @@ extension TerminalSurfaceResizeInteraction {
                 visit(subview)
             }
         }
-        visit(contentView)
+        visit(rootView)
         return acquired
     }
 

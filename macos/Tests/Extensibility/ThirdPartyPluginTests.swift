@@ -475,7 +475,7 @@ struct ThirdPartyPluginTests {
 
         // Verify 0600 permissions
         var st = stat()
-        #expect(Darwin.stat(logURL.path, &st) == 0)
+        #expect(lstat(logURL.path, &st) == 0)
         #expect((st.st_mode & 0o777) == 0o600)
 
         // Trigger rotation by writing several entries
@@ -491,7 +491,7 @@ struct ThirdPartyPluginTests {
         let rotated1 = logger.rotatedLogURL(index: 1)
         #expect(FileManager.default.fileExists(atPath: rotated1.path))
         var stRotated = stat()
-        #expect(Darwin.stat(rotated1.path, &stRotated) == 0)
+        #expect(lstat(rotated1.path, &stRotated) == 0)
         #expect((stRotated.st_mode & 0o777) == 0o600)
 
         let contents = try String(contentsOf: logURL, encoding: .utf8)
@@ -507,7 +507,7 @@ struct ThirdPartyPluginTests {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }
 
-        let sockPath = tmp.appendingPathComponent("v1.sock").path
+        let sockPath = tmp.appendingPathComponent("control/v1.sock").path
         let auditURL = tmp.appendingPathComponent("extensions/audit.log")
         let authURL = tmp.appendingPathComponent("extensions/auth.json")
         let backend = MockPluginControlHostBackend()
@@ -537,7 +537,7 @@ struct ThirdPartyPluginTests {
         )
         service.pluginAuthorizationStore = authStore
         service.pluginAuditLogger = auditLogger
-        try service.start(at: sockPath)
+        service.start(path: sockPath)
         defer { service.stop() }
 
         let client = try #require(PluginTestV2Client(socketPath: sockPath))
@@ -549,6 +549,12 @@ struct ThirdPartyPluginTests {
             method: "client.hello",
             params: [
                 "protocol": .object(["min": .int(2), "max": .int(2)]),
+                "client": .object([
+                    "kind": .string("lua"),
+                    "name": .string("omg-lua"),
+                    "version": .string("0.27.0"),
+                    "instance": .string("plugin:com.example.demo"),
+                ]),
                 "token": .string("tok-layer-and-write"),
                 "capabilities": .array([
                     .string("keymap"),
@@ -560,7 +566,7 @@ struct ThirdPartyPluginTests {
             ]
         ))
         #expect(helloResp.error == nil)
-        let hello = try #require(helloResp.result?.decode(OMGControlClientHelloResult.self))
+        let hello = try #require(try helloResp.result?.decode(OMGControlClientHelloResult.self))
         #expect(hello.principal == .plugin(id: "com.example.demo"))
         // keymap, pane.read, topology.write MUST NOT be granted
         #expect(Set(hello.granted) == Set(["layer", "pane.write"]))
@@ -746,7 +752,11 @@ struct ThirdPartyPluginTests {
 
         // Verify --instance plugin:<id> and --plugin-dir <dir>
         #expect(extractArg("--instance", from: crasherProc1.arguments) == "plugin:com.example.crasher")
-        #expect(extractArg("--plugin-dir", from: crasherProc1.arguments) == crasherDir.path)
+        let pluginDirArg = try #require(extractArg("--plugin-dir", from: crasherProc1.arguments))
+        #expect(
+            URL(fileURLWithPath: pluginDirArg).resolvingSymlinksInPath().path
+                == crasherDir.resolvingSymlinksInPath().path
+        )
 
         // Authenticate and ready healthy plugin
         let healthyTok = try #require(extractArg("--token", from: healthyProc.arguments))

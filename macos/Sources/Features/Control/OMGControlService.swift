@@ -2017,7 +2017,7 @@ final class OMGControlService {
                     }
                 )
                 if params.method == "send" {
-                    let sentBytes: Int = if case .int(let n) = callResult["sent_bytes"] {
+                    let sentBytes: Int = if case .int(let n) = callResult.result["sent_bytes"] {
                         n
                     } else {
                         encodedPayloadByteLength(params.params)

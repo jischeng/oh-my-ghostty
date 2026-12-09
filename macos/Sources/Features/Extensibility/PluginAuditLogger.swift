@@ -148,7 +148,7 @@ final class PluginAuditLogger: @unchecked Sendable {
 
     private func currentFileSizeLocked() -> UInt64? {
         var st = stat()
-        guard Darwin.stat(logURL.path, &st) == 0 else { return nil }
+        guard lstat(logURL.path, &st) == 0 else { return nil }
         return UInt64(max(0, st.st_size))
     }
 

@@ -778,3 +778,388 @@ assert(#omg.modes() == 1)
         })
         .await;
 }
+
+#[tokio::test]
+async fn e2e_phase3_extension_slots_lazy_inspector_tab_status_and_quick_input() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let dir = temp_test_dir("slots");
+            let sock = dir.join("v1.sock");
+            let init_lua = dir.join("init.lua");
+
+            fs::write(
+                &init_lua,
+                r#"
+local render_count = 0
+
+omg.inspector.pane{
+  id = "ports",
+  title = "Ports",
+  icon = "network",
+  render = function(ctx)
+    render_count = render_count + 1
+    return omg.ui.section{
+      title = "Ports (" .. tostring(render_count) .. ")",
+      children = {
+        omg.ui.list{
+          items = {
+            {
+              id = "3000",
+              title = "localhost:3000",
+              subtitle = tostring(ctx.tab_id),
+              actions = { "open", { id = "kill", title = "Kill", role = "destructive" } },
+            },
+          },
+        },
+        omg.ui.button{ title = "Refresh", action = "refresh", role = "primary" },
+      },
+    }
+  end,
+  on_action = function(ctx, action, item_id, payload)
+    if action == "hang" then
+      while true do end
+    elseif action == "kill" then
+      omg.tab.decorate{
+        tab_id = ctx.tab_id,
+        icon = "bolt",
+        badge = tostring(item_id),
+        subtitle = payload and payload.force and "forced" or "soft",
+        ttl = 15,
+      }
+      omg.status.set{
+        pane_id = "pane-1",
+        state = "working",
+        message = "Killing " .. tostring(item_id),
+        ttl = 10,
+      }
+      omg.quick_input.insert{ text = "lsof -i :" .. tostring(item_id), pane_id = "pane-1" }
+      omg.quick_input.toggle()
+      omg.inspector.refresh("ports")
+    elseif action == "clear_all" then
+      omg.tab.clear{ tab_id = ctx.tab_id }
+      omg.status.clear{ pane_id = "pane-1" }
+    end
+  end,
+}
+
+omg.tab.menu{
+  items = {
+    { id = "show_ports", title = "Show Ports", action = "show_ports", icon = "network" },
+  },
+}
+
+omg.action{
+  name = "check_render_count",
+  title = "Check Render Count",
+  run = function()
+    omg.inspector.refresh("ports")
+    return { render_count = render_count }
+  end,
+}
+"#,
+            )
+            .unwrap();
+
+            // 1. Offline check passes with zero diagnostics
+            let report = run_check(&CheckArgs {
+                path: init_lua.clone(),
+                resources_lua: None,
+            })
+            .await
+            .unwrap();
+            assert!(
+                report.is_ok(),
+                "unexpected check diagnostics: {:?}",
+                report.diagnostics
+            );
+
+            // 2. Serve
+            let listener = UnixListener::bind(&sock).unwrap();
+            let serve_args = ServeArgs {
+                socket: sock.clone(),
+                config: init_lua.clone(),
+                instance: "user".to_owned(),
+                generation: 4,
+                token: None,
+                state_dir: None,
+                resources_lua: None,
+            };
+            let serve_handle = tokio::task::spawn_local(async move {
+                run_serve_with_options(&serve_args, fast_peer_config(), false).await
+            });
+
+            let (stream, _) = listener.accept().await.unwrap();
+            let (host, mut rx) = RpcPeer::from_stream(stream, fast_peer_config());
+
+            // client.hello
+            let hello = match rx.recv().await.unwrap() {
+                IncomingMessage::Request(r) => r,
+                other => panic!("expected hello, got {other:?}"),
+            };
+            assert_eq!(hello.method, method::CLIENT_HELLO);
+            host.reply(
+                hello.id,
+                json!({
+                    "protocol": 2,
+                    "principal": { "kind": "user" },
+                    "granted": ["events", "actions", "ui.prompt", "slots"],
+                    "host": { "app_version": "0.27.0", "channel": "dev" },
+                    "limits": { "max_frame_bytes": 1048576, "max_pending_events": 4096 }
+                }),
+            )
+            .unwrap();
+
+            // Startup sequence before client.ready: action.register, keymap.apply, slot.inspector.register, slot.tab.menu, client.ready
+            let mut saw_inspector_register = false;
+            let mut saw_tab_menu = false;
+            let mut saw_ready = false;
+            while !saw_ready {
+                let req = match rx.recv().await.unwrap() {
+                    IncomingMessage::Request(r) => r,
+                    other => panic!("expected startup request, got {other:?}"),
+                };
+                match req.method.as_str() {
+                    method::ACTION_REGISTER | method::KEYMAP_APPLY => {
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    method::SLOT_INSPECTOR_REGISTER => {
+                        assert!(
+                            !saw_ready,
+                            "slot.inspector.register must arrive before client.ready"
+                        );
+                        let p = req.params.unwrap();
+                        assert_eq!(p["id"], "ports");
+                        assert_eq!(p["title"], "Ports");
+                        assert_eq!(p["icon"], "network");
+                        assert_eq!(p["generation"], 4);
+                        saw_inspector_register = true;
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    method::SLOT_TAB_MENU => {
+                        assert!(!saw_ready, "slot.tab.menu must arrive before client.ready");
+                        let p = req.params.unwrap();
+                        assert_eq!(p["generation"], 4);
+                        assert_eq!(p["items"][0]["id"], "show_ports");
+                        saw_tab_menu = true;
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    method::CLIENT_READY => {
+                        assert_eq!(req.params.unwrap()["generation"], 4);
+                        saw_ready = true;
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    other => panic!("unexpected startup method: {other}"),
+                }
+            }
+            assert!(saw_inspector_register);
+            assert!(saw_tab_menu);
+
+            // 3. Lazy check: before visibility=true, render_count must be 0 even after refresh()
+            let count_before = host
+                .call(
+                    method::ACTION_INVOKE,
+                    Some(json!({ "name": "check_render_count" })),
+                )
+                .await
+                .unwrap();
+            assert_eq!(count_before["render_count"], 0);
+
+            // 4. Send slot.inspector.visibility { visible: true } -> triggers render() -> slot.inspector.update (rev 1)
+            host.notify(
+                method::SLOT_INSPECTOR_VISIBILITY,
+                Some(json!({
+                    "pane_id": "ports",
+                    "tab_id": "tab-1",
+                    "visible": true,
+                    "ctx": { "tab_id": "tab-1" }
+                })),
+            )
+            .unwrap();
+
+            let upd1 = match tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap()
+            {
+                IncomingMessage::Request(r) => r,
+                other => panic!("expected slot.inspector.update, got {other:?}"),
+            };
+            assert_eq!(upd1.method, method::SLOT_INSPECTOR_UPDATE);
+            let u1p = upd1.params.unwrap();
+            assert_eq!(u1p["pane_id"], "ports");
+            assert_eq!(u1p["tab_id"], "tab-1");
+            assert_eq!(u1p["revision"], 1);
+            assert_eq!(u1p["content"]["kind"], "section");
+            assert_eq!(u1p["content"]["title"], "Ports (1)");
+            assert_eq!(u1p["content"]["children"][0]["kind"], "list");
+            assert_eq!(
+                u1p["content"]["children"][0]["items"][0]["subtitle"],
+                "tab-1"
+            );
+            assert_eq!(
+                u1p["content"]["children"][0]["items"][0]["actions"][0]["id"],
+                "open"
+            );
+            assert_eq!(
+                u1p["content"]["children"][0]["items"][0]["actions"][1]["role"],
+                "destructive"
+            );
+            host.reply(upd1.id, json!({ "ok": true })).unwrap();
+
+            // 5. Send hanging slot.inspector.action -> aborted by CPU budget without wedging runtime
+            host.notify(
+                method::SLOT_INSPECTOR_ACTION,
+                Some(json!({
+                    "pane_id": "ports",
+                    "tab_id": "tab-1",
+                    "action": "hang"
+                })),
+            )
+            .unwrap();
+
+            // 6. Send slot.inspector.action "kill" -> drives tab.decorate, status.set, quick_input.insert, quick_input.toggle, inspector.update (rev 2)
+            host.notify(
+                method::SLOT_INSPECTOR_ACTION,
+                Some(json!({
+                    "pane_id": "ports",
+                    "tab_id": "tab-1",
+                    "action": "kill",
+                    "item_id": "3000",
+                    "payload": { "force": true }
+                })),
+            )
+            .unwrap();
+
+            let mut saw_tab_dec = false;
+            let mut saw_status_set = false;
+            let mut saw_qi_insert = false;
+            let mut saw_qi_toggle = false;
+            let mut saw_upd2 = false;
+
+            for _ in 0..5 {
+                let req = match tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                {
+                    IncomingMessage::Request(r) => r,
+                    other => panic!("expected request from on_action, got {other:?}"),
+                };
+                match req.method.as_str() {
+                    method::SLOT_TAB_DECORATE => {
+                        let p = req.params.unwrap();
+                        assert_eq!(p["tab_id"], "tab-1");
+                        assert_eq!(p["revision"], 1);
+                        assert_eq!(p["ttl_ms"], 15_000);
+                        assert_eq!(p["icon"], "bolt");
+                        assert_eq!(p["badge"], "3000");
+                        assert_eq!(p["subtitle"], "forced");
+                        saw_tab_dec = true;
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    method::SLOT_STATUS_SET => {
+                        let p = req.params.unwrap();
+                        assert_eq!(p["pane_id"], "pane-1");
+                        assert_eq!(p["state"], "working");
+                        assert_eq!(p["message"], "Killing 3000");
+                        assert_eq!(p["ttl_ms"], 10_000);
+                        saw_status_set = true;
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    method::QUICK_INPUT_INSERT => {
+                        let p = req.params.unwrap();
+                        assert_eq!(p["text"], "lsof -i :3000");
+                        assert_eq!(p["pane_id"], "pane-1");
+                        saw_qi_insert = true;
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    method::ACTION_INVOKE => {
+                        let p = req.params.unwrap();
+                        assert_eq!(p["name"], "quick_input.toggle");
+                        saw_qi_toggle = true;
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    method::SLOT_INSPECTOR_UPDATE => {
+                        let p = req.params.unwrap();
+                        assert_eq!(p["pane_id"], "ports");
+                        assert_eq!(p["tab_id"], "tab-1");
+                        assert_eq!(p["revision"], 2);
+                        assert_eq!(p["content"]["title"], "Ports (2)");
+                        saw_upd2 = true;
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    other => panic!("unexpected method from on_action: {other}"),
+                }
+            }
+            assert!(saw_tab_dec && saw_status_set && saw_qi_insert && saw_qi_toggle && saw_upd2);
+
+            // 7. Send clear_all action -> tab.clear + status.clear
+            host.notify(
+                method::SLOT_INSPECTOR_ACTION,
+                Some(json!({
+                    "pane_id": "ports",
+                    "tab_id": "tab-1",
+                    "action": "clear_all"
+                })),
+            )
+            .unwrap();
+            let mut saw_tab_clear = false;
+            let mut saw_status_clear = false;
+            for _ in 0..2 {
+                let req = match tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                {
+                    IncomingMessage::Request(r) => r,
+                    other => panic!("expected clear request, got {other:?}"),
+                };
+                match req.method.as_str() {
+                    method::SLOT_TAB_CLEAR => {
+                        assert_eq!(req.params.unwrap()["tab_id"], "tab-1");
+                        saw_tab_clear = true;
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    method::SLOT_STATUS_CLEAR => {
+                        assert_eq!(req.params.unwrap()["pane_id"], "pane-1");
+                        saw_status_clear = true;
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    other => panic!("unexpected clear method: {other}"),
+                }
+            }
+            assert!(saw_tab_clear && saw_status_clear);
+
+            // 8. Send visibility=false -> subsequent refresh() must NOT call render()
+            host.notify(
+                method::SLOT_INSPECTOR_VISIBILITY,
+                Some(json!({
+                    "pane_id": "ports",
+                    "tab_id": "tab-1",
+                    "visible": false
+                })),
+            )
+            .unwrap();
+            let count_after = host
+                .call(
+                    method::ACTION_INVOKE,
+                    Some(json!({ "name": "check_render_count" })),
+                )
+                .await
+                .unwrap();
+            assert_eq!(count_after["render_count"], 2);
+
+            host.close();
+            drop(host);
+            drop(rx);
+            let res = tokio::time::timeout(Duration::from_secs(3), serve_handle)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(res.is_ok(), "serve should exit cleanly: {res:?}");
+
+            let _ = fs::remove_dir_all(&dir);
+        })
+        .await;
+}

@@ -4,5 +4,6 @@ pub mod exec;
 pub mod keymap;
 pub mod runtime;
 pub mod sandbox;
+pub mod slots;
 pub mod state;
 pub mod transport;

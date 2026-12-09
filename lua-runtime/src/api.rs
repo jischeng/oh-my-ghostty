@@ -20,6 +20,7 @@ use crate::keymap::{register_keymap_api, KeymapState};
 use crate::sandbox::{
     run_lua_func_async, ExecContext, InstanceKind, TaskHandle, TaskKind, CANCELLED_ERROR_PREFIX,
 };
+use crate::slots::{register_slots_api, SlotsState};
 use crate::state::StateStore;
 use crate::transport::RpcPeer;
 
@@ -97,6 +98,7 @@ pub struct RuntimeState {
     pub actions: RefCell<HashMap<String, RegisteredAction>>,
     pub action_order: RefCell<Vec<String>>,
     pub keymap: KeymapState,
+    pub slots: SlotsState,
     pub event_handlers: RefCell<Vec<EventHandler>>,
     next_event_id: Cell<u64>,
     pub timers: RefCell<HashMap<u64, oneshot::Sender<()>>>,
@@ -133,6 +135,7 @@ impl RuntimeState {
             actions: RefCell::new(HashMap::new()),
             action_order: RefCell::new(Vec::new()),
             keymap: KeymapState::new(),
+            slots: SlotsState::new(),
             event_handlers: RefCell::new(Vec::new()),
             next_event_id: Cell::new(1),
             timers: RefCell::new(HashMap::new()),
@@ -243,6 +246,7 @@ pub fn register_omg_api(lua: &Lua, state: Rc<RuntimeState>) -> mlua::Result<()> 
     register_keymap_api(lua, &omg, state.clone())?;
     register_events_api(lua, &omg, state.clone())?;
     register_ui_api(lua, &omg, state.clone())?;
+    register_slots_api(lua, &omg, state.clone())?;
     register_exec_api(lua, &omg, state.clone())?;
     register_timers_api(lua, &omg, state.clone())?;
     register_json_api(lua, &omg)?;
@@ -589,8 +593,9 @@ fn register_ui_api(lua: &Lua, omg: &Table, state: Rc<RuntimeState>) -> mlua::Res
                 impl Drop for InFlightUiGuard {
                     fn drop(&mut self) {
                         if let Some(id) = self.req_id.take() {
-                            self.task.take_in_flight_rpc();
-                            self.peer.cancel_outbound(id);
+                            if self.task.take_in_flight_rpc().is_some() {
+                                self.peer.cancel_outbound(id);
+                            }
                         }
                         self.task.set_budget_paused(false);
                     }

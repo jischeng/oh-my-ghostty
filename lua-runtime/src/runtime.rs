@@ -8,7 +8,8 @@ use control_protocol::{
     capability, error_code, method, CancelParams, ClientByeParams, ClientHelloParams, ClientInfo,
     ClientReadyParams, EventNotificationParams, EventsOverflowParams, EventsSnapshotParams,
     EventsSubscribeParams, EventsSubscribeResult, EventsUnsubscribeParams, KeybindingInvokeParams,
-    ProtocolRange, RpcError, RpcId, RpcRequest, PROTOCOL_VERSION_V2,
+    ProtocolRange, RpcError, RpcId, RpcRequest, SlotInspectorActionParams,
+    SlotInspectorVisibilityParams, PROTOCOL_VERSION_V2,
 };
 use mlua::{Lua, LuaSerdeExt, MultiValue, Value};
 use serde_json::{json, Value as JsonValue};
@@ -23,6 +24,7 @@ use crate::sandbox::{
     attach_cpu_hook_to_thread, configure_sandbox, run_lua_func_async, BudgetedAsyncFuture,
     ExecContext, InstanceKind, TaskHandle, TaskKind,
 };
+use crate::slots::{dispatch_inspector_action, dispatch_inspector_visibility};
 use crate::state::StateStore;
 use crate::transport::{
     current_ppid, spawn_parent_exit_watch, IncomingMessage, PeerConfig, RpcPeer,
@@ -253,6 +255,45 @@ pub async fn run_serve_with_options(
             }
             eprintln!(
                 "[omg-lua:{}][warn] keymap.apply failed ({}): {}",
+                args.instance, err.code, err.message
+            );
+        }
+    }
+
+    // 4c. Register Inspector panes and staged tab menu before client.ready
+    for pane_spec in state.slots.inspector_register_specs(args.generation) {
+        let pane_id = pane_spec.id.clone();
+        let params = serde_json::to_value(&pane_spec)
+            .map_err(|e| format!("failed to encode slot.inspector.register `{pane_id}`: {e}"))?;
+        if let Err(err) = peer
+            .call(method::SLOT_INSPECTOR_REGISTER, Some(params))
+            .await
+        {
+            if err.code == error_code::UNAVAILABLE || err.code == error_code::GENERATION_CONFLICT {
+                return Err(format!(
+                    "slot.inspector.register `{pane_id}` failed ({}): {}",
+                    err.code, err.message
+                ));
+            }
+            eprintln!(
+                "[omg-lua:{}][warn] failed to register inspector pane `{pane_id}`: {}",
+                args.instance, err.message
+            );
+        }
+    }
+
+    if let Some(menu_params) = state.slots.take_staged_tab_menu(args.generation) {
+        let params = serde_json::to_value(&menu_params)
+            .map_err(|e| format!("failed to encode slot.tab.menu: {e}"))?;
+        if let Err(err) = peer.call(method::SLOT_TAB_MENU, Some(params)).await {
+            if err.code == error_code::UNAVAILABLE || err.code == error_code::GENERATION_CONFLICT {
+                return Err(format!(
+                    "slot.tab.menu failed ({}): {}",
+                    err.code, err.message
+                ));
+            }
+            eprintln!(
+                "[omg-lua:{}][warn] slot.tab.menu failed ({}): {}",
                 args.instance, err.code, err.message
             );
         }
@@ -750,6 +791,20 @@ fn handle_server_notification(
             if let Some(params) = notif.params {
                 if let Ok(inv) = serde_json::from_value::<KeybindingInvokeParams>(params) {
                     dispatch_keybinding_invoke(lua, peer, state, inv);
+                }
+            }
+        }
+        method::SLOT_INSPECTOR_VISIBILITY => {
+            if let Some(params) = notif.params {
+                if let Ok(vis) = serde_json::from_value::<SlotInspectorVisibilityParams>(params) {
+                    dispatch_inspector_visibility(lua, peer, state, vis);
+                }
+            }
+        }
+        method::SLOT_INSPECTOR_ACTION => {
+            if let Some(params) = notif.params {
+                if let Ok(act) = serde_json::from_value::<SlotInspectorActionParams>(params) {
+                    dispatch_inspector_action(lua, peer, state, act);
                 }
             }
         }

@@ -166,6 +166,10 @@ final class ExtensionActionRegistry {
         .builtIn("mode.exit", title: "Exit Key Mode", category: "Keymap", description: "Pop the current key mode from the mode stack", palette: false),
         .builtIn("mode.exit_all", title: "Exit All Key Modes", category: "Keymap", description: "Clear all active key modes", palette: false),
 
+        // Layer actions
+        .builtIn("layer.close", title: "Close Floating Layer", category: "Layer", description: "Close the focused or topmost floating layer"),
+        .builtIn("layer.focus_next", title: "Cycle Layer Focus", category: "Layer", description: "Cycle focus between floating layers and the base terminal"),
+
         // Host UI & Config actions
         .builtIn("palette.open", title: "Open Command Palette", category: "UI", description: "Open the command palette"),
         .builtIn("quick_input.toggle", title: "Toggle Quick Input", category: "UI", description: "Toggle the Quick Input composer"),

@@ -884,7 +884,10 @@ class BaseTerminalController: NSWindowController,
 
     @objc private func ghosttyDidCloseSurface(_ notification: Notification) {
         guard let target = notification.object as? Ghostty.SurfaceView else { return }
-        guard let node = surfaceTree.root?.node(view: target) else { return }
+        guard let node = surfaceTree.root?.node(view: target) else {
+            _ = handleLayerSurfaceClosed(target)
+            return
+        }
         let processAlive = (notification.userInfo?["process_alive"] as? Bool) ?? false
         if let terminal = self as? TerminalController {
             Self.lifecycleLogger.notice(
@@ -938,7 +941,12 @@ class BaseTerminalController: NSWindowController,
     @objc private func ghosttyDidFocusSplit(_ notification: Notification) {
         // The target must be within our tree
         guard let target = notification.object as? Ghostty.SurfaceView else { return }
-        guard surfaceTree.root?.node(view: target) != nil else { return }
+        guard surfaceTree.root?.node(view: target) != nil else {
+            if let direction = notification.userInfo?[Ghostty.Notification.SplitDirectionKey] as? Ghostty.SplitFocusDirection {
+                _ = handleLayerFocusSplit(from: target, direction: direction)
+            }
+            return
+        }
 
         // Get the direction from the notification
         guard let directionAny = notification.userInfo?[Ghostty.Notification.SplitDirectionKey] else { return }
@@ -1035,9 +1043,18 @@ class BaseTerminalController: NSWindowController,
 
     @objc private func ghosttyDidPresentTerminal(_ notification: Notification) {
         guard let target = notification.object as? Ghostty.SurfaceView else { return }
-        guard surfaceTree.contains(target) else { return }
+        guard surfaceTree.contains(target) else {
+            _ = handleLayerPresentTerminal(target)
+            return
+        }
         _ = TerminalFocusRouter.focus(surface: target, highlight: true)
     }
+
+    /// Fork adapter hooks overridden by `TerminalController` to delegate
+    /// floating Layer surface close, directional focus, and presentation.
+    func handleLayerSurfaceClosed(_ surface: Ghostty.SurfaceView) -> Bool { false }
+    func handleLayerFocusSplit(from surface: Ghostty.SurfaceView, direction: Ghostty.SplitFocusDirection) -> Bool { false }
+    func handleLayerPresentTerminal(_ surface: Ghostty.SurfaceView) -> Bool { false }
 
     @objc private func ghosttySurfaceDragEndedNoTarget(_ notification: Notification) {
         guard let target = notification.object as? Ghostty.SurfaceView else { return }

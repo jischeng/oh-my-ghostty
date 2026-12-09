@@ -93,6 +93,19 @@ enum OMGControlProtocol {
         case slotStatusSet = "slot.status.set"
         case slotStatusClear = "slot.status.clear"
         case quickInputInsert = "quick_input.insert"
+
+        // Phase 4 Floating Layers & omgd Sessions methods
+        case layerOpen = "layer.open"
+        case layerClose = "layer.close"
+        case layerUpdate = "layer.update"
+        case layerRaise = "layer.raise"
+        case layerLower = "layer.lower"
+        case layerFocus = "layer.focus"
+        case layerList = "layer.list"
+
+        case sessionList = "session.list"
+        case sessionAttach = "session.attach"
+        case sessionTerminate = "session.terminate"
     }
 }
 

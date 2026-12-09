@@ -480,6 +480,7 @@ struct TerminalShellLayoutContainer<Content: View>: View {
                 controller?.editorWorkspaceStore.isEditorCovering(surfaceID: surfaceID) ?? false
             },
             leadingSidebar: leadingSidebarSpec,
+            layerStack: controller.tabLayerStack,
             leading: AnyView(EmptyView()),
             center: AnyView(AgentQuickInputDock(
                 controller: controller, model: controller.quickInputModel
@@ -512,6 +513,7 @@ struct TerminalShellLayoutContainer<Content: View>: View {
                 )
             })
         )
+        .bridgingTabLayerFocusedSurface(controller.tabLayerStack)
     }
 
     private var isSelectedTab: Bool {
@@ -681,7 +683,7 @@ struct InspectorPaneContentView: View {
     }
 }
 
-private struct InspectorDeclarativeNodeView: View {
+struct InspectorDeclarativeNodeView: View {
     let node: InspectorNode
     let perform: (String, String?, JSONValue?) -> Void
 

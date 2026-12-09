@@ -564,6 +564,295 @@ struct OMGControlQuickInputInsertParams: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Phase 4 Floating Layer & Session DTOs (aligned with control-protocol)
+
+struct OMGControlLayerOpenParams: Codable, Equatable, Sendable {
+    var tabID: String?
+    var bounds: TabLayerBounds
+    var layout: OMGBlockTreeNode
+    var modal: Bool?
+    var escape: TabLayerEscapePolicy?
+    var outsideClick: TabLayerOutsideClickPolicy?
+    var onClose: TabLayerCloseBehavior?
+    var persist: Bool?
+    var focus: Bool?
+    var key: String?
+    var idempotencyKey: String?
+
+    enum CodingKeys: String, CodingKey {
+        case tabID = "tab_id"
+        case bounds
+        case layout
+        case modal
+        case escape
+        case outsideClick = "outside_click"
+        case onClose = "on_close"
+        case persist
+        case focus
+        case key
+        case idempotencyKey = "idempotency_key"
+    }
+
+    var options: TabLayerOptions {
+        TabLayerOptions(
+            modal: modal ?? false,
+            escape: escape ?? .default,
+            outsideClick: outsideClick ?? .default,
+            onClose: onClose ?? .terminate,
+            persist: persist ?? false,
+            focus: focus ?? true,
+            key: key,
+            idempotencyKey: idempotencyKey
+        )
+    }
+}
+
+struct OMGControlLayerCloseParams: Codable, Equatable, Sendable {
+    var layerID: String?
+    var key: String?
+    var tabID: String?
+    var onClose: TabLayerCloseBehavior?
+
+    enum CodingKeys: String, CodingKey {
+        case layerID = "layer_id"
+        case key
+        case tabID = "tab_id"
+        case onClose = "on_close"
+    }
+}
+
+struct OMGControlLayerCloseResult: Codable, Equatable, Sendable {
+    var closed: Bool
+    var layerID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case closed
+        case layerID = "layer_id"
+    }
+}
+
+struct OMGControlLayerUpdateParams: Codable, Equatable, Sendable {
+    var layerID: String?
+    var key: String?
+    var tabID: String?
+    var bounds: TabLayerBounds?
+    var layout: OMGBlockTreeNode?
+    var modal: Bool?
+    var escape: TabLayerEscapePolicy?
+    var outsideClick: TabLayerOutsideClickPolicy?
+    var onClose: TabLayerCloseBehavior?
+    var persist: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case layerID = "layer_id"
+        case key
+        case tabID = "tab_id"
+        case bounds
+        case layout
+        case modal
+        case escape
+        case outsideClick = "outside_click"
+        case onClose = "on_close"
+        case persist
+    }
+}
+
+struct OMGControlLayerTargetParams: Codable, Equatable, Sendable {
+    var layerID: String?
+    var key: String?
+    var tabID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case layerID = "layer_id"
+        case key
+        case tabID = "tab_id"
+    }
+}
+
+struct OMGControlLayerFocusParams: Codable, Equatable, Sendable {
+    var layerID: String?
+    var key: String?
+    var tabID: String?
+    var blockID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case layerID = "layer_id"
+        case key
+        case tabID = "tab_id"
+        case blockID = "block_id"
+    }
+}
+
+struct OMGControlLayerListParams: Codable, Equatable, Sendable {
+    var tabID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case tabID = "tab_id"
+    }
+}
+
+struct OMGControlLayerBlockInfo: Codable, Equatable, Sendable {
+    var id: String
+    var flavor: OMGBlockFlavor
+    var label: String?
+    var paneID: String?
+    var sessionID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case flavor
+        case label
+        case paneID = "pane_id"
+        case sessionID = "session_id"
+    }
+}
+
+struct OMGControlLayerInfo: Codable, Equatable, Sendable {
+    var id: String
+    var tabID: String
+    var key: String?
+    var owner: String?
+    var bounds: TabLayerBounds
+    var zIndex: Int
+    var isFocused: Bool
+    var modal: Bool
+    var escape: TabLayerEscapePolicy
+    var outsideClick: TabLayerOutsideClickPolicy
+    var onClose: TabLayerCloseBehavior
+    var persist: Bool
+    var blocks: [OMGControlLayerBlockInfo]
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case tabID = "tab_id"
+        case key
+        case owner
+        case bounds
+        case zIndex = "z_index"
+        case isFocused = "is_focused"
+        case modal
+        case escape
+        case outsideClick = "outside_click"
+        case onClose = "on_close"
+        case persist
+        case blocks
+    }
+
+    static func from(layer: TabLayer, zIndex: Int, isFocused: Bool) -> Self {
+        OMGControlLayerInfo(
+            id: layer.id.uuidString,
+            tabID: layer.tabID.uuidString,
+            key: layer.key,
+            owner: layer.owner,
+            bounds: layer.bounds,
+            zIndex: zIndex,
+            isFocused: isFocused,
+            modal: layer.options.modal,
+            escape: layer.options.escape,
+            outsideClick: layer.options.outsideClick,
+            onClose: layer.options.onClose,
+            persist: layer.options.persist,
+            blocks: layer.layout.leaves.map { leaf in
+                OMGControlLayerBlockInfo(
+                    id: leaf.id.uuidString,
+                    flavor: leaf.flavor,
+                    label: leaf.label,
+                    paneID: leaf.flavor == .terminal ? leaf.id.uuidString : nil,
+                    sessionID: leaf.sessionID
+                )
+            }
+        )
+    }
+}
+
+struct OMGControlLayerListResult: Codable, Equatable, Sendable {
+    var layers: [OMGControlLayerInfo]
+}
+
+struct OMGControlSessionListParams: Codable, Equatable, Sendable {
+    var includeDetached: Bool?
+    var state: String?
+
+    enum CodingKeys: String, CodingKey {
+        case includeDetached = "include_detached"
+        case state
+    }
+}
+
+struct OMGControlSessionInfo: Codable, Equatable, Sendable {
+    var id: String
+    var title: String?
+    var cwd: String?
+    var command: String?
+    var state: String
+    var attached: Bool
+    var paneID: String?
+    var tabID: String?
+    var layerID: String?
+    var pid: Int?
+    var createdAtMs: UInt64?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case cwd
+        case command
+        case state
+        case attached
+        case paneID = "pane_id"
+        case tabID = "tab_id"
+        case layerID = "layer_id"
+        case pid
+        case createdAtMs = "created_at_ms"
+    }
+}
+
+struct OMGControlSessionListResult: Codable, Equatable, Sendable {
+    var sessions: [OMGControlSessionInfo]
+}
+
+struct OMGControlSessionAttachParams: Codable, Equatable, Sendable {
+    var sessionID: String
+    var target: String?
+    var tabID: String?
+    var paneID: String?
+    var direction: String?
+    var bounds: TabLayerBounds?
+    var key: String?
+    var focus: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case sessionID = "session_id"
+        case target
+        case tabID = "tab_id"
+        case paneID = "pane_id"
+        case direction
+        case bounds
+        case key
+        case focus
+    }
+}
+
+struct OMGControlSessionTerminateParams: Codable, Equatable, Sendable {
+    var sessionID: String
+    var force: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case sessionID = "session_id"
+        case force
+    }
+}
+
+struct OMGControlSessionTerminateResult: Codable, Equatable, Sendable {
+    var terminated: Bool
+    var sessionID: String
+
+    enum CodingKeys: String, CodingKey {
+        case terminated
+        case sessionID = "session_id"
+    }
+}
+
 // MARK: - Method Capability & API Catalog
 
 enum OMGControlAPICatalog {
@@ -572,7 +861,7 @@ enum OMGControlAPICatalog {
     static func requiredCapability(for method: OMGControlProtocol.Method) -> OMGControlCapability? {
         switch method {
         case .ping, .doctor, .clientHello, .clientReady, .clientBye, .apiList, .apiDescribe,
-             .workspaceList, .windowList, .tabList, .paneList,
+             .workspaceList, .windowList, .tabList, .paneList, .sessionList,
              .actionList, .configReload, .configStatus, .settingsGet,
              .keymapApply, .keymapList, .keymapCheck, .modeEnter, .modeExit:
             return nil
@@ -584,12 +873,15 @@ enum OMGControlAPICatalog {
              .slotTabDecorate, .slotTabClear, .slotTabMenu,
              .slotStatusSet, .slotStatusClear:
             return .slots
+        case .layerOpen, .layerClose, .layerUpdate, .layerRaise, .layerLower, .layerFocus, .layerList:
+            return .layer
         case .eventsSubscribe, .eventsUnsubscribe, .eventsSnapshot, .paneEvents:
             return .events
         case .workspaceSwitch, .workspaceNew,
              .windowNew, .windowFocus, .windowClose,
              .tabNew, .tabFocus, .tabClose,
              .paneSplit, .paneFocus, .paneClose, .paneZoom,
+             .sessionAttach, .sessionTerminate,
              .quickTerminalToggle, .quickTerminalShow, .quickTerminalHide,
              .editorOpen, .viewerOpen:
             return .topologyWrite
@@ -747,6 +1039,16 @@ enum OMGControlAPICatalog {
         case .slotStatusSet: "Set a virtual Agent status lease for a terminal pane"
         case .slotStatusClear: "Clear a virtual Agent status lease for a terminal pane"
         case .quickInputInsert: "Insert draft text into QuickInput without submitting to the PTY"
+        case .layerOpen: "Open a floating layer above the center workspace"
+        case .layerClose: "Close a floating layer by id, key, or topmost focus"
+        case .layerUpdate: "Update a floating layer's bounds, layout, or options"
+        case .layerRaise: "Raise a floating layer to the top of the tab Z-order"
+        case .layerLower: "Lower a floating layer to the bottom of the tab Z-order"
+        case .layerFocus: "Focus a floating layer and optional block inside it"
+        case .layerList: "List floating layers in a tab in Z-order"
+        case .sessionList: "List persistent omgd sessions"
+        case .sessionAttach: "Attach an existing omgd session into a tab, split, or layer"
+        case .sessionTerminate: "Terminate a persistent omgd session"
         }
     }
 }

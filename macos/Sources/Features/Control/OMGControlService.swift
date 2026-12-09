@@ -146,6 +146,8 @@ final class OMGControlService {
 
     private static let logger = Logger(subsystem: "com.jischeng.omg", category: "control")
 
+    private var fallbackLayerStacksByTab: [String: TabLayerStack] = [:]
+
     private struct EditorWaiter {
         let workspace: ObjectIdentifier
         let document: EditorDocumentID
@@ -779,6 +781,66 @@ final class OMGControlService {
         emitEvent(topic: .windowFocused, objectID: windowID, windowID: windowID, workspaceID: workspaceID, data: .object(data))
     }
 
+    func notifyLayerEvent(_ event: TabLayerEvent) {
+        switch event {
+        case .opened(let layer):
+            var data: [String: OMGControlJSON] = [
+                "layer_id": .string(layer.id.uuidString),
+                "tab_id": .string(layer.tabID.uuidString),
+                "bounds": .array(layer.bounds.asArray.map(OMGControlJSON.double)),
+                "persist": .bool(layer.options.persist),
+            ]
+            if let key = layer.key { data["key"] = .string(key) }
+            emitEvent(
+                topic: .layerOpened,
+                objectID: layer.id.uuidString,
+                tabID: layer.tabID.uuidString,
+                layerID: layer.id.uuidString,
+                data: .object(data)
+            )
+        case .closed(let layerID, let tabID, let key, let detached):
+            var data: [String: OMGControlJSON] = [
+                "layer_id": .string(layerID.uuidString),
+                "tab_id": .string(tabID.uuidString),
+                "detached": .bool(detached),
+            ]
+            if let key { data["key"] = .string(key) }
+            emitEvent(
+                topic: .layerClosed,
+                objectID: layerID.uuidString,
+                tabID: tabID.uuidString,
+                layerID: layerID.uuidString,
+                data: .object(data)
+            )
+        case .focused(let layerID, let tabID, let blockID):
+            var data: [String: OMGControlJSON] = [
+                "layer_id": .string(layerID.uuidString),
+                "tab_id": .string(tabID.uuidString),
+            ]
+            if let blockID { data["block_id"] = .string(blockID.uuidString) }
+            emitEvent(
+                topic: .layerFocused,
+                objectID: layerID.uuidString,
+                tabID: tabID.uuidString,
+                layerID: layerID.uuidString,
+                blockID: blockID?.uuidString,
+                data: .object(data)
+            )
+        case .boundsChanged(let layerID, let tabID, let bounds):
+            emitEvent(
+                topic: .layerBoundsChanged,
+                objectID: layerID.uuidString,
+                tabID: tabID.uuidString,
+                layerID: layerID.uuidString,
+                data: .object([
+                    "layer_id": .string(layerID.uuidString),
+                    "tab_id": .string(tabID.uuidString),
+                    "bounds": .array(bounds.asArray.map(OMGControlJSON.double)),
+                ])
+            )
+        }
+    }
+
     /// Emits any registered Section 5.5 event topic to matching v2 subscribers,
     /// performing JSON encoding on a background queue so MainActor only fans out once.
     func emitEvent(
@@ -878,6 +940,7 @@ final class OMGControlService {
         inspectorBridge.revoke(connectionID: key)
         tabDecorationProvider.revoke(connectionID: key)
         statusBridge.revoke(connectionID: key)
+        revokeNonPersistentLayers(for: key)
         uiPromptCoordinator.cancelAll(for: key)
         luaSupervisor?.handleConnectionClosed(key)
     }
@@ -1578,6 +1641,62 @@ final class OMGControlService {
             case .quickInputInsert:
                 let params = try request.decodeParams(OMGControlQuickInputInsertParams.self)
                 let result = try handleQuickInputInsert(params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .layerOpen:
+                let params = try request.decodeParams(OMGControlLayerOpenParams.self)
+                let result = try handleLayerOpen(params: params, session: session, connectionID: ObjectIdentifier(connection))
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .layerClose:
+                let params = try request.decodeParams(OMGControlLayerCloseParams.self)
+                let result = try handleLayerClose(params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .layerUpdate:
+                let params = try request.decodeParams(OMGControlLayerUpdateParams.self)
+                let result = try handleLayerUpdate(params: params, session: session)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .layerRaise:
+                let params = try request.decodeParams(OMGControlLayerTargetParams.self)
+                let result = try handleLayerRaise(params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .layerLower:
+                let params = try request.decodeParams(OMGControlLayerTargetParams.self)
+                let result = try handleLayerLower(params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .layerFocus:
+                let params = try request.decodeParams(OMGControlLayerFocusParams.self)
+                let result = try handleLayerFocus(params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .layerList:
+                let params = try request.decodeParams(OMGControlLayerListParams.self)
+                let result = try handleLayerList(params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .sessionList:
+                let params = try request.decodeParams(OMGControlSessionListParams.self)
+                let sessions = try backend.listOmgdSessions(params)
+                let result = try OMGControlJSON.from(OMGControlSessionListResult(sessions: sessions))
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .sessionAttach:
+                let params = try request.decodeParams(OMGControlSessionAttachParams.self)
+                let result = try backend.attachOmgdSession(
+                    params,
+                    owner: session.principal.descriptionString,
+                    ownerConnectionID: ObjectIdentifier(connection)
+                )
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .sessionTerminate:
+                let params = try request.decodeParams(OMGControlSessionTerminateParams.self)
+                let terminated = try backend.terminateOmgdSession(params)
+                let result = try OMGControlJSON.from(terminated)
                 connection.send(OMGControlResponse.success(request.id, result).frame())
             }
         } catch let error as OMGControlError {
@@ -2288,6 +2407,33 @@ final class OMGControlService {
                 "pane_id": .string(created.pane.id),
             ])
 
+        case "layer.close":
+            var params = (try? args?.decode(OMGControlLayerCloseParams.self)) ?? OMGControlLayerCloseParams()
+            if params.tabID == nil { params.tabID = ctx?.tabID }
+            if params.layerID == nil && params.key == nil { params.layerID = ctx?.layerID }
+            return try handleLayerClose(params: params)
+
+        case "layer.focus_next":
+            let stack = try resolveLayerStack(tabID: ctx?.tabID)
+            let target = stack.focusNext()
+            switch target {
+            case .layer(let layerID, let blockID):
+                var payload: [String: OMGControlJSON] = [
+                    "ok": .bool(true),
+                    "target": .string("layer"),
+                    "layer_id": .string(layerID.uuidString),
+                ]
+                if let blockID { payload["block_id"] = .string(blockID.uuidString) }
+                return .object(payload)
+            case .base(let surfaceID):
+                var payload: [String: OMGControlJSON] = [
+                    "ok": .bool(true),
+                    "target": .string("base"),
+                ]
+                if let surfaceID { payload["pane_id"] = .string(surfaceID.uuidString) }
+                return .object(payload)
+            }
+
         case "tab.close":
             var params = (try? args?.decode(OMGControlTabTargetParams.self)) ?? OMGControlTabTargetParams()
             if params.tab == nil { params.tab = ctx?.tabID }
@@ -2918,6 +3064,171 @@ final class OMGControlService {
             "ok": .bool(true),
             "pane_id": .string(paneID),
         ])
+    }
+
+    // MARK: - Phase 4 Floating Layer Handlers
+
+    private func resolveLayerStack(tabID: String?) throws -> TabLayerStack {
+        if let live = try backend.liveLayerStack(forTabID: tabID) {
+            return live
+        }
+        let resolvedTabID: String
+        if let tabID, !tabID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            resolvedTabID = tabID
+        } else if let activeTab = backend.listTabs(window: nil, workspace: nil, allWorkspaces: false).first {
+            resolvedTabID = activeTab.id
+        } else {
+            resolvedTabID = "default"
+        }
+        if let existing = fallbackLayerStacksByTab[resolvedTabID] {
+            return existing
+        }
+        let stack = TabLayerStack(tabID: UUID(uuidString: resolvedTabID) ?? UUID())
+        stack.onEvent = { [weak self] event in
+            self?.notifyLayerEvent(event)
+        }
+        fallbackLayerStacksByTab[resolvedTabID] = stack
+        return stack
+    }
+
+    private func revokeNonPersistentLayers(for connectionID: ObjectIdentifier) {
+        for stack in backend.allLiveLayerStacks() {
+            _ = stack.revokeNonPersistentLayers(ownerConnectionID: connectionID)
+        }
+        for stack in fallbackLayerStacksByTab.values {
+            _ = stack.revokeNonPersistentLayers(ownerConnectionID: connectionID)
+        }
+    }
+
+    private func ensureTerminalBlockCapabilityIfNeeded(
+        layout: OMGBlockTree,
+        session: ConnectionSession
+    ) throws {
+        guard layout.hasTerminalBlock else { return }
+        if session.protocolVersion >= OMGControlProtocol.protocolVersionV2,
+           !session.grantedCapabilities.contains(.topologyWrite) {
+            throw OMGControlError.capabilityDenied(
+                "Opening or updating a layer containing an `omg.terminal` block requires `topology.write`"
+            )
+        }
+    }
+
+    private func makeLayerInfoJSON(_ layer: TabLayer, in stack: TabLayerStack) throws -> OMGControlJSON {
+        let zIndex = stack.zIndex(of: layer.id) ?? 0
+        let info = OMGControlLayerInfo.from(
+            layer: layer,
+            zIndex: zIndex,
+            isFocused: stack.focusedLayerID == layer.id
+        )
+        return try OMGControlJSON.from(info)
+    }
+
+    private func parseOptionalUUID(_ raw: String?, field: String) throws -> UUID? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let uuid = UUID(uuidString: trimmed) else {
+            throw OMGControlError.invalidParams("Invalid UUID for `\(field)`: `\(raw)`")
+        }
+        return uuid
+    }
+
+    private func handleLayerOpen(
+        params: OMGControlLayerOpenParams,
+        session: ConnectionSession,
+        connectionID: ObjectIdentifier
+    ) throws -> OMGControlJSON {
+        let tree = OMGBlockTree(root: params.layout)
+        try ensureTerminalBlockCapabilityIfNeeded(layout: tree, session: session)
+        let stack = try resolveLayerStack(tabID: params.tabID)
+        let layer = try stack.open(
+            bounds: params.bounds,
+            layout: tree,
+            options: params.options,
+            owner: session.principal.descriptionString,
+            ownerConnectionID: connectionID
+        )
+        return try makeLayerInfoJSON(layer, in: stack)
+    }
+
+    private func handleLayerClose(params: OMGControlLayerCloseParams) throws -> OMGControlJSON {
+        let stack = try resolveLayerStack(tabID: params.tabID)
+        let layerUUID = try parseOptionalUUID(params.layerID, field: "layer_id")
+        if stack.isEmpty {
+            return try OMGControlJSON.from(OMGControlLayerCloseResult(closed: false, layerID: nil))
+        }
+        let result = try stack.close(id: layerUUID, key: params.key, onCloseOverride: params.onClose)
+        return try OMGControlJSON.from(
+            OMGControlLayerCloseResult(closed: true, layerID: result.layerID.uuidString)
+        )
+    }
+
+    private func handleLayerUpdate(
+        params: OMGControlLayerUpdateParams,
+        session: ConnectionSession
+    ) throws -> OMGControlJSON {
+        let stack = try resolveLayerStack(tabID: params.tabID)
+        let layerUUID = try parseOptionalUUID(params.layerID, field: "layer_id")
+        let existing: TabLayer? = if let layerUUID {
+            stack.layer(id: layerUUID)
+        } else if let key = params.key {
+            stack.layer(key: key)
+        } else {
+            nil
+        }
+        let nextTree = params.layout.map(OMGBlockTree.init(root:))
+        if let nextTree {
+            try ensureTerminalBlockCapabilityIfNeeded(layout: nextTree, session: session)
+        }
+        var nextOptions = existing?.options ?? TabLayerOptions()
+        if let modal = params.modal { nextOptions.modal = modal }
+        if let escape = params.escape { nextOptions.escape = escape }
+        if let outsideClick = params.outsideClick { nextOptions.outsideClick = outsideClick }
+        if let onClose = params.onClose { nextOptions.onClose = onClose }
+        if let persist = params.persist { nextOptions.persist = persist }
+
+        let updated = try stack.update(
+            id: layerUUID,
+            key: params.key,
+            bounds: params.bounds,
+            layout: nextTree,
+            options: nextOptions
+        )
+        return try makeLayerInfoJSON(updated, in: stack)
+    }
+
+    private func handleLayerRaise(params: OMGControlLayerTargetParams) throws -> OMGControlJSON {
+        let stack = try resolveLayerStack(tabID: params.tabID)
+        let layerUUID = try parseOptionalUUID(params.layerID, field: "layer_id")
+        let raised = try stack.raise(id: layerUUID, key: params.key)
+        return try makeLayerInfoJSON(raised, in: stack)
+    }
+
+    private func handleLayerLower(params: OMGControlLayerTargetParams) throws -> OMGControlJSON {
+        let stack = try resolveLayerStack(tabID: params.tabID)
+        let layerUUID = try parseOptionalUUID(params.layerID, field: "layer_id")
+        let lowered = try stack.lower(id: layerUUID, key: params.key)
+        return try makeLayerInfoJSON(lowered, in: stack)
+    }
+
+    private func handleLayerFocus(params: OMGControlLayerFocusParams) throws -> OMGControlJSON {
+        let stack = try resolveLayerStack(tabID: params.tabID)
+        let layerUUID = try parseOptionalUUID(params.layerID, field: "layer_id")
+        let blockUUID = try parseOptionalUUID(params.blockID, field: "block_id")
+        let focused = try stack.focus(id: layerUUID, key: params.key, blockID: blockUUID)
+        return try makeLayerInfoJSON(focused, in: stack)
+    }
+
+    private func handleLayerList(params: OMGControlLayerListParams) throws -> OMGControlJSON {
+        let stack = try resolveLayerStack(tabID: params.tabID)
+        let infos = stack.list().enumerated().map { idx, layer in
+            OMGControlLayerInfo.from(
+                layer: layer,
+                zIndex: idx,
+                isFocused: stack.focusedLayerID == layer.id
+            )
+        }
+        return try OMGControlJSON.from(OMGControlLayerListResult(layers: infos))
     }
 
     private static func mapInspectorRegistryError(_ error: InspectorRegistry.RegistryError) -> OMGControlError {

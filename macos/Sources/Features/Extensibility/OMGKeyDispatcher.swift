@@ -16,6 +16,7 @@ struct OMGKeyDispatchSnapshot: Equatable, Sendable {
     var windowID: String?
     var tabID: String?
     var paneID: String?
+    var layerID: String?
     var workspaceID: String?
 }
 
@@ -101,7 +102,8 @@ final class OMGKeyDispatcher {
         if snapshot.isShortcutRecorderFocused || snapshot.hasActiveUIPrompt {
             return .passedThrough(stage: 2)
         }
-        if let layerKeyCapturer, layerKeyCapturer(event) {
+        let layerCaptured = layerKeyCapturer?(event) ?? handleLiveLayerKeyCapture(event)
+        if layerCaptured {
             return .consumed(stage: 2)
         }
 
@@ -173,7 +175,7 @@ final class OMGKeyDispatcher {
             tabID: snapshot.tabID,
             paneID: snapshot.paneID,
             blockID: snapshot.paneID,
-            layerID: nil,
+            layerID: snapshot.layerID,
             origin: "key"
         )
 
@@ -302,6 +304,7 @@ final class OMGKeyDispatcher {
             windowID: windowID,
             tabID: controller?.tabSessionID.uuidString,
             paneID: focusedSurface?.id.uuidString,
+            layerID: controller?.tabLayerStack.focusedLayerID?.uuidString,
             workspaceID: controller?.workspaceID.uuidString
         )
     }
@@ -333,6 +336,21 @@ final class OMGKeyDispatcher {
             return .settingsTextInput
         }
         return .terminal
+    }
+
+    private func handleLiveLayerKeyCapture(_ event: NSEvent) -> Bool {
+        guard let controller = liveTerminalController(for: event),
+              !controller.tabLayerStack.isEmpty else {
+            return false
+        }
+        // Escape without modifiers closes widget layers or layers with escape == "close",
+        // while passing through to terminal layers by default (Section 11.4).
+        let significantModifiers: NSEvent.ModifierFlags = [.command, .control, .option]
+        if event.keyCode == 0x35,
+           event.modifierFlags.isDisjoint(with: significantModifiers) {
+            return controller.tabLayerStack.handleEscapeKey()
+        }
+        return false
     }
 
     private func closeLiveTabOverview(for event: NSEvent) -> Bool {

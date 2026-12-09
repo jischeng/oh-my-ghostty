@@ -444,6 +444,7 @@ struct OMGHostShortcutSnapshot: Equatable, Sendable {
     var toggleInspectorShortcut: String
     var workspaceShortcuts: [Int: String]
 
+    @MainActor
     static var defaults: OMGHostShortcutSnapshot {
         var inspector: [Int: String] = [:]
         for slot in 1...4 {
@@ -563,14 +564,14 @@ final class OMGKeymapStore {
 
     init(
         hostSnapshotProvider: @escaping @MainActor () -> OMGHostShortcutSnapshot = { .currentLive() },
-        externalProbe: any OMGExternalBindingProbing = LiveOMGExternalBindingProbe(),
+        externalProbe: (any OMGExternalBindingProbing)? = nil,
         actionExistsChecker: @escaping @MainActor (String) -> Bool = {
             ExtensionActionRegistry.shared.action(named: $0) != nil
         },
         eventEmitter: EventEmitter? = nil
     ) {
         self.hostSnapshotProvider = hostSnapshotProvider
-        self.externalProbe = externalProbe
+        self.externalProbe = externalProbe ?? LiveOMGExternalBindingProbe()
         self.actionExistsChecker = actionExistsChecker
         self.eventEmitter = eventEmitter
     }

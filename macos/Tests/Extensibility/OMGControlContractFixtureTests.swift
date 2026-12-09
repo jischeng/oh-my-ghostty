@@ -17,7 +17,8 @@ struct OMGControlContractFixtureTests {
 
     private static func loadSchemaFile(_ relativePath: String) throws -> Data {
         let url = repoRootURL().appendingPathComponent(relativePath)
-        return try Data(contentsOf: url)
+        _ = try? FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+        return try Data(contentsOf: url, options: .uncached)
     }
 
     // MARK: - Frame Fixture Models

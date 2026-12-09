@@ -24,8 +24,8 @@ struct OMGKeyNotationTests {
         #expect(try OMGKeyChord(parsing: "page_up").canonical == "pageup")
         #expect(try OMGKeyChord(parsing: "pgdn").canonical == "pagedown")
         #expect(try OMGKeyChord(parsing: "cmd+f12").canonical == "cmd+f12")
-        #expect(try OMGKeyChord(parsing: "cmd+plus").canonical == "cmd+plus")
-        #expect(try OMGKeyChord(parsing: "cmd++").canonical == "cmd+plus")
+        #expect(try OMGKeyChord(parsing: "cmd+plus").canonical == "cmd++")
+        #expect(try OMGKeyChord(parsing: "cmd++").canonical == "cmd++")
     }
 
     @Test func parsesPhysicalKeyCodes() throws {
@@ -147,5 +147,85 @@ struct OMGKeyNotationTests {
         let chord = try #require(OMGKeyChord(shortcut: shortcut))
         #expect(chord.canonical == "cmd+shift+e")
         #expect(chord.toOMGKeyboardShortcut() == shortcut)
+    }
+
+    @Test func sharedKeyNotationFixturesMatchOMGKeyNotation() throws {
+        struct KeysFixture: Decodable {
+            struct ChordCase: Decodable {
+                let modifiers: [String]
+                let keyKind: String
+                let key: String
+                let canonical: String
+                enum CodingKeys: String, CodingKey {
+                    case modifiers
+                    case keyKind = "key_kind"
+                    case key
+                    case canonical
+                }
+            }
+            struct ValidCase: Decodable {
+                let name: String
+                let input: String
+                let canonical: String
+                let kind: String
+                let mode: String?
+                let chords: [ChordCase]
+            }
+            struct InvalidCase: Decodable {
+                let name: String
+                let input: String
+                let expectedErrorKind: String
+                enum CodingKeys: String, CodingKey {
+                    case name
+                    case input
+                    case expectedErrorKind = "expected_error_kind"
+                }
+            }
+            let schemaVersion: Int
+            let validSpecs: [ValidCase]
+            let invalidSpecs: [InvalidCase]
+            enum CodingKeys: String, CodingKey {
+                case schemaVersion = "schema_version"
+                case validSpecs = "valid_specs"
+                case invalidSpecs = "invalid_specs"
+            }
+        }
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let data = try Data(contentsOf: repoRoot.appendingPathComponent("control-protocol/schema/fixtures/keys.json"))
+        let fixture = try JSONDecoder().decode(KeysFixture.self, from: data)
+        #expect(!fixture.validSpecs.isEmpty)
+        #expect(!fixture.invalidSpecs.isEmpty)
+
+        for testCase in fixture.validSpecs {
+            let parsed = try OMGKeyBindingSpec(parsing: testCase.input)
+            #expect(parsed.canonical == testCase.canonical, "Canonical mismatch for \(testCase.name)")
+            #expect(parsed.mode == testCase.mode, "Mode mismatch for \(testCase.name)")
+            #expect(parsed.sequence.chords.count == testCase.chords.count, "Chord count mismatch for \(testCase.name)")
+            for (actual, expected) in zip(parsed.sequence.chords, testCase.chords) {
+                #expect(actual.canonical == expected.canonical, "Chord canonical mismatch for \(testCase.name)")
+                switch expected.keyKind {
+                case "physical":
+                    #expect(actual.key == .physical(expected.key), "Physical key mismatch for \(testCase.name)")
+                case "logical":
+                    #expect(actual.key == .logical(expected.key), "Logical key mismatch for \(testCase.name)")
+                default:
+                    Issue.record("Unknown key_kind `\(expected.keyKind)` in \(testCase.name)")
+                }
+            }
+        }
+
+        for testCase in fixture.invalidSpecs {
+            #expect(
+                throws: (any Error).self,
+                "Expected invalid fixture \(testCase.name) (`\(testCase.input)`) to fail parsing"
+            ) {
+                _ = try OMGKeyBindingSpec(parsing: testCase.input)
+            }
+        }
     }
 }

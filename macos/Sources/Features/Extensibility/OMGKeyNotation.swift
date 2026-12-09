@@ -292,9 +292,6 @@ struct OMGKeyChord: Hashable, Equatable, Sendable, Codable {
             }
             if !CharacterSet.controlCharacters.contains(scalar) &&
                 !CharacterSet.whitespacesAndNewlines.contains(scalar) {
-                if lower == "+" {
-                    return .logical("plus")
-                }
                 return .logical(lower)
             }
         }
@@ -330,7 +327,7 @@ struct OMGKeyChord: Hashable, Equatable, Sendable, Codable {
         if chars == "\r" || chars == "\n" { return "enter" }
         if chars == "\u{1b}" { return "esc" }
         if chars == "\u{7f}" || chars == "\u{08}" { return "backspace" }
-        if chars == "+" { return "plus" }
+        if chars == "+" { return "+" }
         let lower = chars.lowercased()
         guard lower.count == 1 else { return nil }
         return lower
@@ -356,7 +353,7 @@ struct OMGKeyChord: Hashable, Equatable, Sendable, Codable {
         case "end": return ("\u{f72b}", 119)
         case "pageup": return ("\u{f72c}", 116)
         case "pagedown": return ("\u{f72d}", 121)
-        case "plus": return ("+", 24)
+        case "+": return ("+", 24)
         default:
             if let fCode = functionKeyToKeyCode[name] {
                 return ("", fCode)
@@ -406,7 +403,7 @@ struct OMGKeyChord: Hashable, Equatable, Sendable, Codable {
         "page_down": "pagedown",
         "pagedown": "pagedown",
         "pgdn": "pagedown",
-        "plus": "plus",
+        "plus": "+",
         "f1": "f1", "f2": "f2", "f3": "f3", "f4": "f4",
         "f5": "f5", "f6": "f6", "f7": "f7", "f8": "f8",
         "f9": "f9", "f10": "f10", "f11": "f11", "f12": "f12",
@@ -562,11 +559,10 @@ struct OMGKeyBindingSpec: Hashable, Equatable, Sendable, Codable {
 
     init(mode: String?, sequence: OMGKeySequence) throws {
         if let mode {
-            let normalized = mode.lowercased()
-            guard Self.isValidModeName(normalized) else {
+            guard Self.isValidModeName(mode) else {
                 throw OMGKeyNotationError.invalidMode(mode)
             }
-            self.mode = normalized
+            self.mode = mode
         } else {
             self.mode = nil
         }
@@ -583,14 +579,13 @@ struct OMGKeyBindingSpec: Hashable, Equatable, Sendable, Codable {
             // Distinguish `mode/key` (e.g. `resize/left`, `resize/cmd+/`) from bare `/` or `cmd+/`.
             // Bare `/` has empty prefix; `cmd+/` has `+` in prefix.
             if !prefix.isEmpty, !prefix.contains("+"), !prefix.contains(">") {
-                let normalizedMode = prefix.lowercased()
-                guard Self.isValidModeName(normalizedMode) else {
+                guard Self.isValidModeName(prefix) else {
                     throw OMGKeyNotationError.invalidMode(prefix)
                 }
                 guard !remainder.isEmpty else {
                     throw OMGKeyNotationError.missingKey
                 }
-                self.mode = normalizedMode
+                self.mode = prefix
                 self.sequence = try OMGKeySequence(parsing: remainder)
                 return
             }

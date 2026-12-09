@@ -1163,3 +1163,535 @@ omg.action{
         })
         .await;
 }
+
+#[tokio::test]
+async fn e2e_phase4_offline_check_layout_layer_and_session_validation() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let dir = temp_test_dir("phase4_check");
+
+            // Valid script should produce zero diagnostics
+            let valid_lua = dir.join("valid.lua");
+            fs::write(
+                &valid_lua,
+                r#"
+local term = omg.layout.block{
+  flavor = "omg.terminal",
+  options = { session = "persistent", cwd = "/tmp" },
+  label = "scratch",
+}
+local widget = omg.layout.block{
+  flavor = "omg.widget",
+  options = { content = omg.ui.text("status") },
+  label = "info",
+}
+local tree = omg.layout.horizontal(0.6, term, widget)
+assert(tree.kind == "horizontal")
+assert(tree.first.flavor == "omg.terminal")
+assert(tree.second.flavor == "omg.widget")
+
+local ok_open = omg.layer.open{
+  key = "scratch",
+  bounds = { 0.1, 0.1, 0.8, 0.7 },
+  layout = tree,
+  persist = true,
+  on_close = "detach",
+  escape = "default",
+  outside_click = "ignore",
+}
+assert(ok_open == true)
+
+assert(omg.layer.toggle{
+  key = "scratch",
+  bounds = { 0.1, 0.1, 0.8, 0.7 },
+  layout = term,
+  on_close = "detach",
+} == true)
+assert(omg.layer.update{ key = "scratch", bounds = { 0.05, 0.05, 0.9, 0.9 } } == true)
+assert(omg.layer.raise{ key = "scratch" } == true)
+assert(omg.layer.lower{ key = "scratch" } == true)
+assert(omg.layer.focus{ key = "scratch", block_id = "b1" } == true)
+local listed = omg.layer.list()
+assert(type(listed.layers) == "table")
+assert(omg.layer.close{ key = "scratch" } == true)
+
+local sessions = omg.session.list()
+assert(type(sessions.sessions) == "table")
+assert(omg.session.attach{ session_id = "sess-1", target = "layer", bounds = { 0.1, 0.1, 0.8, 0.8 } } == true)
+assert(omg.session.terminate{ session_id = "sess-1", force = true } == true)
+"#,
+            )
+            .unwrap();
+
+            let report = run_check(&CheckArgs {
+                path: valid_lua,
+                resources_lua: None,
+            })
+            .await
+            .unwrap();
+            assert!(
+                report.is_ok(),
+                "expected no diagnostics, got: {:?}",
+                report.diagnostics
+            );
+
+            // Invalid script should collect diagnostics for every violated constraint
+            let invalid_lua = dir.join("invalid.lua");
+            fs::write(
+                &invalid_lua,
+                r#"
+-- 1. Unknown flavor
+local b_bad, e1 = omg.layout.block{ flavor = "omg.unknown" }
+assert(not b_bad and e1)
+
+-- 2. Invalid split ratio
+local leaf = omg.layout.block{ flavor = "omg.widget" }
+local h_bad, e2 = omg.layout.horizontal(1.0, leaf, leaf)
+assert(not h_bad and e2)
+
+-- 3. > 8 blocks in BlockTreeNode
+local p2 = omg.layout.horizontal(0.5, leaf, leaf)
+local p4 = omg.layout.vertical(0.5, p2, p2)
+local p8 = omg.layout.horizontal(0.5, p4, p4)
+assert(p8 ~= nil)
+local p9, e3 = omg.layout.vertical(0.5, p8, leaf)
+assert(not p9 and e3)
+
+-- 4. Bounds out of [0, 1]
+local o1, e4 = omg.layer.open{ bounds = { 0.5, 0.1, 0.6, 0.5 }, layout = leaf }
+assert(not o1 and e4)
+
+-- 5. persist = true with local exec terminal block
+local local_term = omg.layout.block{ flavor = "omg.terminal", options = { cwd = "/tmp" } }
+local o2, e5 = omg.layer.open{ bounds = { 0.1, 0.1, 0.8, 0.7 }, layout = local_term, persist = true }
+assert(not o2 and e5)
+
+-- 6. on_close = "detach" with local exec terminal block
+local o3, e6 = omg.layer.open{ bounds = { 0.1, 0.1, 0.8, 0.7 }, layout = local_term, on_close = "detach" }
+assert(not o3 and e6)
+
+-- 7. toggle missing key
+local o4, e7 = omg.layer.toggle{ bounds = { 0.1, 0.1, 0.8, 0.7 }, layout = leaf }
+assert(not o4 and e7)
+
+-- 8. session.attach invalid target
+local s1, e8 = omg.session.attach{ session_id = "s1", target = "window" }
+assert(not s1 and e8)
+
+-- 9. session.terminate empty session_id
+local s2, e9 = omg.session.terminate{ session_id = "" }
+assert(not s2 and e9)
+"#,
+            )
+            .unwrap();
+
+            let bad_report = run_check(&CheckArgs {
+                path: invalid_lua,
+                resources_lua: None,
+            })
+            .await
+            .unwrap();
+            assert!(
+                bad_report.diagnostics.len() >= 9,
+                "expected at least 9 diagnostics, got {}: {:?}",
+                bad_report.diagnostics.len(),
+                bad_report.diagnostics
+            );
+
+            let _ = fs::remove_dir_all(&dir);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn e2e_phase4_layer_and_session_rpc_round_trip() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let dir = temp_test_dir("phase4_rpc");
+            let sock = dir.join("v1.sock");
+            let state_dir = dir.join("state");
+            let init_lua = dir.join("init.lua");
+
+            fs::write(
+                &init_lua,
+                r#"
+-- Calling omg.layer.open during init.lua load must fail with invalid_context
+local load_ok, load_err = omg.layer.open{
+  bounds = { 0.1, 0.1, 0.8, 0.7 },
+  layout = omg.layout.block{ flavor = "omg.widget" },
+}
+assert(not load_ok and load_err.code == "invalid_context")
+
+omg.action{
+  name = "exercise_phase4",
+  title = "Exercise Phase 4",
+  run = function(ctx)
+    local tree = omg.layout.horizontal(
+      0.6,
+      omg.layout.block{
+        flavor = "omg.terminal",
+        options = { session = "persistent", cwd = "/tmp" },
+        label = "term",
+      },
+      omg.layout.vertical(
+        0.5,
+        omg.layout.block{ flavor = "omg.editor", options = { path = "/tmp/a.rs" } },
+        omg.layout.block{ flavor = "omg.widget", options = { content = omg.ui.text("hi") } }
+      )
+    )
+
+    local opened = omg.layer.open{
+      key = "scratch",
+      bounds = { 0.1, 0.1, 0.8, 0.7 },
+      layout = tree,
+      persist = true,
+      on_close = "detach",
+    }
+    local updated = omg.layer.update{
+      layer_id = opened.id,
+      bounds = { 0.05, 0.05, 0.9, 0.9 },
+    }
+    local raised = omg.layer.raise{ layer_id = opened.id }
+    local lowered = omg.layer.lower{ layer_id = opened.id }
+    local focused = omg.layer.focus{ layer_id = opened.id, block_id = "blk-1" }
+    local listed = omg.layer.list{ tab_id = "tab-1" }
+
+    -- Toggle while open -> closes existing layer
+    local toggled_close = omg.layer.toggle{
+      key = "scratch",
+      tab_id = "tab-1",
+      bounds = { 0.1, 0.1, 0.8, 0.7 },
+      layout = omg.layout.block{ flavor = "omg.widget" },
+    }
+    -- Toggle while closed -> opens new layer
+    local toggled_open = omg.layer.toggle{
+      key = "scratch",
+      tab_id = "tab-1",
+      bounds = { 0.1, 0.1, 0.8, 0.7 },
+      layout = omg.layout.block{ flavor = "omg.widget" },
+    }
+    local closed = omg.layer.close{ layer_id = toggled_open.id }
+
+    local sessions = omg.session.list{ include_detached = true }
+    local attached = omg.session.attach{
+      session_id = "sess-42",
+      target = "layer",
+      bounds = { 0.1, 0.1, 0.8, 0.7 },
+      key = "reattached",
+    }
+    local terminated = omg.session.terminate{ session_id = "sess-42", force = false }
+
+    return {
+      opened_id = opened.id,
+      updated_w = updated.bounds[3],
+      raised_z = raised.z_index,
+      lowered_z = lowered.z_index,
+      focused = focused.is_focused,
+      listed_count = #listed.layers,
+      toggled_closed = toggled_close.closed,
+      toggled_opened_id = toggled_open.id,
+      final_closed = closed.closed,
+      session_count = #sessions.sessions,
+      attached_id = attached.id,
+      terminated = terminated.terminated,
+    }
+  end,
+}
+"#,
+            )
+            .unwrap();
+
+            let listener = UnixListener::bind(&sock).unwrap();
+            let serve_args = ServeArgs {
+                socket: sock.clone(),
+                token: None,
+                instance: "user".to_owned(),
+                config: init_lua,
+                generation: 1,
+                state_dir: Some(state_dir),
+                resources_lua: None,
+            };
+            let serve_handle = tokio::task::spawn_local(async move {
+                run_serve_with_options(&serve_args, fast_peer_config(), false).await
+            });
+
+            let (stream, _) = listener.accept().await.unwrap();
+            let (host, mut rx) = RpcPeer::from_stream(stream, fast_peer_config());
+
+            // Drive handshake + ready + Phase 4 RPC handler on mock host
+            let host_clone = host.clone();
+            let driver = tokio::task::spawn_local(async move {
+                let mut layer_is_open = false;
+                let mut open_count = 0usize;
+                let mut saw_methods = Vec::<String>::new();
+
+                while let Some(msg) = rx.recv().await {
+                    if let IncomingMessage::Request(req) = msg {
+                        saw_methods.push(req.method.clone());
+                        match req.method.as_str() {
+                            method::CLIENT_HELLO => {
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({
+                                            "protocol": 2,
+                                            "principal": { "kind": "user" },
+                                            "granted": ["events", "actions", "ui.prompt", "slots", "layer", "topology.write"],
+                                            "host": { "app_version": "0.27.0", "channel": "dev" },
+                                            "limits": { "max_frame_bytes": 1048576, "max_pending_events": 4096 }
+                                        }),
+                                    )
+                                    .unwrap();
+                            }
+                            method::ACTION_REGISTER | method::KEYMAP_APPLY | method::CLIENT_READY => {
+                                host_clone
+                                    .reply(req.id, json!({ "ok": true }))
+                                    .unwrap();
+                            }
+                            method::LAYER_OPEN => {
+                                open_count += 1;
+                                layer_is_open = true;
+                                let p = req.params.unwrap();
+                                assert_eq!(p["bounds"], json!([0.1, 0.1, 0.8, 0.7]));
+                                let id = format!("layer-{open_count}");
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({
+                                            "id": id,
+                                            "tab_id": "tab-1",
+                                            "key": p["key"],
+                                            "owner": "user",
+                                            "bounds": p["bounds"],
+                                            "z_index": 0,
+                                            "is_focused": true,
+                                            "modal": false,
+                                            "escape": "default",
+                                            "outside_click": "default",
+                                            "on_close": "detach",
+                                            "persist": true,
+                                            "blocks": []
+                                        }),
+                                    )
+                                    .unwrap();
+                            }
+                            method::LAYER_UPDATE => {
+                                let p = req.params.unwrap();
+                                assert_eq!(p["bounds"], json!([0.05, 0.05, 0.9, 0.9]));
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({
+                                            "id": p["layer_id"],
+                                            "tab_id": "tab-1",
+                                            "key": "scratch",
+                                            "bounds": p["bounds"],
+                                            "z_index": 0,
+                                            "is_focused": true,
+                                            "modal": false,
+                                            "escape": "default",
+                                            "outside_click": "default",
+                                            "on_close": "detach",
+                                            "persist": true,
+                                            "blocks": []
+                                        }),
+                                    )
+                                    .unwrap();
+                            }
+                            method::LAYER_RAISE => {
+                                let p = req.params.unwrap();
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({
+                                            "id": p["layer_id"],
+                                            "tab_id": "tab-1",
+                                            "bounds": [0.05, 0.05, 0.9, 0.9],
+                                            "z_index": 2,
+                                            "is_focused": true,
+                                            "modal": false,
+                                            "escape": "default",
+                                            "outside_click": "default",
+                                            "on_close": "detach",
+                                            "persist": true,
+                                            "blocks": []
+                                        }),
+                                    )
+                                    .unwrap();
+                            }
+                            method::LAYER_LOWER => {
+                                let p = req.params.unwrap();
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({
+                                            "id": p["layer_id"],
+                                            "tab_id": "tab-1",
+                                            "bounds": [0.05, 0.05, 0.9, 0.9],
+                                            "z_index": 0,
+                                            "is_focused": true,
+                                            "modal": false,
+                                            "escape": "default",
+                                            "outside_click": "default",
+                                            "on_close": "detach",
+                                            "persist": true,
+                                            "blocks": []
+                                        }),
+                                    )
+                                    .unwrap();
+                            }
+                            method::LAYER_FOCUS => {
+                                let p = req.params.unwrap();
+                                assert_eq!(p["block_id"], "blk-1");
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({
+                                            "id": p["layer_id"],
+                                            "tab_id": "tab-1",
+                                            "bounds": [0.05, 0.05, 0.9, 0.9],
+                                            "z_index": 0,
+                                            "is_focused": true,
+                                            "modal": false,
+                                            "escape": "default",
+                                            "outside_click": "default",
+                                            "on_close": "detach",
+                                            "persist": true,
+                                            "blocks": []
+                                        }),
+                                    )
+                                    .unwrap();
+                            }
+                            method::LAYER_LIST => {
+                                let layers = if layer_is_open {
+                                    json!([{
+                                        "id": format!("layer-{open_count}"),
+                                        "tab_id": "tab-1",
+                                        "key": "scratch",
+                                        "bounds": [0.05, 0.05, 0.9, 0.9],
+                                        "z_index": 0,
+                                        "is_focused": true,
+                                        "modal": false,
+                                        "escape": "default",
+                                        "outside_click": "default",
+                                        "on_close": "detach",
+                                        "persist": true,
+                                        "blocks": []
+                                    }])
+                                } else {
+                                    json!([])
+                                };
+                                host_clone
+                                    .reply(req.id, json!({ "layers": layers }))
+                                    .unwrap();
+                            }
+                            method::LAYER_CLOSE => {
+                                layer_is_open = false;
+                                let p = req.params.unwrap();
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({ "closed": true, "layer_id": p["layer_id"] }),
+                                    )
+                                    .unwrap();
+                            }
+                            method::SESSION_LIST => {
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({
+                                            "sessions": [{
+                                                "id": "sess-42",
+                                                "state": "running",
+                                                "attached": false
+                                            }]
+                                        }),
+                                    )
+                                    .unwrap();
+                            }
+                            method::SESSION_ATTACH => {
+                                let p = req.params.unwrap();
+                                assert_eq!(p["session_id"], "sess-42");
+                                assert_eq!(p["target"], "layer");
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({
+                                            "id": "sess-42",
+                                            "state": "running",
+                                            "attached": true,
+                                            "layer_id": "layer-99"
+                                        }),
+                                    )
+                                    .unwrap();
+                            }
+                            method::SESSION_TERMINATE => {
+                                let p = req.params.unwrap();
+                                assert_eq!(p["session_id"], "sess-42");
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({ "terminated": true, "session_id": "sess-42" }),
+                                    )
+                                    .unwrap();
+                            }
+                            other => panic!("unexpected RPC method: {other}"),
+                        }
+                    }
+                }
+                saw_methods
+            });
+
+            // Wait briefly for client.ready to complete
+            tokio::time::sleep(Duration::from_millis(120)).await;
+
+            let res = host
+                .call(
+                    method::ACTION_INVOKE,
+                    Some(json!({
+                        "name": "exercise_phase4",
+                        "ctx": { "origin": "key", "tab_id": "tab-1" }
+                    })),
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(res["opened_id"], "layer-1");
+            assert_eq!(res["updated_w"], 0.9);
+            assert_eq!(res["raised_z"], 2);
+            assert_eq!(res["lowered_z"], 0);
+            assert_eq!(res["focused"], true);
+            assert_eq!(res["listed_count"], 1);
+            assert_eq!(res["toggled_closed"], true);
+            assert_eq!(res["toggled_opened_id"], "layer-2");
+            assert_eq!(res["final_closed"], true);
+            assert_eq!(res["session_count"], 1);
+            assert_eq!(res["attached_id"], "sess-42");
+            assert_eq!(res["terminated"], true);
+
+            host.close();
+            drop(host);
+            let saw = driver.await.unwrap();
+            assert!(saw.contains(&method::LAYER_OPEN.to_owned()));
+            assert!(saw.contains(&method::LAYER_CLOSE.to_owned()));
+            assert!(saw.contains(&method::LAYER_UPDATE.to_owned()));
+            assert!(saw.contains(&method::LAYER_RAISE.to_owned()));
+            assert!(saw.contains(&method::LAYER_LOWER.to_owned()));
+            assert!(saw.contains(&method::LAYER_FOCUS.to_owned()));
+            assert!(saw.contains(&method::LAYER_LIST.to_owned()));
+            assert!(saw.contains(&method::SESSION_LIST.to_owned()));
+            assert!(saw.contains(&method::SESSION_ATTACH.to_owned()));
+            assert!(saw.contains(&method::SESSION_TERMINATE.to_owned()));
+
+            let serve_res = tokio::time::timeout(Duration::from_secs(3), serve_handle)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(serve_res.is_ok(), "serve should exit cleanly: {serve_res:?}");
+
+            let _ = fs::remove_dir_all(&dir);
+        })
+        .await;
+}

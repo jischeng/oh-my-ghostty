@@ -17,6 +17,7 @@ use crate::exec::{
     DEFAULT_MAX_OUTPUT_BYTES, HARD_MAX_OUTPUT_BYTES,
 };
 use crate::keymap::{register_keymap_api, KeymapState};
+use crate::layers::register_layers_api;
 use crate::sandbox::{
     run_lua_func_async, ExecContext, InstanceKind, TaskHandle, TaskKind, CANCELLED_ERROR_PREFIX,
 };
@@ -247,6 +248,7 @@ pub fn register_omg_api(lua: &Lua, state: Rc<RuntimeState>) -> mlua::Result<()> 
     register_events_api(lua, &omg, state.clone())?;
     register_ui_api(lua, &omg, state.clone())?;
     register_slots_api(lua, &omg, state.clone())?;
+    register_layers_api(lua, &omg, state.clone())?;
     register_exec_api(lua, &omg, state.clone())?;
     register_timers_api(lua, &omg, state.clone())?;
     register_json_api(lua, &omg)?;

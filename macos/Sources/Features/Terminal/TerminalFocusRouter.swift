@@ -293,6 +293,29 @@ enum TerminalFocusRouter {
         for id in allIDs {
             let old = previous[id]
             let now = current[id]
+            if old != now {
+                let nextState: TabActivityState = now?.state ?? .idle
+                let owningController = allTerminalControllers().first { controller in
+                    controller.surfaceTree.contains(where: { $0.id == id })
+                }
+                OMGControlService.shared.notifyAgentActivityChanged(
+                    paneID: id,
+                    state: nextState,
+                    attentionKind: now?.attentionKind,
+                    source: now?.source ?? old?.source,
+                    tabID: owningController?.tabSessionID.uuidString,
+                    windowID: owningController?.windowSessionID.uuidString,
+                    workspaceID: owningController?.workspaceID.uuidString
+                )
+                if let owningController {
+                    OMGControlService.shared.notifyTabActivityChanged(
+                        tabID: owningController.tabSessionID.uuidString,
+                        state: nextState,
+                        windowID: owningController.windowSessionID.uuidString,
+                        workspaceID: owningController.workspaceID.uuidString
+                    )
+                }
+            }
             if let now, AgentAppIconPolicy.isStatusIconState(now.state) {
                 if acknowledgedDockActivities[id] != nil && acknowledgedDockActivities[id] != now {
                     acknowledgedDockActivities.removeValue(forKey: id)

@@ -138,6 +138,7 @@ struct OMGControlExitedPaneCache {
 @MainActor
 final class OMGControlService {
     typealias Opener = @MainActor (OMGControlOpenRequest) async -> Result<OMGControlOpenOutcome, OMGControlError>
+    typealias TokenVerifier = @MainActor (_ token: String, _ peerPID: pid_t) -> OMGControlTokenAuthResult?
 
     static let shared = OMGControlService()
     /// The Surface UUID, so a CLI run in a pane can name the pane it runs in.
@@ -163,16 +164,51 @@ final class OMGControlService {
         let connection: OMGControlConnection
     }
 
-    private let server = OMGControlServer()
+    private struct V2EventSubscription {
+        let id: String
+        let topics: Set<OMGControlEventTopic>
+        let filter: OMGControlEventFilter?
+        let connection: OMGControlConnection
+    }
+
+    private final class ConnectionSession {
+        let connection: OMGControlConnection
+        var protocolVersion: Int = OMGControlProtocol.protocolVersion
+        var principal: OMGControlPrincipal = .user
+        var grantedCapabilities: Set<OMGControlCapability> = Set(OMGControlCapability.allCases)
+        var features: Set<String> = []
+        var client: OMGControlClientIdentity?
+        var isReady: Bool = false
+        var generation: UInt64?
+        var subscriptions: [String: V2EventSubscription] = [:]
+        var cancellableRequests: [OMGControlID: () -> Void] = [:]
+        var pendingServerRequests: [OMGControlID: CheckedContinuation<OMGControlResponse, Error>] = [:]
+        var nextServerRequestID: Int = 1
+
+        init(connection: OMGControlConnection) {
+            self.connection = connection
+        }
+    }
+
+    private let server: OMGControlServer
+    private let sendQueueLimits: OMGControlSendQueueLimits
     private let opener: Opener
     private let backend: OMGControlHostBackend
+    private let eventEncodingQueue = DispatchQueue(label: "com.jischeng.omg.control.events", qos: .utility)
+    /// Optional verifier for supervised `omg-lua` token + peer PID authentication.
+    var tokenVerifier: TokenVerifier?
+    private var eventBridge: OMGControlEventBridge?
     /// Serializes `editor.open` / `viewer.open` only; all other RPCs execute independently.
     private var openChain: Task<Void, Never>?
     private var editorWaiters: [UUID: EditorWaiter] = [:]
     /// Multi-observer registry keyed by `paneID -> [Token: Handler]`.
     private var paneObservers: [UUID: [UUID: (PaneObserverEvent) -> Void]] = [:]
-    /// Active `pane.events` streaming subscribers keyed by token.
+    /// Active v1 `pane.events` streaming subscribers keyed by token.
     private var eventSubscribers: [UUID: EventSubscriber] = [:]
+    /// Active per-connection session state keyed by `ObjectIdentifier(connection)`.
+    private var sessions: [ObjectIdentifier: ConnectionSession] = [:]
+    private var nextSubscriptionNumber: UInt64 = 1
+    private var eventSeq: UInt64 = 0
     /// Latest OSC 133 `command_finished` exit code per pane so `showChildExited`
     /// can recover the true exit code on macOS where `/usr/bin/login` masks it.
     private var lastCommandExitCode: [UUID: Int] = [:]
@@ -184,11 +220,16 @@ final class OMGControlService {
     init(
         opener: @escaping Opener = OMGControlEditorOpener.open,
         backend: OMGControlHostBackend = OMGControlLiveHostBackend.shared,
+        tokenVerifier: TokenVerifier? = nil,
+        sendQueueLimits: OMGControlSendQueueLimits = .default,
         exitedCacheCapacity: Int = 200,
         exitedCacheTTL: TimeInterval = 600
     ) {
         self.opener = opener
         self.backend = backend
+        self.tokenVerifier = tokenVerifier
+        self.sendQueueLimits = sendQueueLimits
+        self.server = OMGControlServer(sendQueueLimits: sendQueueLimits)
         self.exitedPanes = OMGControlExitedPaneCache(capacity: exitedCacheCapacity, ttl: exitedCacheTTL)
     }
 
@@ -199,12 +240,21 @@ final class OMGControlService {
     var waiterCount: Int { editorWaiters.count }
     var paneObserverCount: Int { paneObservers.values.reduce(0) { $0 + $1.count } }
     var eventSubscriberCount: Int { eventSubscribers.count }
+    var v2SubscriptionCount: Int { sessions.values.reduce(0) { $0 + $1.subscriptions.count } }
+    var activeSessionCount: Int { sessions.count }
+    var pendingCancellableCount: Int { sessions.values.reduce(0) { $0 + $1.cancellableRequests.count } }
+    var currentEventSeq: UInt64 { eventSeq }
     var exitedPaneCacheCount: Int { exitedPanes.count }
 
     func start(path: String = OMGControlSocketPath.path()) {
         do {
             try server.start(path: path) { [weak self] frame, connection in
                 Task { @MainActor in self?.handle(frame, from: connection) }
+            }
+            if backend is OMGControlLiveHostBackend, eventBridge == nil {
+                let bridge = OMGControlEventBridge(service: self)
+                bridge.start()
+                eventBridge = bridge
             }
         } catch OMGControlServer.Failure.alreadyListening {
             Self.logger.info("control socket is owned by another running instance")
@@ -214,7 +264,18 @@ final class OMGControlService {
     }
 
     func stop() {
+        eventBridge?.stop()
+        eventBridge = nil
         server.stop()
+        for session in sessions.values {
+            for (_, continuation) in session.pendingServerRequests {
+                continuation.resume(throwing: OMGControlError.unavailable("Control server stopped"))
+            }
+            session.pendingServerRequests.removeAll()
+            session.cancellableRequests.removeAll()
+            session.subscriptions.removeAll()
+        }
+        sessions.removeAll()
         editorWaiters.removeAll()
         paneObservers.removeAll()
         eventSubscribers.removeAll()
@@ -232,16 +293,36 @@ final class OMGControlService {
         for (_, handler) in observers {
             handler(.commandFinished(exitCode: decoded.exitCode, signal: decoded.signal))
         }
+        let info = backend.paneInfo(id: paneID.uuidString, callerPane: nil, callerTab: nil)
+        let tabID = info?.tabID
+        let durationMs = Int64(durationNs / 1_000_000)
         emitPaneEvent(OMGControlPaneEventPayload(
             event: "command_finished",
             paneID: paneID.uuidString,
-            tabID: backend.paneInfo(id: paneID.uuidString, callerPane: nil, callerTab: nil)?.tabID,
+            tabID: tabID,
             timestampMs: Self.nowMs(),
             exitCode: decoded.exitCode,
             signal: decoded.signal,
             title: nil,
             cwd: nil
         ))
+        // Section 5.5: include `duration_ms`, never include command text.
+        var data: [String: OMGControlJSON] = [
+            "pane_id": .string(paneID.uuidString),
+            "exit_code": .int(decoded.exitCode),
+            "duration_ms": .int(Int(clamping: durationMs)),
+        ]
+        if let tabID { data["tab_id"] = .string(tabID) }
+        if let signal = decoded.signal { data["signal"] = .int(signal) }
+        emitEvent(
+            topic: .paneCommandFinished,
+            objectID: paneID.uuidString,
+            paneID: paneID.uuidString,
+            tabID: tabID,
+            windowID: info?.windowID,
+            workspaceID: info?.workspaceID,
+            data: .object(data)
+        )
     }
 
     func notifyChildExited(
@@ -276,21 +357,40 @@ final class OMGControlService {
                 truncated: captured?.truncated ?? false
             ))
         }
+        let info = backend.paneInfo(id: paneID.uuidString, callerPane: nil, callerTab: nil)
+        let tabID = info?.tabID
         emitPaneEvent(OMGControlPaneEventPayload(
             event: "child_exited",
             paneID: paneID.uuidString,
-            tabID: backend.paneInfo(id: paneID.uuidString, callerPane: nil, callerTab: nil)?.tabID,
+            tabID: tabID,
             timestampMs: Self.nowMs(),
             exitCode: decoded.exitCode,
             signal: decoded.signal,
             title: nil,
             cwd: nil
         ))
+        var data: [String: OMGControlJSON] = [
+            "pane_id": .string(paneID.uuidString),
+            "exit_code": .int(decoded.exitCode),
+        ]
+        if let tabID { data["tab_id"] = .string(tabID) }
+        if let signal = decoded.signal { data["signal"] = .int(signal) }
+        if runtimeMs > 0 { data["runtime_ms"] = .int(Int(clamping: runtimeMs)) }
+        emitEvent(
+            topic: .paneChildExited,
+            objectID: paneID.uuidString,
+            paneID: paneID.uuidString,
+            tabID: tabID,
+            windowID: info?.windowID,
+            workspaceID: info?.workspaceID,
+            data: .object(data)
+        )
     }
 
     func notifyPaneClosed(paneID: UUID) {
         guard closedPaneTokens.insert(paneID).inserted else { return }
         lastCommandExitCode.removeValue(forKey: paneID)
+        let info = backend.paneInfo(id: paneID.uuidString, callerPane: nil, callerTab: nil)
         let observers = paneObservers.removeValue(forKey: paneID) ?? [:]
         for (_, handler) in observers {
             handler(.closed)
@@ -298,42 +398,562 @@ final class OMGControlService {
         emitPaneEvent(OMGControlPaneEventPayload(
             event: "closed",
             paneID: paneID.uuidString,
-            tabID: nil,
+            tabID: info?.tabID,
             timestampMs: Self.nowMs(),
             exitCode: nil,
             signal: nil,
             title: nil,
             cwd: nil
         ))
+        var data: [String: OMGControlJSON] = ["pane_id": .string(paneID.uuidString)]
+        if let tabID = info?.tabID { data["tab_id"] = .string(tabID) }
+        emitEvent(
+            topic: .paneClosed,
+            objectID: paneID.uuidString,
+            paneID: paneID.uuidString,
+            tabID: info?.tabID,
+            windowID: info?.windowID,
+            workspaceID: info?.workspaceID,
+            data: .object(data)
+        )
+    }
+
+    // MARK: - Section 5.5 Topic Notification Helpers
+
+    func notifyPaneOpened(
+        paneID: UUID,
+        tabID: String? = nil,
+        windowID: String? = nil,
+        workspaceID: String? = nil,
+        title: String? = nil,
+        cwd: String? = nil
+    ) {
+        closedPaneTokens.remove(paneID)
+        var data: [String: OMGControlJSON] = ["pane_id": .string(paneID.uuidString)]
+        if let tabID { data["tab_id"] = .string(tabID) }
+        if let windowID { data["window_id"] = .string(windowID) }
+        if let workspaceID { data["workspace_id"] = .string(workspaceID) }
+        if let title { data["title"] = .string(title) }
+        if let cwd { data["cwd"] = .string(cwd) }
+        emitEvent(
+            topic: .paneOpened,
+            objectID: paneID.uuidString,
+            paneID: paneID.uuidString,
+            tabID: tabID,
+            windowID: windowID,
+            workspaceID: workspaceID,
+            data: .object(data)
+        )
+    }
+
+    func notifyPaneFocused(
+        paneID: UUID,
+        tabID: String? = nil,
+        windowID: String? = nil,
+        workspaceID: String? = nil
+    ) {
+        var data: [String: OMGControlJSON] = ["pane_id": .string(paneID.uuidString)]
+        if let tabID { data["tab_id"] = .string(tabID) }
+        if let windowID { data["window_id"] = .string(windowID) }
+        if let workspaceID { data["workspace_id"] = .string(workspaceID) }
+        emitEvent(
+            topic: .paneFocused,
+            objectID: paneID.uuidString,
+            paneID: paneID.uuidString,
+            tabID: tabID,
+            windowID: windowID,
+            workspaceID: workspaceID,
+            data: .object(data)
+        )
+    }
+
+    func notifyPaneTitleChanged(
+        paneID: UUID,
+        title: String,
+        tabID: String? = nil,
+        windowID: String? = nil,
+        workspaceID: String? = nil
+    ) {
+        var data: [String: OMGControlJSON] = [
+            "pane_id": .string(paneID.uuidString),
+            "title": .string(title),
+        ]
+        if let tabID { data["tab_id"] = .string(tabID) }
+        emitEvent(
+            topic: .paneTitleChanged,
+            objectID: paneID.uuidString,
+            paneID: paneID.uuidString,
+            tabID: tabID,
+            windowID: windowID,
+            workspaceID: workspaceID,
+            data: .object(data)
+        )
+    }
+
+    func notifyPaneCwdChanged(
+        paneID: UUID,
+        cwd: String,
+        tabID: String? = nil,
+        windowID: String? = nil,
+        workspaceID: String? = nil
+    ) {
+        var data: [String: OMGControlJSON] = [
+            "pane_id": .string(paneID.uuidString),
+            "cwd": .string(cwd),
+        ]
+        if let tabID { data["tab_id"] = .string(tabID) }
+        emitEvent(
+            topic: .paneCwdChanged,
+            objectID: paneID.uuidString,
+            paneID: paneID.uuidString,
+            tabID: tabID,
+            windowID: windowID,
+            workspaceID: workspaceID,
+            data: .object(data)
+        )
+    }
+
+    func notifyPaneBell(
+        paneID: UUID,
+        tabID: String? = nil,
+        windowID: String? = nil,
+        workspaceID: String? = nil
+    ) {
+        var data: [String: OMGControlJSON] = ["pane_id": .string(paneID.uuidString)]
+        if let tabID { data["tab_id"] = .string(tabID) }
+        emitEvent(
+            topic: .paneBell,
+            objectID: paneID.uuidString,
+            paneID: paneID.uuidString,
+            tabID: tabID,
+            windowID: windowID,
+            workspaceID: workspaceID,
+            data: .object(data)
+        )
+    }
+
+    func notifyPaneProgressChanged(
+        paneID: UUID,
+        state: String,
+        progress: Int? = nil,
+        tabID: String? = nil,
+        windowID: String? = nil,
+        workspaceID: String? = nil
+    ) {
+        var data: [String: OMGControlJSON] = [
+            "pane_id": .string(paneID.uuidString),
+            "state": .string(state),
+        ]
+        if let progress { data["progress"] = .int(progress) }
+        if let tabID { data["tab_id"] = .string(tabID) }
+        emitEvent(
+            topic: .paneProgressChanged,
+            objectID: paneID.uuidString,
+            paneID: paneID.uuidString,
+            tabID: tabID,
+            windowID: windowID,
+            workspaceID: workspaceID,
+            data: .object(data)
+        )
+    }
+
+    func notifyPaneProcessChanged(
+        paneID: UUID,
+        processName: String?,
+        pid: pid_t? = nil,
+        tabID: String? = nil,
+        windowID: String? = nil,
+        workspaceID: String? = nil
+    ) {
+        var data: [String: OMGControlJSON] = ["pane_id": .string(paneID.uuidString)]
+        if let processName { data["process"] = .string(processName) }
+        if let pid { data["pid"] = .int(Int(pid)) }
+        if let tabID { data["tab_id"] = .string(tabID) }
+        emitEvent(
+            topic: .paneProcessChanged,
+            objectID: paneID.uuidString,
+            paneID: paneID.uuidString,
+            tabID: tabID,
+            windowID: windowID,
+            workspaceID: workspaceID,
+            data: .object(data)
+        )
+    }
+
+    func notifyPaneInputBlockedChanged(
+        paneID: UUID,
+        blocked: Bool,
+        tabID: String? = nil,
+        windowID: String? = nil,
+        workspaceID: String? = nil
+    ) {
+        var data: [String: OMGControlJSON] = [
+            "pane_id": .string(paneID.uuidString),
+            "blocked": .bool(blocked),
+        ]
+        if let tabID { data["tab_id"] = .string(tabID) }
+        emitEvent(
+            topic: .paneInputBlockedChanged,
+            objectID: paneID.uuidString,
+            paneID: paneID.uuidString,
+            tabID: tabID,
+            windowID: windowID,
+            workspaceID: workspaceID,
+            data: .object(data)
+        )
+    }
+
+    func notifyAgentActivityChanged(
+        paneID: UUID,
+        state: TabActivityState,
+        attentionKind: TabAttentionKind? = nil,
+        source: String? = nil,
+        tabID: String? = nil,
+        windowID: String? = nil,
+        workspaceID: String? = nil
+    ) {
+        var data: [String: OMGControlJSON] = [
+            "pane_id": .string(paneID.uuidString),
+            "state": .string(state.rawValue),
+        ]
+        if let attentionKind { data["attention_kind"] = .string(attentionKind.rawValue) }
+        if let source { data["source"] = .string(source) }
+        if let tabID { data["tab_id"] = .string(tabID) }
+        emitEvent(
+            topic: .agentActivityChanged,
+            objectID: paneID.uuidString,
+            paneID: paneID.uuidString,
+            tabID: tabID,
+            windowID: windowID,
+            workspaceID: workspaceID,
+            data: .object(data)
+        )
+    }
+
+    func notifyTabCreated(tabID: String, windowID: String?, workspaceID: String?, title: String? = nil, index: Int? = nil) {
+        var data: [String: OMGControlJSON] = ["tab_id": .string(tabID)]
+        if let windowID { data["window_id"] = .string(windowID) }
+        if let workspaceID { data["workspace_id"] = .string(workspaceID) }
+        if let title { data["title"] = .string(title) }
+        if let index { data["index"] = .int(index) }
+        emitEvent(topic: .tabCreated, objectID: tabID, tabID: tabID, windowID: windowID, workspaceID: workspaceID, data: .object(data))
+    }
+
+    func notifyTabClosed(tabID: String, windowID: String?, workspaceID: String?) {
+        var data: [String: OMGControlJSON] = ["tab_id": .string(tabID)]
+        if let windowID { data["window_id"] = .string(windowID) }
+        if let workspaceID { data["workspace_id"] = .string(workspaceID) }
+        emitEvent(topic: .tabClosed, objectID: tabID, tabID: tabID, windowID: windowID, workspaceID: workspaceID, data: .object(data))
+    }
+
+    func notifyTabSelected(tabID: String, windowID: String?, workspaceID: String?) {
+        var data: [String: OMGControlJSON] = ["tab_id": .string(tabID)]
+        if let windowID { data["window_id"] = .string(windowID) }
+        if let workspaceID { data["workspace_id"] = .string(workspaceID) }
+        emitEvent(topic: .tabSelected, objectID: tabID, tabID: tabID, windowID: windowID, workspaceID: workspaceID, data: .object(data))
+    }
+
+    func notifyTabTitleChanged(tabID: String, title: String, windowID: String?, workspaceID: String?) {
+        var data: [String: OMGControlJSON] = [
+            "tab_id": .string(tabID),
+            "title": .string(title),
+        ]
+        if let windowID { data["window_id"] = .string(windowID) }
+        if let workspaceID { data["workspace_id"] = .string(workspaceID) }
+        emitEvent(topic: .tabTitleChanged, objectID: tabID, tabID: tabID, windowID: windowID, workspaceID: workspaceID, data: .object(data))
+    }
+
+    func notifyTabMoved(tabID: String, windowID: String?, workspaceID: String?, index: Int) {
+        var data: [String: OMGControlJSON] = [
+            "tab_id": .string(tabID),
+            "index": .int(index),
+        ]
+        if let windowID { data["window_id"] = .string(windowID) }
+        if let workspaceID { data["workspace_id"] = .string(workspaceID) }
+        emitEvent(topic: .tabMoved, objectID: tabID, tabID: tabID, windowID: windowID, workspaceID: workspaceID, data: .object(data))
+    }
+
+    func notifyTabActivityChanged(tabID: String, state: TabActivityState, windowID: String? = nil, workspaceID: String? = nil) {
+        var data: [String: OMGControlJSON] = [
+            "tab_id": .string(tabID),
+            "state": .string(state.rawValue),
+        ]
+        if let windowID { data["window_id"] = .string(windowID) }
+        if let workspaceID { data["workspace_id"] = .string(workspaceID) }
+        emitEvent(topic: .tabActivityChanged, objectID: tabID, tabID: tabID, windowID: windowID, workspaceID: workspaceID, data: .object(data))
+    }
+
+    func notifyWorkspaceCreated(workspaceID: String, name: String) {
+        emitEvent(
+            topic: .workspaceCreated,
+            objectID: workspaceID,
+            workspaceID: workspaceID,
+            data: .object(["workspace_id": .string(workspaceID), "name": .string(name)])
+        )
+    }
+
+    func notifyWorkspaceRenamed(workspaceID: String, name: String, previousName: String? = nil) {
+        var data: [String: OMGControlJSON] = [
+            "workspace_id": .string(workspaceID),
+            "name": .string(name),
+        ]
+        if let previousName { data["previous_name"] = .string(previousName) }
+        emitEvent(topic: .workspaceRenamed, objectID: workspaceID, workspaceID: workspaceID, data: .object(data))
+    }
+
+    func notifyWorkspaceDeleted(workspaceID: String) {
+        emitEvent(
+            topic: .workspaceDeleted,
+            objectID: workspaceID,
+            workspaceID: workspaceID,
+            data: .object(["workspace_id": .string(workspaceID)])
+        )
+    }
+
+    func notifyWorkspaceSwitched(workspaceID: String, windowID: String? = nil, name: String? = nil) {
+        var data: [String: OMGControlJSON] = ["workspace_id": .string(workspaceID)]
+        if let windowID { data["window_id"] = .string(windowID) }
+        if let name { data["name"] = .string(name) }
+        emitEvent(topic: .workspaceSwitched, objectID: workspaceID, windowID: windowID, workspaceID: workspaceID, data: .object(data))
+    }
+
+    func notifyWindowCreated(windowID: String, workspaceID: String? = nil, title: String? = nil) {
+        var data: [String: OMGControlJSON] = ["window_id": .string(windowID)]
+        if let workspaceID { data["workspace_id"] = .string(workspaceID) }
+        if let title { data["title"] = .string(title) }
+        emitEvent(topic: .windowCreated, objectID: windowID, windowID: windowID, workspaceID: workspaceID, data: .object(data))
+    }
+
+    func notifyWindowClosed(windowID: String) {
+        emitEvent(
+            topic: .windowClosed,
+            objectID: windowID,
+            windowID: windowID,
+            data: .object(["window_id": .string(windowID)])
+        )
+    }
+
+    func notifyWindowFocused(windowID: String, workspaceID: String? = nil) {
+        var data: [String: OMGControlJSON] = ["window_id": .string(windowID)]
+        if let workspaceID { data["workspace_id"] = .string(workspaceID) }
+        emitEvent(topic: .windowFocused, objectID: windowID, windowID: windowID, workspaceID: workspaceID, data: .object(data))
+    }
+
+    /// Emits any registered Section 5.5 event topic to matching v2 subscribers,
+    /// performing JSON encoding on a background queue so MainActor only fans out once.
+    func emitEvent(
+        topic: OMGControlEventTopic,
+        objectID: String? = nil,
+        paneID: String? = nil,
+        tabID: String? = nil,
+        windowID: String? = nil,
+        workspaceID: String? = nil,
+        layerID: String? = nil,
+        blockID: String? = nil,
+        data: OMGControlJSON
+    ) {
+        eventSeq &+= 1
+        let seq = eventSeq
+        let tsMs = Self.nowMs()
+
+        var targets: [(subscriptionID: String, connection: OMGControlConnection)] = []
+        for session in sessions.values {
+            for subscription in session.subscriptions.values {
+                guard subscription.topics.contains(topic) else { continue }
+                if let filter = subscription.filter,
+                   !filter.matches(
+                       paneID: paneID,
+                       tabID: tabID,
+                       windowID: windowID,
+                       workspaceID: workspaceID,
+                       layerID: layerID,
+                       blockID: blockID
+                   ) {
+                    continue
+                }
+                targets.append((subscription.id, subscription.connection))
+            }
+        }
+        guard !targets.isEmpty else { return }
+
+        let coalesceObjectID = topic.isCoalesceable ? objectID : nil
+        eventEncodingQueue.async {
+            for target in targets {
+                let params = OMGControlEventNotificationParams(
+                    subscription: target.subscriptionID,
+                    seq: seq,
+                    topic: topic.rawValue,
+                    tsMs: tsMs,
+                    data: data
+                )
+                guard let encodedParams = try? OMGControlJSON.from(params),
+                      let frame = try? OMGControlNotification(method: "event", params: encodedParams).frame() else {
+                    continue
+                }
+                let coalesceKey = coalesceObjectID.map {
+                    OMGControlSendQueue.CoalesceKey(
+                        subscription: target.subscriptionID,
+                        topic: topic.rawValue,
+                        objectID: $0
+                    )
+                }
+                target.connection.sendEvent(
+                    frame,
+                    subscription: target.subscriptionID,
+                    seq: seq,
+                    coalesceKey: coalesceKey
+                )
+            }
+        }
+    }
+
+    // MARK: - Session Management
+
+    private func session(for connection: OMGControlConnection) -> ConnectionSession {
+        let key = ObjectIdentifier(connection)
+        if let existing = sessions[key] { return existing }
+        let created = ConnectionSession(connection: connection)
+        sessions[key] = created
+        connection.onClose { [weak self] in
+            Task { @MainActor in
+                self?.cleanupSession(for: key)
+            }
+        }
+        return created
+    }
+
+    private func cleanupSession(for key: ObjectIdentifier) {
+        guard let session = sessions.removeValue(forKey: key) else { return }
+        session.subscriptions.removeAll()
+        let cancels = session.cancellableRequests.values
+        session.cancellableRequests.removeAll()
+        for cancel in cancels { cancel() }
+        let pending = session.pendingServerRequests.values
+        session.pendingServerRequests.removeAll()
+        for continuation in pending {
+            continuation.resume(throwing: OMGControlError.unavailable("Client disconnected"))
+        }
+    }
+
+    /// Sends a bidirectional server->client JSON-RPC request to a v2 connection
+    /// that advertised the `"server_requests"` feature.
+    func sendServerRequest(
+        method: String,
+        params: OMGControlJSON? = nil,
+        to connection: OMGControlConnection
+    ) async throws -> OMGControlResponse {
+        let connSession = session(for: connection)
+        guard connSession.protocolVersion >= OMGControlProtocol.protocolVersionV2,
+              connSession.features.contains("server_requests") else {
+            throw OMGControlError.unsupported("Connection does not support server requests")
+        }
+        let reqID = OMGControlID.number(connSession.nextServerRequestID)
+        connSession.nextServerRequestID += 1
+        let request = OMGControlRequest(id: reqID, method: method, params: params)
+        let frame = try request.frame()
+        return try await withCheckedThrowingContinuation { continuation in
+            connSession.pendingServerRequests[reqID] = continuation
+            connection.send(frame)
+        }
     }
 
     // MARK: - Frame Dispatch
 
     func handle(_ frame: Data, from connection: OMGControlConnection) {
-        let request: OMGControlRequest
-        switch OMGControlFrame.decodeRequest(frame) {
+        let connSession = session(for: connection)
+        let incoming: OMGControlIncomingFrame
+        switch OMGControlFrame.decode(frame) {
         case .failure(let response):
             connection.send(response.frame())
             return
         case .success(let value):
-            request = value
-        }
-        guard let method = request.typedMethod else {
-            connection.send(OMGControlResponse.failure(request.id, .methodNotFound(request.method)).frame())
-            return
+            incoming = value
         }
 
-        // Keep `openChain` exclusively for `editor.open` / `viewer.open` so slow
-        // file loads never block terminal automation RPCs.
-        if method == .editorOpen || method == .viewerOpen {
-            handleEditorOrViewerOpen(method: method, request: request, connection: connection)
+        switch incoming {
+        case .notification(let notification):
+            handleNotification(notification, session: connSession)
             return
-        }
 
-        // All other RPCs run independently.
-        Task { @MainActor [weak self] in
-            await self?.dispatch(method: method, request: request, connection: connection)
+        case .response(let response):
+            if let id = response.id,
+               let continuation = connSession.pendingServerRequests.removeValue(forKey: id) {
+                continuation.resume(returning: response)
+            }
+            return
+
+        case .request(let request):
+            guard let method = request.typedMethod else {
+                connection.send(OMGControlResponse.failure(request.id, .methodNotFound(request.method)).frame())
+                return
+            }
+
+            if let denial = checkCapability(for: method, session: connSession) {
+                connection.send(OMGControlResponse.failure(request.id, denial).frame())
+                return
+            }
+
+            // Keep `openChain` exclusively for `editor.open` / `viewer.open` so slow
+            // file loads never block terminal automation RPCs.
+            if method == .editorOpen || method == .viewerOpen {
+                handleEditorOrViewerOpen(method: method, request: request, connection: connection)
+                return
+            }
+
+            // All other RPCs run independently.
+            Task { @MainActor [weak self] in
+                await self?.dispatch(method: method, request: request, connection: connection, session: connSession)
+            }
         }
+    }
+
+    private func handleNotification(_ notification: OMGControlNotification, session: ConnectionSession) {
+        guard notification.method == "$/cancel" else { return }
+        guard let params = try? notification.params.decode(OMGControlCancelParams.self) else { return }
+        if let cancel = session.cancellableRequests.removeValue(forKey: params.id) {
+            cancel()
+        }
+    }
+
+    private func checkCapability(
+        for method: OMGControlProtocol.Method,
+        session: ConnectionSession
+    ) -> OMGControlError? {
+        guard session.protocolVersion >= OMGControlProtocol.protocolVersionV2 else { return nil }
+        guard let required = OMGControlAPICatalog.requiredCapability(for: method) else { return nil }
+        guard session.grantedCapabilities.contains(required) else {
+            let data = try? OMGControlJSON.from(["required_capability": required.rawValue, "method": method.rawValue])
+            return .capabilityDenied(
+                "Method `\(method.rawValue)` requires capability `\(required.rawValue)`",
+                data: data
+            )
+        }
+        return nil
+    }
+
+    private func checkExtraCapability(
+        _ capability: OMGControlCapability,
+        method: OMGControlProtocol.Method,
+        session: ConnectionSession
+    ) throws {
+        guard session.protocolVersion >= OMGControlProtocol.protocolVersionV2 else { return }
+        guard session.grantedCapabilities.contains(capability) else {
+            let data = try? OMGControlJSON.from(["required_capability": capability.rawValue, "method": method.rawValue])
+            throw OMGControlError.capabilityDenied(
+                "Method `\(method.rawValue)` requires capability `\(capability.rawValue)`",
+                data: data
+            )
+        }
+    }
+
+    private func upgradeClosedPaneError(_ error: OMGControlError, targetPaneID: String?) -> OMGControlError {
+        guard error.code == -32_001,
+              let targetPaneID,
+              let uuid = UUID(uuidString: targetPaneID),
+              closedPaneTokens.contains(uuid) else {
+            return error
+        }
+        return .paneClosed("Pane `\(targetPaneID)` was closed")
     }
 
     private func handleEditorOrViewerOpen(
@@ -360,14 +980,15 @@ final class OMGControlService {
     private func dispatch(
         method: OMGControlProtocol.Method,
         request: OMGControlRequest,
-        connection: OMGControlConnection
+        connection: OMGControlConnection,
+        session: ConnectionSession
     ) async {
         do {
             switch method {
             case .ping:
                 let result = OMGControlPingResult(
                     ok: true,
-                    protocolVersion: OMGControlProtocol.protocolVersion,
+                    protocolVersion: session.protocolVersion,
                     channel: OMGApplicationEnvironment.channel(),
                     pid: getpid()
                 )
@@ -381,7 +1002,7 @@ final class OMGControlService {
                 let panes = backend.listPanes(tab: nil, window: nil, workspace: nil, allWorkspaces: true)
                 let result = OMGControlDoctorResult(
                     ok: true,
-                    protocolVersion: OMGControlProtocol.protocolVersion,
+                    protocolVersion: session.protocolVersion,
                     channel: OMGApplicationEnvironment.channel(),
                     appVersion: versions.appVersion,
                     ghosttyVersion: versions.ghosttyVersion,
@@ -394,6 +1015,62 @@ final class OMGControlService {
                     paneCount: panes.count,
                     activeConnections: server.activeConnectionCount
                 )
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .clientHello:
+                let params = try request.decodeParams(OMGControlClientHelloParams.self)
+                let result = try handleClientHello(params: params, connection: connection, session: session)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .clientReady:
+                guard session.protocolVersion >= OMGControlProtocol.protocolVersionV2 else {
+                    throw OMGControlError.protocolMismatch("`client.ready` requires a v2 handshake")
+                }
+                let params = try request.decodeParams(OMGControlClientReadyParams.self)
+                session.isReady = true
+                session.generation = params.generation
+                let result = OMGControlClientReadyResult(ok: true, generation: params.generation)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .clientBye:
+                _ = try? request.decodeParams(OMGControlClientByeParams.self)
+                let result = OMGControlClientByeResult(ok: true)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+                cleanupSession(for: ObjectIdentifier(connection))
+                connection.closeAfterFlush()
+
+            case .apiList:
+                let params = try request.decodeParams(OMGControlAPIListParams.self)
+                let result = OMGControlAPICatalog.list(family: params.family)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .apiDescribe:
+                let params = try request.decodeParams(OMGControlAPIDescribeParams.self)
+                guard let name = params.name ?? params.method ?? params.topic, !name.isEmpty else {
+                    throw OMGControlError.invalidParams("`name` is required")
+                }
+                guard let result = OMGControlAPICatalog.describe(name: name) else {
+                    throw OMGControlError.notFound("API item `\(name)` not found")
+                }
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .eventsSubscribe:
+                let params = try request.decodeParams(OMGControlEventsSubscribeParams.self)
+                let result = try handleEventsSubscribe(params: params, connection: connection, session: session)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .eventsUnsubscribe:
+                let params = try request.decodeParams(OMGControlEventsUnsubscribeParams.self)
+                guard session.subscriptions.removeValue(forKey: params.subscription) != nil else {
+                    throw OMGControlError.notFound("Subscription `\(params.subscription)` not found")
+                }
+                let result = OMGControlEventsUnsubscribeResult(unsubscribed: true, subscription: params.subscription)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .eventsSnapshot:
+                let params = try request.decodeParams(OMGControlEventsSnapshotParams.self)
+                let snapshot = buildTopologySnapshot(filter: params.filter)
+                let result = OMGControlEventsSnapshotResult(seq: eventSeq, snapshot: snapshot)
                 connection.send(OMGControlResponse.success(request.id, result).frame())
 
             case .workspaceList:
@@ -500,7 +1177,12 @@ final class OMGControlService {
 
             case .paneSplit:
                 let params = try request.decodeParams(OMGControlPaneSplitParams.self)
-                let created = try backend.splitPane(params, waitAfterCommand: false)
+                let created: (pane: OMGControlPaneInfo, tabID: String, windowID: String?)
+                do {
+                    created = try backend.splitPane(params, waitAfterCommand: false)
+                } catch let error as OMGControlError {
+                    throw upgradeClosedPaneError(error, targetPaneID: params.pane)
+                }
                 struct ResultPayload: Encodable {
                     let pane: OMGControlPaneInfo
                     let tabID: String
@@ -521,12 +1203,22 @@ final class OMGControlService {
                 guard let paneID = params.pane, !paneID.isEmpty else {
                     throw OMGControlError.invalidParams("`pane` is required")
                 }
-                let pane = try backend.focusPane(id: paneID)
+                let pane: OMGControlPaneInfo
+                do {
+                    pane = try backend.focusPane(id: paneID)
+                } catch let error as OMGControlError {
+                    throw upgradeClosedPaneError(error, targetPaneID: paneID)
+                }
                 connection.send(OMGControlResponse.success(request.id, ["pane": pane]).frame())
 
             case .paneClose:
                 let params = try request.decodeParams(OMGControlPaneTargetParams.self)
-                let id = try backend.closePane(params)
+                let id: String
+                do {
+                    id = try backend.closePane(params)
+                } catch let error as OMGControlError {
+                    throw upgradeClosedPaneError(error, targetPaneID: params.pane)
+                }
                 struct ResultPayload: Encodable {
                     let closed: Bool
                     let paneID: String
@@ -539,7 +1231,12 @@ final class OMGControlService {
 
             case .paneZoom:
                 let params = try request.decodeParams(OMGControlPaneZoomParams.self)
-                let zoomed = try backend.zoomPane(params)
+                let zoomed: (paneID: String, isZoomed: Bool)
+                do {
+                    zoomed = try backend.zoomPane(params)
+                } catch let error as OMGControlError {
+                    throw upgradeClosedPaneError(error, targetPaneID: params.pane)
+                }
                 struct ResultPayload: Encodable {
                     let paneID: String
                     let isZoomed: Bool
@@ -555,7 +1252,12 @@ final class OMGControlService {
 
             case .paneSend:
                 let params = try request.decodeParams(OMGControlPaneSendParams.self)
-                let sent = try backend.sendToPane(params)
+                let sent: (paneID: String, sentBytes: Int)
+                do {
+                    sent = try backend.sendToPane(params)
+                } catch let error as OMGControlError {
+                    throw upgradeClosedPaneError(error, targetPaneID: params.pane)
+                }
                 struct ResultPayload: Encodable {
                     let paneID: String
                     let sentBytes: Int
@@ -571,12 +1273,20 @@ final class OMGControlService {
 
             case .paneRead:
                 let params = try request.decodeParams(OMGControlPaneReadParams.self)
-                let result = try backend.readPane(params)
+                let result: OMGControlPaneReadResult
+                do {
+                    result = try backend.readPane(params)
+                } catch let error as OMGControlError {
+                    throw upgradeClosedPaneError(error, targetPaneID: params.pane)
+                }
                 connection.send(OMGControlResponse.success(request.id, result).frame())
 
             case .paneWait:
                 let params = try request.decodeParams(OMGControlPaneWaitParams.self)
-                try handlePaneWait(params: params, id: request.id, connection: connection)
+                if params.output == true {
+                    try checkExtraCapability(.paneRead, method: .paneWait, session: session)
+                }
+                try handlePaneWait(params: params, id: request.id, connection: connection, session: session)
 
             case .paneEvents:
                 let params = try request.decodeParams(OMGControlPaneEventsParams.self)
@@ -584,7 +1294,10 @@ final class OMGControlService {
 
             case .run:
                 let params = try request.decodeParams(OMGControlRunParams.self)
-                try handleRun(params: params, id: request.id, connection: connection)
+                if params.output == true {
+                    try checkExtraCapability(.paneRead, method: .run, session: session)
+                }
+                try handleRun(params: params, id: request.id, connection: connection, session: session)
 
             case .quickTerminalToggle:
                 let visible = try backend.quickTerminal(action: .toggle)
@@ -608,12 +1321,144 @@ final class OMGControlService {
         }
     }
 
+    // MARK: - v2 Handshake & Events
+
+    private func handleClientHello(
+        params: OMGControlClientHelloParams,
+        connection: OMGControlConnection,
+        session: ConnectionSession
+    ) throws -> OMGControlClientHelloResult {
+        let range = params.protocol
+        guard range.min <= range.max,
+              range.min <= OMGControlProtocol.protocolVersionV2,
+              range.max >= OMGControlProtocol.protocolVersionV2 else {
+            throw OMGControlError.protocolMismatch(
+                "Unsupported protocol range \(range.min)...\(range.max); host supports v\(OMGControlProtocol.protocolVersionV2)"
+            )
+        }
+
+        let principal: OMGControlPrincipal
+        let allowedCapabilities: Set<OMGControlCapability>
+        if let token = params.token, !token.isEmpty {
+            guard let verifier = tokenVerifier,
+                  let auth = verifier(token, connection.peerPID) else {
+                throw OMGControlError.protocolMismatch("Invalid authentication token or peer PID")
+            }
+            principal = auth.principal
+            allowedCapabilities = auth.allowedCapabilities
+        } else {
+            principal = .user
+            allowedCapabilities = Set(OMGControlCapability.allCases)
+        }
+
+        var granted: Set<OMGControlCapability>
+        if let requestedNames = params.capabilities {
+            let requested = Set(requestedNames.compactMap(OMGControlCapability.init(rawValue:)))
+            granted = requested.intersection(allowedCapabilities)
+        } else {
+            switch principal {
+            case .user:
+                granted = allowedCapabilities
+            case .plugin:
+                granted = []
+            }
+        }
+        // Section 10.2: third-party plugins cannot directly bind keys.
+        if case .plugin = principal {
+            granted.remove(.keymap)
+        }
+
+        session.protocolVersion = OMGControlProtocol.protocolVersionV2
+        session.principal = principal
+        session.grantedCapabilities = granted
+        session.features = Set(params.features ?? [])
+        session.client = params.client
+
+        return OMGControlClientHelloResult(
+            protocol: OMGControlProtocol.protocolVersionV2,
+            principal: principal,
+            granted: granted.map(\.rawValue).sorted(),
+            host: OMGControlHostInfo(
+                appVersion: backend.appVersionInfo().appVersion,
+                channel: OMGApplicationEnvironment.channel()
+            ),
+            limits: OMGControlLimits(
+                maxFrameBytes: OMGControlProtocol.maximumFrameBytes,
+                maxPendingEvents: sendQueueLimits.maxEventFrames
+            )
+        )
+    }
+
+    private func handleEventsSubscribe(
+        params: OMGControlEventsSubscribeParams,
+        connection: OMGControlConnection,
+        session: ConnectionSession
+    ) throws -> OMGControlEventsSubscribeResult {
+        guard !params.topics.isEmpty else {
+            throw OMGControlError.invalidParams("`topics` must be a non-empty array")
+        }
+        var parsedTopics = Set<OMGControlEventTopic>()
+        for rawTopic in params.topics {
+            guard let topic = OMGControlEventTopic(rawValue: rawTopic) else {
+                throw OMGControlError.invalidParams("Unknown event topic `\(rawTopic)`")
+            }
+            parsedTopics.insert(topic)
+        }
+
+        let subID = "s\(nextSubscriptionNumber)"
+        nextSubscriptionNumber &+= 1
+        session.subscriptions[subID] = V2EventSubscription(
+            id: subID,
+            topics: parsedTopics,
+            filter: params.filter,
+            connection: connection
+        )
+
+        let snapshot = params.snapshot == true ? buildTopologySnapshot(filter: params.filter) : nil
+        return OMGControlEventsSubscribeResult(
+            subscription: subID,
+            seq: eventSeq,
+            snapshot: snapshot
+        )
+    }
+
+    private func buildTopologySnapshot(filter: OMGControlEventFilter?) -> OMGControlTopologySnapshot {
+        let workspaces = backend.listWorkspaces().filter { ws in
+            guard let expected = filter?.workspaceID else { return true }
+            return ws.id == expected
+        }
+        let windows = backend.listWindows(workspace: filter?.workspaceID, allWorkspaces: true).filter { win in
+            guard let expected = filter?.windowID else { return true }
+            return win.id == expected
+        }
+        let tabs = backend.listTabs(window: filter?.windowID, workspace: filter?.workspaceID, allWorkspaces: true).filter { tab in
+            guard let expected = filter?.tabID else { return true }
+            return tab.id == expected
+        }
+        let panes = backend.listPanes(
+            tab: filter?.tabID,
+            window: filter?.windowID,
+            workspace: filter?.workspaceID,
+            allWorkspaces: true
+        ).filter { pane in
+            guard let expected = filter?.paneID else { return true }
+            return pane.id == expected
+        }
+        return OMGControlTopologySnapshot(
+            workspaces: workspaces,
+            windows: windows,
+            tabs: tabs,
+            panes: panes
+        )
+    }
+
     // MARK: - pane.wait
 
     private func handlePaneWait(
         params: OMGControlPaneWaitParams,
         id: OMGControlID,
-        connection: OMGControlConnection
+        connection: OMGControlConnection,
+        session: ConnectionSession
     ) throws {
         let until = (params.until ?? "any").lowercased()
         guard ["exit", "command_finished", "any"].contains(until) else {
@@ -668,10 +1513,13 @@ final class OMGControlService {
             paneID: targetPaneID,
             until: until,
             timeoutMs: params.timeoutMs,
-            connection: connection
+            requestID: id,
+            session: session
         ) { [weak self] outcome in
             guard let self else { return }
             switch outcome {
+            case .cancelled:
+                connection.send(OMGControlResponse.failure(id, .cancelled()).frame())
             case .timeout:
                 let data = try? OMGControlJSON.from(["pane_id": targetPaneID.uuidString])
                 connection.send(OMGControlResponse.failure(id, .timeout("Timed out waiting for pane", data: data)).frame())
@@ -728,7 +1576,8 @@ final class OMGControlService {
     private func handleRun(
         params: OMGControlRunParams,
         id: OMGControlID,
-        connection: OMGControlConnection
+        connection: OMGControlConnection,
+        session: ConnectionSession
     ) throws {
         guard !params.command.isEmpty else {
             throw OMGControlError.invalidParams("`command` must be a non-empty array of arguments")
@@ -857,10 +1706,13 @@ final class OMGControlService {
             paneID: paneUUID,
             until: "exit",
             timeoutMs: params.timeoutMs,
-            connection: connection
+            requestID: id,
+            session: session
         ) { [weak self] outcome in
             guard let self else { return }
             switch outcome {
+            case .cancelled:
+                connection.send(OMGControlResponse.failure(id, .cancelled()).frame())
             case .timeout:
                 let data = try? OMGControlJSON.from(["pane_id": createdPane.id])
                 connection.send(OMGControlResponse.failure(id, .timeout("Timed out waiting for command", data: data)).frame())
@@ -953,26 +1805,34 @@ final class OMGControlService {
         case commandFinished(exitCode: Int, signal: Int?)
         case closed
         case timeout
+        case cancelled
     }
 
     private func registerPaneWaiter(
         paneID: UUID,
         until: String,
         timeoutMs: Int?,
-        connection: OMGControlConnection,
+        requestID: OMGControlID,
+        session: ConnectionSession,
         completion: @escaping (PaneWaitOutcome) -> Void
     ) {
+        let connection = session.connection
         let token = UUID()
         var finished = false
         var timeoutTask: Task<Void, Never>?
 
-        let resolve: (PaneWaitOutcome) -> Void = { [weak self] outcome in
+        let resolve: (PaneWaitOutcome) -> Void = { [weak self, weak session] outcome in
             guard !finished else { return }
             finished = true
             timeoutTask?.cancel()
             timeoutTask = nil
+            session?.cancellableRequests.removeValue(forKey: requestID)
             self?.removePaneObserver(paneID: paneID, token: token)
             completion(outcome)
+        }
+
+        session.cancellableRequests[requestID] = {
+            resolve(.cancelled)
         }
 
         paneObservers[paneID, default: [:]][token] = { event in
@@ -990,11 +1850,12 @@ final class OMGControlService {
             }
         }
 
-        connection.onClose { [weak self] in
+        connection.onClose { [weak self, weak session] in
             Task { @MainActor in
                 finished = true
                 timeoutTask?.cancel()
                 timeoutTask = nil
+                session?.cancellableRequests.removeValue(forKey: requestID)
                 self?.removePaneObserver(paneID: paneID, token: token)
             }
         }
@@ -1034,7 +1895,7 @@ final class OMGControlService {
                 connection.send(OMGControlResponse.success(id, ["status": "opened", "path": document.path]).frame())
                 return
             }
-            wait(for: document, in: workspace, connection: connection) {
+            wait(for: document, in: workspace, requestID: id, connection: connection) {
                 connection.send(OMGControlResponse.success(id, ["status": "closed", "path": document.path]).frame())
             }
         }
@@ -1043,20 +1904,32 @@ final class OMGControlService {
     private func wait(
         for document: EditorDocumentID,
         in workspace: EditorWorkspace,
+        requestID: OMGControlID,
         connection: OMGControlConnection,
         finish: @escaping () -> Void
     ) {
         let token = UUID()
         let key = ObjectIdentifier(workspace)
-        editorWaiters[token] = EditorWaiter(workspace: key, document: document, finish: finish)
+        let connSession = session(for: connection)
+        editorWaiters[token] = EditorWaiter(workspace: key, document: document) { [weak connSession] in
+            connSession?.cancellableRequests.removeValue(forKey: requestID)
+            finish()
+        }
+        connSession.cancellableRequests[requestID] = { [weak self] in
+            guard self?.editorWaiters.removeValue(forKey: token) != nil else { return }
+            connection.send(OMGControlResponse.failure(requestID, .cancelled()).frame())
+        }
         workspace.onDocumentRemoved = { [weak self] removed in
             self?.finishEditorWaiters(in: key) { $0 == removed.id }
         }
         workspace.onWorkspaceCleared = { [weak self] in
             self?.finishEditorWaiters(in: key) { _ in true }
         }
-        connection.onClose { [weak self] in
-            Task { @MainActor in self?.editorWaiters.removeValue(forKey: token) }
+        connection.onClose { [weak self, weak connSession] in
+            Task { @MainActor in
+                connSession?.cancellableRequests.removeValue(forKey: requestID)
+                self?.editorWaiters.removeValue(forKey: token)
+            }
         }
     }
 

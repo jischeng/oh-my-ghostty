@@ -1,0 +1,577 @@
+import Foundation
+
+// MARK: - Capabilities & Principal
+
+/// Control plane v2 capability identifiers (docs/omg-extensibility-design.md Section 13.2).
+enum OMGControlCapability: String, Codable, CaseIterable, Hashable, Sendable {
+    case events
+    case actions
+    case keymap
+    case uiPrompt = "ui.prompt"
+    case slots
+    case layer
+    case topologyWrite = "topology.write"
+    case paneRead = "pane.read"
+    case paneWrite = "pane.write"
+    case processExec = "process.exec"
+
+    var risk: String {
+        switch self {
+        case .events, .actions, .keymap, .uiPrompt, .slots:
+            return "low"
+        case .layer, .topologyWrite:
+            return "medium"
+        case .paneRead, .paneWrite:
+            return "high"
+        case .processExec:
+            return "full_trust"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .events: "Subscribe to non-sensitive control-plane events"
+        case .actions: "Register and invoke custom actions"
+        case .keymap: "Manage user key bindings and modes"
+        case .uiPrompt: "Present ui.pick, ui.input, and ui.notify"
+        case .slots: "Provide Inspector panes, Tab decorations/menus, and status"
+        case .layer: "Manage floating layers"
+        case .topologyWrite: "Create, close, focus, or mutate workspaces, windows, tabs, and panes"
+        case .paneRead: "Read terminal screen text"
+        case .paneWrite: "Send input to a terminal PTY"
+        case .processExec: "Execute host processes (equivalent to full trust)"
+        }
+    }
+}
+
+/// Authenticated identity of a control-plane connection, always decided by the host.
+enum OMGControlPrincipal: Codable, Equatable, Hashable, Sendable {
+    case user
+    case plugin(id: String)
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case id
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "user":
+            self = .user
+        case "plugin":
+            let id = try container.decode(String.self, forKey: .id)
+            self = .plugin(id: id)
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Unknown principal kind `\(kind)`"
+            )
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .user:
+            try container.encode("user", forKey: .kind)
+        case .plugin(let id):
+            try container.encode("plugin", forKey: .kind)
+            try container.encode(id, forKey: .id)
+        }
+    }
+
+    var descriptionString: String {
+        switch self {
+        case .user: "user"
+        case .plugin(let id): "plugin:\(id)"
+        }
+    }
+}
+
+/// Result returned by a host token + peer-PID verifier during `client.hello`.
+struct OMGControlTokenAuthResult: Equatable, Sendable {
+    var principal: OMGControlPrincipal
+    var allowedCapabilities: Set<OMGControlCapability>
+}
+
+// MARK: - Event Topic Catalog (Section 5.5)
+
+/// Complete registered event topic catalog for Control Plane v2.
+enum OMGControlEventTopic: String, Codable, CaseIterable, Hashable, Sendable {
+    // Pane lifecycle & state
+    case paneOpened = "pane.opened"
+    case paneClosed = "pane.closed"
+    case paneFocused = "pane.focused"
+    case paneTitleChanged = "pane.title_changed"
+    case paneCwdChanged = "pane.cwd_changed"
+    case paneBell = "pane.bell"
+    case paneCommandFinished = "pane.command_finished"
+    case paneChildExited = "pane.child_exited"
+    case paneProgressChanged = "pane.progress_changed"
+    case paneProcessChanged = "pane.process_changed"
+    case paneInputBlockedChanged = "pane.input_blocked_changed"
+
+    // Agent activity (5 states: idle|working|done|needsAttention|error)
+    case agentActivityChanged = "agent.activity_changed"
+
+    // Tab lifecycle & state
+    case tabCreated = "tab.created"
+    case tabClosed = "tab.closed"
+    case tabSelected = "tab.selected"
+    case tabTitleChanged = "tab.title_changed"
+    case tabMoved = "tab.moved"
+    case tabActivityChanged = "tab.activity_changed"
+
+    // Workspace lifecycle & state
+    case workspaceCreated = "workspace.created"
+    case workspaceRenamed = "workspace.renamed"
+    case workspaceDeleted = "workspace.deleted"
+    case workspaceSwitched = "workspace.switched"
+
+    // Window lifecycle & state
+    case windowCreated = "window.created"
+    case windowClosed = "window.closed"
+    case windowFocused = "window.focused"
+
+    // Layer (registered for Phase 4)
+    case layerOpened = "layer.opened"
+    case layerClosed = "layer.closed"
+    case layerFocused = "layer.focused"
+    case layerBoundsChanged = "layer.bounds_changed"
+
+    // Block (registered for Phase 5)
+    case blockCreated = "block.created"
+    case blockClosed = "block.closed"
+    case blockMoved = "block.moved"
+
+    // Config (registered for Phase 1 supervisor)
+    case configReloaded = "config.reloaded"
+    case configFailed = "config.failed"
+
+    // Keymap (registered for Phase 2 dispatcher)
+    case keymapChanged = "keymap.changed"
+    case keymapModeChanged = "keymap.mode_changed"
+
+    /// Coalesceable topics keep only the latest value per `(topic, object_id)`
+    /// while queued for a slow consumer (Section 5.6).
+    var isCoalesceable: Bool {
+        switch self {
+        case .paneTitleChanged, .paneCwdChanged, .layerBoundsChanged, .paneProgressChanged:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var family: String {
+        String(rawValue.split(separator: ".").first ?? "")
+    }
+
+    var summary: String {
+        switch self {
+        case .paneOpened: "A terminal pane was opened"
+        case .paneClosed: "A terminal pane was closed"
+        case .paneFocused: "A terminal pane gained focus"
+        case .paneTitleChanged: "A terminal pane title changed"
+        case .paneCwdChanged: "A terminal pane working directory changed"
+        case .paneBell: "A terminal pane rang the bell"
+        case .paneCommandFinished: "A shell command finished (exit_code, duration_ms; no command text)"
+        case .paneChildExited: "A terminal pane child process exited"
+        case .paneProgressChanged: "A terminal pane OSC 9;4 progress state changed"
+        case .paneProcessChanged: "A terminal pane foreground process changed"
+        case .paneInputBlockedChanged: "A terminal pane secure/readonly input-blocked state changed"
+        case .agentActivityChanged: "Agent activity changed (idle|working|done|needsAttention|error)"
+        case .tabCreated: "A tab was created"
+        case .tabClosed: "A tab was closed"
+        case .tabSelected: "A tab became selected"
+        case .tabTitleChanged: "A tab title changed"
+        case .tabMoved: "A tab moved within or across groups"
+        case .tabActivityChanged: "A tab aggregate activity state changed"
+        case .workspaceCreated: "A workspace was created"
+        case .workspaceRenamed: "A workspace was renamed"
+        case .workspaceDeleted: "A workspace was deleted"
+        case .workspaceSwitched: "The active workspace switched"
+        case .windowCreated: "A window was created"
+        case .windowClosed: "A window was closed"
+        case .windowFocused: "A window gained focus"
+        case .layerOpened: "A floating layer was opened"
+        case .layerClosed: "A floating layer was closed"
+        case .layerFocused: "A floating layer gained focus"
+        case .layerBoundsChanged: "A floating layer bounds changed"
+        case .blockCreated: "A block was created"
+        case .blockClosed: "A block was closed"
+        case .blockMoved: "A block was moved"
+        case .configReloaded: "Lua configuration reloaded"
+        case .configFailed: "Lua configuration reload failed"
+        case .keymapChanged: "Keymap bindings changed"
+        case .keymapModeChanged: "Active keymap mode changed"
+        }
+    }
+}
+
+// MARK: - Handshake & Session DTOs
+
+struct OMGControlProtocolRange: Codable, Equatable, Sendable {
+    var min: Int
+    var max: Int
+}
+
+struct OMGControlClientIdentity: Codable, Equatable, Sendable {
+    var kind: String
+    var name: String
+    var version: String?
+    var instance: String?
+}
+
+struct OMGControlHostInfo: Codable, Equatable, Sendable {
+    var appVersion: String
+    var channel: String
+
+    enum CodingKeys: String, CodingKey {
+        case channel
+        case appVersion = "app_version"
+    }
+}
+
+struct OMGControlLimits: Codable, Equatable, Sendable {
+    var maxFrameBytes: Int
+    var maxPendingEvents: Int
+
+    enum CodingKeys: String, CodingKey {
+        case maxFrameBytes = "max_frame_bytes"
+        case maxPendingEvents = "max_pending_events"
+    }
+}
+
+struct OMGControlClientHelloParams: Codable, Equatable, Sendable {
+    var `protocol`: OMGControlProtocolRange
+    var client: OMGControlClientIdentity
+    var token: String?
+    var capabilities: [String]?
+    var features: [String]?
+}
+
+struct OMGControlClientHelloResult: Codable, Equatable, Sendable {
+    var `protocol`: Int
+    var principal: OMGControlPrincipal
+    var granted: [String]
+    var host: OMGControlHostInfo
+    var limits: OMGControlLimits
+}
+
+struct OMGControlClientReadyParams: Codable, Equatable, Sendable {
+    var generation: UInt64?
+}
+
+struct OMGControlClientReadyResult: Codable, Equatable, Sendable {
+    var ok: Bool
+    var generation: UInt64?
+}
+
+struct OMGControlClientByeParams: Codable, Equatable, Sendable {
+    var reason: String?
+}
+
+struct OMGControlClientByeResult: Codable, Equatable, Sendable {
+    var ok: Bool
+}
+
+struct OMGControlCancelParams: Codable, Equatable, Sendable {
+    var id: OMGControlID
+}
+
+// MARK: - Events DTOs
+
+struct OMGControlEventFilter: Codable, Equatable, Sendable {
+    var paneID: String?
+    var tabID: String?
+    var windowID: String?
+    var workspaceID: String?
+    var layerID: String?
+    var blockID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case paneID = "pane_id"
+        case tabID = "tab_id"
+        case windowID = "window_id"
+        case workspaceID = "workspace_id"
+        case layerID = "layer_id"
+        case blockID = "block_id"
+    }
+
+    func matches(
+        paneID: String? = nil,
+        tabID: String? = nil,
+        windowID: String? = nil,
+        workspaceID: String? = nil,
+        layerID: String? = nil,
+        blockID: String? = nil
+    ) -> Bool {
+        if let expected = self.paneID, paneID != expected { return false }
+        if let expected = self.tabID, tabID != expected { return false }
+        if let expected = self.windowID, windowID != expected { return false }
+        if let expected = self.workspaceID, workspaceID != expected { return false }
+        if let expected = self.layerID, layerID != expected { return false }
+        if let expected = self.blockID, blockID != expected { return false }
+        return true
+    }
+}
+
+struct OMGControlTopologySnapshot: Codable, Equatable, Sendable {
+    var workspaces: [OMGControlWorkspaceInfo]
+    var windows: [OMGControlWindowInfo]
+    var tabs: [OMGControlTabInfo]
+    var panes: [OMGControlPaneInfo]
+}
+
+struct OMGControlEventsSubscribeParams: Codable, Equatable, Sendable {
+    var topics: [String]
+    var filter: OMGControlEventFilter?
+    var snapshot: Bool?
+}
+
+struct OMGControlEventsSubscribeResult: Codable, Equatable, Sendable {
+    var subscription: String
+    var seq: UInt64
+    var snapshot: OMGControlTopologySnapshot?
+}
+
+struct OMGControlEventsUnsubscribeParams: Codable, Equatable, Sendable {
+    var subscription: String
+}
+
+struct OMGControlEventsUnsubscribeResult: Codable, Equatable, Sendable {
+    var unsubscribed: Bool
+    var subscription: String
+}
+
+struct OMGControlEventsSnapshotParams: Codable, Equatable, Sendable {
+    var filter: OMGControlEventFilter?
+}
+
+struct OMGControlEventsSnapshotResult: Codable, Equatable, Sendable {
+    var seq: UInt64
+    var snapshot: OMGControlTopologySnapshot
+}
+
+struct OMGControlEventNotificationParams: Codable, Equatable, Sendable {
+    var subscription: String
+    var seq: UInt64
+    var topic: String
+    var tsMs: Int64
+    var data: OMGControlJSON
+
+    enum CodingKeys: String, CodingKey {
+        case subscription, seq, topic, data
+        case tsMs = "ts_ms"
+    }
+}
+
+struct OMGControlEventsOverflowParams: Codable, Equatable, Sendable {
+    var subscription: String
+    var dropped: Int
+    var lastSeq: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case subscription, dropped
+        case lastSeq = "last_seq"
+    }
+}
+
+// MARK: - API Discovery DTOs (`api.list` / `api.describe`)
+
+struct OMGControlAPIMethodDescriptor: Codable, Equatable, Sendable {
+    var name: String
+    var family: String
+    var capability: String?
+    var summary: String
+    var cancellable: Bool
+}
+
+struct OMGControlAPIEventDescriptor: Codable, Equatable, Sendable {
+    var topic: String
+    var family: String
+    var capability: String
+    var coalesceable: Bool
+    var summary: String
+}
+
+struct OMGControlAPICapabilityDescriptor: Codable, Equatable, Sendable {
+    var name: String
+    var risk: String
+    var summary: String
+}
+
+struct OMGControlAPIListParams: Codable, Equatable, Sendable {
+    var family: String?
+}
+
+struct OMGControlAPIListResult: Codable, Equatable, Sendable {
+    var `protocol`: Int
+    var methods: [OMGControlAPIMethodDescriptor]
+    var events: [OMGControlAPIEventDescriptor]
+    var capabilities: [OMGControlAPICapabilityDescriptor]
+}
+
+struct OMGControlAPIDescribeParams: Codable, Equatable, Sendable {
+    var name: String?
+    var method: String?
+    var topic: String?
+}
+
+struct OMGControlAPIDescribeResult: Codable, Equatable, Sendable {
+    var kind: String
+    var method: OMGControlAPIMethodDescriptor?
+    var event: OMGControlAPIEventDescriptor?
+    var capability: OMGControlAPICapabilityDescriptor?
+}
+
+// MARK: - Method Capability & API Catalog
+
+enum OMGControlAPICatalog {
+    /// Required capability for a v2 connection to invoke `method`, or `nil` if
+    /// always allowed on an authenticated connection.
+    static func requiredCapability(for method: OMGControlProtocol.Method) -> OMGControlCapability? {
+        switch method {
+        case .ping, .doctor, .clientHello, .clientReady, .clientBye, .apiList, .apiDescribe,
+             .workspaceList, .windowList, .tabList, .paneList:
+            return nil
+        case .eventsSubscribe, .eventsUnsubscribe, .eventsSnapshot, .paneEvents:
+            return .events
+        case .workspaceSwitch, .workspaceNew,
+             .windowNew, .windowFocus, .windowClose,
+             .tabNew, .tabFocus, .tabClose,
+             .paneSplit, .paneFocus, .paneClose, .paneZoom,
+             .quickTerminalToggle, .quickTerminalShow, .quickTerminalHide,
+             .editorOpen, .viewerOpen:
+            return .topologyWrite
+        case .paneRead:
+            return .paneRead
+        case .paneWait:
+            return .events
+        case .paneSend:
+            return .paneWrite
+        case .run:
+            return .topologyWrite
+        }
+    }
+
+    static func methodDescriptor(for method: OMGControlProtocol.Method) -> OMGControlAPIMethodDescriptor {
+        let name = method.rawValue
+        let family = name.contains(".") ? String(name.split(separator: ".").first ?? "") : name
+        let cancellable = (method == .paneWait || method == .run || method == .editorOpen)
+        return OMGControlAPIMethodDescriptor(
+            name: name,
+            family: family,
+            capability: requiredCapability(for: method)?.rawValue,
+            summary: methodSummary(for: method),
+            cancellable: cancellable
+        )
+    }
+
+    static func eventDescriptor(for topic: OMGControlEventTopic) -> OMGControlAPIEventDescriptor {
+        OMGControlAPIEventDescriptor(
+            topic: topic.rawValue,
+            family: topic.family,
+            capability: OMGControlCapability.events.rawValue,
+            coalesceable: topic.isCoalesceable,
+            summary: topic.summary
+        )
+    }
+
+    static func capabilityDescriptor(for capability: OMGControlCapability) -> OMGControlAPICapabilityDescriptor {
+        OMGControlAPICapabilityDescriptor(
+            name: capability.rawValue,
+            risk: capability.risk,
+            summary: capability.summary
+        )
+    }
+
+    static func list(family: String? = nil) -> OMGControlAPIListResult {
+        let allMethods = OMGControlProtocol.Method.allCases.map(methodDescriptor(for:))
+        let allEvents = OMGControlEventTopic.allCases.map(eventDescriptor(for:))
+        let allCapabilities = OMGControlCapability.allCases.map(capabilityDescriptor(for:))
+
+        let filteredMethods = family.map { fam in allMethods.filter { $0.family == fam } } ?? allMethods
+        let filteredEvents = family.map { fam in allEvents.filter { $0.family == fam } } ?? allEvents
+
+        return OMGControlAPIListResult(
+            protocol: OMGControlProtocol.protocolVersionV2,
+            methods: filteredMethods,
+            events: filteredEvents,
+            capabilities: allCapabilities
+        )
+    }
+
+    static func describe(name: String) -> OMGControlAPIDescribeResult? {
+        if let method = OMGControlProtocol.Method(rawValue: name) {
+            return OMGControlAPIDescribeResult(
+                kind: "method",
+                method: methodDescriptor(for: method),
+                event: nil,
+                capability: nil
+            )
+        }
+        if let topic = OMGControlEventTopic(rawValue: name) {
+            return OMGControlAPIDescribeResult(
+                kind: "event",
+                method: nil,
+                event: eventDescriptor(for: topic),
+                capability: nil
+            )
+        }
+        if let cap = OMGControlCapability(rawValue: name) {
+            return OMGControlAPIDescribeResult(
+                kind: "capability",
+                method: nil,
+                event: nil,
+                capability: capabilityDescriptor(for: cap)
+            )
+        }
+        return nil
+    }
+
+    private static func methodSummary(for method: OMGControlProtocol.Method) -> String {
+        switch method {
+        case .ping: "Check control-plane liveness and protocol version"
+        case .doctor: "Inspect host diagnostics, counts, and socket info"
+        case .clientHello: "Negotiate protocol v2, principal, capabilities, and limits"
+        case .clientReady: "Commit a loaded configuration generation"
+        case .clientBye: "Gracefully close a v2 control connection"
+        case .apiList: "List v2 methods, event topics, and capabilities"
+        case .apiDescribe: "Describe a v2 method, event topic, or capability"
+        case .eventsSubscribe: "Subscribe to control-plane event topics with optional filter and snapshot"
+        case .eventsUnsubscribe: "Cancel an active event subscription"
+        case .eventsSnapshot: "Fetch a topology snapshot and current event sequence number"
+        case .workspaceList: "List workspaces"
+        case .workspaceSwitch: "Switch the active workspace"
+        case .workspaceNew: "Create a new workspace"
+        case .windowList: "List terminal windows"
+        case .windowNew: "Create a new terminal window"
+        case .windowFocus: "Focus a terminal window"
+        case .windowClose: "Close a terminal window"
+        case .tabList: "List tabs"
+        case .tabNew: "Create a new tab"
+        case .tabFocus: "Focus a tab"
+        case .tabClose: "Close a tab"
+        case .paneList: "List terminal panes"
+        case .paneSplit: "Split a terminal pane"
+        case .paneFocus: "Focus a terminal pane"
+        case .paneClose: "Close a terminal pane"
+        case .paneZoom: "Toggle or set pane zoom state"
+        case .paneSend: "Send text or keys to a terminal pane"
+        case .paneRead: "Read terminal pane text"
+        case .paneWait: "Wait for a pane command finish, exit, or close"
+        case .paneEvents: "Legacy v1 pane event stream alias"
+        case .run: "Run a command in a new split, tab, or window"
+        case .quickTerminalToggle: "Toggle the quick terminal"
+        case .quickTerminalShow: "Show the quick terminal"
+        case .quickTerminalHide: "Hide the quick terminal"
+        case .editorOpen: "Open a file in the OMG editor"
+        case .viewerOpen: "Open a file or URL in the OMG viewer"
+        }
+    }
+}

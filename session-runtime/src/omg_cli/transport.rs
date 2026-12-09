@@ -12,9 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use super::protocol::{RpcError, RpcNotification, RpcRequest, RpcResponse, MAX_FRAME_BYTES};
+use super::protocol::{
+    capability, method, RpcError, RpcNotification, RpcRequest, RpcResponse, MAX_FRAME_BYTES,
+    PROTOCOL_VERSION_V2,
+};
 
 /// Darwin's `sockaddr_un.sun_path` holds 104 bytes including NUL.
 pub const MAX_SUN_PATH_BYTES: usize = 103;
@@ -71,6 +74,75 @@ pub fn support_directory_name(channel: &str) -> &'static str {
         "debug-pty" => "OMG Dev PTY",
         _ => "OMG",
     }
+}
+
+/// Config directory name under `~/.config/` matching `OhMyGhosttySettings.settingsFileURL`.
+pub fn config_directory_name(channel: &str) -> &'static str {
+    match normalize_channel(Some(channel)) {
+        "debug" => "oh-my-ghostty-dev",
+        "debug-workspace" => "oh-my-ghostty-dev-workspace",
+        "debug-pty" => "oh-my-ghostty-dev-pty",
+        _ => "oh-my-ghostty",
+    }
+}
+
+/// Compute channel-isolated `init.lua` path matching `OhMyGhosttySettings`.
+pub fn compute_init_lua_path(channel: &str, home: &Path) -> PathBuf {
+    home.join(".config")
+        .join(config_directory_name(channel))
+        .join("init.lua")
+}
+
+pub fn resolve_init_lua_path(opts: &ClientOptions) -> PathBuf {
+    let channel = detect_channel(opts);
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    compute_init_lua_path(channel, &home)
+}
+
+/// Locate the bundled/sibling `omg-lua` executable.
+/// Resolution order:
+/// 1. `OMG_LUA_BIN` environment override
+/// 2. Sibling `omg-lua` next to the current `omg` executable (or its canonical target)
+/// 3. Enclosing `.app` bundle `Contents/Resources/bin/omg-lua`
+/// 4. `omg-lua` on `PATH`
+pub fn resolve_lua_binary() -> Option<PathBuf> {
+    if let Some(override_bin) = non_empty_env("OMG_LUA_BIN") {
+        let p = PathBuf::from(override_bin);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(sibling) = exe.parent().map(|d| d.join("omg-lua")) {
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+        }
+        if let Ok(canon) = fs::canonicalize(&exe) {
+            if let Some(sibling) = canon.parent().map(|d| d.join("omg-lua")) {
+                if sibling.is_file() {
+                    return Some(sibling);
+                }
+            }
+        }
+        if let Some(app) = enclosing_app_bundle(&exe) {
+            let bundled = app.join("Contents/Resources/bin/omg-lua");
+            if bundled.is_file() {
+                return Some(bundled);
+            }
+        }
+    }
+    if let Some(paths) = env::var_os("PATH") {
+        for dir in env::split_paths(&paths) {
+            let candidate = dir.join("omg-lua");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
 pub fn bundle_identifier_for_channel(channel: &str) -> &'static str {
@@ -479,6 +551,168 @@ where
     // Stream notifications.
     loop {
         if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        match read_frame_line_timeout(&mut reader) {
+            Ok(ReadFrame::Line(raw)) => {
+                if raw.trim().is_empty() {
+                    continue;
+                }
+                let notif: RpcNotification = serde_json::from_str(&raw).map_err(|e| {
+                    TransportError::Protocol(format!("invalid notification frame: {e}"))
+                })?;
+                match on_event(notif) {
+                    Ok(true) => {}
+                    Ok(false) => return Ok(()),
+                    Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+                    Err(e) => return Err(TransportError::Io(format!("output failed: {e}"))),
+                }
+            }
+            Ok(ReadFrame::Timeout) => continue,
+            Ok(ReadFrame::Eof) => return Ok(()),
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Perform Control Plane v2 handshake (`client.hello`) + `events.subscribe` and stream notifications.
+#[allow(clippy::too_many_arguments)]
+pub fn stream_v2_events<FSnap, FEv>(
+    opts: &ClientOptions,
+    topics: &[String],
+    filter: Option<Value>,
+    snapshot: bool,
+    allow_launch: bool,
+    stop: Arc<AtomicBool>,
+    mut on_snapshot: FSnap,
+    mut on_event: FEv,
+) -> Result<(), TransportError>
+where
+    FSnap: FnMut(Value) -> io::Result<()>,
+    FEv: FnMut(RpcNotification) -> io::Result<bool>,
+{
+    let mut stream = connect(opts, allow_launch)?;
+
+    // 1. v2 client.hello handshake
+    let hello = RpcRequest::new(
+        1,
+        method::CLIENT_HELLO,
+        Some(json!({
+            "protocol": { "min": PROTOCOL_VERSION_V2, "max": PROTOCOL_VERSION_V2 },
+            "client": {
+                "kind": "cli",
+                "name": "omg",
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+            "capabilities": [capability::EVENTS],
+            "features": ["cancel"],
+        })),
+    );
+    let hello_line = hello.encode_line().map_err(TransportError::Protocol)?;
+    stream
+        .write_all(&hello_line)
+        .map_err(|e| TransportError::Io(format!("write failed: {e}")))?;
+
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+    let mut writer = stream
+        .try_clone()
+        .map_err(|e| TransportError::Io(format!("clone stream failed: {e}")))?;
+    let mut reader = BufReader::new(stream);
+
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        match read_frame_line_timeout(&mut reader) {
+            Ok(ReadFrame::Line(raw)) => {
+                let resp: RpcResponse = serde_json::from_str(&raw).map_err(|e| {
+                    TransportError::Protocol(format!("invalid client.hello response: {e}"))
+                })?;
+                if let Some(err) = resp.error {
+                    return Err(TransportError::Rpc(err));
+                }
+                break;
+            }
+            Ok(ReadFrame::Timeout) => continue,
+            Ok(ReadFrame::Eof) => {
+                return Err(TransportError::Io(
+                    "OMG closed the control connection during handshake".to_owned(),
+                ));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+
+    // 2. events.subscribe
+    let mut sub_params = serde_json::Map::new();
+    sub_params.insert("topics".to_owned(), json!(topics));
+    if let Some(f) = filter {
+        sub_params.insert("filter".to_owned(), f);
+    }
+    if snapshot {
+        sub_params.insert("snapshot".to_owned(), Value::Bool(true));
+    }
+    let sub_req = RpcRequest::new(2, method::EVENTS_SUBSCRIBE, Some(Value::Object(sub_params)));
+    let sub_line = sub_req.encode_line().map_err(TransportError::Protocol)?;
+    writer
+        .write_all(&sub_line)
+        .map_err(|e| TransportError::Io(format!("write failed: {e}")))?;
+
+    let mut subscription_id: Option<String> = None;
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        match read_frame_line_timeout(&mut reader) {
+            Ok(ReadFrame::Line(raw)) => {
+                let resp: RpcResponse = serde_json::from_str(&raw).map_err(|e| {
+                    TransportError::Protocol(format!("invalid subscribe response: {e}"))
+                })?;
+                if let Some(err) = resp.error {
+                    return Err(TransportError::Rpc(err));
+                }
+                if let Some(res) = resp.result {
+                    subscription_id = res
+                        .get("subscription")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    if snapshot {
+                        if let Some(snap) = res.get("snapshot").cloned() {
+                            match on_snapshot(snap) {
+                                Ok(()) => {}
+                                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+                                Err(e) => {
+                                    return Err(TransportError::Io(format!("output failed: {e}")))
+                                }
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+            Ok(ReadFrame::Timeout) => continue,
+            Ok(ReadFrame::Eof) => {
+                return Err(TransportError::Io(
+                    "OMG closed the control connection before subscribing".to_owned(),
+                ));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+
+    // 3. Stream notifications until EOF, SIGINT, or callback stop.
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            if let Some(sub_id) = subscription_id {
+                let unsub = RpcRequest::new(
+                    3,
+                    method::EVENTS_UNSUBSCRIBE,
+                    Some(json!({ "subscription": sub_id })),
+                );
+                if let Ok(line) = unsub.encode_line() {
+                    let _ = writer.write_all(&line);
+                }
+            }
             return Ok(());
         }
         match read_frame_line_timeout(&mut reader) {

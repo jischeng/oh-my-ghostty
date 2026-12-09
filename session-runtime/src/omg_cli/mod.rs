@@ -7,8 +7,9 @@ pub mod transport;
 use std::env;
 
 use commands::{
-    cmd_doctor, cmd_install_cli, cmd_open, cmd_pane, cmd_quick_terminal, cmd_run, cmd_ssh, cmd_tab,
-    cmd_version, cmd_window, cmd_workspace, parse_global_flags, GlobalContext,
+    cmd_api, cmd_config, cmd_do, cmd_doctor, cmd_events, cmd_install_cli, cmd_open, cmd_pane,
+    cmd_quick_terminal, cmd_run, cmd_ssh, cmd_tab, cmd_version, cmd_window, cmd_workspace,
+    parse_global_flags, GlobalContext,
 };
 
 pub const EXIT_OK: i32 = 0;
@@ -38,6 +39,10 @@ Commands:
   edit                Open files in the OMG editor
   view                Preview files or open URLs in OMG
   quick-terminal      Control the quick terminal (toggle, show, hide)
+  config              Manage Lua configuration (path, check, reload, status)
+  do                  Execute a one-shot Lua script via omg-lua
+  api                 Inspect or call Control Plane v2 APIs (list, describe, call)
+  events              Stream Control Plane v2 events
   session             Manage persistent sessions (alias: sessions)
   mobile              Manage mobile access
   ssh                 Connect over SSH with OMG pane handoff
@@ -98,6 +103,27 @@ Usage:
         Some("quick-terminal") => "\
 Usage:
   omg quick-terminal toggle|show|hide
+",
+        Some("config") => "\
+Usage:
+  omg config path
+  omg config check [path] [--live]
+  omg config reload
+  omg config status
+",
+        Some("do") => "\
+Usage:
+  omg do <script> [--action <name>] [--] [args...]
+",
+        Some("api") => "\
+Usage:
+  omg api list [--family <name>]
+  omg api describe <method>
+  omg api call <method> [json]
+",
+        Some("events") => "\
+Usage:
+  omg events [--topic <topic>...] [--topics <t1,t2>] [--snapshot] [--pane <id>] [--tab <id>] [--window <id>]
 ",
         Some("ssh") => "\
 Usage:
@@ -197,6 +223,10 @@ pub fn run(args: &[String]) -> i32 {
         "edit" | "+edit" => cmd_open(true, sub_args, &ctx),
         "view" | "+view" => cmd_open(false, sub_args, &ctx),
         "quick-terminal" => cmd_quick_terminal(sub_args, &ctx),
+        "config" => cmd_config(sub_args, &ctx),
+        "do" => cmd_do(sub_args, &ctx),
+        "api" => cmd_api(sub_args, &ctx),
+        "events" => cmd_events(sub_args, &ctx),
         "doctor" => cmd_doctor(sub_args, &ctx),
         "version" => cmd_version(sub_args, &ctx),
         "install-cli" => cmd_install_cli(sub_args, &ctx),

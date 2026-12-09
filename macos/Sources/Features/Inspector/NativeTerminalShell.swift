@@ -246,6 +246,9 @@ final class TerminalShellNativeView: NSView {
     private var wasSelectedInTabGroup = false
     private let transitionAnimator = ShellLayoutTransitionAnimator()
     private weak var activeResizeTransactionWindow: NSWindow?
+    private var resizeTransactionStartLeadingWidth: CGFloat?
+    private var resizeTransactionStartTrailingWidth: CGFloat?
+    private var resizeTransactionStartBoundsWidth: CGFloat?
     var animationsEnabledOverride: Bool?
     var isAnimatingTransition: Bool { transitionAnimator.isRunning }
     private var fillsCenterUntilSurfaceReady = false
@@ -504,6 +507,9 @@ final class TerminalShellNativeView: NSView {
 
         if activeResizeTransactionWindow == nil, let window {
             activeResizeTransactionWindow = window
+            resizeTransactionStartLeadingWidth = presentedLeadingWidth
+            resizeTransactionStartTrailingWidth = presentedTrailingWidth
+            resizeTransactionStartBoundsWidth = max(0, bounds.width)
             TerminalSurfaceResizeInteraction.begin(in: window)
         }
         if let window {
@@ -516,6 +522,7 @@ final class TerminalShellNativeView: NSView {
             } else {
                 activeTransitionFreezeTokens = TerminalSurfaceResizeInteraction.renewPostResizeRenderFreezeTokens(
                     activeTransitionFreezeTokens,
+                    in: window,
                     timeout: 0.50,
                     releaseOnPostResizeSettle: false
                 )
@@ -542,10 +549,6 @@ final class TerminalShellNativeView: NSView {
                     leading: self.presentedLeadingWidth
                 )
                 self.syncSidebarHiddenStates()
-                if let window = self.activeResizeTransactionWindow {
-                    TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: window)
-                }
-                self.releaseTransitionFreezeTokens()
                 self.applyLayoutSynchronously()
                 self.endResizeTransactionIfNeeded()
             }
@@ -570,12 +573,30 @@ final class TerminalShellNativeView: NSView {
     }
 
     private func endResizeTransactionIfNeeded() {
+        let startLeading = resizeTransactionStartLeadingWidth
+        let startTrailing = resizeTransactionStartTrailingWidth
+        let startBoundsWidth = resizeTransactionStartBoundsWidth
+        resizeTransactionStartLeadingWidth = nil
+        resizeTransactionStartTrailingWidth = nil
+        resizeTransactionStartBoundsWidth = nil
+
         guard let window = activeResizeTransactionWindow else {
             releaseTransitionFreezeTokens()
             return
         }
         activeResizeTransactionWindow = nil
-        TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: window)
+        let returnedToStartingWidths: Bool
+        if let startLeading, let startTrailing, let startBoundsWidth {
+            let currentBoundsWidth = max(0, bounds.width)
+            returnedToStartingWidths = abs(presentedLeadingWidth - startLeading) <= 0.5
+                && abs(presentedTrailingWidth - startTrailing) <= 0.5
+                && abs(currentBoundsWidth - startBoundsWidth) <= 0.5
+        } else {
+            returnedToStartingWidths = false
+        }
+        if !returnedToStartingWidths {
+            TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: window)
+        }
         releaseTransitionFreezeTokens()
         TerminalSurfaceResizeInteraction.end(in: window)
     }

@@ -404,29 +404,34 @@ extension Ghostty {
         /// `timeout` elapses, whichever comes first.
         @MainActor
         func waitForPostResizeSettle(since generation: UInt64, timeout: Duration) async {
-            guard postResizeSettleGeneration == generation, timeout > .zero else { return }
+            guard !Task.isCancelled, postResizeSettleGeneration == generation, timeout > .zero else { return }
             let waiterID = UUID()
             await withTaskCancellationHandler {
                 await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                    guard postResizeSettleGeneration == generation else {
+                    guard !Task.isCancelled, postResizeSettleGeneration == generation else {
                         continuation.resume()
                         return
                     }
                     var resumed = false
+                    var timeoutItem: DispatchWorkItem?
                     let resumeOnce: @MainActor () -> Void = { [weak self] in
                         guard !resumed else { return }
                         resumed = true
+                        timeoutItem?.cancel()
+                        timeoutItem = nil
                         self?.postResizeSettleWaiters.removeValue(forKey: waiterID)
                         continuation.resume()
                     }
-                    postResizeSettleWaiters[waiterID] = resumeOnce
-                    let timeoutSeconds = Double(timeout.components.seconds)
-                        + Double(timeout.components.attoseconds) / 1e18
-                    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, timeoutSeconds)) {
+                    let workItem = DispatchWorkItem {
                         MainActor.assumeIsolated {
                             resumeOnce()
                         }
                     }
+                    timeoutItem = workItem
+                    postResizeSettleWaiters[waiterID] = resumeOnce
+                    let timeoutSeconds = Double(timeout.components.seconds)
+                        + Double(timeout.components.attoseconds) / 1e18
+                    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, timeoutSeconds), execute: workItem)
                 }
             } onCancel: {
                 Task { @MainActor [weak self] in

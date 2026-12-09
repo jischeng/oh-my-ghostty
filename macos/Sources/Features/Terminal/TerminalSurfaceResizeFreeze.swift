@@ -36,17 +36,42 @@ extension TerminalSurfaceResizeInteraction {
     @MainActor
     static func renewPostResizeRenderFreezeTokens(
         _ tokens: [(surface: Ghostty.SurfaceView, token: UUID)],
+        in window: NSWindow? = nil,
         timeout: TimeInterval = 0.50,
         releaseOnPostResizeSettle: Bool = false
     ) -> [(surface: Ghostty.SurfaceView, token: UUID)] {
-        tokens.map { entry in
+        var renewed: [(surface: Ghostty.SurfaceView, token: UUID)] = []
+        var coveredSurfaces = Set<ObjectIdentifier>()
+        for entry in tokens {
             let token = entry.surface.renewOrAcquireRenderFreeze(
                 entry.token,
                 timeout: timeout,
                 releaseOnPostResizeSettle: releaseOnPostResizeSettle
             )
-            return (entry.surface, token)
+            renewed.append((entry.surface, token))
+            coveredSurfaces.insert(ObjectIdentifier(entry.surface))
         }
+        if let contentView = window?.contentView {
+            func visit(_ view: NSView) {
+                if let surface = view as? Ghostty.SurfaceView {
+                    let id = ObjectIdentifier(surface)
+                    if surface.requiresCommittedDockResize, !coveredSurfaces.contains(id) {
+                        let token = surface.acquireRenderFreeze(
+                            timeout: timeout,
+                            releaseOnPostResizeSettle: releaseOnPostResizeSettle
+                        )
+                        renewed.append((surface, token))
+                        coveredSurfaces.insert(id)
+                    }
+                    return
+                }
+                for subview in view.subviews {
+                    visit(subview)
+                }
+            }
+            visit(contentView)
+        }
+        return renewed
     }
 
     @MainActor

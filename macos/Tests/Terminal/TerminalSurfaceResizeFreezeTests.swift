@@ -132,6 +132,116 @@ struct TerminalSurfaceResizeFreezeTests {
         #expect(events == ["freeze", "resizeEnd"])
     }
 
+    @Test func nativeTerminalShellRapidToggleRenewsCoversNewSurfaceHandsOffAndSkipsRoundtripFreeze() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate)
+        let primary = try makeSurface(ghosttyApp: app.ghostty, remoteSSH: true)
+        let secondary = try makeSurface(ghosttyApp: app.ghostty, remoteSSH: true)
+        defer {
+            primary.releaseAllRenderFreezes()
+            secondary.releaseAllRenderFreezes()
+        }
+
+        let centerContainer = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        centerContainer.addSubview(primary)
+
+        let shell = TerminalShellNativeView(frame: NSRect(x: 0, y: 0, width: 1000, height: 600))
+        shell.animationsEnabledOverride = true
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = shell
+        defer { window.contentView = nil; window.close() }
+
+        var primaryEvents: [String] = []
+        var secondaryEvents: [String] = []
+        primary.onRenderFreezeChangeForTesting = { frozen in
+            primaryEvents.append(frozen ? "freeze" : "unfreeze")
+        }
+        secondary.onRenderFreezeChangeForTesting = { frozen in
+            secondaryEvents.append(frozen ? "freeze" : "unfreeze")
+        }
+        let endToken = NotificationCenter.default.addObserver(
+            forName: TerminalSurfaceResizeInteraction.didEnd,
+            object: window,
+            queue: nil
+        ) { _ in
+            primaryEvents.append("resizeEnd")
+        }
+        defer { NotificationCenter.default.removeObserver(endToken) }
+
+        func update(leadingVisible: Bool) {
+            shell.update(
+                leading: AnyView(Color.red),
+                center: AnyView(MountProbe(view: centerContainer)),
+                trailing: AnyView(Color.blue),
+                layout: .init(
+                    leadingWidth: 200,
+                    trailingWidth: 300,
+                    leadingVisible: leadingVisible,
+                    trailingVisible: false
+                )
+            )
+            shell.layoutSubtreeIfNeeded()
+        }
+
+        // Initial layout starts with leading sidebar visible (width 200).
+        update(leadingVisible: true)
+        #expect(primaryEvents.isEmpty)
+        #expect(secondaryEvents.isEmpty)
+
+        // 1. Rapid Cmd+B roundtrip (hide -> mid-slide add split -> show) returns to exact starting width:
+        //    - primary stays continuously frozen during reversal (no 1 -> 0 -> 1 gap)
+        //    - newly added secondary surface is frozen on renewal
+        //    - completion back at starting widths releases immediately without acquiring 220ms post-resize freeze.
+        let t0 = CACurrentMediaTime()
+        update(leadingVisible: false)
+        #expect(primaryEvents == ["freeze"])
+        shell.stepTransitionForTesting(now: t0 + 0.05)
+
+        // Mid-transition split adds secondary surface to window.
+        centerContainer.addSubview(secondary)
+        let t1 = CACurrentMediaTime()
+        update(leadingVisible: true)
+        #expect(primaryEvents == ["freeze"])
+        #expect(secondaryEvents == ["freeze"])
+
+        // Even if a redraw settle arrives mid-slide, non-settling transition tokens keep both frozen.
+        primary.handlePostResizeRedrawSettled()
+        secondary.handlePostResizeRedrawSettled()
+        #expect(primaryEvents == ["freeze"])
+        #expect(secondaryEvents == ["freeze"])
+
+        // Completing the roundtrip back to starting widths unfreezes immediately (no 220ms wait).
+        shell.stepTransitionForTesting(now: t1 + 0.25)
+        #expect(primaryEvents == ["freeze", "unfreeze", "resizeEnd"])
+        #expect(secondaryEvents == ["freeze", "unfreeze"])
+
+        // 2. Width-changing rapid toggle (hide -> show -> hide) hands off seamlessly to a single
+        //    post-resize freeze that releases immediately upon handlePostResizeRedrawSettled().
+        primaryEvents.removeAll()
+        secondaryEvents.removeAll()
+        let t2 = CACurrentMediaTime()
+        update(leadingVisible: false)
+        shell.stepTransitionForTesting(now: t2 + 0.04)
+        let t3 = CACurrentMediaTime()
+        update(leadingVisible: true)
+        shell.stepTransitionForTesting(now: t3 + 0.04)
+        let t4 = CACurrentMediaTime()
+        update(leadingVisible: false)
+        shell.stepTransitionForTesting(now: t4 + 0.25)
+        #expect(primaryEvents == ["freeze", "resizeEnd"])
+        #expect(secondaryEvents == ["freeze"])
+
+        primary.handlePostResizeRedrawSettled()
+        secondary.handlePostResizeRedrawSettled()
+        #expect(primaryEvents == ["freeze", "resizeEnd", "unfreeze"])
+        #expect(secondaryEvents == ["freeze", "unfreeze"])
+    }
+
     @Test func sidebarResizeInteractionFreezesCommittedSurfaceBeforeResizeEnd() async throws {
         let app = try #require(NSApp.delegate as? AppDelegate)
         let surface = try makeSurface(ghosttyApp: app.ghostty, remoteSSH: true)
@@ -248,7 +358,37 @@ struct TerminalSurfaceResizeFreezeTests {
         primary.releaseAllRenderFreezes()
         events.removeAll()
 
-        // 4. closing a sibling freezes surviving committed surfaces.
+        // 4. toggleSplitZoom freezes committed surfaces before zoom/unzoom.
+        NotificationCenter.default.post(name: Ghostty.Notification.didToggleSplitZoom, object: primary)
+        #expect(events == ["freeze"])
+        #expect(controller.surfaceTree.zoomed != nil)
+        primary.releaseAllRenderFreezes()
+        events.removeAll()
+
+        // 5. focusSplit while zoomed freezes committed surfaces before zoom changes.
+        NotificationCenter.default.post(
+            name: Ghostty.Notification.ghosttyFocusSplit,
+            object: primary,
+            userInfo: [Ghostty.Notification.SplitDirectionKey: Ghostty.SplitFocusDirection.next]
+        )
+        #expect(events == ["freeze"])
+        primary.releaseAllRenderFreezes()
+        events.removeAll()
+
+        // 6. resizeSplit freezes committed surfaces before resizing the split tree.
+        NotificationCenter.default.post(
+            name: Ghostty.Notification.didResizeSplit,
+            object: primary,
+            userInfo: [
+                Ghostty.Notification.ResizeSplitDirectionKey: Ghostty.SplitResizeDirection.right,
+                Ghostty.Notification.ResizeSplitAmountKey: UInt16(10),
+            ]
+        )
+        #expect(events == ["freeze"])
+        primary.releaseAllRenderFreezes()
+        events.removeAll()
+
+        // 7. closing a sibling freezes surviving committed surfaces.
         controller.closeSurface(split, withConfirmation: false)
         #expect(events == ["freeze"])
     }

@@ -974,7 +974,7 @@ struct QuickInputDraftBridgeTests {
             TerminalController.quickInputImportFreezeSettleDelay(
                 dockedSlideRemaining: 0,
                 pendingDockedOpen: true
-            ) == .milliseconds(385)
+            ) == .milliseconds(330)
         )
         #expect(
             TerminalController.quickInputImportFreezeSettleDelay(

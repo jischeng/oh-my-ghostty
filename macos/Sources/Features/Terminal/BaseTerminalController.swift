@@ -463,7 +463,6 @@ class BaseTerminalController: NSWindowController,
             return nil
         }
 
-        TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: surfaceTree)
         replaceSurfaceTree(
             newTree,
             moveFocusTo: newView,
@@ -735,8 +734,8 @@ class BaseTerminalController: NSWindowController,
             removed.releaseAllRenderFreezes()
             OMGControlService.shared.notifyPaneClosed(paneID: removed.id)
         }
-        TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: newTree)
         guard registerUndo else {
+            TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: newTree)
             surfaceTree = newTree
             if let nextFocusedSurface {
                 DispatchQueue.main.async {
@@ -766,6 +765,7 @@ class BaseTerminalController: NSWindowController,
     ) {
         // Setup our new split tree
         let oldTree = surfaceTree
+        TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: newTree)
         surfaceTree = newTree
         if let newView {
             DispatchQueue.main.async {
@@ -783,6 +783,7 @@ class BaseTerminalController: NSWindowController,
             withTarget: self,
             expiresAfter: undoExpiration
         ) { target in
+            TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: oldTree)
             target.surfaceTree = oldTree
             if let oldView {
                 DispatchQueue.main.async {
@@ -952,6 +953,7 @@ class BaseTerminalController: NSWindowController,
         }
 
         if surfaceTree.zoomed != nil {
+            TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: surfaceTree)
             if derivedConfig.splitPreserveZoom.contains(.navigation) {
                 surfaceTree = SplitTree(
                     root: surfaceTree.root,
@@ -975,12 +977,14 @@ class BaseTerminalController: NSWindowController,
         // Toggle the zoomed state
         if surfaceTree.zoomed == targetNode {
             // Already zoomed, unzoom it
+            TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: surfaceTree)
             surfaceTree = SplitTree(root: surfaceTree.root, zoomed: nil)
         } else {
             // We require that the split tree have splits
             guard surfaceTree.isSplit else { return }
 
             // Not zoomed or different node zoomed, zoom this node
+            TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: surfaceTree)
             surfaceTree = SplitTree(root: surfaceTree.root, zoomed: targetNode)
         }
 
@@ -1021,7 +1025,9 @@ class BaseTerminalController: NSWindowController,
 
         // Perform the resize using the new SplitTree resize method
         do {
-            surfaceTree = try surfaceTree.resizing(node: targetNode, by: amount, in: spatialDirection, with: bounds)
+            let resizedTree = try surfaceTree.resizing(node: targetNode, by: amount, in: spatialDirection, with: bounds)
+            TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: surfaceTree)
+            surfaceTree = resizedTree
         } catch {
             Ghostty.logger.warning("failed to resize split: \(error, privacy: .public)")
         }

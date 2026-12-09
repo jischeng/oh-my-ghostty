@@ -106,7 +106,7 @@ extension TerminalController {
         let slideRemainingMs: Int = if dockedSlideRemaining > 0 {
             Int((dockedSlideRemaining * 1000).rounded(.up))
         } else if pendingDockedOpen {
-            Int((ShellLayoutTransitionAnimator.defaultDuration * 1000).rounded())
+            Int((AgentQuickInputDockContainer.Container.transitionDuration * 1000).rounded())
         } else {
             0
         }
@@ -132,32 +132,45 @@ extension TerminalController {
     ) async {
         let settleDelay = quickInputImportSettleDelay(for: surface)
         guard settleDelay > .zero else { return }
-        let settleGeneration = surface.postResizeSettleGeneration
         let settleSeconds = Double(settleDelay.components.seconds)
             + Double(settleDelay.components.attoseconds) / 1e18
-        freezeToken = surface.renewOrAcquireRenderFreeze(
-            freezeToken,
-            timeout: settleSeconds + 0.05,
-            releaseOnPostResizeSettle: true
-        )
         let dockContainer = surface.enclosingDockContainer()
         let slideRemaining = dockContainer?.remainingDockedTransitionDuration ?? 0
         let pendingDockedOpen = slideRemaining == 0 && (dockContainer?.isPendingDockedOpen ?? false)
         let slideRemainingMs: Int = if slideRemaining > 0 {
             Int((slideRemaining * 1000).rounded(.up))
         } else if pendingDockedOpen {
-            Int((ShellLayoutTransitionAnimator.defaultDuration * 1000).rounded())
+            Int((AgentQuickInputDockContainer.Container.transitionDuration * 1000).rounded())
         } else {
             0
         }
         if slideRemainingMs > 0 {
+            freezeToken = surface.renewOrAcquireRenderFreeze(
+                freezeToken,
+                timeout: settleSeconds + 0.05,
+                releaseOnPostResizeSettle: false
+            )
             try? await Task.sleep(for: .milliseconds(slideRemainingMs))
             guard !Task.isCancelled else { return }
             let postCommitSettle = settleDelay - .milliseconds(slideRemainingMs)
             if postCommitSettle > .zero {
+                let postCommitSeconds = Double(postCommitSettle.components.seconds)
+                    + Double(postCommitSettle.components.attoseconds) / 1e18
+                let settleGeneration = surface.postResizeSettleGeneration
+                freezeToken = surface.renewOrAcquireRenderFreeze(
+                    freezeToken,
+                    timeout: postCommitSeconds + 0.05,
+                    releaseOnPostResizeSettle: true
+                )
                 await surface.waitForPostResizeSettle(since: settleGeneration, timeout: postCommitSettle)
             }
         } else {
+            let settleGeneration = surface.postResizeSettleGeneration
+            freezeToken = surface.renewOrAcquireRenderFreeze(
+                freezeToken,
+                timeout: settleSeconds + 0.05,
+                releaseOnPostResizeSettle: true
+            )
             await surface.waitForPostResizeSettle(since: settleGeneration, timeout: settleDelay)
         }
     }

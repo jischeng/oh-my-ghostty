@@ -7,8 +7,8 @@ use std::rc::Rc;
 use control_protocol::{
     capability, error_code, method, CancelParams, ClientByeParams, ClientHelloParams, ClientInfo,
     ClientReadyParams, EventNotificationParams, EventsOverflowParams, EventsSnapshotParams,
-    EventsSubscribeParams, EventsSubscribeResult, EventsUnsubscribeParams, ProtocolRange, RpcError,
-    RpcId, RpcRequest, PROTOCOL_VERSION_V2,
+    EventsSubscribeParams, EventsSubscribeResult, EventsUnsubscribeParams, KeybindingInvokeParams,
+    ProtocolRange, RpcError, RpcId, RpcRequest, PROTOCOL_VERSION_V2,
 };
 use mlua::{Lua, LuaSerdeExt, MultiValue, Value};
 use serde_json::{json, Value as JsonValue};
@@ -237,6 +237,24 @@ pub async fn run_serve_with_options(
                     args.instance, err.message
                 );
             }
+        }
+    }
+
+    // 4b. Apply keymap (bindings, unbinds, modes) before client.ready
+    if instance_kind == InstanceKind::User {
+        let keymap_params = serde_json::to_value(state.keymap.snapshot(args.generation))
+            .map_err(|e| format!("failed to encode keymap.apply: {e}"))?;
+        if let Err(err) = peer.call(method::KEYMAP_APPLY, Some(keymap_params)).await {
+            if err.code == error_code::UNAVAILABLE || err.code == error_code::GENERATION_CONFLICT {
+                return Err(format!(
+                    "keymap.apply failed ({}): {}",
+                    err.code, err.message
+                ));
+            }
+            eprintln!(
+                "[omg-lua:{}][warn] keymap.apply failed ({}): {}",
+                args.instance, err.code, err.message
+            );
         }
     }
 
@@ -728,8 +746,74 @@ fn handle_server_notification(
                 }
             }
         }
+        method::KEYBINDING_INVOKE => {
+            if let Some(params) = notif.params {
+                if let Ok(inv) = serde_json::from_value::<KeybindingInvokeParams>(params) {
+                    dispatch_keybinding_invoke(lua, peer, state, inv);
+                }
+            }
+        }
         _ => {}
     }
+}
+
+fn dispatch_keybinding_invoke(
+    lua: &Lua,
+    peer: &RpcPeer,
+    state: &Rc<RuntimeState>,
+    inv: KeybindingInvokeParams,
+) {
+    let Some(cb_key) = state.keymap.get_callback(&inv.callback_id) else {
+        eprintln!(
+            "[omg-lua:{}][warn] keybinding.invoke unknown callback_id `{}`",
+            state.instance, inv.callback_id
+        );
+        return;
+    };
+
+    let task = state.exec_ctx.new_task(TaskKind::Action);
+    let budget = state.exec_ctx.action_wall_budget.get();
+    crate::sandbox::spawn_budget_watchdog(task.clone(), budget);
+
+    let lua_c = lua.clone();
+    let peer_c = peer.clone();
+    let state_c = state.clone();
+    let mut ctx_json = inv.ctx.unwrap_or_else(|| json!({ "origin": "key" }));
+    if let (Some(key_str), Some(obj)) = (&inv.key, ctx_json.as_object_mut()) {
+        obj.entry("key".to_owned())
+            .or_insert_with(|| JsonValue::String(key_str.clone()));
+        obj.entry("origin".to_owned())
+            .or_insert_with(|| JsonValue::String("key".to_owned()));
+    }
+    let callback_id = inv.callback_id;
+
+    state.inc_active_tasks();
+    tokio::task::spawn_local(async move {
+        let ctx_val = lua_c.to_value(&ctx_json).unwrap_or(Value::Nil);
+        let mut call_args = MultiValue::new();
+        call_args.push_back(ctx_val);
+
+        let res = run_lua_func_async(&lua_c, &state_c.exec_ctx, &task, &cb_key, call_args).await;
+        task.mark_finished();
+        if task.is_cancelled() {
+            if let Some(in_flight_id) = task.take_in_flight_rpc() {
+                peer_c.cancel_outbound(in_flight_id);
+            }
+            let reason = task
+                .cancel_reason()
+                .unwrap_or_else(|| "cancelled".to_owned());
+            eprintln!(
+                "[omg-lua:{}][warn] keybinding callback `{callback_id}` aborted: {reason}",
+                state_c.instance
+            );
+        } else if let Err(err) = res {
+            eprintln!(
+                "[omg-lua:{}][error] keybinding callback `{callback_id}` failed: {err}",
+                state_c.instance
+            );
+        }
+        state_c.dec_active_tasks();
+    });
 }
 
 fn trigger_resync(

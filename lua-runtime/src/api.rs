@@ -16,6 +16,7 @@ use crate::exec::{
     send_signal_to_group, ExecOptions, SpawnedProcess, DEFAULT_EXEC_TIMEOUT,
     DEFAULT_MAX_OUTPUT_BYTES, HARD_MAX_OUTPUT_BYTES,
 };
+use crate::keymap::{register_keymap_api, KeymapState};
 use crate::sandbox::{
     run_lua_func_async, ExecContext, InstanceKind, TaskHandle, TaskKind, CANCELLED_ERROR_PREFIX,
 };
@@ -95,6 +96,7 @@ pub struct RuntimeState {
     pub state_store: RefCell<StateStore>,
     pub actions: RefCell<HashMap<String, RegisteredAction>>,
     pub action_order: RefCell<Vec<String>>,
+    pub keymap: KeymapState,
     pub event_handlers: RefCell<Vec<EventHandler>>,
     next_event_id: Cell<u64>,
     pub timers: RefCell<HashMap<u64, oneshot::Sender<()>>>,
@@ -130,6 +132,7 @@ impl RuntimeState {
             state_store: RefCell::new(state_store),
             actions: RefCell::new(HashMap::new()),
             action_order: RefCell::new(Vec::new()),
+            keymap: KeymapState::new(),
             event_handlers: RefCell::new(Vec::new()),
             next_event_id: Cell::new(1),
             timers: RefCell::new(HashMap::new()),
@@ -207,11 +210,11 @@ pub fn make_lua_error(
     Ok(MultiValue::from_vec(vec![Value::Nil, Value::Table(tbl)]))
 }
 
-fn rpc_err_to_lua(lua: &Lua, err: &RpcError) -> mlua::Result<MultiValue> {
+pub(crate) fn rpc_err_to_lua(lua: &Lua, err: &RpcError) -> mlua::Result<MultiValue> {
     make_lua_error(lua, &err.code.to_string(), err.message.clone())
 }
 
-fn caller_location(lua: &Lua) -> String {
+pub(crate) fn caller_location(lua: &Lua) -> String {
     lua.inspect_stack(1)
         .map(|debug| {
             let source = debug
@@ -237,6 +240,7 @@ pub fn register_omg_api(lua: &Lua, state: Rc<RuntimeState>) -> mlua::Result<()> 
     let omg = lua.create_table()?;
 
     register_action_api(lua, &omg, state.clone())?;
+    register_keymap_api(lua, &omg, state.clone())?;
     register_events_api(lua, &omg, state.clone())?;
     register_ui_api(lua, &omg, state.clone())?;
     register_exec_api(lua, &omg, state.clone())?;

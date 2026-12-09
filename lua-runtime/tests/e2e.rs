@@ -169,8 +169,9 @@ end)
             )
             .unwrap();
 
-            // 2. Expect 4 action.register requests, then client.ready { generation: 7 }, then events.subscribe
+            // 2. Expect 4 action.register requests, keymap.apply, client.ready { generation: 7 }, then events.subscribe
             let mut registered = Vec::new();
+            let mut saw_keymap_apply = false;
             let mut saw_ready = false;
             let mut sub_topics: Option<Vec<String>> = None;
 
@@ -184,6 +185,13 @@ end)
                         let p = req.params.unwrap();
                         assert_eq!(p["generation"], 7);
                         registered.push(p["name"].as_str().unwrap().to_owned());
+                        host.reply(req.id, json!({ "ok": true })).unwrap();
+                    }
+                    method::KEYMAP_APPLY => {
+                        assert!(!saw_ready, "keymap.apply must arrive before client.ready");
+                        let p = req.params.unwrap();
+                        assert_eq!(p["generation"], 7);
+                        saw_keymap_apply = true;
                         host.reply(req.id, json!({ "ok": true })).unwrap();
                     }
                     method::CLIENT_READY => {
@@ -208,6 +216,7 @@ end)
                 }
             }
 
+            assert!(saw_keymap_apply);
             assert!(saw_ready);
             assert_eq!(
                 registered,
@@ -548,6 +557,222 @@ omg.action{
                 serde_json::from_str(&fs::read_to_string(state_dir.join("user.json")).unwrap())
                     .unwrap();
             assert_eq!(persisted["greeted"], "alice");
+
+            let _ = fs::remove_dir_all(&dir);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn e2e_keymap_apply_keybinding_invoke_modes_and_offline_check() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let dir = temp_test_dir("keymap");
+            let sock = dir.join("v1.sock");
+            let init_lua = dir.join("init.lua");
+
+            fs::write(
+                &init_lua,
+                r#"
+-- Modes
+omg.mode{
+  name = "resize",
+  exclusive = true,
+  on_enter = function(ctx)
+    omg.ui.notify{ title = "entered_resize", body = tostring(ctx.origin) }
+  end,
+  on_exit = function(ctx)
+    omg.ui.notify{ title = "exited_resize", body = tostring(ctx.origin) }
+  end,
+}
+
+-- Mode binding rejecting fn (partial error: warns and continues)
+local ok_mode_fn, err_mode_fn = omg.bind("resize/left", function() end)
+assert(not ok_mode_fn and err_mode_fn ~= nil)
+
+-- Valid mode binding with action
+assert(omg.bind("resize/left", "pane.resize", { direction = "left", amount = 5 }))
+
+-- Sequence vs single-key conflict: later wins + warning
+assert(omg.bind("ctrl+b", "pane.zoom"))
+assert(omg.bind("ctrl+b>c", "tab.new", { cwd = "/tmp" }, { when = "terminal" }))
+
+-- Function binding (gets callback_id)
+assert(omg.bind("super+shift+k", function(ctx)
+  local enter_res = omg.mode.enter{ name = "resize", once = true }
+  assert(enter_res and enter_res.ok)
+  local exit_res = omg.mode.exit()
+  assert(exit_res and exit_res.ok)
+  omg.ui.notify{ title = "kb_ran", body = tostring(ctx.key) }
+end, { when = "any", passthrough = true }))
+
+-- Function binding that hangs to verify CPU budget abort on keybinding.invoke
+assert(omg.bind("cmd+shift+h", function()
+  while true do end
+end))
+
+-- Unbind a default key
+assert(omg.unbind("cmd+1"))
+
+-- Introspection helpers
+assert(#omg.bindings() == 4)
+assert(#omg.modes() == 1)
+"#,
+            )
+            .unwrap();
+
+            // 1. Offline check reports the 2 warnings (mode fn + prefix conflict) cleanly
+            let report = run_check(&CheckArgs {
+                path: init_lua.clone(),
+                resources_lua: None,
+            })
+            .await
+            .unwrap();
+            assert_eq!(report.diagnostics.len(), 2, "got {:?}", report.diagnostics);
+            assert!(report.diagnostics[0]
+                .message
+                .contains("cannot bind a Lua function"));
+            assert!(report.diagnostics[1]
+                .message
+                .contains("conflicts with earlier `ctrl+b`"));
+
+            // 2. Serve: verify keymap.apply arrives BEFORE client.ready and keybinding.invoke runs callbacks
+            let listener = UnixListener::bind(&sock).unwrap();
+            let serve_args = ServeArgs {
+                socket: sock.clone(),
+                config: init_lua.clone(),
+                instance: "user".to_owned(),
+                generation: 11,
+                token: None,
+                state_dir: None,
+                resources_lua: None,
+            };
+
+            let serve_handle = tokio::task::spawn_local(async move {
+                run_serve_with_options(&serve_args, fast_peer_config(), false).await
+            });
+
+            let (stream, _) = listener.accept().await.unwrap();
+            let (host, mut rx) = RpcPeer::from_stream(stream, fast_peer_config());
+
+            // client.hello
+            let hello = match rx.recv().await.unwrap() {
+                IncomingMessage::Request(r) => r,
+                other => panic!("expected hello, got {other:?}"),
+            };
+            assert_eq!(hello.method, method::CLIENT_HELLO);
+            host.reply(
+                hello.id,
+                json!({
+                    "protocol": 2,
+                    "principal": { "kind": "user" },
+                    "granted": ["events", "actions", "ui.prompt"],
+                    "host": { "app_version": "0.27.0", "channel": "dev" },
+                    "limits": { "max_frame_bytes": 1048576, "max_pending_events": 4096 }
+                }),
+            )
+            .unwrap();
+
+            // Expect keymap.apply BEFORE client.ready
+            let km_req = match rx.recv().await.unwrap() {
+                IncomingMessage::Request(r) => r,
+                other => panic!("expected keymap.apply, got {other:?}"),
+            };
+            assert_eq!(km_req.method, method::KEYMAP_APPLY);
+            let km = km_req.params.unwrap();
+            assert_eq!(km["generation"], 11);
+            let bindings = km["bindings"].as_array().unwrap();
+            assert_eq!(bindings.len(), 4);
+            assert_eq!(bindings[0]["key"], "resize/left");
+            assert_eq!(bindings[1]["key"], "ctrl+b>c");
+            assert_eq!(bindings[1]["when"], "terminal");
+            assert_eq!(bindings[2]["key"], "cmd+shift+k");
+            assert_eq!(bindings[2]["when"], "any");
+            assert_eq!(bindings[2]["passthrough"], true);
+            let kb_cb_id = bindings[2]["callback_id"].as_str().unwrap().to_owned();
+            let hang_cb_id = bindings[3]["callback_id"].as_str().unwrap().to_owned();
+            assert_eq!(km["unbinds"].as_array().unwrap()[0]["key"], "cmd+1");
+            assert_eq!(km["modes"].as_array().unwrap()[0]["name"], "resize");
+            assert_eq!(km["modes"].as_array().unwrap()[0]["exclusive"], true);
+            host.reply(km_req.id, json!({ "ok": true })).unwrap();
+
+            // Expect client.ready
+            let ready_req = match rx.recv().await.unwrap() {
+                IncomingMessage::Request(r) => r,
+                other => panic!("expected client.ready, got {other:?}"),
+            };
+            assert_eq!(ready_req.method, method::CLIENT_READY);
+            assert_eq!(ready_req.params.unwrap()["generation"], 11);
+            host.reply(ready_req.id, json!({ "ok": true })).unwrap();
+
+            // Trigger hanging keybinding callback -> aborted by CPU budget, runtime stays alive
+            host.notify(
+                method::KEYBINDING_INVOKE,
+                Some(json!({ "callback_id": hang_cb_id, "key": "cmd+shift+h" })),
+            )
+            .unwrap();
+
+            // Trigger healthy keybinding callback -> calls mode.enter, mode.exit, ui.notify
+            host.notify(
+                method::KEYBINDING_INVOKE,
+                Some(json!({
+                    "callback_id": kb_cb_id,
+                    "key": "cmd+shift+k",
+                    "ctx": { "origin": "key", "pane_id": "p1" }
+                })),
+            )
+            .unwrap();
+
+            let enter_req = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let enter_req = match enter_req {
+                IncomingMessage::Request(r) => r,
+                other => panic!("expected mode.enter, got {other:?}"),
+            };
+            assert_eq!(enter_req.method, method::MODE_ENTER);
+            assert_eq!(
+                enter_req.params.unwrap(),
+                json!({ "name": "resize", "once": true })
+            );
+            host.reply(enter_req.id, json!({ "ok": true })).unwrap();
+
+            let exit_req = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let exit_req = match exit_req {
+                IncomingMessage::Request(r) => r,
+                other => panic!("expected mode.exit, got {other:?}"),
+            };
+            assert_eq!(exit_req.method, method::MODE_EXIT);
+            assert_eq!(exit_req.params.unwrap(), json!({ "all": false }));
+            host.reply(exit_req.id, json!({ "ok": true })).unwrap();
+
+            let notify_req = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let notify_req = match notify_req {
+                IncomingMessage::Request(r) => r,
+                other => panic!("expected ui.notify, got {other:?}"),
+            };
+            assert_eq!(notify_req.method, method::UI_NOTIFY);
+            let np = notify_req.params.unwrap();
+            assert_eq!(np["title"], "kb_ran");
+            assert_eq!(np["body"], "cmd+shift+k");
+            host.reply(notify_req.id, json!({ "ok": true })).unwrap();
+
+            host.close();
+            drop(host);
+            drop(rx);
+            let res = tokio::time::timeout(Duration::from_secs(3), serve_handle)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(res.is_ok(), "serve should exit cleanly: {res:?}");
 
             let _ = fs::remove_dir_all(&dir);
         })

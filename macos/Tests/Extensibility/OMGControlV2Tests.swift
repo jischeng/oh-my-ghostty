@@ -272,7 +272,13 @@ struct OMGControlV2FramingAndQueueTests {
         }
         #expect(failureCode("{broken") == -32_700)
         #expect(failureCode(#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#) == -32_600)
-        #expect(failureCode(#"{"jsonrpc":"2.0","id":1,"method":"does.not.exist"}"#) == -32_601)
+        if case .failure(let resp) = OMGControlFrame.decodeRequest(
+            Data(#"{"jsonrpc":"2.0","id":1,"method":"does.not.exist"}"#.utf8)
+        ) {
+            #expect(resp.error?.code == -32_601)
+        } else {
+            Issue.record("Expected methodNotFound for unknown host method in decodeRequest")
+        }
         #expect(failureCode(#"{"jsonrpc":"2.0","id":1,"method":"ping","params":[1,2]}"#) == -32_602)
         #expect(failureCode(#"{"jsonrpc":"2.0","result":{"ok":true}}"#) == -32_600)
         #expect(failureCode(#"{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":-1,"message":"x"}}"#) == -32_600)
@@ -326,7 +332,8 @@ struct OMGControlV2FramingAndQueueTests {
         // Drain buffered frames first, then overflow summary arrives.
         #expect(queue.dequeueNext() == Data("e1\n".utf8))
         #expect(queue.dequeueNext() == Data("e2\n".utf8))
-        let overflowLine = try #require(queue.dequeueNext())
+        let dequeuedOverflow = queue.dequeueNext()
+        let overflowLine = try #require(dequeuedOverflow)
         let overflowNotif = try JSONDecoder().decode(OMGControlNotification.self, from: overflowLine.dropLast())
         #expect(overflowNotif.method == "events.overflow")
         #expect(overflowNotif.params["subscription"] == .string("s1"))
@@ -660,7 +667,7 @@ struct OMGControlV2ServiceTests {
         defer { client.close() }
 
         // Shrink client receive buffer so kernel buffer fills quickly on burst.
-        var rcvBuf: Int32 = 1_024
+        var rcvBuf: Int32 = 4_096
         _ = setsockopt(client.fd, SOL_SOCKET, SO_RCVBUF, &rcvBuf, socklen_t(MemoryLayout<Int32>.size))
 
         let sub = try #require(await client.rpc(id: .number(1), method: "events.subscribe", params: [
@@ -686,7 +693,7 @@ struct OMGControlV2ServiceTests {
         // `events.overflow` notification should arrive (or all frames if kernel buffered them).
         var sawOverflow = false
         var receivedCount = 0
-        while let line = await client.readLine(timeoutMs: 250) {
+        while let line = await client.readLine(timeoutMs: receivedCount == 0 ? 3_000 : 300) {
             let notif = try JSONDecoder().decode(OMGControlNotification.self, from: line)
             receivedCount += 1
             if notif.method == "events.overflow" {

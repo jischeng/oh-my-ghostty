@@ -394,9 +394,6 @@ enum OMGControlFrame {
                 }
             }
             if let id = envelope.id {
-                guard OMGControlProtocol.Method(rawValue: method) != nil else {
-                    return .failure(.failure(id, .methodNotFound(method)))
-                }
                 return .success(.request(OMGControlRequest(
                     id: id,
                     method: method,
@@ -436,6 +433,9 @@ enum OMGControlFrame {
         case .failure(let response):
             return .failure(response)
         case .success(.request(let request)):
+            guard request.typedMethod != nil else {
+                return .failure(.failure(request.id, .methodNotFound(request.method)))
+            }
             return .success(request)
         case .success(.notification):
             return .failure(.failure(nil, .invalidRequest("A request needs an id")))

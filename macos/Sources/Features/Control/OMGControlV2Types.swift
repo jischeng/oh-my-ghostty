@@ -159,7 +159,7 @@ enum OMGControlEventTopic: String, Codable, CaseIterable, Hashable, Sendable {
     /// while queued for a slow consumer (Section 5.6).
     var isCoalesceable: Bool {
         switch self {
-        case .paneTitleChanged, .paneCwdChanged, .layerBoundsChanged, .paneProgressChanged:
+        case .paneTitleChanged, .tabTitleChanged, .paneCwdChanged, .layerBoundsChanged, .paneProgressChanged:
             return true
         default:
             return false

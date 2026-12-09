@@ -351,6 +351,8 @@ final class OMGControlServer: @unchecked Sendable {
             _ = fcntl(fd, F_SETFL, O_NONBLOCK)
             var enabled: Int32 = 1
             _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
+            var sendLowWater: Int32 = 1
+            _ = setsockopt(fd, SOL_SOCKET, SO_SNDLOWAT, &sendLowWater, socklen_t(MemoryLayout<Int32>.size))
             let peerPID = OMGControlSocket.peerPID(fd) ?? 0
             let connection = OMGControlConnection(
                 fd: fd,

@@ -141,12 +141,13 @@ expansion. Shared interfaces use the broad fallback instead.
 | `editor` | Editor and Markdown models/integration | git, terminal |
 | `inspector` | Inspector registry, decks, history, providers | git, agents |
 | `settings` | Settings and settings schema | foundation, terminal, tabs, editor, git, inspector |
-| `plugins` | Plugin host/protocol | agents, ssh, inspector, tabs |
+| `plugins` | Plugin host/manifest/activity model | agents, ssh, inspector, tabs |
 | `agents` | Agent integration/status/history | inspector, quick-input, tabs, terminal |
 | `ssh` | SSH configuration, workspace, remote Git execution | agents, terminal, git, tabs |
 | `quick-input` | Agent Quick Input | agents |
 | `ai` | AI providers, HTTP client, model routes and generated conversation titles | agents, git, quick-input, settings, tabs, terminal |
-| `control` | Local control socket, `omg +edit` / `+view` | editor |
+| `control` | Local control socket (v1/v2), `omg +edit` / `+view` | editor |
+| `extensibility` | Control Plane v2 contract fixtures and extensibility modules | control |
 | `update` | Updater, release notes, version metadata | — |
 
 Selection safety:
@@ -265,6 +266,23 @@ wrong in five ways here:
 
 A crash in one test is reported with its name, and the remaining tests still
 run.
+
+### Control protocol
+
+`control-protocol/` is a pure, platform-independent Rust crate that defines the
+Control Plane v2 schema, serde types, error codes, and NDJSON framing shared by
+`session-runtime` (the `omg` CLI) and future runtimes, along with shared
+contract fixtures under `control-protocol/schema/fixtures/`. Run its checks
+whenever `control-protocol/` changes:
+
+```bash
+cargo fmt --manifest-path control-protocol/Cargo.toml --check
+cargo clippy --manifest-path control-protocol/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path control-protocol/Cargo.toml --no-fail-fast
+```
+
+Changes to `control-protocol/schema/**` also select the Swift `extensibility`
+module so the shared contract fixtures are verified on both Rust and Swift.
 
 ### Session runtime
 

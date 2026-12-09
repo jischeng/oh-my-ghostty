@@ -1049,14 +1049,22 @@ notifications rather than a second selection-triggered full refresh.
 
 ### Experimental protocol components
 
-These compile and have unit tests, but no production transport connects them:
+These compile and have unit tests, with Control Plane v2 forming the single
+transport foundation (no external third-party plugin launcher is enabled yet):
 
-- `PluginProtocolContract` v1;
-- length-prefixed JSON `PluginWireCodec`;
-- `PluginManifest` data model;
-- nonce/version/capability intersection in `PluginAuthorizationPolicy`;
-- `PluginMessageRouter` for session status set/clear commands;
-- validated status ownership, revisions, TTL, icons, ACK, and failures.
+- Control Plane v2 (`protocol == 2`) over the channel-isolated NDJSON
+  JSON-RPC 2.0 socket (`control/v1.sock`);
+- `PluginControlProtocolContract` (`protocolVersion == 2`) and v2
+  `PluginCapability` registry;
+- `PluginManifest` data model and `PluginInstallationManager` storage boundary;
+- host-owned `TabActivityModel.swift` (`TabActivityState`, `TabActivity`,
+  `PluginTabIcon`, `TabAttentionKind`, `TabActivityPhase`,
+  `PluginSessionStatus`, `TabActivityStore`) with validated ownership,
+  revisions, TTL, and icons.
+
+The unused 4-byte big-endian length-prefixed plugin wire protocol
+(`PluginWireCodec`, `PluginWireMessage`, `PluginHello`/`PluginWelcome`,
+`PluginMessageRouter`) has been retired in favor of Control Plane v2.
 
 ### Internal host extension points
 
@@ -1095,20 +1103,22 @@ OMG has two different mechanisms that must not be conflated.
 
 ### Process plugin contract
 
-`macos/Sources/Features/Plugins/PluginProtocol.swift` and
-`PluginHost.swift` define protocol/authorization/status components intended for
-future supervised child processes.
+`macos/Sources/Features/Plugins/PluginHost.swift` defines the Control Plane v2
+capability registry (`PluginCapability`), `PluginControlProtocolContract`,
+`PluginManifest`, and `PluginInstallationManager`. Production-used tab activity
+types and `TabActivityStore` live in
+`macos/Sources/Features/Plugins/TabActivityModel.swift`.
 
 ```text
-future executable
-  -> 4-byte big-endian length + JSON frame
-  -> authorization and capability intersection
-  -> PluginMessageRouter
+future omg-lua / supervised client
+  -> NDJSON JSON-RPC 2.0 over control/v1.sock
+  -> client.hello (protocol == 2, token + LOCAL_PEERPID, capability intersection)
+  -> Control Plane v2 dispatch & bounded event fan-out
   -> host-owned stores and presentation
 ```
 
-The executable, socket, and process supervisor do not exist yet. Today this
-path is instantiated only in tests.
+The external `omg-lua` runtime and third-party plugin supervisor are not enabled
+yet; external plugins are not externally loadable today.
 
 ### In-process Inspector provider
 
@@ -1199,87 +1209,105 @@ secret store, or permission behavior behind these values.
 
 ## API and protocol versioning
 
-The wire API version is:
+Control Plane v2 uses:
 
-```swift
-PluginProtocolContract.currentVersion == 1
+```text
+protocol == 2
 ```
 
-A plugin hello carries:
+(mirrored in Swift by `PluginControlProtocolContract.protocolVersion == 2`).
 
-- `pluginID`;
-- `pluginVersion`;
-- `supportedProtocolVersions`;
-- `requestedCapabilities`;
-- one-time `nonce`.
+Protocol version negotiation happens in-band over the channel-isolated control
+socket (`control/v1.sock`) via `client.hello`:
 
-The host policy verifies manifest identity/version and nonce, requires protocol
-v1 support, and grants the intersection of manifest and requested capabilities.
-`PluginWelcome` returns selected protocol version, granted capabilities, and
-host version.
+- `protocol`: `{ "min": 2, "max": 2 }`;
+- `client`: `{ "kind", "name", "version", "instance" }`;
+- `token`: optional one-time host-issued token for supervised runtimes;
+- `capabilities`: requested v2 capabilities;
+- `features`: optional bidirectional features such as `server_requests` and
+  `cancel`.
 
-There is no separate manifest `apiVersion`; protocol compatibility is already
-negotiated through `supportedProtocolVersions`. `minimumHostVersion` exists but
-is not enforced because no loader exists. Treat all process protocol types as
-Experimental until an end-to-end runtime and compatibility policy ship.
+The host replies with `{ "protocol": 2, "principal": ..., "granted": [...],
+"host": ..., "limits": ... }`. Connections that do not send `client.hello`
+remain v1-compatible (`user` principal, v1 methods only, no server-initiated
+requests). When client and host protocol ranges do not overlap, the host
+returns `-32011` and does not perform a speculative downgrade.
+
+`principal` is always determined by the host (`user` for same-UID CLI/scripts
+or the supervised user Lua instance; `plugin:<id>` for a supervised third-party
+instance authenticated with a host-issued token and matching `LOCAL_PEERPID`).
+`granted` is the intersection of requested capabilities, manifest-declared
+capabilities, and principal policy; capabilities cannot be expanded at runtime.
+`minimumHostVersion` exists on `PluginManifest` but is not enforced until the
+supervised third-party plugin loader ships.
 
 Compatibility rules for future changes:
 
 - additive optional payload fields may remain in the current protocol only when
   old decoders remain valid;
 - new required semantics or message kinds require an explicit compatibility
-  decision and tests;
+  decision, schema update, and tests;
 - never reinterpret an existing capability as broader access;
-- manifest and protocol changes update this guide in the same commit.
+- manifest and protocol changes update this document in the same commit.
 
-## Wire format (Experimental)
+## Wire format
 
-`PluginWireCodec` uses:
+The retired 4-byte big-endian length-prefixed wire format has been removed.
+Control Plane v2 uses NDJSON JSON-RPC 2.0 (one UTF-8 JSON object per
+newline-delimited line) on the existing channel-isolated Unix stream socket
+`control/v1.sock`:
 
-```text
-4-byte unsigned big-endian payload length
-UTF-8 JSON payload
-```
+- **Maximum frame size**: 1 MiB (1,048,576 bytes). Empty or oversized frames
+  fail before dispatch.
+- **Bidirectional frames**:
+  - request: contains `method` and `id`;
+  - notification: contains `method` without `id`;
+  - response: contains `result` or `error` with `id`.
+- **Lifecycle methods**: `client.hello`, `client.ready` (with `generation` for
+  atomic reload handoff), and `client.bye`.
+- **Discovery**: `api.list` and `api.describe`, backed by the single-source-of-truth
+  schema in `control-protocol/schema/`.
+- **Cancellation**: clients send `$/cancel` (`{"id": <request id>}`) to cancel
+  pending requests such as `pane.wait`, causing the host to reply with `-32012`.
+- **Backpressure**: each connection uses a bounded send queue (default 4,096
+  frames or 8 MiB) flushed on socket writability instead of disconnecting on
+  `EAGAIN`. Responses and server requests use a priority lane (up to a 32 MiB
+  hard limit). High-frequency state events (`pane.title_changed`,
+  `pane.cwd_changed`, `layer.bounds_changed`, `pane.progress_changed`) coalesce
+  by `(topic, object_id)`. When non-coalesceable events overflow, the host drops
+  them and emits `events.overflow` (`{subscription, dropped, last_seq}`) once
+  queue space recovers so clients can resync via `events.snapshot`.
 
-Maximum payload size is 1,048,576 bytes. Empty and oversized frames fail before
-JSON routing. The envelope fields are:
-
-| Field            | Type                  |
-| ---------------- | --------------------- |
-| `version`        | UInt16                |
-| `sequence`       | UInt64                |
-| `correlation_id` | optional UInt64       |
-| `type`           | message discriminator |
-| `payload`        | typed payload         |
-
-Message bodies implemented by the codec:
-
-- `hello`, `welcome`;
-- `subscribe`, `sessionEvent`;
-- `setSessionStatus`, `clearSessionStatus`;
-- `acknowledgement`, `failure`.
-
-Encoding support does not mean every message is routed in production.
-`PluginMessageRouter.handle` currently accepts only status set/clear as plugin
-commands. Other bodies return `invalidMessage`. The built-in agent adapters do
-not pretend this future process transport exists: they normalize agent-native
-hooks into a separate bounded, presentation-only OSC path owned by Core.
+The built-in agent adapters continue to normalize agent-native hooks into a
+separate bounded, presentation-only OSC path owned by Core.
 
 ## Capabilities
 
-| Capability             | Current behavior                                                                   | Stability                        |
-| ---------------------- | ---------------------------------------------------------------------------------- | -------------------------------- |
-| `sessionStatus`        | router can set/clear validated status                                              | Experimental component           |
-| `tabIcon`              | permits validated icon in a status command                                         | Experimental component           |
-| `terminalEvents`       | event/subscription data types only                                                 | Stub                             |
-| `tabMetadata`          | enum plus separate in-process provider model                                       | Stub for process plugin          |
-| `inspectorPane`        | in-process typed registry works; no wire messages                                  | Internal / process stub          |
-| `settingsContribution` | manifest descriptors only                                                          | Stub                             |
-| `commands`             | capability name only                                                               | Stub                             |
-| `sidebarModel`         | capability name only                                                               | Stub                             |
-| `quickInput`           | built-in host composer and per-Surface queue work; no process-plugin wire messages | Internal / process stub          |
-| `terminalControl`      | built-in user-confirmed QuickInput writes work; no process-plugin wire messages    | Planned, high risk               |
-| `rawTerminalOutput`    | capability name only                                                               | Planned, high risk, default deny |
+Control Plane v2 defines nine capabilities (matching `PluginCapability` in
+`macos/Sources/Features/Plugins/PluginHost.swift`):
+
+| Capability       | Scope                                                              | Risk / Policy                   |
+| ---------------- | ------------------------------------------------------------------ | ------------------------------- |
+| `events`         | Subscribe to non-sensitive Control Plane v2 event topics           | Low                             |
+| `actions`        | Register actions in the command palette                            | Low                             |
+| `ui.prompt`      | `ui.pick`, `ui.input`, `ui.notify` host-presented prompts          | Low                             |
+| `slots`          | Inspector pane, tab decoration/menu, and status extension slots    | Low                             |
+| `layer`          | Open floating layers (non-terminal blocks)                         | Medium                          |
+| `topology.write` | Create, close, or move tabs, panes, and terminal blocks            | Medium                          |
+| `pane.read`      | Read terminal screen text (blocked during Secure Input / readonly) | High, default deny              |
+| `pane.write`     | Send text to a PTY (requires explicit user confirmation)           | High, per-write confirmation    |
+| `process.exec`   | Execute local commands via `omg.exec`                              | Equivalent to full user trust   |
+
+`process.exec` is equivalent to full user trust (a process with the user's UID
+can invoke the local `omg` CLI directly) and requires separate confirmation when
+third-party plugins ship. `rawTerminalOutput` remains unprovided (default deny),
+and `settingsContribution` is deferred.
+
+For backward compatibility when reading previously persisted on-disk manifests,
+`PluginCapability` decodes retired v1 capability names onto their v2
+equivalents: `terminalEvents` → `events`; `sessionStatus`, `tabIcon`,
+`tabMetadata`, `inspectorPane`, and `sidebarModel` → `slots`; `commands` →
+`actions`; `quickInput` → `ui.prompt`; `terminalControl` → `pane.write`.
 
 The Host's optional `keyboard.quickInputImportShortcut` integration uses the standard external-editor file convention, independently of agent manifests or plugin wire messages. A user-configured chord triggers the CLI editor; a private helper copies up to 1 MiB of UTF-8 text into the requesting Surface's Quick Input draft without modifying the source file. Custom local agents may participate by honoring `VISUAL`/`EDITOR` and passing one file argument. Ordinary editor calls delegate to the previous editor. The bridge grants no new plugin capability and leaves the CLI's original input intact. When a nonempty CLI draft was imported, the next explicit or queued send invokes that Pane's external editor with the complete message. An empty import sends directly through the terminal; after a successful submission, subsequent sends also use the direct terminal path until another nonempty CLI draft is imported. A private replacement file is validated and atomically replaces the CLI's editor file; the helper acknowledges the exact UTF-8 bytes before the Host sends Enter. The Host never subtracts an imported prefix or assumes it is still present in the CLI. Changed prefixes, queue edits and stale CLI input follow the same replacement path. Failed or unacknowledged sends retain the draft/queue and do not become sent history; editing during a send preserves the newer draft and its composer focus. The captured editor shortcut is scoped to the observed foreground process group, so an exited Agent does not leave editor keys armed for its shell. See `docs/settings/configuration.md` for configuration and limitations.
 
@@ -2150,16 +2178,35 @@ longer than `sun_path` allows, both ends use
 `/tmp/omg-control-<uid>-<channel>/v1.sock` instead. The directory must be owned
 by the user with mode `0700` (a directory created by someone else is refused
 and the listener does not start), the socket is `0600`, and a peer whose
-`getpeereid` UID differs from the app's is dropped before any byte is read. A
-socket left behind by a crash is replaced; one that still answers belongs to a
-running instance and is left alone. The server accepts up to 256 concurrent
-connections and is not started under tests.
+`getpeereid` UID differs from the app's is dropped before any byte is read; the
+server also records the peer PID via `LOCAL_PEERPID` for supervised runtime
+authentication. A socket left behind by a crash is replaced; one that still
+answers belongs to a running instance and is left alone. The server accepts up
+to 256 concurrent connections and is not started under tests.
 
 The wire format is NDJSON JSON-RPC 2.0 (one JSON object per line) with a 1 MiB
 (1,048,576 byte) frame limit; a longer frame closes the connection. Requests
-carry an `id`; server-push notifications (such as `pane.event`) omit `id`.
-Methods:
+carry `method` and `id`; notifications (such as `pane.event`, `event`,
+`events.overflow`, and `$/cancel`) omit `id`; responses carry `result` or
+`error` with `id`. Connections that do not send `client.hello` remain
+v1-compatible. Methods:
 
+- `client.hello`, `client.ready`, `client.bye`: Control Plane v2 handshake,
+  generation readiness, and graceful disconnect.
+- `api.list`, `api.describe`: schema-backed method, event, and capability
+  discovery.
+- `events.subscribe`, `events.unsubscribe`, `events.snapshot`: validated topic
+  subscriptions (unknown topics return `-32602`), optional filters and
+  snapshots, and resynchronization after `events.overflow`. Supported topic
+  families cover `pane.*` (`opened`, `closed`, `focused`, `title_changed`,
+  `cwd_changed`, `bell`, `command_finished` with `duration_ms` and no command
+  text, `child_exited`, `progress_changed`, `process_changed`,
+  `input_blocked_changed`), `agent.activity_changed` (`idle`, `working`,
+  `done`, `needsAttention`, `error`), `tab.*` (`created`, `closed`, `selected`,
+  `title_changed`, `moved`, `activity_changed`), `workspace.*` (`created`,
+  `renamed`, `deleted`, `switched`), `window.*` (`created`, `closed`,
+  `focused`), plus reserved topic namespaces for `layer.*`, `block.*`,
+  `config.*`, and `keymap.*`.
 - `ping`, `doctor`: health check and runtime/channel/counts diagnostics.
 - `workspace.list`, `workspace.switch`, `workspace.new`: workspace inspection
   and switching.
@@ -2169,11 +2216,11 @@ Methods:
   (including Vertical Tab parked tabs).
 - `pane.split`, `pane.list`, `pane.focus`, `pane.close`, `pane.zoom`,
   `pane.send`, `pane.read`, `pane.wait`, `pane.events`: terminal pane
-  automation and live event streaming (`child_exited`, `command_finished`,
-  `closed`, `title_changed`, `cwd_changed`, `focused`). `pane.send` and
-  `pane.read` work out of the box for same-UID peers, but are always rejected
-  with `-32002` whenever `blocksProgrammaticInput` (password input) or
-  `readonly` is active. `pane.read` bounds output below the 1 MiB frame limit.
+  automation and v1 event streaming alias (`command_finished`, `child_exited`,
+  `closed`). `pane.send` and `pane.read` work out of the box for same-UID
+  peers, but are always rejected with `-32002` whenever
+  `blocksProgrammaticInput` (password input) or `readonly` is active.
+  `pane.read` bounds output below the 1 MiB frame limit.
 - `run`: launch a command in a split, tab, or window (`--cwd`, `--env`,
   `--ratio`, `--focus`, `--wait`, `--output`, `--timeout`, `--keep-open` /
   `--close-on-exit`, `--persist`), returning real exit codes (including
@@ -2197,10 +2244,15 @@ Methods:
 
 Errors use standard JSON-RPC codes (`-32700` parse error, `-32600` invalid
 request, `-32601` method not found, `-32602` invalid params, `-32603` internal
-error) and OMG application codes (`-32000` operation failed, `-32001` not
-found, `-32002` blocked by password/readonly, `-32003` timeout, `-32004` pane
-closed, `-32005` unavailable/no window). `editor.open` and `viewer.open`
-serialize on `openChain`; all other RPCs execute independently.
+error), v1 application codes (`-32000` operation failed, `-32001` not found,
+`-32002` blocked by password/readonly, `-32003` timeout, `-32004` target pane
+closed during execution — while `pane.wait` still returns `reason: "closed"` as
+a success result, `-32005` unavailable/no window), and Control Plane v2 codes
+(`-32010` capability not granted, `-32011` incompatible protocol version or
+missing handshake, `-32012` request cancelled, `-32013` resource busy, `-32014`
+stale/conflicting generation, `-32015` rate or count limit exceeded, `-32016`
+unsupported in current context). `editor.open` and `viewer.open` serialize on
+`openChain`; all other RPCs execute independently.
 
 Every Surface exports `OMG_PANE_ID` (its Surface UUID) and
 `OH_MY_GHOSTTY_SESSION` (its Tab ID) to its shell. The server resolves the
@@ -2217,13 +2269,13 @@ subcommands use no `+` prefix (`omg workspace|window|tab|pane|run|edit|view|
 quick-terminal|session|mobile|ssh|doctor|version|install-cli`) with global
 `--json` support, while hidden `+ssh` compatibility is preserved for shell
 integration and session replay. For GUI commands, `omg` resolves the socket via
-`OMG_CONTROL_SOCKET`, `--socket`, `--channel`, `OH_MY_GHOSTTY_CHANNEL`, or its
-sibling `.app` bundle, auto-launching the matching app unless `--no-launch` is
-passed. Standard exit codes are `0` (success), `1` (error), `2` (usage), `69`
-(app unavailable), and `124` (wait timeout), with `omg run --wait` and
-`omg pane wait` passing through the target command's exit code.
-`EDITOR="omg edit --wait"` works for `git commit`. The remote `omg` helper of
-an SSH pane does not provide local GUI control actions.
+`--socket` (highest precedence), then `OMG_CONTROL_SOCKET`, `--channel`,
+`OH_MY_GHOSTTY_CHANNEL`, or its sibling `.app` bundle, auto-launching the
+matching app unless `--no-launch` is passed. Standard exit codes are `0`
+(success), `1` (error), `2` (usage), `69` (app unavailable), and `124` (wait
+timeout), with `omg run --wait` and `omg pane wait` passing through the target
+command's exit code. `EDITOR="omg edit --wait"` works for `git commit`. The
+remote `omg` helper of an SSH pane does not provide local GUI control actions.
 
 ## Workspace and SSH provider (Experimental)
 
@@ -2960,27 +3012,21 @@ installation, or enable command for an external developer yet.
 
 ## Development and debugging
 
-Protocol component tests:
+Protocol and host plugin tests:
 
 ```bash
-xcodebuild \
-  -project macos/Ghostty.xcodeproj \
-  -scheme Ghostty \
-  -configuration Debug \
-  "SYMROOT=$PWD/macos/build" \
-  -parallel-testing-enabled NO \
-  -only-testing:GhosttyTests/PluginProtocolTests \
-  -only-testing:GhosttyTests/PluginHostTests \
-  -only-testing:GhosttyTests/InspectorRegistryTests \
-  test
+macos/build.nu --action test --test-modules plugins,control,extensibility
 ```
 
 Relevant sources:
 
-- `macos/Sources/Features/Plugins/PluginProtocol.swift`;
 - `macos/Sources/Features/Plugins/PluginHost.swift`;
+- `macos/Sources/Features/Plugins/TabActivityModel.swift`;
 - `macos/Sources/Features/Plugins/AgentStatusPlugin.swift`;
 - `macos/Sources/Features/Plugins/AgentHistoryStore.swift`;
+- `macos/Sources/Features/Control/OMGControlProtocol.swift`;
+- `macos/Sources/Features/Control/OMGControlServer.swift`;
+- `macos/Sources/Features/Control/OMGControlService.swift`;
 - `macos/Sources/Features/Inspector/InspectorRegistry.swift`;
 - `macos/Sources/Features/Inspector/BuiltInFilesInspectorProvider.swift`;
 - `macos/Sources/Features/Inspector/BuiltInAgentHistoryInspectorProvider.swift`;

@@ -790,6 +790,8 @@ extension TerminalController {
         return .milliseconds(60)
     }
 
+    static let quickInputMaximumFrameLength = 1_048_576
+
     @discardableResult
     func submitQuickInputText(
         _ text: String,
@@ -803,7 +805,7 @@ extension TerminalController {
             quickInputModel.setStatusMessage(strings.t("Enter a message first.", "请先输入消息内容。"))
             return false
         }
-        guard text.utf8.count <= PluginProtocolContract.maximumFrameLength, !text.contains("\0") else {
+        guard text.utf8.count <= Self.quickInputMaximumFrameLength, !text.contains("\0") else {
             quickInputModel.setStatusMessage(strings.t("Message exceeds the 1 MiB limit.", "消息大小超过 1 MiB 限制。"))
             return false
         }

@@ -438,7 +438,8 @@ enum OMGControlAPICatalog {
         switch method {
         case .ping, .doctor, .clientHello, .clientReady, .clientBye, .apiList, .apiDescribe,
              .workspaceList, .windowList, .tabList, .paneList,
-             .actionList, .configReload, .configStatus, .settingsGet:
+             .actionList, .configReload, .configStatus, .settingsGet,
+             .keymapApply, .keymapList, .keymapCheck, .modeEnter, .modeExit:
             return nil
         case .actionRegister, .actionUnregister, .actionInvoke:
             return .actions
@@ -593,6 +594,11 @@ enum OMGControlAPICatalog {
         case .configReload: "Atomically reload init.lua configuration"
         case .configStatus: "Inspect Lua runtime supervisor status and last error"
         case .settingsGet: "Read OMG settings (read-only)"
+        case .keymapApply: "Apply or stage user Lua keymap bindings, unbinds, and modes"
+        case .keymapList: "List merged key bindings and active modes with sources"
+        case .keymapCheck: "Check keymap conflicts across all 4 tiers and unknown actions"
+        case .modeEnter: "Push a named key mode onto the active mode stack"
+        case .modeExit: "Pop the current key mode or clear the mode stack"
         }
     }
 }

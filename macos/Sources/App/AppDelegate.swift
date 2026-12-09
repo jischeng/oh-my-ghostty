@@ -847,7 +847,7 @@ class AppDelegate: NSObject,
     }
 
     private func localEventKeyDown(_ event: NSEvent) -> NSEvent? {
-        if MainActor.assumeIsolated({ EditorCommandRouter.shared.handle(event) }) { return nil }
+        if MainActor.assumeIsolated({ OMGKeyDispatcher.shared.handle(event) }) { return nil }
         // If the tab overview is visible and escape is pressed, close it.
         // This can't POSSIBLY be right and is probably a FirstResponder problem
         // that we should handle elsewhere in our program. But this works and it

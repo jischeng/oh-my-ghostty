@@ -161,6 +161,11 @@ final class ExtensionActionRegistry {
         .builtIn("workspace.switch", title: "Switch Workspace", category: "Workspace", description: "Switch to another workspace"),
         .builtIn("workspace.new", title: "New Workspace", category: "Workspace", description: "Create a new workspace"),
 
+        // Mode actions
+        .builtIn("mode.enter", title: "Enter Key Mode", category: "Keymap", description: "Push a key mode onto the active mode stack", palette: false),
+        .builtIn("mode.exit", title: "Exit Key Mode", category: "Keymap", description: "Pop the current key mode from the mode stack", palette: false),
+        .builtIn("mode.exit_all", title: "Exit All Key Modes", category: "Keymap", description: "Clear all active key modes", palette: false),
+
         // Host UI & Config actions
         .builtIn("palette.open", title: "Open Command Palette", category: "UI", description: "Open the command palette"),
         .builtIn("quick_input.toggle", title: "Toggle Quick Input", category: "UI", description: "Toggle the Quick Input composer"),

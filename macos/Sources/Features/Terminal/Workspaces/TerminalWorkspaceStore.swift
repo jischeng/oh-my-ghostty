@@ -282,6 +282,9 @@ final class TerminalWorkspaceStore: ObservableObject {
         for panel in 1...4 where shortcut.storageValue == settings.inspectorPanelShortcut(slot: panel) {
             return WorkspaceL10n.text("Inspector panel \(panel)", "右侧面板 \(panel)")
         }
+        if let luaConflict = OMGKeymapStore.shared.luaConflictDescription(for: shortcut) {
+            return luaConflict
+        }
         if let title = shortcut.conflictingMenuItemTitle() { return title }
         if let config = (NSApp.delegate as? AppDelegate)?.ghostty.config.config,
            let event = NSEvent.keyEvent(

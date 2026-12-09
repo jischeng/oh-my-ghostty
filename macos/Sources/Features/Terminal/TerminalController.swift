@@ -481,7 +481,6 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
     var quickInputSubmissionTasks: [UUID: Task<Void, Never>] = [:]
     var quickInputAutomaticTasks: [UUID: Task<Void, Never>] = [:]
-    private var quickInputEventMonitor: Any?
     private var quickInputSecureInputCancellable: AnyCancellable?
     var quickInputLastTerminalSurfaceID: UUID?
     var agentResumeContextIDs: [UUID: String] = [:]
@@ -806,11 +805,6 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             name: .ghosttyCloseWindow,
             object: nil
         )
-        quickInputEventMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.keyDown]
-        ) { [weak self] event in
-            Self.routeMonitoredKeyEvent(event, handler: self?.handleQuickInputKeyEvent)
-        }
         quickInputSecureInputCancellable = SecureInput.shared.$enabled
             .dropFirst()
             .filter { !$0 }
@@ -842,9 +836,6 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         for task in quickInputSubmissionTasks.values { task.cancel() }
         for task in quickInputAutomaticTasks.values { task.cancel() }
         for task in remoteConversationDiscoveryTasks.values { task.cancel() }
-        if let quickInputEventMonitor {
-            NSEvent.removeMonitor(quickInputEventMonitor)
-        }
 
         // Remove all of our notificationcenter subscriptions
         let center = NotificationCenter.default

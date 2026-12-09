@@ -685,12 +685,18 @@ extension TerminalController {
             noteRemoteAgentDiscoveryAfterUserSubmit(on: surface)
         }
 
+        return handleQuickInputFocusNavigation(event) ? nil : event
+    }
+
+    /// Handles `⌥⌘` arrow navigation between the docked QuickInput composer and terminal splits.
+    /// Invoked by `OMGKeyDispatcher` Stage 6 (migrated from `TerminalController`'s local monitor).
+    func handleQuickInputFocusNavigation(_ event: NSEvent) -> Bool {
         guard quickInputModel.isPresented,
               let direction = AgentQuickInputFocusDirection.resolve(
                 keyCode: event.keyCode,
                 modifiers: event.modifierFlags
               ) else {
-            return event
+            return false
         }
 
         if window?.firstResponder is ComposerTextView {
@@ -705,16 +711,16 @@ extension TerminalController {
             case .down:
                 break
             }
-            return nil
+            return true
         }
 
         guard direction == .down,
               let surface = focusedSurface ?? surfaceTree.first,
               !hasSplitFocusTarget(from: surface, direction: .down) else {
-            return event
+            return false
         }
         presentQuickInput(for: surface, requestFocus: true)
-        return nil
+        return true
     }
 
     private func hasSplitFocusTarget(

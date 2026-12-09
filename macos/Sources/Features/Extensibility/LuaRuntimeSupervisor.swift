@@ -183,6 +183,7 @@ final class LuaRuntimeSupervisor {
     private let fileManager: FileManager
     private let actionRegistry: ExtensionActionRegistry
     private let uiPromptCoordinator: OMGControlUIPromptCoordinator
+    private let keymapStore: OMGKeymapStore
     private let hasEnabledPlugins: PluginEnabledChecker
     private let readyTimeoutSeconds: TimeInterval
     private let baseBackoffSeconds: TimeInterval
@@ -219,6 +220,7 @@ final class LuaRuntimeSupervisor {
         fileManager: FileManager = .default,
         actionRegistry: ExtensionActionRegistry = .shared,
         uiPromptCoordinator: OMGControlUIPromptCoordinator = .shared,
+        keymapStore: OMGKeymapStore = .shared,
         hasEnabledPlugins: @escaping PluginEnabledChecker = { false },
         readyTimeoutSeconds: TimeInterval = defaultReadyTimeoutSeconds,
         baseBackoffSeconds: TimeInterval = defaultBaseBackoffSeconds,
@@ -240,6 +242,7 @@ final class LuaRuntimeSupervisor {
         self.fileManager = fileManager
         self.actionRegistry = actionRegistry
         self.uiPromptCoordinator = uiPromptCoordinator
+        self.keymapStore = keymapStore
         self.hasEnabledPlugins = hasEnabledPlugins
         self.readyTimeoutSeconds = max(0.05, readyTimeoutSeconds)
         self.baseBackoffSeconds = max(0.001, baseBackoffSeconds)
@@ -265,6 +268,9 @@ final class LuaRuntimeSupervisor {
             self?.verifyToken(token, peerPID: peerPID)
         }
         eventEmitter = { [weak service] topic, data in
+            service?.emitEvent(topic: topic, data: data)
+        }
+        keymapStore.eventEmitter = { [weak service] topic, data in
             service?.emitEvent(topic: topic, data: data)
         }
     }
@@ -299,6 +305,7 @@ final class LuaRuntimeSupervisor {
             pending.intentionallyTerminated = true
             if let connID = pending.connectionID {
                 actionRegistry.discardStagedActions(for: connID)
+                keymapStore.discardStaged(for: connID)
                 uiPromptCoordinator.cancelAll(for: connID)
             }
             pending.process.terminate()
@@ -308,6 +315,7 @@ final class LuaRuntimeSupervisor {
             active.intentionallyTerminated = true
             if let connID = active.connectionID {
                 actionRegistry.revokeActions(for: connID)
+                keymapStore.revoke(for: connID)
                 uiPromptCoordinator.cancelAll(for: connID)
             }
             active.process.terminate()
@@ -341,6 +349,7 @@ final class LuaRuntimeSupervisor {
                 active.intentionallyTerminated = true
                 if let connID = active.connectionID {
                     actionRegistry.revokeActions(for: connID)
+                    keymapStore.revoke(for: connID)
                     uiPromptCoordinator.cancelAll(for: connID)
                 }
                 active.process.terminate()
@@ -361,6 +370,7 @@ final class LuaRuntimeSupervisor {
             readinessTimeoutTask = nil
             if let connID = existingPending.connectionID {
                 actionRegistry.discardStagedActions(for: connID)
+                keymapStore.discardStaged(for: connID)
                 uiPromptCoordinator.cancelAll(for: connID)
             }
             existingPending.process.terminate()
@@ -457,8 +467,12 @@ final class LuaRuntimeSupervisor {
         let previousActive = activeInstance
         let previousConnID = previousActive?.connectionID
 
-        // Atomically swap staged actions into active set & revoke old generation's UI prompts.
+        // Atomically swap staged actions & keymap into active set & revoke old generation's UI prompts.
         actionRegistry.commitGeneration(
+            newOwnerConnectionID: connectionID,
+            previousOwnerConnectionID: previousConnID
+        )
+        keymapStore.commitGeneration(
             newOwnerConnectionID: connectionID,
             previousOwnerConnectionID: previousConnID
         )
@@ -497,6 +511,7 @@ final class LuaRuntimeSupervisor {
     /// Called when any control connection closes. Revokes owned actions/prompts immediately.
     func handleConnectionClosed(_ connectionID: ObjectIdentifier) {
         actionRegistry.revokeActions(for: connectionID)
+        keymapStore.revoke(for: connectionID)
         uiPromptCoordinator.cancelAll(for: connectionID)
 
         if let pending = pendingInstance, pending.connectionID == connectionID, !pending.intentionallyTerminated {
@@ -593,6 +608,7 @@ final class LuaRuntimeSupervisor {
             activeInstance = nil
             if let connID = active.connectionID {
                 actionRegistry.revokeActions(for: connID)
+                keymapStore.revoke(for: connID)
                 uiPromptCoordinator.cancelAll(for: connID)
             }
 
@@ -611,6 +627,7 @@ final class LuaRuntimeSupervisor {
             pending.intentionallyTerminated = true
             if let connID = pending.connectionID {
                 actionRegistry.discardStagedActions(for: connID)
+                keymapStore.discardStaged(for: connID)
                 uiPromptCoordinator.cancelAll(for: connID)
             }
             pending.process.terminate()

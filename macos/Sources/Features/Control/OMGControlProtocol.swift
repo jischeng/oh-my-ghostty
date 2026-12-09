@@ -75,6 +75,13 @@ enum OMGControlProtocol {
         case configReload = "config.reload"
         case configStatus = "config.status"
         case settingsGet = "settings.get"
+
+        // Phase 2 Keymap & Modes methods
+        case keymapApply = "keymap.apply"
+        case keymapList = "keymap.list"
+        case keymapCheck = "keymap.check"
+        case modeEnter = "mode.enter"
+        case modeExit = "mode.exit"
     }
 }
 

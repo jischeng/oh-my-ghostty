@@ -201,6 +201,14 @@ final class OMGControlService {
     var actionRegistry: ExtensionActionRegistry = .shared
     /// Coordinator for hanging `ui.pick`/`ui.input` prompts and rate-limited `ui.notify`.
     var uiPromptCoordinator: OMGControlUIPromptCoordinator = .shared
+    /// Central 4-tier keymap store & mode stack (Phase 2).
+    var keymapStore: OMGKeymapStore = .shared {
+        didSet {
+            keymapStore.eventEmitter = { [weak self] topic, data in
+                self?.emitEvent(topic: topic, data: data)
+            }
+        }
+    }
     /// Optional supervisor for the managed user `omg-lua` process.
     weak var luaSupervisor: LuaRuntimeSupervisor?
     private var eventBridge: OMGControlEventBridge?
@@ -237,6 +245,9 @@ final class OMGControlService {
         self.sendQueueLimits = sendQueueLimits
         self.server = OMGControlServer(sendQueueLimits: sendQueueLimits)
         self.exitedPanes = OMGControlExitedPaneCache(capacity: exitedCacheCapacity, ttl: exitedCacheTTL)
+        self.keymapStore.eventEmitter = { [weak self] topic, data in
+            self?.emitEvent(topic: topic, data: data)
+        }
     }
 
     nonisolated static func configure(_ configuration: inout Ghostty.SurfaceConfiguration, pane: UUID) {
@@ -840,8 +851,31 @@ final class OMGControlService {
             continuation.resume(throwing: OMGControlError.unavailable("Client disconnected"))
         }
         actionRegistry.revokeActions(for: key)
+        keymapStore.revoke(for: key)
         uiPromptCoordinator.cancelAll(for: key)
         luaSupervisor?.handleConnectionClosed(key)
+    }
+
+    /// Sends an async `keybinding.invoke` JSON-RPC 2.0 notification to the owning v2 connection.
+    func sendKeybindingInvoke(
+        callbackID: String,
+        ownerConnectionID: ObjectIdentifier,
+        key: String,
+        ctx: OMGControlActionContext
+    ) {
+        guard let ownerSession = sessions[ownerConnectionID],
+              ownerSession.protocolVersion >= OMGControlProtocol.protocolVersionV2 else {
+            return
+        }
+        let payload = OMGControlKeybindingInvokeParams(
+            callbackID: callbackID,
+            key: key,
+            ctx: ctx
+        )
+        guard let params = try? OMGControlJSON.from(payload) else { return }
+        let notification = OMGControlNotification(method: "keybinding.invoke", params: params)
+        guard let frame = try? notification.frame() else { return }
+        ownerSession.connection.send(frame)
     }
 
     /// Sends a bidirectional server->client JSON-RPC request to a v2 connection
@@ -1407,6 +1441,40 @@ final class OMGControlService {
 
             case .settingsGet:
                 let result = try handleSettingsGet(params: request.params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .keymapApply:
+                guard case .user = session.principal else {
+                    throw OMGControlError.capabilityDenied("Only the user principal may bind keys")
+                }
+                let params = try request.decodeParams(OMGControlKeymapApplyParams.self)
+                let connID = ObjectIdentifier(connection)
+                let staged = luaSupervisor?.isPendingConnection(connID) ?? false
+                let result = keymapStore.apply(
+                    params: params,
+                    ownerConnectionID: connID,
+                    staged: staged
+                )
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .keymapList:
+                let params = try request.decodeParams(OMGControlKeymapListParams.self)
+                let result = keymapStore.list(params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .keymapCheck:
+                let params = try request.decodeParams(OMGControlKeymapCheckParams.self)
+                let result = keymapStore.check(params: params)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .modeEnter:
+                let params = try request.decodeParams(OMGControlModeEnterParams.self)
+                let result = try keymapStore.enterMode(name: params.name, once: params.once ?? false)
+                connection.send(OMGControlResponse.success(request.id, result).frame())
+
+            case .modeExit:
+                let params = try request.decodeParams(OMGControlModeExitParams.self)
+                let result = keymapStore.exitMode(all: params.all ?? false)
                 connection.send(OMGControlResponse.success(request.id, result).frame())
             }
         } catch let error as OMGControlError {
@@ -2251,6 +2319,23 @@ final class OMGControlService {
             }
             controller.toggleSidebar(nil)
             return .object(["ok": .bool(true)])
+
+        case "mode.enter":
+            guard case .string(let modeName) = argDict["name"] else {
+                throw OMGControlError.invalidParams("`mode.enter` requires `name`")
+            }
+            let once: Bool = if case .bool(let flag) = argDict["once"] { flag } else { false }
+            let result = try keymapStore.enterMode(name: modeName, once: once)
+            return try OMGControlJSON.from(result)
+
+        case "mode.exit":
+            let all: Bool = if case .bool(let flag) = argDict["all"] { flag } else { false }
+            let result = keymapStore.exitMode(all: all)
+            return try OMGControlJSON.from(result)
+
+        case "mode.exit_all":
+            let result = keymapStore.exitMode(all: true)
+            return try OMGControlJSON.from(result)
 
         default:
             throw OMGControlError.notFound("Built-in action `\(name)` is not implemented")

@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "capabilities": [
+    {
+      "name": "events",
+      "risk": "low",
+      "default_policy": "allow_on_install",
+      "requires_explicit_confirmation": false,
+      "description": "Subscribe to non-sensitive host events.",
+      "legacy_mappings": ["terminalEvents"]
+    },
+    {
+      "name": "actions",
+      "risk": "low",
+      "default_policy": "allow_on_install",
+      "requires_explicit_confirmation": false,
+      "description": "Register and invoke actions in the command palette.",
+      "legacy_mappings": ["commands"]
+    },
+    {
+      "name": "ui.prompt",
+      "risk": "low",
+      "default_policy": "allow_on_install",
+      "requires_explicit_confirmation": false,
+      "description": "Present interactive pickers, text inputs, and system notifications.",
+      "legacy_mappings": ["quickInput"]
+    },
+    {
+      "name": "slots",
+      "risk": "low",
+      "default_policy": "allow_on_install",
+      "requires_explicit_confirmation": false,
+      "description": "Provide declarative Inspector panes, tab decorations, tab menu items, and status updates.",
+      "legacy_mappings": ["tabIcon", "tabMetadata", "inspectorPane", "sidebarModel"]
+    },
+    {
+      "name": "layer",
+      "risk": "medium",
+      "default_policy": "prompt_on_install",
+      "requires_explicit_confirmation": false,
+      "description": "Open and manage floating layers containing non-terminal blocks.",
+      "legacy_mappings": []
+    },
+    {
+      "name": "topology.write",
+      "risk": "medium",
+      "default_policy": "prompt_on_install",
+      "requires_explicit_confirmation": false,
+      "description": "Create, close, or move tabs, panes, and terminal blocks.",
+      "legacy_mappings": []
+    },
+    {
+      "name": "pane.read",
+      "risk": "high",
+      "default_policy": "deny_by_default",
+      "requires_explicit_confirmation": true,
+      "description": "Read rendered terminal viewport or scrollback text.",
+      "legacy_mappings": []
+    },
+    {
+      "name": "pane.write",
+      "risk": "high",
+      "default_policy": "confirm_each_use",
+      "requires_explicit_confirmation": true,
+      "description": "Send text or keystrokes to a terminal PTY.",
+      "legacy_mappings": ["terminalControl"]
+    },
+    {
+      "name": "process.exec",
+      "risk": "full_trust",
+      "default_policy": "explicit_full_trust",
+      "requires_explicit_confirmation": true,
+      "description": "Execute arbitrary local processes (equivalent to full user trust).",
+      "legacy_mappings": []
+    }
+  ]
+}

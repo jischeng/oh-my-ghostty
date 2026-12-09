@@ -210,8 +210,16 @@ Failing tests:
         # The crate links zig-out/lib, so a stale library would be tested.
         self.assertIn("-Demit-lib-vt", commands[0])
         self.assertTrue(any(arg.startswith("-Dversion-string=") for arg in commands[0]))
-        cargo_test = next(cmd for cmd in commands if cmd[:2] == ["cargo", "test"])
+        cargo_test = next(
+            cmd for cmd in commands if cmd[:2] == ["cargo", "test"] and "session-runtime/Cargo.toml" in cmd
+        )
         self.assertLess(cargo_test.index("--no-fail-fast"), cargo_test.index("--"))
+        self.assertIn(["cargo", "fmt", "--manifest-path", "control-protocol/Cargo.toml", "--check"], commands)
+        self.assertIn(
+            ["cargo", "clippy", "--manifest-path", "control-protocol/Cargo.toml", "--all-targets", "--", "-D", "warnings"],
+            commands,
+        )
+        self.assertIn(["cargo", "test", "--manifest-path", "control-protocol/Cargo.toml", "--no-fail-fast"], commands)
 
     def test_swift_gate_rebuilds_a_release_ghosttykit_when_the_core_changed(self):
         command = release.ghosttykit_build_command(ROOT)

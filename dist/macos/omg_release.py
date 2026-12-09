@@ -41,6 +41,7 @@ DRAFT_MARKER = "<!-- TODO(release-notes): replace draft bullets with user-facing
 # the terminal core ships a new runtime even when `session-runtime/` is
 # untouched; `test_omg_release.py` keeps this list and that script in step.
 RUNTIME_GATE_PREFIXES = (
+    "control-protocol/",
     "session-runtime/",
     "dist/macos/build-session-runtime.py",
     "dist/macos/build-mobile-support.py",
@@ -551,6 +552,7 @@ def rebuild_ghosttykit(root: Path) -> None:
 def runtime_gate_commands(root: Path) -> list[list[str]]:
     zig = f"zig@{omg_zig_tests.zon_value(root, 'minimum_zig_version')}"
     manifest = ["--manifest-path", "session-runtime/Cargo.toml"]
+    control_manifest = ["--manifest-path", "control-protocol/Cargo.toml"]
     return [
         # The crate links the libghostty-vt in zig-out/lib. Build it first, or
         # the tests exercise whichever terminal core was built there last.
@@ -565,6 +567,9 @@ def runtime_gate_commands(root: Path) -> list[list[str]]:
         # and the report hides every failure after it.
         ["cargo", "test", *manifest, "--no-fail-fast", "--", "--test-threads=1"],
         ["cargo", "build", *manifest],
+        ["cargo", "fmt", *control_manifest, "--check"],
+        ["cargo", "clippy", *control_manifest, "--all-targets", "--", "-D", "warnings"],
+        ["cargo", "test", *control_manifest, "--no-fail-fast"],
         ["bash", "dist/macos/dev-tool.sh", "python3", "-m", "unittest", "discover", "-s", "session-runtime/tests", "-p", "test_*.py"],
     ]
 

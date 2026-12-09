@@ -109,6 +109,17 @@ MODULES = {
         ("macos/Tests/Control/*.swift",),
         ("editor",),
     ),
+    "extensibility": Module(
+        (
+            "macos/Sources/Features/Extensibility/**",
+            "control-protocol/schema/**",
+        ),
+        (
+            "macos/Tests/Extensibility/*.swift",
+            "macos/Tests/Control/*.swift",
+        ),
+        ("control",),
+    ),
     "update": Module(
         ("macos/Sources/Features/Update/**", "macos/Sources/Features/About/**"),
         ("macos/Tests/Update/*.swift", "macos/Tests/Helpers/OhMyGhosttyVersionTests.swift"),
@@ -132,6 +143,8 @@ NO_SWIFT_GLOBS = (
     ".github/ISSUE_TEMPLATE/**",
     "ios/**", "dist/omg_mobile_test_plan.py", "dist/test_omg_mobile_test_plan.py",
     "dist/omg_zig_tests.py", "dist/test_omg_zig_tests.py",
+    "control-protocol/src/**", "control-protocol/tests/**",
+    "control-protocol/Cargo.toml", "control-protocol/Cargo.lock",
 )
 SMOKE_SUITE = "GhosttyTests/OhMyGhosttyVersionTests"
 SUITE_TYPE = re.compile(r"\b(?:struct|class|enum)\s+(\w+(?:Tests|Suite))\b")

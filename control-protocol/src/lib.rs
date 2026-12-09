@@ -1,0 +1,23 @@
+//! Platform-independent Control Plane v1/v2 wire protocol types, constants,
+//! schema metadata, and bidirectional NDJSON codec shared by `omg` CLI and `omg-lua`.
+
+pub mod codec;
+pub mod constants;
+pub mod schema;
+pub mod types;
+
+pub use codec::{decode_frame, encode_frame, encode_line, CodecError, LineFramer};
+pub use constants::{
+    capability, error_code, method, topic, ALL_CAPABILITIES, ALL_ERROR_CODES, ALL_METHODS,
+    ALL_TOPICS, COALESCEABLE_TOPICS, JSONRPC_VERSION, MAX_FRAME_BYTES, MAX_PENDING_EVENTS,
+    MAX_READ_BYTES, PROTOCOL_VERSION_V1, PROTOCOL_VERSION_V2, SEND_QUEUE_HARD_LIMIT_BYTES,
+    SEND_QUEUE_MAX_BYTES, V1_METHODS, V2_METHODS,
+};
+pub use types::{
+    AgentActivityState, ApiDescribeParams, ApiListParams, CancelParams, ClientByeParams,
+    ClientHelloParams, ClientInfo, ClientReadyParams, ClientWelcomeResult, DoctorResult,
+    EventNotificationParams, EventsOverflowParams, EventsSnapshotParams, EventsSubscribeParams,
+    EventsSubscribeResult, EventsUnsubscribeParams, HostInfo, Pane, Principal, ProtocolLimits,
+    ProtocolRange, ReadResult, RpcError, RpcFrame, RpcId, RpcNotification, RpcRequest, RpcResponse,
+    Tab, WaitResult, Window, Workspace,
+};

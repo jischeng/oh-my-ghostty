@@ -1,0 +1,365 @@
+{
+  "schema_version": 1,
+  "methods": [
+    {
+      "name": "ping",
+      "family": "system",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Check control plane liveness and protocol version."
+    },
+    {
+      "name": "doctor",
+      "family": "system",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Return diagnostic health summary for the running OMG host."
+    },
+    {
+      "name": "client.hello",
+      "family": "client",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Negotiate Control Plane v2 protocol version, principal, capabilities, features, and limits."
+    },
+    {
+      "name": "client.ready",
+      "family": "client",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Signal that a managed runtime generation finished loading and is ready to commit."
+    },
+    {
+      "name": "client.bye",
+      "family": "client",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Gracefully close a Control Plane v2 session."
+    },
+    {
+      "name": "api.list",
+      "family": "api",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "List available Control Plane methods, event topics, and capabilities."
+    },
+    {
+      "name": "api.describe",
+      "family": "api",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "Describe schema metadata for a specific method, event topic, or capability."
+    },
+    {
+      "name": "events.subscribe",
+      "family": "events",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "events",
+      "description": "Subscribe to one or more event topics with optional filter and initial snapshot."
+    },
+    {
+      "name": "events.unsubscribe",
+      "family": "events",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "events",
+      "description": "Cancel an active event subscription."
+    },
+    {
+      "name": "events.snapshot",
+      "family": "events",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "events",
+      "description": "Fetch a current state snapshot and sequence number for resynchronization."
+    },
+    {
+      "name": "$/cancel",
+      "family": "control",
+      "since_protocol": 2,
+      "direction": "bidirectional",
+      "kind": "notification",
+      "capability": null,
+      "description": "Cancel an in-flight pending request by its JSON-RPC id."
+    },
+    {
+      "name": "event",
+      "family": "events",
+      "since_protocol": 2,
+      "direction": "host_to_client",
+      "kind": "notification",
+      "capability": "events",
+      "description": "Deliver a sequenced v2 event notification for an active subscription."
+    },
+    {
+      "name": "events.overflow",
+      "family": "events",
+      "since_protocol": 2,
+      "direction": "host_to_client",
+      "kind": "notification",
+      "capability": "events",
+      "description": "Notify a slow consumer that non-coalesceable events were dropped and resync is needed."
+    },
+    {
+      "name": "workspace.list",
+      "family": "workspace",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "List all workspaces."
+    },
+    {
+      "name": "workspace.switch",
+      "family": "workspace",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Switch the active workspace."
+    },
+    {
+      "name": "workspace.new",
+      "family": "workspace",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Create a new workspace."
+    },
+    {
+      "name": "window.list",
+      "family": "window",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "List terminal windows."
+    },
+    {
+      "name": "window.new",
+      "family": "window",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Open a new terminal window."
+    },
+    {
+      "name": "window.focus",
+      "family": "window",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Focus a terminal window."
+    },
+    {
+      "name": "window.close",
+      "family": "window",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Close a terminal window."
+    },
+    {
+      "name": "tab.list",
+      "family": "tab",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "List tabs."
+    },
+    {
+      "name": "tab.new",
+      "family": "tab",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Create a new tab."
+    },
+    {
+      "name": "tab.focus",
+      "family": "tab",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Focus a tab."
+    },
+    {
+      "name": "tab.close",
+      "family": "tab",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Close a tab."
+    },
+    {
+      "name": "pane.list",
+      "family": "pane",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "List terminal panes."
+    },
+    {
+      "name": "pane.split",
+      "family": "pane",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Split a terminal pane."
+    },
+    {
+      "name": "pane.focus",
+      "family": "pane",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Focus a terminal pane."
+    },
+    {
+      "name": "pane.close",
+      "family": "pane",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Close a terminal pane."
+    },
+    {
+      "name": "pane.zoom",
+      "family": "pane",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Toggle or set pane zoom state."
+    },
+    {
+      "name": "pane.send",
+      "family": "pane",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "pane.write",
+      "description": "Send text or keystrokes to a pane PTY."
+    },
+    {
+      "name": "pane.read",
+      "family": "pane",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "pane.read",
+      "description": "Read rendered text from a pane viewport or scrollback."
+    },
+    {
+      "name": "pane.wait",
+      "family": "pane",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "events",
+      "description": "Wait for a pane command or process completion event."
+    },
+    {
+      "name": "pane.events",
+      "family": "pane",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "events",
+      "description": "Legacy v1 alias to subscribe to pane events on the connection."
+    },
+    {
+      "name": "pane.event",
+      "family": "pane",
+      "since_protocol": 1,
+      "direction": "host_to_client",
+      "kind": "notification",
+      "capability": "events",
+      "description": "Legacy v1 host-to-client pane event notification."
+    },
+    {
+      "name": "run",
+      "family": "run",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Run a command in a new split, tab, or window."
+    },
+    {
+      "name": "quick_terminal.toggle",
+      "family": "quick_terminal",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Toggle the quick terminal."
+    },
+    {
+      "name": "quick_terminal.show",
+      "family": "quick_terminal",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Show the quick terminal."
+    },
+    {
+      "name": "quick_terminal.hide",
+      "family": "quick_terminal",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Hide the quick terminal."
+    },
+    {
+      "name": "editor.open",
+      "family": "editor",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Open a file in the native OMG editor."
+    },
+    {
+      "name": "viewer.open",
+      "family": "viewer",
+      "since_protocol": 1,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Open a file or URL in the native OMG viewer."
+    }
+  ]
+}

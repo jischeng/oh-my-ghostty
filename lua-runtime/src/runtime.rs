@@ -975,6 +975,15 @@ fn dispatch_local_event(lua: &Lua, state: &Rc<RuntimeState>, topic: &str, data: 
 }
 
 fn dispatch_remote_event(lua: &Lua, state: &Rc<RuntimeState>, ev: EventNotificationParams) {
+    {
+        let waiters = state.event_waiters.borrow();
+        for w in waiters.iter() {
+            if w.topic == ev.topic {
+                let _ = w.tx.send(ev.clone());
+            }
+        }
+    }
+
     let matching: Vec<mlua::RegistryKey> = state
         .event_handlers
         .borrow()
@@ -1052,7 +1061,10 @@ fn build_event_ctx(lua: &Lua, ev: &EventNotificationParams) -> mlua::Result<mlua
     Ok(ctx)
 }
 
-fn build_event_table(lua: &Lua, ev: &EventNotificationParams) -> mlua::Result<mlua::Table> {
+pub(crate) fn build_event_table(
+    lua: &Lua,
+    ev: &EventNotificationParams,
+) -> mlua::Result<mlua::Table> {
     let tbl = lua.create_table()?;
     // Direct payload fields on `ev`
     if let Some(obj) = ev.data.as_object() {

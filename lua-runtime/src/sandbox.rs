@@ -19,6 +19,7 @@ pub const CPU_HOOK_INSTRUCTION_COUNT: u32 = 100_000;
 pub const DEFAULT_CPU_SLICE_LIMIT: Duration = Duration::from_millis(200);
 pub const DEFAULT_ACTION_WALL_BUDGET: Duration = Duration::from_secs(30);
 pub const CANCELLED_ERROR_PREFIX: &str = "__omg_cancelled:";
+const EMBEDDED_REX_COMPAT_LUA: &str = include_str!("../lua/omg/compat/rex.lua");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceKind {
@@ -405,6 +406,10 @@ fn configure_package_path(
                 }
                 package.set("path", parts.join(";"))?;
             }
+            if let Ok(loaders) = package.get::<mlua::Table>("loaders") {
+                let len = loaders.raw_len();
+                loaders.set(len + 1, create_embedded_compat_loader(lua)?)?;
+            }
         }
         InstanceKind::Plugin => {
             let mut parts: Vec<String> = Vec::new();
@@ -425,7 +430,8 @@ fn configure_package_path(
             package.set("cpath", "")?;
             package.set("loadlib", Value::Nil)?;
 
-            // Replace package.loaders with ONLY [1] preload and [2] canonicalized safe file loader.
+            // Replace package.loaders with ONLY [1] preload and [2] canonicalized safe file loader
+            // (which also serves the embedded `omg.compat.rex` fallback when not present on disk).
             // Even if plugin code mutates `package.path`, the Rust loader only searches the
             // immutable `allowed_roots` and rejects traversal / escaping symlinks.
             let new_loaders = lua.create_table()?;
@@ -440,6 +446,22 @@ fn configure_package_path(
         }
     }
     Ok(())
+}
+
+fn create_embedded_compat_loader(lua: &Lua) -> mlua::Result<mlua::Function> {
+    lua.create_function(|lua, modname: String| -> mlua::Result<Value> {
+        if modname == "omg.compat.rex" {
+            let func = lua
+                .load(EMBEDDED_REX_COMPAT_LUA)
+                .set_mode(ChunkMode::Text)
+                .set_name("@embedded:omg/compat/rex.lua")
+                .into_function()?;
+            return Ok(Value::Function(func));
+        }
+        Ok(Value::String(lua.create_string(format!(
+            "\n\tno embedded module '{modname}'"
+        ))?))
+    })
 }
 
 fn validate_plugin_module_name(modname: &str) -> Result<Vec<&str>, String> {
@@ -539,6 +561,15 @@ fn create_plugin_safe_loader(
                     .into_function()?;
                 return Ok(Value::Function(func));
             }
+        }
+
+        if modname == "omg.compat.rex" {
+            let func = lua
+                .load(EMBEDDED_REX_COMPAT_LUA)
+                .set_mode(ChunkMode::Text)
+                .set_name("@embedded:omg/compat/rex.lua")
+                .into_function()?;
+            return Ok(Value::Function(func));
         }
 
         Ok(Value::String(lua.create_string(tried.concat())?))

@@ -3,9 +3,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use control_protocol::capability;
 use control_protocol::constants::is_known_topic;
-use control_protocol::RpcError;
+use control_protocol::{capability, EventNotificationParams, RpcError};
 use mlua::{
     Function, Lua, LuaSerdeExt, MultiValue, RegistryKey, Table, UserData, UserDataMethods, Value,
 };
@@ -90,6 +89,12 @@ pub struct EventHandler {
     pub fn_key: RegistryKey,
 }
 
+pub struct EventWaiter {
+    pub id: u64,
+    pub topic: String,
+    pub tx: tokio::sync::mpsc::UnboundedSender<EventNotificationParams>,
+}
+
 pub struct RuntimeState {
     pub mode: RuntimeMode,
     pub instance: String,
@@ -104,6 +109,7 @@ pub struct RuntimeState {
     pub keymap: KeymapState,
     pub slots: SlotsState,
     pub event_handlers: RefCell<Vec<EventHandler>>,
+    pub event_waiters: RefCell<Vec<EventWaiter>>,
     next_event_id: Cell<u64>,
     pub timers: RefCell<HashMap<u64, oneshot::Sender<()>>>,
     next_timer_id: Cell<u64>,
@@ -142,6 +148,7 @@ impl RuntimeState {
             keymap: KeymapState::new(),
             slots: SlotsState::new(),
             event_handlers: RefCell::new(Vec::new()),
+            event_waiters: RefCell::new(Vec::new()),
             next_event_id: Cell::new(1),
             timers: RefCell::new(HashMap::new()),
             next_timer_id: Cell::new(1),
@@ -192,6 +199,7 @@ impl RuntimeState {
             .borrow()
             .iter()
             .map(|h| h.topic.clone())
+            .chain(self.event_waiters.borrow().iter().map(|w| w.topic.clone()))
             .filter(|t| t != LOCAL_TOPIC_CONFIG_READY && t != LOCAL_TOPIC_EVENTS_RESYNCED)
             .collect();
         topics.sort();
@@ -537,7 +545,7 @@ fn register_events_api(lua: &Lua, omg: &Table, state: Rc<RuntimeState>) -> mlua:
     })?;
     omg.set("on", on_fn)?;
 
-    let st_off = state;
+    let st_off = state.clone();
     let off_fn = lua.create_function(move |lua, id: u64| {
         let mut handlers = st_off.event_handlers.borrow_mut();
         let pos = handlers.iter().position(|h| h.id == id);
@@ -559,6 +567,253 @@ fn register_events_api(lua: &Lua, omg: &Table, state: Rc<RuntimeState>) -> mlua:
         Ok(removed)
     })?;
     omg.set("off", off_fn)?;
+
+    // omg.wait(topic, opts?)
+    let st_wait = state;
+    let wait_fn = lua.create_async_function(
+        move |lua, (topic_val, opts_val): (Value, Option<Value>)| {
+            let st = st_wait.clone();
+            async move {
+                let loc = caller_location(&lua);
+                let Value::String(topic_str) = topic_val else {
+                    let msg = "omg.wait requires a string `topic`".to_owned();
+                    if st.mode == RuntimeMode::Check {
+                        st.record_diagnostic(loc, msg.clone());
+                    }
+                    return make_lua_error(&lua, "invalid_params", msg);
+                };
+                let topic = topic_str.to_str()?.to_owned();
+                if topic.is_empty() {
+                    let msg = "omg.wait `topic` must not be empty".to_owned();
+                    if st.mode == RuntimeMode::Check {
+                        st.record_diagnostic(loc, msg.clone());
+                    }
+                    return make_lua_error(&lua, "invalid_params", msg);
+                }
+                if topic != LOCAL_TOPIC_CONFIG_READY
+                    && topic != LOCAL_TOPIC_EVENTS_RESYNCED
+                    && !is_known_topic(&topic)
+                {
+                    let msg = format!("omg.wait unknown event topic `{topic}`");
+                    if st.mode == RuntimeMode::Check {
+                        st.record_diagnostic(loc, msg.clone());
+                    }
+                    return make_lua_error(&lua, "invalid_params", msg);
+                }
+
+                let mut timeout: Option<Duration> = None;
+                let mut pane_id_filter: Option<String> = None;
+                let mut tab_id_filter: Option<String> = None;
+                let mut predicate_fn: Option<Function> = None;
+
+                match opts_val {
+                    None | Some(Value::Nil) => {}
+                    Some(Value::Table(tbl)) => {
+                        match tbl.get::<Value>("timeout_ms")? {
+                            Value::Nil => match tbl.get::<Value>("timeout")? {
+                                Value::Nil => {}
+                                Value::Number(secs) if secs >= 0.0 => {
+                                    timeout = Some(Duration::from_secs_f64(secs));
+                                }
+                                Value::Integer(secs) if secs >= 0 => {
+                                    timeout = Some(Duration::from_secs(secs as u64));
+                                }
+                                _ => {
+                                    let msg = "omg.wait `timeout` must be a non-negative number of seconds".to_owned();
+                                    if st.mode == RuntimeMode::Check {
+                                        st.record_diagnostic(loc, msg.clone());
+                                    }
+                                    return make_lua_error(&lua, "invalid_params", msg);
+                                }
+                            },
+                            Value::Number(ms) if ms >= 0.0 => {
+                                timeout = Some(Duration::from_secs_f64(ms / 1000.0));
+                            }
+                            Value::Integer(ms) if ms >= 0 => {
+                                timeout = Some(Duration::from_millis(ms as u64));
+                            }
+                            _ => {
+                                let msg = "omg.wait `timeout_ms` must be a non-negative number".to_owned();
+                                if st.mode == RuntimeMode::Check {
+                                    st.record_diagnostic(loc, msg.clone());
+                                }
+                                return make_lua_error(&lua, "invalid_params", msg);
+                            }
+                        }
+
+                        match tbl.get::<Value>("pane_id")? {
+                            Value::Nil => {}
+                            Value::String(s) => pane_id_filter = Some(s.to_str()?.to_owned()),
+                            _ => {
+                                return make_lua_error(
+                                    &lua,
+                                    "invalid_params",
+                                    "omg.wait `pane_id` must be a string",
+                                );
+                            }
+                        }
+                        match tbl.get::<Value>("tab_id")? {
+                            Value::Nil => {}
+                            Value::String(s) => tab_id_filter = Some(s.to_str()?.to_owned()),
+                            _ => {
+                                return make_lua_error(
+                                    &lua,
+                                    "invalid_params",
+                                    "omg.wait `tab_id` must be a string",
+                                );
+                            }
+                        }
+                        match tbl.get::<Value>("filter")? {
+                            Value::Nil => match tbl.get::<Value>("match")? {
+                                Value::Nil => {}
+                                Value::Function(f) => predicate_fn = Some(f),
+                                _ => {
+                                    return make_lua_error(
+                                        &lua,
+                                        "invalid_params",
+                                        "omg.wait `match` must be a function",
+                                    );
+                                }
+                            },
+                            Value::Function(f) => predicate_fn = Some(f),
+                            _ => {
+                                return make_lua_error(
+                                    &lua,
+                                    "invalid_params",
+                                    "omg.wait `filter` must be a function",
+                                );
+                            }
+                        }
+                    }
+                    Some(_) => {
+                        let msg = "omg.wait `opts` must be a table or nil".to_owned();
+                        if st.mode == RuntimeMode::Check {
+                            st.record_diagnostic(loc, msg.clone());
+                        }
+                        return make_lua_error(&lua, "invalid_params", msg);
+                    }
+                }
+
+                if st.mode == RuntimeMode::Check {
+                    return make_lua_error(
+                        &lua,
+                        "offline",
+                        "omg.wait is unavailable in `check` mode",
+                    );
+                }
+                if st.phase.get() == LoadPhase::Loading {
+                    return make_lua_error(
+                        &lua,
+                        "invalid_context",
+                        "omg.wait cannot be called during init.lua load",
+                    );
+                }
+
+                let waiter_id = st.next_event_id.get();
+                st.next_event_id.set(waiter_id + 1);
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                st.event_waiters.borrow_mut().push(EventWaiter {
+                    id: waiter_id,
+                    topic: topic.clone(),
+                    tx,
+                });
+                if let Some(dirty_tx) = &st.events_dirty_tx {
+                    let _ = dirty_tx.send(());
+                }
+
+                struct WaiterGuard {
+                    state: Rc<RuntimeState>,
+                    id: u64,
+                }
+                impl Drop for WaiterGuard {
+                    fn drop(&mut self) {
+                        let mut waiters = self.state.event_waiters.borrow_mut();
+                        if let Some(pos) = waiters.iter().position(|w| w.id == self.id) {
+                            waiters.remove(pos);
+                            if let Some(dirty_tx) = &self.state.events_dirty_tx {
+                                let _ = dirty_tx.send(());
+                            }
+                        }
+                    }
+                }
+                let _guard = WaiterGuard {
+                    state: st.clone(),
+                    id: waiter_id,
+                };
+
+                let deadline = timeout.map(|d| tokio::time::Instant::now() + d);
+                let task = st.exec_ctx.current_task();
+
+                loop {
+                    let next_ev = tokio::select! {
+                        maybe_ev = rx.recv() => match maybe_ev {
+                            Some(ev) => Some(ev),
+                            None => {
+                                return make_lua_error(
+                                    &lua,
+                                    "unavailable",
+                                    "event channel closed while waiting",
+                                );
+                            }
+                        },
+                        _ = async {
+                            match deadline {
+                                Some(dl) => tokio::time::sleep_until(dl).await,
+                                None => std::future::pending::<()>().await,
+                            }
+                        } => None,
+                        _ = async {
+                            match &task {
+                                Some(t) => t.cancel_notify.notified().await,
+                                None => std::future::pending::<()>().await,
+                            }
+                        } => {
+                            let reason = task
+                                .as_ref()
+                                .and_then(|t| t.cancel_reason())
+                                .unwrap_or_else(|| "cancelled".to_owned());
+                            return Err(mlua::Error::RuntimeError(format!(
+                                "{CANCELLED_ERROR_PREFIX}{reason}"
+                            )));
+                        }
+                    };
+
+                    let Some(ev) = next_ev else {
+                        return make_lua_error(
+                            &lua,
+                            "timeout",
+                            format!("omg.wait timed out waiting for topic `{topic}`"),
+                        );
+                    };
+
+                    if let Some(ref want_pane) = pane_id_filter {
+                        if ev.data.get("pane_id").and_then(|v| v.as_str()) != Some(want_pane.as_str())
+                        {
+                            continue;
+                        }
+                    }
+                    if let Some(ref want_tab) = tab_id_filter {
+                        if ev.data.get("tab_id").and_then(|v| v.as_str()) != Some(want_tab.as_str())
+                        {
+                            continue;
+                        }
+                    }
+
+                    let ev_tbl = crate::runtime::build_event_table(&lua, &ev)?;
+                    if let Some(ref pred) = predicate_fn {
+                        let matched: Value = pred.call(ev_tbl.clone())?;
+                        let is_truthy = !matches!(matched, Value::Nil | Value::Boolean(false));
+                        if !is_truthy {
+                            continue;
+                        }
+                    }
+
+                    return Ok(MultiValue::from_vec(vec![Value::Table(ev_tbl)]));
+                }
+            }
+        },
+    )?;
+    omg.set("wait", wait_fn)?;
 
     Ok(())
 }

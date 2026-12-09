@@ -41,6 +41,16 @@ class BuildLuaRuntimeTests(unittest.TestCase):
             rev2 = builder.compute_source_revision(root)
             self.assertNotEqual(rev1, rev2)
 
+            compat = root / "lua-runtime/lua/omg/compat"
+            compat.mkdir(parents=True)
+            (compat / "rex.lua").write_text("return { v = 1 }\n")
+            rev3 = builder.compute_source_revision(root)
+            self.assertNotEqual(rev2, rev3)
+
+            (compat / "rex.lua").write_text("return { v = 2 }\n")
+            rev4 = builder.compute_source_revision(root)
+            self.assertNotEqual(rev3, rev4)
+
     def test_stage_lua_resources_copies_when_present_and_skips_when_absent(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -53,6 +63,16 @@ class BuildLuaRuntimeTests(unittest.TestCase):
             (src / "rex.lua").write_text("return {}\n")
             self.assertTrue(builder.stage_lua_resources(root, dest))
             self.assertEqual((dest / "omg/compat/rex.lua").read_text(), "return {}\n")
+
+    def test_stage_lua_resources_stages_bundled_rex_compat_from_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "Contents/Resources/lua"
+            self.assertTrue(builder.stage_lua_resources(ROOT, dest))
+            staged = dest / "omg/compat/rex.lua"
+            self.assertTrue(staged.is_file())
+            content = staged.read_text()
+            self.assertIn("rex._action_map", content)
+            self.assertIn("com.superlogical.terminal.shell", content)
 
 
 if __name__ == "__main__":

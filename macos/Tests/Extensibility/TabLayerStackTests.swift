@@ -415,15 +415,14 @@ struct TabLayerStackTests {
         )
         let basePaneID = UUID()
 
-        var sessionState = TerminalWorkspaceSessionState(
-            focusedSurface: originalLayerBlockID.uuidString,
-            surfaceTree: .init(
-                version: 1,
-                root: .leaf(.init(pwd: "/tmp", uuid: basePaneID.uuidString)),
-                zoomed: nil
-            ),
-            persistedLayers: stack.persistedLayerDescriptors()
+        let baseJSON = """
+        {"focusedSurface":"\(originalLayerBlockID.uuidString)","surfaceTree":{"version":1,"root":{"view":{"pwd":"/tmp","uuid":"\(basePaneID.uuidString)"}}}}
+        """
+        var sessionState = try JSONDecoder().decode(
+            TerminalWorkspaceSessionState.self,
+            from: Data(baseJSON.utf8)
         )
+        sessionState.persistedLayers = stack.persistedLayerDescriptors()
 
         // Round-trip JSON encode/decode preserves SplitTree version == 1 and sidecar layers.
         let encoded = try JSONEncoder().encode(sessionState)

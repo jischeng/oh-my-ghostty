@@ -687,8 +687,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let mapped: OMGBlockFocusDirection = switch direction {
         case .previous: .previous
         case .next: .next
-        case .top: .up
-        case .bottom: .down
+        case .up: .up
+        case .down: .down
         case .left: .left
         case .right: .right
         }

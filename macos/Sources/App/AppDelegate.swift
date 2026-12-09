@@ -368,6 +368,8 @@ class AppDelegate: NSObject,
             OMGControlService.shared.start()
             LuaRuntimeSupervisor.shared.attach(to: OMGControlService.shared)
             LuaRuntimeSupervisor.shared.startIfNeeded()
+            PluginSupervisor.shared.attach(to: OMGControlService.shared)
+            PluginSupervisor.shared.startIfNeeded()
             let supportURL = OMGApplicationEnvironment.applicationSupportURL()
             DispatchQueue.global(qos: .utility).async {
                 SSHReplayStore.pruneExpired(applicationSupportURL: supportURL)
@@ -647,6 +649,7 @@ class AppDelegate: NSObject,
             TerminalWorkspaceCoordinator.shared.commitTermination()
             TerminalWorkspaceSessionStore.shared.capture()
             SessionRuntimeConnections.shared.shutdown()
+            PluginSupervisor.shared.stop()
             LuaRuntimeSupervisor.shared.stop()
             OMGControlService.shared.stop()
             TerminalWorkspaceCoordinator.shared.savePresentation()

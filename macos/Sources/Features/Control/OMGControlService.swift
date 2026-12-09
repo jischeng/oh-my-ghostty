@@ -224,6 +224,12 @@ final class OMGControlService {
     var statusBridge: ExtensionStatusBridge = .shared
     /// Optional supervisor for the managed user `omg-lua` process.
     weak var luaSupervisor: LuaRuntimeSupervisor?
+    /// Optional supervisor for isolated per-plugin `omg-lua` processes (Phase 6).
+    weak var pluginSupervisor: PluginSupervisor?
+    /// Authorization store used for per-invocation `pane.write` confirmation (Phase 6).
+    var pluginAuthorizationStore: PluginAuthorizationStore = .shared
+    /// Append-only audit logger for third-party plugin write operations (Phase 6).
+    var pluginAuditLogger: PluginAuditLogger = .shared
     private var eventBridge: OMGControlEventBridge?
     /// Serializes `editor.open` / `viewer.open` only; all other RPCs execute independently.
     private var openChain: Task<Void, Never>?
@@ -994,6 +1000,7 @@ final class OMGControlService {
         revokeNonPersistentLayers(for: key)
         uiPromptCoordinator.cancelAll(for: key)
         luaSupervisor?.handleConnectionClosed(key)
+        pluginSupervisor?.handleConnectionClosed(key)
     }
 
     /// Sends an async `keybinding.invoke` JSON-RPC 2.0 notification to the owning v2 connection.
@@ -1079,6 +1086,12 @@ final class OMGControlService {
             // Keep `openChain` exclusively for `editor.open` / `viewer.open` so slow
             // file loads never block terminal automation RPCs.
             if method == .editorOpen || method == .viewerOpen {
+                auditPluginWriteIfNeeded(
+                    method: method,
+                    target: request.params?["path"].flatMap { if case .string(let s) = $0 { return s } else { return nil } },
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: connSession
+                )
                 handleEditorOrViewerOpen(method: method, request: request, connection: connection)
                 return
             }
@@ -1127,6 +1140,37 @@ final class OMGControlService {
                 data: data
             )
         }
+    }
+
+    private func auditPluginWriteIfNeeded(
+        method: OMGControlProtocol.Method,
+        target: String?,
+        payloadBytes: Int,
+        session: ConnectionSession
+    ) {
+        guard case .plugin(let pluginID) = session.principal else { return }
+        pluginAuditLogger.log(
+            pluginID: pluginID,
+            method: method.rawValue,
+            target: target,
+            payloadBytes: payloadBytes
+        )
+    }
+
+    private func encodedPayloadByteLength(_ params: OMGControlJSON?) -> Int {
+        guard let params, let data = try? JSONEncoder().encode(params) else { return 0 }
+        return data.count
+    }
+
+    private func paneSendPayloadBytes(_ params: OMGControlPaneSendParams) -> Int {
+        var total = params.text?.utf8.count ?? 0
+        if let keys = params.keys {
+            total += keys.reduce(0) { $0 + $1.utf8.count }
+        }
+        if params.enter == true {
+            total += 1
+        }
+        return total
     }
 
     private func upgradeClosedPaneError(_ error: OMGControlError, targetPaneID: String?) -> OMGControlError {
@@ -1214,6 +1258,10 @@ final class OMGControlService {
                     generation: params.generation,
                     connectionID: ObjectIdentifier(connection)
                 )
+                try pluginSupervisor?.handleClientReady(
+                    generation: params.generation,
+                    connectionID: ObjectIdentifier(connection)
+                )
                 session.isReady = true
                 session.generation = params.generation
                 let result = OMGControlClientReadyResult(ok: true, generation: params.generation)
@@ -1267,11 +1315,23 @@ final class OMGControlService {
             case .workspaceSwitch:
                 let params = try request.decodeParams(OMGControlWorkspaceSwitchParams.self)
                 let ws = try backend.switchWorkspace(params.workspace)
+                auditPluginWriteIfNeeded(
+                    method: .workspaceSwitch,
+                    target: ws.id,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, ["workspace": ws]).frame())
 
             case .workspaceNew:
                 let params = try request.decodeParams(OMGControlWorkspaceNewParams.self)
                 let ws = try backend.newWorkspace(name: params.name, switchToNew: params.switch ?? true)
+                auditPluginWriteIfNeeded(
+                    method: .workspaceNew,
+                    target: ws.id,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, ["workspace": ws]).frame())
 
             case .windowList:
@@ -1282,6 +1342,12 @@ final class OMGControlService {
             case .windowNew:
                 let params = try request.decodeParams(OMGControlWindowNewParams.self)
                 let created = try backend.newWindow(params)
+                auditPluginWriteIfNeeded(
+                    method: .windowNew,
+                    target: created.window.id,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 struct ResultPayload: Encodable {
                     let window: OMGControlWindowInfo
                     let tab: OMGControlTabInfo
@@ -1295,11 +1361,23 @@ final class OMGControlService {
             case .windowFocus:
                 let params = try request.decodeParams(OMGControlWindowTargetParams.self)
                 let win = try backend.focusWindow(params)
+                auditPluginWriteIfNeeded(
+                    method: .windowFocus,
+                    target: win.id,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, ["window": win]).frame())
 
             case .windowClose:
                 let params = try request.decodeParams(OMGControlWindowTargetParams.self)
                 let id = try backend.closeWindow(params)
+                auditPluginWriteIfNeeded(
+                    method: .windowClose,
+                    target: id,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 struct ResultPayload: Encodable {
                     let closed: Bool
                     let windowID: String
@@ -1322,6 +1400,12 @@ final class OMGControlService {
             case .tabNew:
                 let params = try request.decodeParams(OMGControlTabNewParams.self)
                 let created = try backend.newTab(params)
+                auditPluginWriteIfNeeded(
+                    method: .tabNew,
+                    target: created.tab.id,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 struct ResultPayload: Encodable {
                     let tab: OMGControlTabInfo
                     let pane: OMGControlPaneInfo
@@ -1337,11 +1421,23 @@ final class OMGControlService {
                     throw OMGControlError.invalidParams("`tab` is required")
                 }
                 let tab = try backend.focusTab(id: tabID)
+                auditPluginWriteIfNeeded(
+                    method: .tabFocus,
+                    target: tab.id,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, ["tab": tab]).frame())
 
             case .tabClose:
                 let params = try request.decodeParams(OMGControlTabTargetParams.self)
                 let id = try backend.closeTab(params)
+                auditPluginWriteIfNeeded(
+                    method: .tabClose,
+                    target: id,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 struct ResultPayload: Encodable {
                     let closed: Bool
                     let tabID: String
@@ -1370,6 +1466,12 @@ final class OMGControlService {
                 } catch let error as OMGControlError {
                     throw upgradeClosedPaneError(error, targetPaneID: params.pane)
                 }
+                auditPluginWriteIfNeeded(
+                    method: .paneSplit,
+                    target: created.pane.id,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 struct ResultPayload: Encodable {
                     let pane: OMGControlPaneInfo
                     let tabID: String
@@ -1396,6 +1498,12 @@ final class OMGControlService {
                 } catch let error as OMGControlError {
                     throw upgradeClosedPaneError(error, targetPaneID: paneID)
                 }
+                auditPluginWriteIfNeeded(
+                    method: .paneFocus,
+                    target: pane.id,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, ["pane": pane]).frame())
 
             case .paneClose:
@@ -1406,6 +1514,12 @@ final class OMGControlService {
                 } catch let error as OMGControlError {
                     throw upgradeClosedPaneError(error, targetPaneID: params.pane)
                 }
+                auditPluginWriteIfNeeded(
+                    method: .paneClose,
+                    target: id,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 struct ResultPayload: Encodable {
                     let closed: Bool
                     let paneID: String
@@ -1424,6 +1538,12 @@ final class OMGControlService {
                 } catch let error as OMGControlError {
                     throw upgradeClosedPaneError(error, targetPaneID: params.pane)
                 }
+                auditPluginWriteIfNeeded(
+                    method: .paneZoom,
+                    target: zoomed.paneID,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 struct ResultPayload: Encodable {
                     let paneID: String
                     let isZoomed: Bool
@@ -1439,12 +1559,32 @@ final class OMGControlService {
 
             case .paneSend:
                 let params = try request.decodeParams(OMGControlPaneSendParams.self)
+                let payloadBytes = paneSendPayloadBytes(params)
+                if case .plugin(let pluginID) = session.principal {
+                    let target = params.pane ?? params.callerPane ?? "focused"
+                    let confirmed = await pluginAuthorizationStore.confirmPaneWrite(
+                        pluginID: pluginID,
+                        targetPaneID: target,
+                        payloadByteLength: payloadBytes
+                    )
+                    guard confirmed else {
+                        throw OMGControlError.capabilityDenied(
+                            "User denied pane.write confirmation for plugin `\(pluginID)`"
+                        )
+                    }
+                }
                 let sent: (paneID: String, sentBytes: Int)
                 do {
                     sent = try backend.sendToPane(params)
                 } catch let error as OMGControlError {
                     throw upgradeClosedPaneError(error, targetPaneID: params.pane)
                 }
+                auditPluginWriteIfNeeded(
+                    method: .paneSend,
+                    target: sent.paneID,
+                    payloadBytes: sent.sentBytes,
+                    session: session
+                )
                 struct ResultPayload: Encodable {
                     let paneID: String
                     let sentBytes: Int
@@ -1484,18 +1624,42 @@ final class OMGControlService {
                 if params.output == true {
                     try checkExtraCapability(.paneRead, method: .run, session: session)
                 }
+                auditPluginWriteIfNeeded(
+                    method: .run,
+                    target: params.pane ?? params.window ?? params.workspace ?? "run",
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 try handleRun(params: params, id: request.id, connection: connection, session: session)
 
             case .quickTerminalToggle:
                 let visible = try backend.quickTerminal(action: .toggle)
+                auditPluginWriteIfNeeded(
+                    method: .quickTerminalToggle,
+                    target: "quick_terminal",
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, ["visible": visible]).frame())
 
             case .quickTerminalShow:
                 let visible = try backend.quickTerminal(action: .show)
+                auditPluginWriteIfNeeded(
+                    method: .quickTerminalShow,
+                    target: "quick_terminal",
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, ["visible": visible]).frame())
 
             case .quickTerminalHide:
                 let visible = try backend.quickTerminal(action: .hide)
+                auditPluginWriteIfNeeded(
+                    method: .quickTerminalHide,
+                    target: "quick_terminal",
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, ["visible": visible]).frame())
 
             case .editorOpen, .viewerOpen:
@@ -1504,7 +1668,8 @@ final class OMGControlService {
             case .actionRegister:
                 let params = try request.decodeParams(OMGControlActionRegisterParams.self)
                 let connID = ObjectIdentifier(connection)
-                let staged = luaSupervisor?.isPendingConnection(connID) ?? false
+                let staged = (luaSupervisor?.isPendingConnection(connID) ?? false)
+                    || (pluginSupervisor?.isPendingConnection(connID) ?? false)
                 let entry = try actionRegistry.register(
                     params: params,
                     principal: session.principal,
@@ -1697,31 +1862,68 @@ final class OMGControlService {
             case .layerOpen:
                 let params = try request.decodeParams(OMGControlLayerOpenParams.self)
                 let result = try handleLayerOpen(params: params, session: session, connectionID: ObjectIdentifier(connection))
+                let layerTarget: String? = if case .string(let id) = result["id"] { id } else { params.key ?? params.tabID }
+                auditPluginWriteIfNeeded(
+                    method: .layerOpen,
+                    target: layerTarget,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, result).frame())
 
             case .layerClose:
                 let params = try request.decodeParams(OMGControlLayerCloseParams.self)
                 let result = try handleLayerClose(params: params)
+                auditPluginWriteIfNeeded(
+                    method: .layerClose,
+                    target: params.layerID ?? params.key ?? params.tabID,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, result).frame())
 
             case .layerUpdate:
                 let params = try request.decodeParams(OMGControlLayerUpdateParams.self)
                 let result = try handleLayerUpdate(params: params, session: session)
+                auditPluginWriteIfNeeded(
+                    method: .layerUpdate,
+                    target: params.layerID ?? params.key ?? params.tabID,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, result).frame())
 
             case .layerRaise:
                 let params = try request.decodeParams(OMGControlLayerTargetParams.self)
                 let result = try handleLayerRaise(params: params)
+                auditPluginWriteIfNeeded(
+                    method: .layerRaise,
+                    target: params.layerID ?? params.key ?? params.tabID,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, result).frame())
 
             case .layerLower:
                 let params = try request.decodeParams(OMGControlLayerTargetParams.self)
                 let result = try handleLayerLower(params: params)
+                auditPluginWriteIfNeeded(
+                    method: .layerLower,
+                    target: params.layerID ?? params.key ?? params.tabID,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, result).frame())
 
             case .layerFocus:
                 let params = try request.decodeParams(OMGControlLayerFocusParams.self)
                 let result = try handleLayerFocus(params: params)
+                auditPluginWriteIfNeeded(
+                    method: .layerFocus,
+                    target: params.layerID ?? params.key ?? params.tabID,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, result).frame())
 
             case .layerList:
@@ -1742,11 +1944,23 @@ final class OMGControlService {
                     owner: session.principal.descriptionString,
                     ownerConnectionID: ObjectIdentifier(connection)
                 )
+                auditPluginWriteIfNeeded(
+                    method: .sessionAttach,
+                    target: params.sessionID,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 connection.send(OMGControlResponse.success(request.id, result).frame())
 
             case .sessionTerminate:
                 let params = try request.decodeParams(OMGControlSessionTerminateParams.self)
                 let terminated = try backend.terminateOmgdSession(params)
+                auditPluginWriteIfNeeded(
+                    method: .sessionTerminate,
+                    target: params.sessionID,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 let result = try OMGControlJSON.from(terminated)
                 connection.send(OMGControlResponse.success(request.id, result).frame())
 
@@ -1774,6 +1988,20 @@ final class OMGControlService {
 
             case .blockCall:
                 let params = try request.decodeParams(OMGControlBlockCallParams.self)
+                if params.method == "send", case .plugin(let pluginID) = session.principal {
+                    try checkExtraCapability(.paneWrite, method: .blockCall, session: session)
+                    let payloadBytes = encodedPayloadByteLength(params.params)
+                    let confirmed = await pluginAuthorizationStore.confirmPaneWrite(
+                        pluginID: pluginID,
+                        targetPaneID: params.blockID,
+                        payloadByteLength: payloadBytes
+                    )
+                    guard confirmed else {
+                        throw OMGControlError.capabilityDenied(
+                            "User denied pane.write confirmation for plugin `\(pluginID)`"
+                        )
+                    }
+                }
                 let callResult = try blockCoordinator.callBlock(
                     params: params,
                     backend: backend,
@@ -1788,6 +2016,19 @@ final class OMGControlService {
                         }
                     }
                 )
+                if params.method == "send" {
+                    let sentBytes: Int = if case .int(let n) = callResult["sent_bytes"] {
+                        n
+                    } else {
+                        encodedPayloadByteLength(params.params)
+                    }
+                    auditPluginWriteIfNeeded(
+                        method: .blockCall,
+                        target: params.blockID,
+                        payloadBytes: sentBytes,
+                        session: session
+                    )
+                }
                 let result = try OMGControlJSON.from(callResult)
                 connection.send(OMGControlResponse.success(request.id, result).frame())
 
@@ -1799,16 +2040,29 @@ final class OMGControlService {
                     controllers: backend.allLiveControllers(),
                     fallbackLayerStacks: fallbackLayerStacksByTab
                 )
+                auditPluginWriteIfNeeded(
+                    method: .blockMove,
+                    target: params.blockID,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 let result = try OMGControlJSON.from(moved)
                 connection.send(OMGControlResponse.success(request.id, result).frame())
 
             case .blockFloat:
+                try checkExtraCapability(.topologyWrite, method: .blockFloat, session: session)
                 let params = try request.decodeParams(OMGControlBlockFloatParams.self)
                 let floated = try blockCoordinator.floatBlock(
                     params: params,
                     controllers: backend.allLiveControllers(),
                     owner: session.principal.descriptionString,
                     ownerConnectionID: ObjectIdentifier(connection)
+                )
+                auditPluginWriteIfNeeded(
+                    method: .blockFloat,
+                    target: params.blockID,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
                 )
                 let result = try OMGControlJSON.from(floated)
                 connection.send(OMGControlResponse.success(request.id, result).frame())
@@ -1819,12 +2073,24 @@ final class OMGControlService {
                     params: params,
                     controllers: backend.allLiveControllers()
                 )
+                auditPluginWriteIfNeeded(
+                    method: .blockDock,
+                    target: params.blockID,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 let result = try OMGControlJSON.from(docked)
                 connection.send(OMGControlResponse.success(request.id, result).frame())
 
             case .tabMove:
                 let params = try request.decodeParams(OMGControlTabMoveParams.self)
                 let moved = try backend.moveTab(params)
+                auditPluginWriteIfNeeded(
+                    method: .tabMove,
+                    target: params.tabID,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 let result = try OMGControlJSON.from(moved)
                 connection.send(OMGControlResponse.success(request.id, result).frame())
 
@@ -1833,6 +2099,12 @@ final class OMGControlService {
                 let moved = try blockCoordinator.movePane(
                     params: params,
                     controllers: backend.allLiveControllers()
+                )
+                auditPluginWriteIfNeeded(
+                    method: .paneMove,
+                    target: moved.surface.id.uuidString,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
                 )
                 let pane = backend.paneInfo(id: moved.surface.id.uuidString, callerPane: nil, callerTab: nil)
                 let result: OMGControlJSON = if let pane {
@@ -1848,6 +2120,12 @@ final class OMGControlService {
                     params: params,
                     controllers: backend.allLiveControllers()
                 )
+                auditPluginWriteIfNeeded(
+                    method: .paneSwap,
+                    target: swapped.first.id.uuidString,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
+                )
                 let result: OMGControlJSON = .object([
                     "pane_id": .string(swapped.first.id.uuidString),
                     "target_pane_id": .string(swapped.second.id.uuidString),
@@ -1859,6 +2137,12 @@ final class OMGControlService {
                 let resized = try blockCoordinator.resizePane(
                     params: params,
                     controllers: backend.allLiveControllers()
+                )
+                auditPluginWriteIfNeeded(
+                    method: .paneResize,
+                    target: resized.id.uuidString,
+                    payloadBytes: encodedPayloadByteLength(request.params),
+                    session: session
                 )
                 let result: OMGControlJSON = .object([
                     "pane_id": .string(resized.id.uuidString),
@@ -1893,8 +2177,10 @@ final class OMGControlService {
         let principal: OMGControlPrincipal
         let allowedCapabilities: Set<OMGControlCapability>
         if let token = params.token, !token.isEmpty {
-            guard let verifier = tokenVerifier,
-                  let auth = verifier(token, connection.peerPID) else {
+            let auth = tokenVerifier?(token, connection.peerPID)
+                ?? luaSupervisor?.verifyToken(token, peerPID: connection.peerPID)
+                ?? pluginSupervisor?.verifyToken(token, peerPID: connection.peerPID)
+            guard let auth else {
                 throw OMGControlError.protocolMismatch("Invalid authentication token or peer PID")
             }
             principal = auth.principal
@@ -1929,6 +2215,11 @@ final class OMGControlService {
 
         if let token = params.token, !token.isEmpty {
             luaSupervisor?.didAuthenticateConnection(
+                ObjectIdentifier(connection),
+                token: token,
+                peerPID: connection.peerPID
+            )
+            pluginSupervisor?.didAuthenticateConnection(
                 ObjectIdentifier(connection),
                 token: token,
                 peerPID: connection.peerPID

@@ -7,9 +7,9 @@ pub mod transport;
 use std::env;
 
 use commands::{
-    cmd_api, cmd_config, cmd_do, cmd_doctor, cmd_events, cmd_install_cli, cmd_open, cmd_pane,
-    cmd_quick_terminal, cmd_run, cmd_ssh, cmd_tab, cmd_version, cmd_window, cmd_workspace,
-    parse_global_flags, GlobalContext,
+    cmd_api, cmd_config, cmd_do, cmd_doctor, cmd_events, cmd_install_cli, cmd_keymap, cmd_open,
+    cmd_pane, cmd_quick_terminal, cmd_run, cmd_ssh, cmd_tab, cmd_version, cmd_window,
+    cmd_workspace, parse_global_flags, GlobalContext,
 };
 
 pub const EXIT_OK: i32 = 0;
@@ -43,6 +43,7 @@ Commands:
   do                  Execute a one-shot Lua script via omg-lua
   api                 Inspect or call Control Plane v2 APIs (list, describe, call)
   events              Stream Control Plane v2 events
+  keymap              Inspect merged keybindings, modes, sources, and conflicts
   session             Manage persistent sessions (alias: sessions)
   mobile              Manage mobile access
   ssh                 Connect over SSH with OMG pane handoff
@@ -124,6 +125,12 @@ Usage:
         Some("events") => "\
 Usage:
   omg events [--topic <topic>...] [--topics <t1,t2>] [--snapshot] [--pane <id>] [--tab <id>] [--window <id>]
+",
+        Some("keymap") => "\
+Usage:
+  omg keymap [--mode <name>]
+  omg keymap list [--mode <name>]
+  omg keymap check
 ",
         Some("ssh") => "\
 Usage:
@@ -227,6 +234,7 @@ pub fn run(args: &[String]) -> i32 {
         "do" => cmd_do(sub_args, &ctx),
         "api" => cmd_api(sub_args, &ctx),
         "events" => cmd_events(sub_args, &ctx),
+        "keymap" => cmd_keymap(sub_args, &ctx),
         "doctor" => cmd_doctor(sub_args, &ctx),
         "version" => cmd_version(sub_args, &ctx),
         "install-cli" => cmd_install_cli(sub_args, &ctx),

@@ -2618,7 +2618,7 @@ pub fn cmd_config(args: &[String], ctx: &GlobalContext) -> Result<i32, String> {
                 });
             }
 
-            // --live: also query running host `config.status` and `api.list`.
+            // --live: also query running host `config.status`, `api.list`, and `keymap.check`.
             let host_status =
                 match transport::call(&ctx.client, "config.status", Some(json!({})), false) {
                     Ok(v) => v,
@@ -2626,6 +2626,11 @@ pub fn cmd_config(args: &[String], ctx: &GlobalContext) -> Result<i32, String> {
                 };
             let api_list =
                 match transport::call(&ctx.client, method::API_LIST, Some(json!({})), false) {
+                    Ok(v) => v,
+                    Err(e) => return Ok(handle_transport_error(e, ctx.json)),
+                };
+            let keymap_check =
+                match transport::call(&ctx.client, method::KEYMAP_CHECK, Some(json!({})), false) {
                     Ok(v) => v,
                     Err(e) => return Ok(handle_transport_error(e, ctx.json)),
                 };
@@ -2638,7 +2643,27 @@ pub fn cmd_config(args: &[String], ctx: &GlobalContext) -> Result<i32, String> {
                 .get("last_error")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty());
-            let overall_ok = check_ok && live_error.is_none();
+            let conflicts = keymap_check
+                .get("conflicts")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let unknown_actions = keymap_check
+                .get("unknown_actions")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let keymap_warnings = keymap_check
+                .get("warnings")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let keymap_ok = keymap_check
+                .get("ok")
+                .and_then(Value::as_bool)
+                .unwrap_or(unknown_actions.is_empty());
+            let overall_ok =
+                check_ok && live_error.is_none() && keymap_ok && unknown_actions.is_empty();
 
             if ctx.json {
                 let _ = print_json(&json!({
@@ -2651,6 +2676,7 @@ pub fn cmd_config(args: &[String], ctx: &GlobalContext) -> Result<i32, String> {
                         "config_status": host_status,
                         "api_method_count": method_count,
                         "api": api_list,
+                        "keymap_check": keymap_check,
                     }
                 }));
             } else {
@@ -2671,10 +2697,15 @@ pub fn cmd_config(args: &[String], ctx: &GlobalContext) -> Result<i32, String> {
                     .get("generation")
                     .and_then(Value::as_u64)
                     .unwrap_or(0);
-                println!("live: state={state} generation={gen} methods={method_count}");
+                println!(
+                    "live: state={state} generation={gen} methods={method_count} conflicts={} unknown_actions={}",
+                    conflicts.len(),
+                    unknown_actions.len()
+                );
                 if let Some(err) = live_error {
                     eprintln!("live error: {err}");
                 }
+                print_keymap_check_issues(&conflicts, &unknown_actions, &keymap_warnings);
             }
             Ok(if overall_ok {
                 EXIT_OK
@@ -3078,5 +3109,248 @@ pub fn cmd_events(args: &[String], ctx: &GlobalContext) -> Result<i32, String> {
     ) {
         Ok(()) => Ok(EXIT_OK),
         Err(e) => Ok(handle_transport_error(e, ctx.json)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// keymap
+// ---------------------------------------------------------------------------
+
+pub fn cmd_keymap(args: &[String], ctx: &GlobalContext) -> Result<i32, String> {
+    let mut sub = "all";
+    let mut rest = args;
+    if let Some(first) = args.first().map(String::as_str) {
+        match first {
+            "list" | "ls" => {
+                sub = "list";
+                rest = &args[1..];
+            }
+            "check" => {
+                sub = "check";
+                rest = &args[1..];
+            }
+            s if s.starts_with('-') => {}
+            other => {
+                return Err(format!(
+                    "unknown keymap subcommand `{other}` (expected list or check)"
+                ));
+            }
+        }
+    }
+
+    let mut mode_filter: Option<String> = None;
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--mode" => {
+                let val = rest
+                    .get(i + 1)
+                    .ok_or_else(|| "--mode requires a mode name".to_owned())?;
+                mode_filter = Some(val.clone());
+                i += 2;
+            }
+            s if s.starts_with("--mode=") => {
+                mode_filter = Some(s["--mode=".len()..].to_owned());
+                i += 1;
+            }
+            other => {
+                return Err(format!("unknown option `{other}` for keymap"));
+            }
+        }
+    }
+
+    if sub == "check" {
+        if mode_filter.is_some() {
+            return Err("--mode is not supported with `omg keymap check`".to_owned());
+        }
+        return match transport::call(&ctx.client, method::KEYMAP_CHECK, Some(json!({})), false) {
+            Ok(check_val) => {
+                let conflicts = check_val
+                    .get("conflicts")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let unknown_actions = check_val
+                    .get("unknown_actions")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let warnings = check_val
+                    .get("warnings")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let ok = check_val
+                    .get("ok")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(unknown_actions.is_empty());
+
+                if ctx.json {
+                    let _ = print_json(&check_val);
+                } else if conflicts.is_empty() && unknown_actions.is_empty() && warnings.is_empty()
+                {
+                    println!("keymap: ok (no conflicts or unknown actions)");
+                } else {
+                    print_keymap_check_issues(&conflicts, &unknown_actions, &warnings);
+                }
+                Ok(if ok && unknown_actions.is_empty() {
+                    EXIT_OK
+                } else {
+                    EXIT_ERR
+                })
+            }
+            Err(e) => Ok(handle_transport_error(e, ctx.json)),
+        };
+    }
+
+    let mut list_params = Map::new();
+    if let Some(m) = mode_filter {
+        list_params.insert("mode".to_owned(), Value::String(m));
+    }
+    let list_val = match transport::call(
+        &ctx.client,
+        method::KEYMAP_LIST,
+        Some(Value::Object(list_params)),
+        false,
+    ) {
+        Ok(v) => v,
+        Err(e) => return Ok(handle_transport_error(e, ctx.json)),
+    };
+
+    if sub == "list" {
+        if ctx.json {
+            let _ = print_json(&list_val);
+        } else {
+            print_keymap_list(&list_val);
+        }
+        return Ok(EXIT_OK);
+    }
+
+    // Default `omg keymap`: merge `keymap.list` and `keymap.check`.
+    let check_val = match transport::call(&ctx.client, method::KEYMAP_CHECK, Some(json!({})), false)
+    {
+        Ok(v) => v,
+        Err(e) => return Ok(handle_transport_error(e, ctx.json)),
+    };
+
+    let conflicts = check_val
+        .get("conflicts")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let unknown_actions = check_val
+        .get("unknown_actions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let warnings = check_val
+        .get("warnings")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let ok = check_val
+        .get("ok")
+        .and_then(Value::as_bool)
+        .unwrap_or(unknown_actions.is_empty());
+
+    if ctx.json {
+        let _ = print_json(&json!({
+            "ok": ok,
+            "generation": list_val.get("generation").cloned().unwrap_or(Value::Null),
+            "active_modes": list_val.get("active_modes").cloned().unwrap_or_else(|| json!([])),
+            "bindings": list_val.get("bindings").cloned().unwrap_or_else(|| json!([])),
+            "modes": list_val.get("modes").cloned().unwrap_or_else(|| json!([])),
+            "conflicts": conflicts,
+            "unknown_actions": unknown_actions,
+            "warnings": warnings,
+        }));
+    } else {
+        print_keymap_list(&list_val);
+        if !conflicts.is_empty() || !unknown_actions.is_empty() || !warnings.is_empty() {
+            println!();
+            print_keymap_check_issues(&conflicts, &unknown_actions, &warnings);
+        }
+    }
+    Ok(EXIT_OK)
+}
+
+fn print_keymap_list(list_val: &Value) {
+    let bindings = list_val
+        .get("bindings")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    println!("KEY\tTARGET\tWHEN\tSOURCE\tSTATUS");
+    for b in bindings {
+        let key = b.get("key").and_then(Value::as_str).unwrap_or("-");
+        let target = if let Some(act) = b.get("action").and_then(Value::as_str) {
+            act.to_owned()
+        } else if let Some(cb) = b.get("callback_id").and_then(Value::as_str) {
+            format!("lua:{cb}")
+        } else {
+            "-".to_owned()
+        };
+        let when = b
+            .get("when")
+            .and_then(Value::as_str)
+            .unwrap_or("terminal_or_layer");
+        let source = b
+            .get("source")
+            .and_then(Value::as_str)
+            .or_else(|| b.get("source_kind").and_then(Value::as_str))
+            .unwrap_or("-");
+        let status = if b.get("shadowed").and_then(Value::as_bool).unwrap_or(false) {
+            "shadowed"
+        } else {
+            "active"
+        };
+        println!("{key}\t{target}\t{when}\t{source}\t{status}");
+    }
+
+    if let Some(modes) = list_val.get("modes").and_then(Value::as_array) {
+        if !modes.is_empty() {
+            println!();
+            println!("MODE\tEXCLUSIVE\tSOURCE");
+            for m in modes {
+                let name = m.get("name").and_then(Value::as_str).unwrap_or("-");
+                let exclusive = m.get("exclusive").and_then(Value::as_bool).unwrap_or(false);
+                let source = m.get("source").and_then(Value::as_str).unwrap_or("-");
+                println!("{name}\t{exclusive}\t{source}");
+            }
+        }
+    }
+}
+
+fn print_keymap_check_issues(conflicts: &[Value], unknown_actions: &[Value], warnings: &[Value]) {
+    for c in conflicts {
+        let key = c.get("key").and_then(Value::as_str).unwrap_or("-");
+        if let Some(msg) = c.get("message").and_then(Value::as_str) {
+            println!("conflict: {key}: {msg}");
+        } else {
+            let winner = c
+                .get("winner")
+                .and_then(|w| w.get("source").and_then(Value::as_str))
+                .unwrap_or("unknown");
+            let shadowed = c
+                .get("shadowed")
+                .and_then(|s| s.get("source").and_then(Value::as_str))
+                .unwrap_or("unknown");
+            println!("conflict: {key} ({winner} shadows {shadowed})");
+        }
+    }
+    for u in unknown_actions {
+        let key = u.get("key").and_then(Value::as_str).unwrap_or("-");
+        let action = u.get("action").and_then(Value::as_str).unwrap_or("-");
+        let source = u.get("source").and_then(Value::as_str).unwrap_or("-");
+        if let Some(msg) = u.get("message").and_then(Value::as_str) {
+            eprintln!("unknown action: {key} -> {action} ({source}): {msg}");
+        } else {
+            eprintln!("unknown action: {key} -> {action} ({source})");
+        }
+    }
+    for w in warnings {
+        let source = w.get("source").and_then(Value::as_str).unwrap_or("-");
+        let msg = w.get("message").and_then(Value::as_str).unwrap_or("-");
+        eprintln!("warning: {source}: {msg}");
     }
 }

@@ -712,6 +712,16 @@ fn contract_config_check_reload_status_and_do() {
                 "capabilities": []
             }),
         ),
+        "keymap.check" => write_result(
+            stream,
+            req,
+            json!({
+                "ok": true,
+                "conflicts": [],
+                "unknown_actions": [],
+                "warnings": []
+            }),
+        ),
         other => write_error(stream, req, -32601, &format!("unexpected {other}"), None),
     });
 
@@ -756,6 +766,7 @@ fn contract_config_check_reload_status_and_do() {
     assert_eq!(v["ok"], json!(true));
     assert_eq!(v["live"]["config_status"]["generation"], json!(4));
     assert_eq!(v["live"]["api_method_count"], json!(1));
+    assert_eq!(v["live"]["keymap_check"]["ok"], json!(true));
 
     // `omg config reload`
     let out = srv.run_omg(&["config", "reload"], &[]);
@@ -951,4 +962,171 @@ fn contract_v2_events_handshakes_subscribes_and_streams() {
         reqs[1].params.as_ref().unwrap()["topics"],
         json!(["pane.title_changed", "config.reloaded"])
     );
+}
+
+#[test]
+fn contract_keymap_and_config_check_live_conflicts() {
+    let nonce = omg_session_runtime::record::nonce().unwrap_or_else(|_| "0".into());
+    let short_nonce = &nonce[..8.min(nonce.len())];
+    let tmp = PathBuf::from(format!(
+        "/tmp/omg-t-km-{}-{short_nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    let fake_lua = tmp.join("fake-omg-lua.sh");
+    std::fs::write(&fake_lua, "#!/bin/sh\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&fake_lua).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&fake_lua, perms).unwrap();
+    }
+
+    let good_cfg = tmp.join("init.lua");
+    std::fs::write(&good_cfg, "return {}\n").unwrap();
+
+    let srv = MockControlServer::start("keymap-rpc", |req, stream| match req.method.as_str() {
+        "keymap.list" => write_result(
+            stream,
+            req,
+            json!({
+                "generation": 5,
+                "active_modes": [],
+                "bindings": [
+                    {
+                        "key": "cmd+t",
+                        "action": "my_tab",
+                        "when": "terminal_or_layer",
+                        "passthrough": false,
+                        "source": "init.lua:12",
+                        "source_kind": "lua",
+                        "tier": 2,
+                        "shadowed": false
+                    },
+                    {
+                        "key": "cmd+t",
+                        "action": "new_tab",
+                        "when": "terminal_or_layer",
+                        "passthrough": false,
+                        "source": "ghostty config",
+                        "source_kind": "ghostty",
+                        "tier": 4,
+                        "shadowed": true
+                    },
+                    {
+                        "key": "cmd+k",
+                        "callback_id": "kb_1",
+                        "when": "any",
+                        "passthrough": true,
+                        "source": "init.lua:20",
+                        "source_kind": "lua",
+                        "tier": 2,
+                        "shadowed": false
+                    }
+                ],
+                "modes": [
+                    { "name": "resize", "exclusive": true, "source": "init.lua:4" }
+                ]
+            }),
+        ),
+        "keymap.check" => write_result(
+            stream,
+            req,
+            json!({
+                "ok": false,
+                "conflicts": [
+                    {
+                        "key": "cmd+t",
+                        "kind": "shadow",
+                        "winner": { "source": "init.lua:12", "source_kind": "lua", "action": "my_tab" },
+                        "shadowed": { "source": "ghostty config", "source_kind": "ghostty", "action": "new_tab" }
+                    }
+                ],
+                "unknown_actions": [
+                    {
+                        "key": "cmd+shift+x",
+                        "action": "does_not_exist",
+                        "source": "init.lua:30"
+                    }
+                ],
+                "warnings": []
+            }),
+        ),
+        "config.status" => write_result(
+            stream,
+            req,
+            json!({
+                "state": "running",
+                "generation": 5,
+                "config_path": "/Users/tester/.config/oh-my-ghostty/init.lua",
+                "last_error": null
+            }),
+        ),
+        "api.list" => write_result(
+            stream,
+            req,
+            json!({
+                "protocol": 2,
+                "methods": [{ "name": "keymap.list", "family": "keymap" }],
+                "events": [],
+                "capabilities": []
+            }),
+        ),
+        other => write_error(stream, req, -32601, &format!("unexpected {other}"), None),
+    });
+
+    // 1. `omg keymap` human output shows merged bindings, sources, modes, conflicts, and unknown actions
+    let out = srv.run_omg(&["keymap"], &[]);
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stdout.contains("cmd+t\tmy_tab\tterminal_or_layer\tinit.lua:12\tactive"));
+    assert!(stdout.contains("cmd+t\tnew_tab\tterminal_or_layer\tghostty config\tshadowed"));
+    assert!(stdout.contains("cmd+k\tlua:kb_1\tany\tinit.lua:20\tactive"));
+    assert!(stdout.contains("resize\ttrue\tinit.lua:4"));
+    assert!(stdout.contains("conflict: cmd+t (init.lua:12 shadows ghostty config)"));
+    assert!(stderr.contains("unknown action: cmd+shift+x -> does_not_exist (init.lua:30)"));
+
+    // 2. `omg --json keymap`
+    let out = srv.run_omg(&["--json", "keymap"], &[]);
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["generation"], json!(5));
+    assert_eq!(v["bindings"].as_array().unwrap().len(), 3);
+    assert_eq!(v["conflicts"].as_array().unwrap().len(), 1);
+    assert_eq!(v["unknown_actions"].as_array().unwrap().len(), 1);
+
+    // 3. `omg keymap list --mode resize`
+    let out = srv.run_omg(&["--json", "keymap", "list", "--mode", "resize"], &[]);
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+
+    // 4. `omg keymap check` exits non-zero when unknown_actions exist
+    let out = srv.run_omg(&["keymap", "check"], &[]);
+    assert_eq!(out.status.code(), Some(EXIT_ERR));
+    assert!(String::from_utf8_lossy(&out.stdout)
+        .contains("conflict: cmd+t (init.lua:12 shadows ghostty config)"));
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .contains("unknown action: cmd+shift+x -> does_not_exist (init.lua:30)"));
+
+    // 5. `omg config check --live` reports key conflicts and unknown actions and exits non-zero
+    let out = srv.run_omg(
+        &["config", "check", good_cfg.to_str().unwrap(), "--live"],
+        &[("OMG_LUA_BIN", fake_lua.to_str().unwrap())],
+    );
+    assert_eq!(out.status.code(), Some(EXIT_ERR));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stdout.contains("conflicts=1 unknown_actions=1"));
+    assert!(stdout.contains("conflict: cmd+t (init.lua:12 shadows ghostty config)"));
+    assert!(stderr.contains("unknown action: cmd+shift+x -> does_not_exist (init.lua:30)"));
+
+    // Verify `keymap.list` received `{ "mode": "resize" }`
+    let reqs = srv.requests();
+    assert!(reqs
+        .iter()
+        .any(|r| r.method == "keymap.list" && r.params == Some(json!({ "mode": "resize" }))));
+
+    let _ = std::fs::remove_dir_all(&tmp);
 }

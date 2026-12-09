@@ -21,6 +21,10 @@ pub const INSPECTOR_MAX_NODES: usize = 512;
 pub const INSPECTOR_MAX_DEPTH: usize = 16;
 /// Maximum byte length of a single text/markdown string in an `InspectorNode`.
 pub const INSPECTOR_MAX_TEXT_BYTES: usize = 16 * 1_024;
+/// Maximum active floating layers per tab.
+pub const LAYER_MAX_PER_TAB: usize = 8;
+/// Maximum leaf blocks in a single floating layer's `BlockTreeNode`.
+pub const LAYER_MAX_BLOCKS: usize = 8;
 
 pub mod error_code {
     pub const PARSE_ERROR: i64 = -32_700;
@@ -157,6 +161,19 @@ pub mod method {
     pub const SLOT_STATUS_SET: &str = "slot.status.set";
     pub const SLOT_STATUS_CLEAR: &str = "slot.status.clear";
     pub const QUICK_INPUT_INSERT: &str = "quick_input.insert";
+
+    // v2 Phase 4 floating layer & persistent session methods
+    pub const LAYER_OPEN: &str = "layer.open";
+    pub const LAYER_CLOSE: &str = "layer.close";
+    pub const LAYER_UPDATE: &str = "layer.update";
+    pub const LAYER_RAISE: &str = "layer.raise";
+    pub const LAYER_LOWER: &str = "layer.lower";
+    pub const LAYER_FOCUS: &str = "layer.focus";
+    pub const LAYER_LIST: &str = "layer.list";
+
+    pub const SESSION_LIST: &str = "session.list";
+    pub const SESSION_ATTACH: &str = "session.attach";
+    pub const SESSION_TERMINATE: &str = "session.terminate";
 }
 
 pub const V1_METHODS: &[&str] = &[
@@ -240,6 +257,16 @@ pub const V2_METHODS: &[&str] = &[
     method::SLOT_STATUS_SET,
     method::SLOT_STATUS_CLEAR,
     method::QUICK_INPUT_INSERT,
+    method::LAYER_OPEN,
+    method::LAYER_CLOSE,
+    method::LAYER_UPDATE,
+    method::LAYER_RAISE,
+    method::LAYER_LOWER,
+    method::LAYER_FOCUS,
+    method::LAYER_LIST,
+    method::SESSION_LIST,
+    method::SESSION_ATTACH,
+    method::SESSION_TERMINATE,
 ];
 
 pub const ALL_METHODS: &[&str] = &[
@@ -310,6 +337,16 @@ pub const ALL_METHODS: &[&str] = &[
     method::SLOT_STATUS_SET,
     method::SLOT_STATUS_CLEAR,
     method::QUICK_INPUT_INSERT,
+    method::LAYER_OPEN,
+    method::LAYER_CLOSE,
+    method::LAYER_UPDATE,
+    method::LAYER_RAISE,
+    method::LAYER_LOWER,
+    method::LAYER_FOCUS,
+    method::LAYER_LIST,
+    method::SESSION_LIST,
+    method::SESSION_ATTACH,
+    method::SESSION_TERMINATE,
 ];
 
 pub mod topic {

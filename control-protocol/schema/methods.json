@@ -603,6 +603,96 @@
       "kind": "request",
       "capability": "ui.prompt",
       "description": "Insert draft text into QuickInput without submitting to the PTY."
+    },
+    {
+      "name": "layer.open",
+      "family": "layer",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "layer",
+      "description": "Open a floating layer in a tab's center area (terminal blocks also require topology.write)."
+    },
+    {
+      "name": "layer.close",
+      "family": "layer",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "layer",
+      "description": "Close a floating layer by id or key (or the focused layer when omitted)."
+    },
+    {
+      "name": "layer.update",
+      "family": "layer",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "layer",
+      "description": "Update a floating layer's bounds, layout, or options."
+    },
+    {
+      "name": "layer.raise",
+      "family": "layer",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "layer",
+      "description": "Bring a floating layer to the top of the tab's Z-order."
+    },
+    {
+      "name": "layer.lower",
+      "family": "layer",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "layer",
+      "description": "Send a floating layer to the bottom of the tab's Z-order."
+    },
+    {
+      "name": "layer.focus",
+      "family": "layer",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "layer",
+      "description": "Focus a floating layer (and optionally a specific block within it)."
+    },
+    {
+      "name": "layer.list",
+      "family": "layer",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "layer",
+      "description": "List active floating layers for a tab or across all tabs."
+    },
+    {
+      "name": "session.list",
+      "family": "session",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": null,
+      "description": "List persistent omgd terminal sessions."
+    },
+    {
+      "name": "session.attach",
+      "family": "session",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Attach an existing persistent omgd session to a tab, split, or layer."
+    },
+    {
+      "name": "session.terminate",
+      "family": "session",
+      "since_protocol": 2,
+      "direction": "client_to_host",
+      "kind": "request",
+      "capability": "topology.write",
+      "description": "Terminate a persistent omgd session."
     }
   ]
 }

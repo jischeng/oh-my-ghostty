@@ -660,3 +660,422 @@ fn phase3_inspector_node_and_slot_dtos_round_trip_and_validate() {
         qi
     );
 }
+
+#[test]
+fn phase4_layer_block_tree_and_session_dtos_and_validation() {
+    use control_protocol::{
+        method, BlockFlavor, BlockTreeNode, InspectorNode, LayerBlockInfo, LayerBounds,
+        LayerCloseBehavior, LayerCloseParams, LayerCloseResult, LayerEscapePolicy,
+        LayerFocusParams, LayerInfo, LayerListParams, LayerListResult, LayerOpenParams,
+        LayerOptions, LayerOutsideClickPolicy, LayerTargetParams, LayerUpdateParams,
+        SessionAttachParams, SessionInfo, SessionListParams, SessionListResult,
+        SessionTerminateParams, SessionTerminateResult, LAYER_MAX_BLOCKS,
+    };
+    use serde_json::json;
+
+    // Verify all 10 Phase 4 methods exist in schema with expected capabilities
+    let methods = schema::load_methods_schema();
+    let find_cap = |name: &str| -> Option<String> {
+        methods
+            .methods
+            .iter()
+            .find(|m| m.name == name)
+            .unwrap_or_else(|| panic!("missing method {name} in methods.json"))
+            .capability
+            .clone()
+    };
+    for m in [
+        method::LAYER_OPEN,
+        method::LAYER_CLOSE,
+        method::LAYER_UPDATE,
+        method::LAYER_RAISE,
+        method::LAYER_LOWER,
+        method::LAYER_FOCUS,
+        method::LAYER_LIST,
+    ] {
+        assert_eq!(find_cap(m).as_deref(), Some("layer"), "method {m}");
+    }
+    assert_eq!(find_cap(method::SESSION_LIST), None);
+    assert_eq!(
+        find_cap(method::SESSION_ATTACH).as_deref(),
+        Some("topology.write")
+    );
+    assert_eq!(
+        find_cap(method::SESSION_TERMINATE).as_deref(),
+        Some("topology.write")
+    );
+
+    // LayerBounds validation and [x, y, w, h] array wire format
+    let full = LayerBounds::new(0.0, 0.0, 1.0, 1.0);
+    assert!(full.validate().is_ok());
+    let bounds = LayerBounds::new(0.1, 0.1, 0.8, 0.7);
+    assert!(bounds.validate().is_ok());
+    let bounds_json = serde_json::to_value(bounds).unwrap();
+    assert_eq!(bounds_json, json!([0.1, 0.1, 0.8, 0.7]));
+    assert_eq!(
+        serde_json::from_value::<LayerBounds>(bounds_json).unwrap(),
+        bounds
+    );
+
+    for bad in [
+        LayerBounds::new(-0.01, 0.0, 0.5, 0.5),
+        LayerBounds::new(0.0, -0.01, 0.5, 0.5),
+        LayerBounds::new(0.1, 0.1, 0.0, 0.5),
+        LayerBounds::new(0.1, 0.1, 0.5, 0.0),
+        LayerBounds::new(0.1, 0.1, -0.2, 0.5),
+        LayerBounds::new(0.5, 0.1, 0.6, 0.5),
+        LayerBounds::new(0.1, 0.5, 0.5, 0.6),
+        LayerBounds::new(f64::NAN, 0.0, 0.5, 0.5),
+        LayerBounds::new(0.0, 0.0, f64::INFINITY, 0.5),
+    ] {
+        assert!(bad.validate().is_err(), "expected invalid bounds: {bad:?}");
+    }
+
+    // BlockTreeNode: 8 leaf blocks allowed, 9 rejected
+    let make_widget = |label: &str| BlockTreeNode::Block {
+        flavor: BlockFlavor::Widget,
+        options: Some(json!({
+            "content": { "kind": "text", "text": label }
+        })),
+        label: Some(label.to_owned()),
+    };
+    let pair = |a: BlockTreeNode, b: BlockTreeNode| BlockTreeNode::Horizontal {
+        ratio: 0.5,
+        first: Box::new(a),
+        second: Box::new(b),
+    };
+    let quad = |prefix: &str| BlockTreeNode::Vertical {
+        ratio: 0.5,
+        first: Box::new(pair(
+            make_widget(&format!("{prefix}1")),
+            make_widget(&format!("{prefix}2")),
+        )),
+        second: Box::new(pair(
+            make_widget(&format!("{prefix}3")),
+            make_widget(&format!("{prefix}4")),
+        )),
+    };
+    let eight = pair(quad("a"), quad("b"));
+    assert_eq!(eight.block_count(), LAYER_MAX_BLOCKS);
+    assert!(eight.validate().is_ok());
+    assert!(!eight.has_terminal_block());
+    assert!(!eight.has_non_omgd_terminal_block());
+
+    let nine = pair(eight.clone(), make_widget("extra"));
+    assert_eq!(nine.block_count(), 9);
+    assert!(nine.validate().is_err());
+
+    // Invalid split ratios rejected
+    for bad_ratio in [0.0, -0.1, 1.0, 1.2, f64::NAN, f64::INFINITY] {
+        let bad_split = BlockTreeNode::Horizontal {
+            ratio: bad_ratio,
+            first: Box::new(make_widget("a")),
+            second: Box::new(make_widget("b")),
+        };
+        assert!(bad_split.validate().is_err());
+    }
+
+    // Widget invalid content rejected
+    let bad_widget = BlockTreeNode::Block {
+        flavor: BlockFlavor::Widget,
+        options: Some(json!({ "content": { "kind": "button", "title": "Go", "action": "" } })),
+        label: None,
+    };
+    assert!(bad_widget.validate().is_err());
+
+    // persist = true rejects local exec terminal, accepts omgd terminal and widget
+    let local_term = BlockTreeNode::Block {
+        flavor: BlockFlavor::Terminal,
+        options: Some(json!({ "cwd": "/tmp" })),
+        label: Some("shell".to_owned()),
+    };
+    assert!(local_term.has_terminal_block());
+    assert!(local_term.has_non_omgd_terminal_block());
+
+    let persist_local = LayerOpenParams {
+        tab_id: None,
+        bounds,
+        layout: local_term.clone(),
+        options: LayerOptions {
+            persist: true,
+            ..LayerOptions::default()
+        },
+    };
+    assert!(persist_local.validate().is_err());
+
+    let detach_local = LayerOpenParams {
+        tab_id: None,
+        bounds,
+        layout: local_term,
+        options: LayerOptions {
+            on_close: LayerCloseBehavior::Detach,
+            ..LayerOptions::default()
+        },
+    };
+    assert!(detach_local.validate().is_err());
+
+    let omgd_term = BlockTreeNode::Block {
+        flavor: BlockFlavor::Terminal,
+        options: Some(json!({ "session": "persistent", "cwd": "/tmp" })),
+        label: Some("scratch".to_owned()),
+    };
+    assert!(omgd_term.has_terminal_block());
+    assert!(!omgd_term.has_non_omgd_terminal_block());
+
+    let persist_omgd = LayerOpenParams {
+        tab_id: Some("tab-1".to_owned()),
+        bounds,
+        layout: omgd_term.clone(),
+        options: LayerOptions {
+            modal: false,
+            escape: LayerEscapePolicy::Default,
+            outside_click: LayerOutsideClickPolicy::Ignore,
+            on_close: LayerCloseBehavior::Detach,
+            persist: true,
+            focus: true,
+            key: Some("scratch".to_owned()),
+            idempotency_key: Some("idem-scratch-1".to_owned()),
+        },
+    };
+    assert!(persist_omgd.validate().is_ok());
+
+    // Verify flat wire JSON for LayerOpenParams and focus default = true
+    let open_json = serde_json::to_value(&persist_omgd).unwrap();
+    assert_eq!(open_json["bounds"], json!([0.1, 0.1, 0.8, 0.7]));
+    assert_eq!(open_json["layout"]["kind"], "block");
+    assert_eq!(open_json["layout"]["flavor"], "omg.terminal");
+    assert_eq!(open_json["on_close"], "detach");
+    assert_eq!(open_json["persist"], true);
+    assert_eq!(open_json["key"], "scratch");
+    assert_eq!(open_json["idempotency_key"], "idem-scratch-1");
+    assert!(open_json.get("focus").is_none());
+    let decoded_open: LayerOpenParams = serde_json::from_value(open_json).unwrap();
+    assert_eq!(decoded_open, persist_omgd);
+    assert!(decoded_open.options.focus);
+
+    // Explicitly false focus is serialized and preserved
+    let unfocused_open = LayerOpenParams {
+        tab_id: None,
+        bounds,
+        layout: BlockTreeNode::Block {
+            flavor: BlockFlavor::Editor,
+            options: Some(json!({ "path": "/tmp/README.md", "line": 12 })),
+            label: None,
+        },
+        options: LayerOptions {
+            focus: false,
+            persist: true,
+            ..LayerOptions::default()
+        },
+    };
+    assert!(unfocused_open.validate().is_ok());
+    let unfoc_json = serde_json::to_value(&unfocused_open).unwrap();
+    assert_eq!(unfoc_json["focus"], false);
+    assert_eq!(
+        serde_json::from_value::<LayerOpenParams>(unfoc_json).unwrap(),
+        unfocused_open
+    );
+
+    // Round-trip remaining layer DTOs
+    let close_p = LayerCloseParams {
+        layer_id: None,
+        key: Some("scratch".to_owned()),
+        tab_id: Some("tab-1".to_owned()),
+        on_close: Some(LayerCloseBehavior::Detach),
+    };
+    assert_eq!(
+        serde_json::from_value::<LayerCloseParams>(serde_json::to_value(&close_p).unwrap())
+            .unwrap(),
+        close_p
+    );
+
+    let close_r = LayerCloseResult {
+        closed: true,
+        layer_id: Some("layer-1".to_owned()),
+    };
+    assert_eq!(
+        serde_json::from_value::<LayerCloseResult>(serde_json::to_value(&close_r).unwrap())
+            .unwrap(),
+        close_r
+    );
+
+    let upd_p = LayerUpdateParams {
+        layer_id: Some("layer-1".to_owned()),
+        key: None,
+        tab_id: None,
+        bounds: Some(LayerBounds::new(0.05, 0.05, 0.9, 0.9)),
+        layout: Some(BlockTreeNode::Vertical {
+            ratio: 0.6,
+            first: Box::new(omgd_term),
+            second: Box::new(BlockTreeNode::Block {
+                flavor: BlockFlavor::Viewer,
+                options: Some(json!({ "path": "/tmp/doc.md" })),
+                label: Some("preview".to_owned()),
+            }),
+        }),
+        modal: Some(true),
+        escape: Some(LayerEscapePolicy::Close),
+        outside_click: Some(LayerOutsideClickPolicy::Close),
+        on_close: Some(LayerCloseBehavior::Detach),
+        persist: Some(true),
+    };
+    assert!(upd_p.validate().is_ok());
+    assert_eq!(
+        serde_json::from_value::<LayerUpdateParams>(serde_json::to_value(&upd_p).unwrap()).unwrap(),
+        upd_p
+    );
+
+    let target_p = LayerTargetParams {
+        layer_id: Some("layer-1".to_owned()),
+        key: None,
+        tab_id: None,
+    };
+    assert_eq!(
+        serde_json::from_value::<LayerTargetParams>(serde_json::to_value(&target_p).unwrap())
+            .unwrap(),
+        target_p
+    );
+
+    let focus_p = LayerFocusParams {
+        layer_id: Some("layer-1".to_owned()),
+        key: None,
+        tab_id: Some("tab-1".to_owned()),
+        block_id: Some("block-2".to_owned()),
+    };
+    assert_eq!(
+        serde_json::from_value::<LayerFocusParams>(serde_json::to_value(&focus_p).unwrap())
+            .unwrap(),
+        focus_p
+    );
+
+    let list_p = LayerListParams {
+        tab_id: Some("tab-1".to_owned()),
+    };
+    assert_eq!(
+        serde_json::from_value::<LayerListParams>(serde_json::to_value(&list_p).unwrap()).unwrap(),
+        list_p
+    );
+
+    let list_r = LayerListResult {
+        layers: vec![LayerInfo {
+            id: "layer-1".to_owned(),
+            tab_id: "tab-1".to_owned(),
+            key: Some("scratch".to_owned()),
+            owner: Some("user".to_owned()),
+            bounds,
+            z_index: 0,
+            is_focused: true,
+            modal: false,
+            escape: LayerEscapePolicy::Default,
+            outside_click: LayerOutsideClickPolicy::Ignore,
+            on_close: LayerCloseBehavior::Detach,
+            persist: true,
+            blocks: vec![LayerBlockInfo {
+                id: "pane-1".to_owned(),
+                flavor: BlockFlavor::Terminal,
+                label: Some("scratch".to_owned()),
+                pane_id: Some("pane-1".to_owned()),
+                session_id: Some("sess-1".to_owned()),
+            }],
+        }],
+    };
+    assert_eq!(
+        serde_json::from_value::<LayerListResult>(serde_json::to_value(&list_r).unwrap()).unwrap(),
+        list_r
+    );
+
+    // Round-trip & validate session DTOs
+    let sess_list_p = SessionListParams {
+        include_detached: Some(true),
+        state: Some("running".to_owned()),
+    };
+    assert_eq!(
+        serde_json::from_value::<SessionListParams>(serde_json::to_value(&sess_list_p).unwrap())
+            .unwrap(),
+        sess_list_p
+    );
+
+    let sess_list_r = SessionListResult {
+        sessions: vec![SessionInfo {
+            id: "sess-1".to_owned(),
+            title: Some("scratch".to_owned()),
+            cwd: Some("/tmp".to_owned()),
+            command: Some("/bin/zsh".to_owned()),
+            state: "running".to_owned(),
+            attached: false,
+            pane_id: None,
+            tab_id: None,
+            layer_id: None,
+            pid: Some(4242),
+            created_at_ms: Some(1_765_278_000_000),
+        }],
+    };
+    assert_eq!(
+        serde_json::from_value::<SessionListResult>(serde_json::to_value(&sess_list_r).unwrap())
+            .unwrap(),
+        sess_list_r
+    );
+
+    let attach_p = SessionAttachParams {
+        session_id: "sess-1".to_owned(),
+        target: Some("layer".to_owned()),
+        tab_id: Some("tab-1".to_owned()),
+        pane_id: None,
+        direction: None,
+        bounds: Some(bounds),
+        key: Some("scratch".to_owned()),
+        focus: true,
+    };
+    assert!(attach_p.validate().is_ok());
+    assert_eq!(
+        serde_json::from_value::<SessionAttachParams>(serde_json::to_value(&attach_p).unwrap())
+            .unwrap(),
+        attach_p
+    );
+
+    let bad_attach = SessionAttachParams {
+        session_id: "".to_owned(),
+        target: Some("invalid".to_owned()),
+        tab_id: None,
+        pane_id: None,
+        direction: None,
+        bounds: None,
+        key: None,
+        focus: true,
+    };
+    assert!(bad_attach.validate().is_err());
+
+    let term_p = SessionTerminateParams {
+        session_id: "sess-1".to_owned(),
+        force: true,
+    };
+    assert!(term_p.validate().is_ok());
+    assert_eq!(
+        serde_json::from_value::<SessionTerminateParams>(serde_json::to_value(&term_p).unwrap())
+            .unwrap(),
+        term_p
+    );
+
+    let term_r = SessionTerminateResult {
+        terminated: true,
+        session_id: "sess-1".to_owned(),
+    };
+    assert_eq!(
+        serde_json::from_value::<SessionTerminateResult>(serde_json::to_value(&term_r).unwrap())
+            .unwrap(),
+        term_r
+    );
+
+    // Ensure InspectorNode inside widget options validates cleanly
+    let valid_widget_node = InspectorNode::Text {
+        text: "hello".to_owned(),
+        style: Default::default(),
+        tone: Default::default(),
+    };
+    let widget_block = BlockTreeNode::Block {
+        flavor: BlockFlavor::Widget,
+        options: Some(json!({ "content": valid_widget_node })),
+        label: None,
+    };
+    assert!(widget_block.validate().is_ok());
+}

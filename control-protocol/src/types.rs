@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::constants::{
     error_code, INSPECTOR_MAX_DEPTH, INSPECTOR_MAX_NODES, INSPECTOR_MAX_TEXT_BYTES,
-    JSONRPC_VERSION, MAX_FRAME_BYTES,
+    JSONRPC_VERSION, LAYER_MAX_BLOCKS, MAX_FRAME_BYTES,
 };
 
 /// JSON-RPC 2.0 request/response identifier (integer or string).
@@ -912,4 +912,627 @@ pub struct QuickInputInsertParams {
     pub pane_id: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub replace: bool,
+}
+
+// MARK: - Control Plane v2 Phase 4 Floating Layer, BlockTree & Session DTOs
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
+/// Normalized `[x, y, w, h]` bounding rectangle relative to the tab's center area.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LayerBounds(pub [f64; 4]);
+
+impl LayerBounds {
+    pub const fn new(x: f64, y: f64, w: f64, h: f64) -> Self {
+        Self([x, y, w, h])
+    }
+
+    pub const fn x(&self) -> f64 {
+        self.0[0]
+    }
+
+    pub const fn y(&self) -> f64 {
+        self.0[1]
+    }
+
+    pub const fn w(&self) -> f64 {
+        self.0[2]
+    }
+
+    pub const fn h(&self) -> f64 {
+        self.0[3]
+    }
+
+    /// Validate that `bounds` represents a non-empty rectangle contained in `[0.0, 1.0]^2`.
+    pub fn validate(&self) -> Result<(), String> {
+        let [x, y, w, h] = self.0;
+        if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() {
+            return Err("layer bounds values must be finite numbers".to_owned());
+        }
+        if x < 0.0 || y < 0.0 {
+            return Err(format!("layer bounds x ({x}) and y ({y}) must be >= 0.0"));
+        }
+        if w <= 0.0 || h <= 0.0 {
+            return Err(format!("layer bounds w ({w}) and h ({h}) must be > 0.0"));
+        }
+        if x + w > 1.0 {
+            return Err(format!("layer bounds x + w ({}) must be <= 1.0", x + w));
+        }
+        if y + h > 1.0 {
+            return Err(format!("layer bounds y + h ({}) must be <= 1.0", y + h));
+        }
+        Ok(())
+    }
+}
+
+/// Supported Block leaf flavors in a `BlockTreeNode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BlockFlavor {
+    #[serde(rename = "omg.terminal")]
+    Terminal,
+    #[serde(rename = "omg.editor")]
+    Editor,
+    #[serde(rename = "omg.viewer")]
+    Viewer,
+    #[serde(rename = "omg.widget")]
+    Widget,
+}
+
+impl BlockFlavor {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            BlockFlavor::Terminal => "omg.terminal",
+            BlockFlavor::Editor => "omg.editor",
+            BlockFlavor::Viewer => "omg.viewer",
+            BlockFlavor::Widget => "omg.widget",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "omg.terminal" => Some(BlockFlavor::Terminal),
+            "omg.editor" => Some(BlockFlavor::Editor),
+            "omg.viewer" => Some(BlockFlavor::Viewer),
+            "omg.widget" => Some(BlockFlavor::Widget),
+            _ => None,
+        }
+    }
+}
+
+/// Fork-owned layout tree for floating layers (and Phase 5 block layouts).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BlockTreeNode {
+    Block {
+        flavor: BlockFlavor,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        options: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    Horizontal {
+        ratio: f64,
+        first: Box<BlockTreeNode>,
+        second: Box<BlockTreeNode>,
+    },
+    Vertical {
+        ratio: f64,
+        first: Box<BlockTreeNode>,
+        second: Box<BlockTreeNode>,
+    },
+}
+
+fn is_terminal_options_omgd(options: Option<&Value>) -> bool {
+    let Some(Value::Object(map)) = options else {
+        return false;
+    };
+    if let Some(Value::String(session)) = map.get("session") {
+        if matches!(session.as_str(), "persistent" | "omgd" | "attach") {
+            return true;
+        }
+    }
+    if let Some(Value::String(session_id)) = map.get("session_id") {
+        if !session_id.trim().is_empty() {
+            return true;
+        }
+    }
+    false
+}
+
+impl BlockTreeNode {
+    /// Count the number of leaf `Block` nodes in this layout tree.
+    pub fn block_count(&self) -> usize {
+        match self {
+            BlockTreeNode::Block { .. } => 1,
+            BlockTreeNode::Horizontal { first, second, .. }
+            | BlockTreeNode::Vertical { first, second, .. } => {
+                first.block_count() + second.block_count()
+            }
+        }
+    }
+
+    /// Returns true if any leaf in the tree has flavor `omg.terminal`.
+    pub fn has_terminal_block(&self) -> bool {
+        match self {
+            BlockTreeNode::Block { flavor, .. } => *flavor == BlockFlavor::Terminal,
+            BlockTreeNode::Horizontal { first, second, .. }
+            | BlockTreeNode::Vertical { first, second, .. } => {
+                first.has_terminal_block() || second.has_terminal_block()
+            }
+        }
+    }
+
+    /// Returns true if any leaf is an `omg.terminal` block NOT backed by an `omgd` session.
+    pub fn has_non_omgd_terminal_block(&self) -> bool {
+        match self {
+            BlockTreeNode::Block {
+                flavor, options, ..
+            } => *flavor == BlockFlavor::Terminal && !is_terminal_options_omgd(options.as_ref()),
+            BlockTreeNode::Horizontal { first, second, .. }
+            | BlockTreeNode::Vertical { first, second, .. } => {
+                first.has_non_omgd_terminal_block() || second.has_non_omgd_terminal_block()
+            }
+        }
+    }
+
+    /// Validate split ratios, leaf block limit (`<= LAYER_MAX_BLOCKS`), and flavor-specific options.
+    pub fn validate(&self) -> Result<(), String> {
+        let mut count = 0usize;
+        self.validate_inner(&mut count)
+    }
+
+    fn validate_inner(&self, count: &mut usize) -> Result<(), String> {
+        match self {
+            BlockTreeNode::Block {
+                flavor,
+                options,
+                label,
+            } => {
+                *count += 1;
+                if *count > LAYER_MAX_BLOCKS {
+                    return Err(format!(
+                        "layer layout exceeds maximum of {LAYER_MAX_BLOCKS} blocks"
+                    ));
+                }
+                if let Some(lbl) = label {
+                    check_text_len("block.label", lbl)?;
+                }
+                if let Some(opts) = options {
+                    let Some(map) = opts.as_object() else {
+                        return Err("block `options` must be a JSON object".to_owned());
+                    };
+                    match flavor {
+                        BlockFlavor::Terminal => {
+                            if let Some(session_val) = map.get("session") {
+                                let Some(s) = session_val.as_str() else {
+                                    return Err(
+                                        "terminal option `session` must be a string".to_owned()
+                                    );
+                                };
+                                if !matches!(s, "local" | "persistent" | "omgd" | "attach") {
+                                    return Err(format!(
+                                        "terminal option `session` must be one of local|persistent|omgd|attach, got `{s}`"
+                                    ));
+                                }
+                                if s == "attach" {
+                                    let valid_id = map
+                                        .get("session_id")
+                                        .and_then(Value::as_str)
+                                        .is_some_and(|id| !id.trim().is_empty());
+                                    if !valid_id {
+                                        return Err(
+                                            "terminal option `session = \"attach\"` requires non-empty `session_id`"
+                                                .to_owned(),
+                                        );
+                                    }
+                                }
+                            }
+                            if let Some(sid_val) = map.get("session_id") {
+                                let Some(sid) = sid_val.as_str() else {
+                                    return Err(
+                                        "terminal option `session_id` must be a string".to_owned()
+                                    );
+                                };
+                                if sid.trim().is_empty() {
+                                    return Err(
+                                        "terminal option `session_id` must not be empty".to_owned()
+                                    );
+                                }
+                            }
+                        }
+                        BlockFlavor::Widget => {
+                            if let Some(content_val) = map.get("content") {
+                                let node: InspectorNode =
+                                    serde_json::from_value(content_val.clone()).map_err(|e| {
+                                        format!("invalid widget `content` node: {e}")
+                                    })?;
+                                node.validate()?;
+                            }
+                        }
+                        BlockFlavor::Editor | BlockFlavor::Viewer => {}
+                    }
+                }
+                Ok(())
+            }
+            BlockTreeNode::Horizontal {
+                ratio,
+                first,
+                second,
+            }
+            | BlockTreeNode::Vertical {
+                ratio,
+                first,
+                second,
+            } => {
+                if !ratio.is_finite() || *ratio <= 0.0 || *ratio >= 1.0 {
+                    return Err(format!(
+                        "layout split `ratio` ({ratio}) must be a finite number strictly between 0.0 and 1.0"
+                    ));
+                }
+                first.validate_inner(count)?;
+                second.validate_inner(count)?;
+                Ok(())
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerEscapePolicy {
+    #[default]
+    Default,
+    Close,
+    Ignore,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerOutsideClickPolicy {
+    #[default]
+    Default,
+    Close,
+    Ignore,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerCloseBehavior {
+    #[default]
+    Terminate,
+    Detach,
+}
+
+fn is_default_escape_policy(v: &LayerEscapePolicy) -> bool {
+    *v == LayerEscapePolicy::Default
+}
+
+fn is_default_outside_click_policy(v: &LayerOutsideClickPolicy) -> bool {
+    *v == LayerOutsideClickPolicy::Default
+}
+
+fn is_default_close_behavior(v: &LayerCloseBehavior) -> bool {
+    *v == LayerCloseBehavior::Terminate
+}
+
+/// Options controlling floating layer behavior, close semantics, persistence, and idempotency.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayerOptions {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub modal: bool,
+    #[serde(default, skip_serializing_if = "is_default_escape_policy")]
+    pub escape: LayerEscapePolicy,
+    #[serde(default, skip_serializing_if = "is_default_outside_click_policy")]
+    pub outside_click: LayerOutsideClickPolicy,
+    #[serde(default, skip_serializing_if = "is_default_close_behavior")]
+    pub on_close: LayerCloseBehavior,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub persist: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub focus: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+}
+
+impl Default for LayerOptions {
+    fn default() -> Self {
+        Self {
+            modal: false,
+            escape: LayerEscapePolicy::Default,
+            outside_click: LayerOutsideClickPolicy::Default,
+            on_close: LayerCloseBehavior::Terminate,
+            persist: false,
+            focus: true,
+            key: None,
+            idempotency_key: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayerOpenParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+    pub bounds: LayerBounds,
+    pub layout: BlockTreeNode,
+    #[serde(flatten)]
+    pub options: LayerOptions,
+}
+
+impl LayerOpenParams {
+    pub fn validate(&self) -> Result<(), String> {
+        self.bounds.validate()?;
+        self.layout.validate()?;
+        if self.options.persist && self.layout.has_non_omgd_terminal_block() {
+            return Err(
+                "layer with `persist = true` cannot contain non-omgd local exec terminal blocks"
+                    .to_owned(),
+            );
+        }
+        if self.options.on_close == LayerCloseBehavior::Detach
+            && self.layout.has_non_omgd_terminal_block()
+        {
+            return Err(
+                "layer with `on_close = \"detach\"` cannot contain non-omgd local exec terminal blocks"
+                    .to_owned(),
+            );
+        }
+        if let Some(ref k) = self.options.key {
+            if k.trim().is_empty() {
+                return Err("layer `key` must not be empty".to_owned());
+            }
+        }
+        if let Some(ref k) = self.options.idempotency_key {
+            if k.trim().is_empty() {
+                return Err("layer `idempotency_key` must not be empty".to_owned());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LayerCloseParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_close: Option<LayerCloseBehavior>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct LayerUpdateParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<LayerBounds>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<BlockTreeNode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modal: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escape: Option<LayerEscapePolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside_click: Option<LayerOutsideClickPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_close: Option<LayerCloseBehavior>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persist: Option<bool>,
+}
+
+impl LayerUpdateParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(bounds) = &self.bounds {
+            bounds.validate()?;
+        }
+        if let Some(layout) = &self.layout {
+            layout.validate()?;
+            if self.persist == Some(true) && layout.has_non_omgd_terminal_block() {
+                return Err(
+                    "layer with `persist = true` cannot contain non-omgd local exec terminal blocks"
+                        .to_owned(),
+                );
+            }
+            if self.on_close == Some(LayerCloseBehavior::Detach)
+                && layout.has_non_omgd_terminal_block()
+            {
+                return Err(
+                    "layer with `on_close = \"detach\"` cannot contain non-omgd local exec terminal blocks"
+                        .to_owned(),
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LayerTargetParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LayerFocusParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LayerListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayerBlockInfo {
+    pub id: String,
+    pub flavor: BlockFlavor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayerInfo {
+    pub id: String,
+    pub tab_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    pub bounds: LayerBounds,
+    pub z_index: usize,
+    pub is_focused: bool,
+    pub modal: bool,
+    pub escape: LayerEscapePolicy,
+    pub outside_click: LayerOutsideClickPolicy,
+    pub on_close: LayerCloseBehavior,
+    pub persist: bool,
+    #[serde(default)]
+    pub blocks: Vec<LayerBlockInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayerListResult {
+    pub layers: Vec<LayerInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayerCloseResult {
+    pub closed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SessionListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_detached: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    pub state: String,
+    pub attached: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionListResult {
+    pub sessions: Vec<SessionInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionAttachParams {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<LayerBounds>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub focus: bool,
+}
+
+impl SessionAttachParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.session_id.trim().is_empty() {
+            return Err("session.attach requires a non-empty `session_id`".to_owned());
+        }
+        if let Some(ref target) = self.target {
+            if !matches!(target.as_str(), "tab" | "split" | "layer") {
+                return Err(format!(
+                    "session.attach `target` must be one of tab|split|layer, got `{target}`"
+                ));
+            }
+        }
+        if let Some(ref dir) = self.direction {
+            if !matches!(dir.as_str(), "left" | "right" | "up" | "down") {
+                return Err(format!(
+                    "session.attach `direction` must be one of left|right|up|down, got `{dir}`"
+                ));
+            }
+        }
+        if let Some(bounds) = &self.bounds {
+            bounds.validate()?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionTerminateParams {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub force: bool,
+}
+
+impl SessionTerminateParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.session_id.trim().is_empty() {
+            return Err("session.terminate requires a non-empty `session_id`".to_owned());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionTerminateResult {
+    pub terminated: bool,
+    pub session_id: String,
 }

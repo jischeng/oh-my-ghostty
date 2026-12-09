@@ -1207,6 +1207,53 @@ shape only; no filename or directory makes it installable:
 `enumeration`, `number`, `path`, and `secret`. There is no settings renderer,
 secret store, or permission behavior behind these values.
 
+### Third-party Lua plugin Manifest v2 and `omg-lua` sandbox
+
+Third-party Lua plugins use Manifest v2 (`protocol == 2`) and run inside per-plugin
+supervised `omg-lua` instances (`omg-lua serve --instance plugin:<id> --plugin-dir <dir>`):
+
+```json
+{
+  "id": "com.example.ports",
+  "version": "1.2.0",
+  "entry": "init.lua",
+  "protocol": 2,
+  "capabilities": ["events", "actions", "slots"],
+  "minimum_host_version": "0.30.0",
+  "suggested_bindings": [
+    { "key": "cmd+shift+k", "action": "com.example.ports.show" }
+  ]
+}
+```
+
+When `omg-lua` runs as `plugin:<id>` (or when the host `client.hello` welcome
+response assigns `principal.kind == "plugin"`), the runtime enforces:
+
+- **Memory and CPU caps**: 64 MiB Lua VM memory limit (vs 512 MiB for `user`),
+  200 ms CPU instruction slice with sticky cancellation across `pcall`/`xpcall`,
+  and 30 s action wall-clock budget.
+- **Strict Lua 5.1 stdlib sandbox**: removes `io`, `debug`, `dofile`,
+  `loadfile`, `load`, `package.loadlib`, and `package.cpath`; rejects binary Lua
+  bytecode in `loadstring` and `require`; restricts `os` strictly to
+  `os.clock`, `os.time`, `os.date`, and `os.difftime`.
+- **Canonicalized `require` loader**: replaces `package.loaders` so `require`
+  resolves only `<plugin-dir>/?.lua`, `<plugin-dir>/?/init.lua`, and bundled
+  `<resources-lua>/?.lua` (plus `?/init.lua`), rejecting `..` path traversal,
+  path separators, and symlinks escaping the root directory.
+- **Capability gating**: `omg.exec` and `omg.exec.start` require `process.exec`
+  in the host's `client.hello` `granted` capabilities (otherwise returning
+  `capability_denied`).
+- **Action namespacing and keymap restrictions**: `omg.action` automatically
+  prefixes action names with `<plugin-id>.` if not already prefixed;
+  `omg.bind`, `omg.unbind`, and `omg.mode` are rejected with `capability_denied`
+  (users adopt `suggested_bindings` in `init.lua` or Settings).
+- **Isolated persistent state**: `omg.state` persists to
+  `<state-dir>/plugin_<sanitized_id>.json` (`0600`, max 1 MiB).
+
+See [plugin-install-and-upgrade.md](plugin-install-and-upgrade.md) for the full
+installation, upgrade, capability-diff re-confirmation, signature verification,
+rollback, and audit-logging specification.
+
 ## API and protocol versioning
 
 Control Plane v2 uses:

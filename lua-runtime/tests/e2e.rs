@@ -1695,3 +1695,396 @@ omg.action{
         })
         .await;
 }
+
+#[tokio::test]
+async fn phase5_check_validates_block_apis_offline() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let dir = temp_test_dir("p5_check");
+
+            // Valid script exercising all omg.block.* APIs offline
+            let good_path = dir.join("good_blocks.lua");
+            fs::write(
+                &good_path,
+                r#"
+local listed = omg.block.list()
+assert(type(listed) == "table" and type(listed.blocks) == "table")
+local filtered = omg.block.list{ tab_id = "tab-1", container_kind = "base", flavor = "omg.terminal" }
+assert(type(filtered.blocks) == "table")
+assert(omg.block.describe("pane-1") == true)
+assert(omg.block.describe{ block_id = "pane-1" } == true)
+assert(omg.block.call("pane-1", "read", { scope = "viewport" }) == true)
+assert(omg.block.call{ block_id = "pane-1", method = "title" } == true)
+assert(omg.block.move{ block_id = "pane-1", target_pane_id = "pane-2", direction = "right" } == true)
+assert(omg.block.float("pane-1") == true)
+assert(omg.block.float{ block_id = "pane-1", bounds = { 0.1, 0.1, 0.8, 0.7 }, key = "floated" } == true)
+assert(omg.block.dock("pane-1") == true)
+assert(omg.block.dock{ block_id = "pane-1", tab_id = "tab-1", target_pane_id = "pane-2", direction = "down", focus = false } == true)
+"#,
+            )
+            .unwrap();
+
+            let good_report = run_check(&CheckArgs {
+                path: good_path,
+                resources_lua: None,
+            })
+            .await
+            .unwrap();
+            assert!(
+                good_report.is_ok(),
+                "expected no diagnostics for valid block script, got: {:?}",
+                good_report.diagnostics
+            );
+
+            // Invalid script catching validation errors via check diagnostics
+            let bad_path = dir.join("bad_blocks.lua");
+            fs::write(
+                &bad_path,
+                r#"
+omg.block.list{ container_kind = "dock" }
+omg.block.list{ flavor = "omg.unknown" }
+omg.block.describe("")
+omg.block.call("pane-1", "")
+omg.block.move{ block_id = "pane-1" }
+omg.block.move{ block_id = "pane-1", target_pane_id = "p2", target_layer_id = "l1" }
+omg.block.float{ block_id = "pane-1", bounds = { 0.7, 0.1, 0.5, 0.5 } }
+omg.block.dock{ block_id = "pane-1", direction = "diagonal" }
+"#,
+            )
+            .unwrap();
+
+            let bad_report = run_check(&CheckArgs {
+                path: bad_path,
+                resources_lua: None,
+            })
+            .await
+            .unwrap();
+            assert!(
+                !bad_report.is_ok(),
+                "expected diagnostics for invalid block calls"
+            );
+            assert_eq!(
+                bad_report.diagnostics.len(),
+                8,
+                "expected 8 diagnostics, got: {:?}",
+                bad_report.diagnostics
+            );
+
+            let _ = fs::remove_dir_all(&dir);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn phase5_blocks_e2e_rpc_round_trip() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let dir = temp_test_dir("p5_e2e");
+            let sock = dir.join("control.sock");
+            let state_dir = dir.join("state");
+            let init_lua = dir.join("init.lua");
+
+            fs::write(
+                &init_lua,
+                r#"
+-- Calling omg.block.* during init.lua load must fail with invalid_context
+local load_ok, load_err = omg.block.list()
+assert(not load_ok and load_err.code == "invalid_context")
+
+omg.action{
+  name = "exercise_phase5",
+  title = "Exercise Phase 5",
+  run = function(ctx)
+    local listed = omg.block.list{ tab_id = ctx.tab_id, container_kind = "base" }
+    local described = omg.block.describe("pane-1")
+    local called = omg.block.call("pane-1", "read", { scope = "viewport" })
+    local called_tbl = omg.block.call{ block_id = "pane-1", method = "title" }
+    local moved = omg.block.move{
+      block_id = "pane-1",
+      target_pane_id = "pane-2",
+      direction = "right",
+      focus = true,
+    }
+    local floated = omg.block.float{
+      block_id = "pane-1",
+      bounds = { 0.1, 0.1, 0.8, 0.7 },
+      key = "floated-pane-1",
+      escape = "ignore",
+    }
+    local docked = omg.block.dock{
+      block_id = "pane-1",
+      tab_id = "tab-1",
+      target_pane_id = "pane-2",
+      direction = "down",
+      focus = false,
+    }
+    return {
+      listed_count = #listed.blocks,
+      described_flavor = described.flavor,
+      called_text = called.result.text,
+      called_title = called_tbl.result.title,
+      moved_kind = moved.container.kind,
+      floated_layer_id = floated.layer.id,
+      floated_block_kind = floated.block.container.kind,
+      docked_kind = docked.container.kind,
+    }
+  end,
+}
+"#,
+            )
+            .unwrap();
+
+            let listener = UnixListener::bind(&sock).unwrap();
+            let serve_args = ServeArgs {
+                socket: sock.clone(),
+                token: None,
+                instance: "user".to_owned(),
+                config: init_lua,
+                generation: 1,
+                state_dir: Some(state_dir),
+                resources_lua: None,
+            };
+            let serve_handle = tokio::task::spawn_local(async move {
+                run_serve_with_options(&serve_args, fast_peer_config(), false).await
+            });
+
+            let (stream, _) = listener.accept().await.unwrap();
+            let (host, mut rx) = RpcPeer::from_stream(stream, fast_peer_config());
+            let host_clone = host.clone();
+
+            let driver = tokio::task::spawn_local(async move {
+                let mut saw_methods = Vec::new();
+                while let Some(msg) = rx.recv().await {
+                    if let IncomingMessage::Request(req) = msg {
+                        saw_methods.push(req.method.clone());
+                        match req.method.as_str() {
+                            method::CLIENT_HELLO => {
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({
+                                            "protocol": 2,
+                                            "principal": { "kind": "user" },
+                                            "granted": [
+                                                "events", "actions", "ui.prompt", "slots",
+                                                "layer", "topology.write", "pane.read", "pane.write"
+                                            ],
+                                            "host": { "app_version": "0.28.0", "channel": "dev" },
+                                            "limits": { "max_frame_bytes": 1048576, "max_pending_events": 4096 }
+                                        }),
+                                    )
+                                    .unwrap();
+                            }
+                            method::ACTION_REGISTER
+                            | method::KEYMAP_APPLY
+                            | method::CLIENT_READY
+                            | method::CLIENT_BYE => {
+                                host_clone
+                                    .reply(req.id, json!({ "ok": true }))
+                                    .unwrap();
+                            }
+                            method::BLOCK_LIST => {
+                                let p = req.params.unwrap();
+                                assert_eq!(p["tab_id"], "tab-1");
+                                assert_eq!(p["container_kind"], "base");
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({
+                                            "blocks": [
+                                                {
+                                                    "id": "pane-1",
+                                                    "flavor": "omg.terminal",
+                                                    "container": { "kind": "base", "tab_id": "tab-1" },
+                                                    "label": "shell",
+                                                    "is_focused": true,
+                                                    "content": { "pane_id": "pane-1", "cwd": "/tmp" }
+                                                }
+                                            ]
+                                        }),
+                                    )
+                                    .unwrap();
+                            }
+                            method::BLOCK_DESCRIBE => {
+                                let p = req.params.unwrap();
+                                assert_eq!(p["block_id"], "pane-1");
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({
+                                            "id": "pane-1",
+                                            "flavor": "omg.terminal",
+                                            "container": { "kind": "base", "tab_id": "tab-1" },
+                                            "is_focused": true,
+                                            "content": { "pane_id": "pane-1" }
+                                        }),
+                                    )
+                                    .unwrap();
+                            }
+                            method::BLOCK_CALL => {
+                                let p = req.params.unwrap();
+                                assert_eq!(p["block_id"], "pane-1");
+                                match p["method"].as_str().unwrap() {
+                                    "read" => {
+                                        assert_eq!(p["params"]["scope"], "viewport");
+                                        host_clone
+                                            .reply(
+                                                req.id,
+                                                json!({
+                                                    "block_id": "pane-1",
+                                                    "method": "read",
+                                                    "result": { "text": "hello world" }
+                                                }),
+                                            )
+                                            .unwrap();
+                                    }
+                                    "title" => {
+                                        host_clone
+                                            .reply(
+                                                req.id,
+                                                json!({
+                                                    "block_id": "pane-1",
+                                                    "method": "title",
+                                                    "result": { "title": "zsh" }
+                                                }),
+                                            )
+                                            .unwrap();
+                                    }
+                                    other => panic!("unexpected block.call sub-method: {other}"),
+                                }
+                            }
+                            method::BLOCK_MOVE => {
+                                let p = req.params.unwrap();
+                                assert_eq!(p["block_id"], "pane-1");
+                                assert_eq!(p["target_pane_id"], "pane-2");
+                                assert_eq!(p["direction"], "right");
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({
+                                            "id": "pane-1",
+                                            "flavor": "omg.terminal",
+                                            "container": { "kind": "base", "tab_id": "tab-1" },
+                                            "is_focused": true,
+                                            "content": { "pane_id": "pane-1" }
+                                        }),
+                                    )
+                                    .unwrap();
+                            }
+                            method::BLOCK_FLOAT => {
+                                let p = req.params.unwrap();
+                                assert_eq!(p["block_id"], "pane-1");
+                                assert_eq!(p["bounds"], json!([0.1, 0.1, 0.8, 0.7]));
+                                assert_eq!(p["key"], "floated-pane-1");
+                                assert_eq!(p["escape"], "ignore");
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({
+                                            "block": {
+                                                "id": "pane-1",
+                                                "flavor": "omg.terminal",
+                                                "container": {
+                                                    "kind": "layer",
+                                                    "tab_id": "tab-1",
+                                                    "layer_id": "layer-float-1",
+                                                    "layer_key": "floated-pane-1"
+                                                },
+                                                "is_focused": true,
+                                                "content": { "pane_id": "pane-1" }
+                                            },
+                                            "layer": {
+                                                "id": "layer-float-1",
+                                                "tab_id": "tab-1",
+                                                "key": "floated-pane-1",
+                                                "bounds": [0.1, 0.1, 0.8, 0.7],
+                                                "z_index": 0,
+                                                "is_focused": true,
+                                                "modal": false,
+                                                "escape": "ignore",
+                                                "outside_click": "default",
+                                                "on_close": "terminate",
+                                                "persist": false,
+                                                "blocks": [
+                                                    {
+                                                        "id": "pane-1",
+                                                        "flavor": "omg.terminal",
+                                                        "pane_id": "pane-1"
+                                                    }
+                                                ]
+                                            }
+                                        }),
+                                    )
+                                    .unwrap();
+                            }
+                            method::BLOCK_DOCK => {
+                                let p = req.params.unwrap();
+                                assert_eq!(p["block_id"], "pane-1");
+                                assert_eq!(p["tab_id"], "tab-1");
+                                assert_eq!(p["target_pane_id"], "pane-2");
+                                assert_eq!(p["direction"], "down");
+                                assert_eq!(p["focus"], false);
+                                host_clone
+                                    .reply(
+                                        req.id,
+                                        json!({
+                                            "id": "pane-1",
+                                            "flavor": "omg.terminal",
+                                            "container": { "kind": "base", "tab_id": "tab-1" },
+                                            "is_focused": false,
+                                            "content": { "pane_id": "pane-1" }
+                                        }),
+                                    )
+                                    .unwrap();
+                            }
+                            other => panic!("unexpected RPC method: {other}"),
+                        }
+                    }
+                }
+                saw_methods
+            });
+
+            tokio::time::sleep(Duration::from_millis(120)).await;
+
+            let res = host
+                .call(
+                    method::ACTION_INVOKE,
+                    Some(json!({
+                        "name": "exercise_phase5",
+                        "ctx": { "origin": "key", "tab_id": "tab-1" }
+                    })),
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(res["listed_count"], 1);
+            assert_eq!(res["described_flavor"], "omg.terminal");
+            assert_eq!(res["called_text"], "hello world");
+            assert_eq!(res["called_title"], "zsh");
+            assert_eq!(res["moved_kind"], "base");
+            assert_eq!(res["floated_layer_id"], "layer-float-1");
+            assert_eq!(res["floated_block_kind"], "layer");
+            assert_eq!(res["docked_kind"], "base");
+
+            host.close();
+            drop(host);
+            let saw = driver.await.unwrap();
+            assert!(saw.contains(&method::BLOCK_LIST.to_owned()));
+            assert!(saw.contains(&method::BLOCK_DESCRIBE.to_owned()));
+            assert!(saw.contains(&method::BLOCK_CALL.to_owned()));
+            assert!(saw.contains(&method::BLOCK_MOVE.to_owned()));
+            assert!(saw.contains(&method::BLOCK_FLOAT.to_owned()));
+            assert!(saw.contains(&method::BLOCK_DOCK.to_owned()));
+
+            let serve_res = tokio::time::timeout(Duration::from_secs(3), serve_handle)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(serve_res.is_ok(), "serve should exit cleanly: {serve_res:?}");
+
+            let _ = fs::remove_dir_all(&dir);
+        })
+        .await;
+}

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as JsonValue};
 use tokio::sync::oneshot;
 
+use crate::blocks::register_blocks_api;
 use crate::exec::{
     send_signal_to_group, ExecOptions, SpawnedProcess, DEFAULT_EXEC_TIMEOUT,
     DEFAULT_MAX_OUTPUT_BYTES, HARD_MAX_OUTPUT_BYTES,
@@ -249,6 +250,7 @@ pub fn register_omg_api(lua: &Lua, state: Rc<RuntimeState>) -> mlua::Result<()> 
     register_ui_api(lua, &omg, state.clone())?;
     register_slots_api(lua, &omg, state.clone())?;
     register_layers_api(lua, &omg, state.clone())?;
+    register_blocks_api(lua, &omg, state.clone())?;
     register_exec_api(lua, &omg, state.clone())?;
     register_timers_api(lua, &omg, state.clone())?;
     register_json_api(lua, &omg)?;

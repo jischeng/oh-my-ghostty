@@ -66,7 +66,7 @@ fn lua_table_to_json_object(lua: &Lua, tbl: Table) -> Result<JsonValue, String> 
     Ok(val)
 }
 
-fn parse_layer_bounds(val: Value) -> Result<LayerBounds, String> {
+pub(crate) fn parse_layer_bounds(val: Value) -> Result<LayerBounds, String> {
     let Value::Table(tbl) = val else {
         return Err("`bounds` must be a 4-element array { x, y, w, h }".to_owned());
     };
@@ -110,7 +110,11 @@ fn parse_block_tree_node(lua: &Lua, val: Value) -> Result<BlockTreeNode, String>
     Ok(node)
 }
 
-fn parse_optional_string(tbl: &Table, key: &str, context: &str) -> Result<Option<String>, String> {
+pub(crate) fn parse_optional_string(
+    tbl: &Table,
+    key: &str,
+    context: &str,
+) -> Result<Option<String>, String> {
     match tbl
         .get::<Value>(key)
         .map_err(|e| format!("{context}: failed to read `{key}`: {e}"))?
@@ -124,7 +128,11 @@ fn parse_optional_string(tbl: &Table, key: &str, context: &str) -> Result<Option
     }
 }
 
-fn parse_optional_bool(tbl: &Table, key: &str, context: &str) -> Result<Option<bool>, String> {
+pub(crate) fn parse_optional_bool(
+    tbl: &Table,
+    key: &str,
+    context: &str,
+) -> Result<Option<bool>, String> {
     match tbl
         .get::<Value>(key)
         .map_err(|e| format!("{context}: failed to read `{key}`: {e}"))?
@@ -179,7 +187,7 @@ fn parse_close_behavior(tbl: &Table, context: &str) -> Result<Option<LayerCloseB
     }
 }
 
-fn parse_layer_options(tbl: &Table, context: &str) -> Result<LayerOptions, String> {
+pub(crate) fn parse_layer_options(tbl: &Table, context: &str) -> Result<LayerOptions, String> {
     let nested_opts: Option<Table> = match tbl
         .get::<Value>("options")
         .map_err(|e| format!("{context}: failed to read `options`: {e}"))?

@@ -499,6 +499,12 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     private var agentValidationWorkItems: [UUID: DispatchWorkItem] = [:]
     private var agentProcessExitSources: [UUID: (pid: Int, source: DispatchSourceProcess)] = [:]
     private var agentTier3TitleIdleWorkItems: [UUID: DispatchWorkItem] = [:]
+    private var agentBackgroundPhaseWorkItems: [UUID: DispatchWorkItem] = [:]
+    private var pendingBackgroundAgentActivities: [UUID: TabActivity] = [:]
+    /// Brief hold before promoting a live `working` surface into `.background`
+    /// presentation so transient `Stop(fullyIdle: false)` -> `PreInvocation`
+    /// wakeups and OSC 7501 / hook arrival races do not flash purple.
+    var agentBackgroundPhaseDebounceInterval: TimeInterval = 0.45
 
     var activeAgentProcessExitSourcePIDs: [UUID: Int] {
         agentProcessExitSources.mapValues(\.pid)
@@ -836,6 +842,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         for entry in agentProcessExitSources.values { entry.source.cancel() }
         for item in agentValidationWorkItems.values { item.cancel() }
         for item in agentTier3TitleIdleWorkItems.values { item.cancel() }
+        for item in agentBackgroundPhaseWorkItems.values { item.cancel() }
         pendingTabOrganizationWorkItem?.cancel()
         quickInputSecureInputCancellable?.cancel()
         quickInputDraftImportTask?.cancel()
@@ -1049,6 +1056,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         for surfaceID in Set(agentValidationWorkItems.keys)
             .union(agentProcessExitSources.keys)
             .union(agentTier3TitleIdleWorkItems.keys)
+            .union(agentBackgroundPhaseWorkItems.keys)
+            .union(pendingBackgroundAgentActivities.keys)
         where !activeIDs.contains(surfaceID) {
             cancelAgentValidationMonitoring(for: surfaceID)
         }
@@ -2535,7 +2544,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         case .clear: nil
         }
         let programActivity = agentProgramStatuses[surfaceID]?.activity
-        let update = AgentProgramStatus.preferredActivity(
+        let resolvedActivity = AgentProgramStatus.preferredActivity(
             program: programActivity,
             fallback: proposed,
             hasStoppedRootHook: programActivity.map {
@@ -2544,7 +2553,66 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             allowsBackgroundOverTerminal: programActivity.map {
                 agentReducers[surfaceID]?.hasExplicitBackgroundWork(forSource: $0.source) ?? false
             } ?? false
-        ).map(AgentActivityUpdate.set) ?? .clear
+        )
+        let previousActivity = agentActivities[surfaceID]
+        let effectiveActivity: TabActivity?
+        if let resolved = resolvedActivity,
+           resolved.state == .working,
+           resolved.phase == .background,
+           !restoring,
+           agentBackgroundPhaseDebounceInterval > 0,
+           !(previousActivity?.state == .working &&
+               previousActivity?.phase == .background &&
+               previousActivity?.source == resolved.source) {
+            pendingBackgroundAgentActivities[surfaceID] = resolved
+            if agentBackgroundPhaseWorkItems[surfaceID] == nil {
+                let workItem = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.agentBackgroundPhaseWorkItems.removeValue(forKey: surfaceID)
+                    guard let pending = self.pendingBackgroundAgentActivities.removeValue(forKey: surfaceID),
+                          self.surfaceTree.contains(where: { $0.id == surfaceID }) else {
+                        return
+                    }
+                    self.commitAgentActivityUpdate(
+                        .set(pending),
+                        for: surfaceID,
+                        restoring: false
+                    )
+                }
+                agentBackgroundPhaseWorkItems[surfaceID] = workItem
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + agentBackgroundPhaseDebounceInterval,
+                    execute: workItem
+                )
+            }
+            effectiveActivity = TabActivity(
+                source: resolved.source,
+                state: .working,
+                phase: nil,
+                attentionKind: resolved.attentionKind,
+                label: resolved.label,
+                message: resolved.message,
+                detail: resolved.detail,
+                progress: resolved.progress,
+                icon: resolved.icon
+            )
+        } else {
+            agentBackgroundPhaseWorkItems.removeValue(forKey: surfaceID)?.cancel()
+            pendingBackgroundAgentActivities.removeValue(forKey: surfaceID)
+            effectiveActivity = resolvedActivity
+        }
+        commitAgentActivityUpdate(
+            effectiveActivity.map(AgentActivityUpdate.set) ?? .clear,
+            for: surfaceID,
+            restoring: restoring
+        )
+    }
+
+    private func commitAgentActivityUpdate(
+        _ update: AgentActivityUpdate,
+        for surfaceID: UUID,
+        restoring: Bool
+    ) {
         let previousActivity = agentActivities[surfaceID]
         let previousState = previousActivity?.state
         var next = agentActivities
@@ -2896,6 +2964,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     private func cancelAgentValidationMonitoring(for surfaceID: UUID) {
         agentValidationWorkItems.removeValue(forKey: surfaceID)?.cancel()
         agentTier3TitleIdleWorkItems.removeValue(forKey: surfaceID)?.cancel()
+        agentBackgroundPhaseWorkItems.removeValue(forKey: surfaceID)?.cancel()
+        pendingBackgroundAgentActivities.removeValue(forKey: surfaceID)
         if let entry = agentProcessExitSources.removeValue(forKey: surfaceID) {
             entry.source.cancel()
         }
@@ -6575,6 +6645,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 agentValidationWorkItems = [:]
                 agentTier3TitleIdleWorkItems.values.forEach { $0.cancel() }
                 agentTier3TitleIdleWorkItems = [:]
+                agentBackgroundPhaseWorkItems.values.forEach { $0.cancel() }
+                agentBackgroundPhaseWorkItems = [:]
+                pendingBackgroundAgentActivities = [:]
                 agentProcessExitSources.values.forEach { $0.source.cancel() }
                 agentProcessExitSources = [:]
             }

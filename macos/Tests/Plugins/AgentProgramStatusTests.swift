@@ -1287,6 +1287,7 @@ struct AgentProgramStatusTests {
         var config = Ghostty.SurfaceConfiguration()
         config.command = "/bin/sleep 60"
         let controller = TerminalController(app, withBaseConfig: config, workspaceCoordinator: coordinator)
+        controller.agentBackgroundPhaseDebounceInterval = 0
         _ = controller.window
         defer { controller.window?.delegate = nil; controller.window?.close() }
         let surface = try #require(controller.surfaceTree.first)
@@ -1367,5 +1368,82 @@ struct AgentProgramStatusTests {
         )
         #expect(controller.agentActivities[surface.id]?.state == .done)
         #expect(controller.agentActivities[surface.id]?.phase == nil)
+    }
+
+    @Test func backgroundPhaseDebounceSuppressesTransientFlashAndPromotesSustainedBackground() async throws {
+        let enabled = OhMyGhosttySettings.shared.agentStatusHooksEnabled
+        OhMyGhosttySettings.shared.agentStatusHooksEnabled = true
+        defer { OhMyGhosttySettings.shared.agentStatusHooksEnabled = enabled }
+
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let coordinator = TerminalWorkspaceCoordinator(store: TerminalWorkspaceStore(fileURL: nil))
+        var config = Ghostty.SurfaceConfiguration()
+        config.command = "/bin/sleep 60"
+        let controller = TerminalController(app, withBaseConfig: config, workspaceCoordinator: coordinator)
+        controller.agentBackgroundPhaseDebounceInterval = 0.08
+        _ = controller.window
+        defer { controller.window?.delegate = nil; controller.window?.close() }
+        let surface = try #require(controller.surfaceTree.first)
+        let pgid = Int(getpgrp())
+
+        // 1. Start foreground working, then briefly receive Stop(fullyIdle: false)
+        //    followed immediately by PreInvocation wakeup: must never flash purple.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-program-status",
+            metadata: "state=working:app=antigravity"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=done"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=_bg;omg_phase=background"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .working)
+        #expect(controller.agentActivities[surface.id]?.phase == nil)
+
+        surface.contextSignal = .init(
+            action: .end,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "omg_context=_bg"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_event=prompt"
+        )
+        try await Task.sleep(nanoseconds: 140_000_000)
+        #expect(controller.agentActivities[surface.id]?.state == .working)
+        #expect(controller.agentActivities[surface.id]?.phase == nil)
+
+        // 2. Sustained Stop(fullyIdle: false) promotes to `.background` after debounce elapses.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=done"
+        )
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=_bg;omg_phase=background"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .working)
+        #expect(controller.agentActivities[surface.id]?.phase == nil)
+        try await Task.sleep(nanoseconds: 140_000_000)
+        #expect(controller.agentActivities[surface.id]?.state == .working)
+        #expect(controller.agentActivities[surface.id]?.phase == .background)
+
+        // 3. Once in `.background`, further updates stay `.background` immediately without reverting.
+        surface.contextSignal = .init(
+            action: .start,
+            id: "omg-agent-antigravity-\(pgid)",
+            metadata: "type=app;omg_agent=antigravity;omg_scope=local;omg_liveness=pgid;omg_state=working;omg_context=sub-1;omg_phase=background"
+        )
+        #expect(controller.agentActivities[surface.id]?.state == .working)
+        #expect(controller.agentActivities[surface.id]?.phase == .background)
     }
 }

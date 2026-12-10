@@ -328,3 +328,45 @@ enum SessionRuntimeClose {
         SessionRuntimeCloseQueue.shared.retry()
     }
 }
+
+struct ClosedTabReopenEntry {
+    let workingDirectory: String?
+    let workspaceID: UUID
+    let windowSessionID: UUID
+    let workspaceGroupID: UUID
+    let tabIndex: Int?
+    let frame: NSRect
+    let tabColor: TerminalTabColor
+    let tabLayout: Ghostty.Config.MacOSTabLayout
+    weak var workspaceCoordinator: TerminalWorkspaceCoordinator?
+}
+
+/// Keeps lightweight reopen metadata after a closed tab/split's live-session
+/// undo window expires so a subsequent Cmd+Shift+T / Cmd+Z opens a fresh
+/// terminal in the same directory and workspace.
+@MainActor
+final class ClosedTabReopenHistory {
+    static let shared = ClosedTabReopenHistory()
+    static let maxEntries = 20
+
+    private(set) var entries: [ClosedTabReopenEntry] = []
+
+    var canReopen: Bool { !entries.isEmpty }
+
+    func record(_ entry: ClosedTabReopenEntry) {
+        entries.append(entry)
+        if entries.count > Self.maxEntries {
+            entries.removeFirst(entries.count - Self.maxEntries)
+        }
+    }
+
+    func clear() {
+        entries.removeAll()
+    }
+
+    @discardableResult
+    func reopenLast(ghostty: Ghostty.App) -> Bool {
+        guard let entry = entries.popLast() else { return false }
+        return TerminalController.reopenClosedTerminal(ghostty, from: entry) != nil
+    }
+}

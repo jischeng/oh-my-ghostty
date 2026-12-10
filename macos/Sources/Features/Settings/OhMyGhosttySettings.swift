@@ -770,6 +770,11 @@ final class OhMyGhosttySettings: ObservableObject {
             description: "Grace period before closing a completed detached Agent session.",
             requiresNewWindow: true, category: "general"),
         .init(
+            id: "sessions.closeUndoRetentionMinutes", type: .number, defaultValue: "3",
+            allowedValues: nil, minimum: 0, maximum: 1440,
+            description: "Minutes to keep closed tab and split sessions alive for undo. After expiration, the session is closed and undo opens a fresh terminal in the same directory; 0 closes immediately.",
+            requiresNewWindow: false, category: "general"),
+        .init(
             id: "sessions.startupMode", type: .enumeration,
             defaultValue: OMGStartupMode.restoreSessions.rawValue,
             allowedValues: OMGStartupMode.allCases.map(\.rawValue),
@@ -1300,6 +1305,12 @@ final class OhMyGhosttySettings: ObservableObject {
     @Published var runtimeDoneGraceSeconds: Double = 60 {
         didSet { persist("sessions.runtimeDoneGraceSeconds", min(max(runtimeDoneGraceSeconds, 1), 86400)) }
     }
+    @Published var closeUndoRetentionMinutes: Double = 3 {
+        didSet { persist("sessions.closeUndoRetentionMinutes", min(max(closeUndoRetentionMinutes, 0), 1440)) }
+    }
+    var closeUndoRetentionDuration: Duration {
+        .seconds(min(max(closeUndoRetentionMinutes, 0), 1440) * 60)
+    }
     var runtimePolicy: SessionRuntimePolicy {
         .init(detachedTTLSeconds: Int(min(max(runtimeDetachedHours, 0), 8760) * 3600),
               expiresAt: ISO8601DateFormatter().date(from: runtimeExpiration).map { Int($0.timeIntervalSince1970) },
@@ -1761,6 +1772,7 @@ final class OhMyGhosttySettings: ObservableObject {
             runtimeExpiration = chosen["sessions.runtimeExpiration"] as? String ?? ""
             runtimeCloseOnAgentDone = chosen["sessions.runtimeCloseOnAgentDone"] as? Bool ?? false
             runtimeDoneGraceSeconds = min(max(chosen["sessions.runtimeDoneGraceSeconds"] as? Double ?? 60, 1), 86400)
+            closeUndoRetentionMinutes = min(max(chosen["sessions.closeUndoRetentionMinutes"] as? Double ?? 3, 0), 1440)
             quitWithoutConfirmation = boolValue(
                 "general.quitWithoutConfirmation",
                 fallback: OMGApplicationEnvironment.quitWithoutConfirmationDefault()

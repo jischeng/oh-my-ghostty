@@ -1051,8 +1051,16 @@ extension Ghostty {
                 return false
             }
 
-            guard let undoManager, undoManager.canUndo else { return false }
-            return undoManager.undoSafely()
+            if let undoManager, undoManager.canUndo {
+                return undoManager.undoSafely()
+            }
+            if Thread.isMainThread {
+                return MainActor.assumeIsolated {
+                    guard let appDelegate = NSApp.delegate as? AppDelegate else { return false }
+                    return ClosedTabReopenHistory.shared.reopenLast(ghostty: appDelegate.ghostty)
+                }
+            }
+            return false
         }
 
         private static func redo(_ app: ghostty_app_t, target: ghostty_target_s) -> Bool {

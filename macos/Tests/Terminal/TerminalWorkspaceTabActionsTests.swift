@@ -376,4 +376,49 @@ struct TerminalWorkspaceTabActionsTests {
         #expect(tab.surfaceTree.count == 2)
         #expect(tab.surfaceTree.contains(secondSurface))
     }
+
+    @Test func expiredCloseTabUndoReopensFreshTerminalInOriginalDirectory() async throws {
+        ClosedTabReopenHistory.shared.clear()
+        defer { ClosedTabReopenHistory.shared.clear() }
+
+        #expect(OhMyGhosttySettings.shared.closeUndoRetentionMinutes == 3)
+
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let tabs = try await makeWorkspaceTabs(fixture, personalCount: 1, workCount: 1)
+        let workTab = try #require(tabs.work.first)
+        let originalSurface = try #require(workTab.focusedSurface)
+        let host = workTab.windowSessionID
+        let undoManager = try #require(workTab.undoManager)
+        undoManager.removeAllActions()
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("omg-reopen-dir-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        originalSurface.pwd = tempDir.path
+        workTab.closeTabImmediately()
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(undoManager.canUndo)
+        #expect(!ClosedTabReopenHistory.shared.canReopen)
+
+        // Simulate the retention window expiring without an undo.
+        undoManager.removeAllActions()
+        #expect(!undoManager.canUndo)
+        #expect(ClosedTabReopenHistory.shared.canReopen)
+        #expect(ClosedTabReopenHistory.shared.entries.last?.workingDirectory == tempDir.path)
+        #expect(ClosedTabReopenHistory.shared.entries.last?.workspaceID == tabs.workID)
+
+        // Post-expiry undo opens a fresh terminal in the original workspace & directory.
+        #expect(ClosedTabReopenHistory.shared.reopenLast(ghostty: workTab.ghostty))
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(fixture.store.snapshot.windows?[host]?.currentWorkspace == tabs.workID)
+        let reopened = try #require(fixture.coordinator.liveControllers.first { $0.workspaceID == tabs.workID })
+        fixture.controllers.append(reopened)
+        #expect(reopened !== workTab)
+        #expect(reopened.focusedSurface !== originalSurface)
+        #expect(!reopened.workspacePresentationIsParked)
+    }
 }

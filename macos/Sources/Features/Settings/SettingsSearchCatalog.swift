@@ -56,8 +56,8 @@ enum SettingsSearchCatalog {
                 tab: .terminal,
                 title: strings.runtimeTitle,
                 anchor: strings.runtimeTitle,
-                keywords: "SSH background lifetime deadline TTL Agent completion resume quit exit keep quick terminal 后台 会话 存活 截止 完成 恢复 退出 继续 快捷终端",
-                prefixes: ["sessions.runtime", "sessions.localRuntime", "sessions.quickTerminalRuntime", "sessions.keep"]
+                keywords: "SSH background lifetime deadline TTL Agent completion resume quit exit keep quick terminal undo close retention 后台 会话 存活 截止 完成 恢复 退出 继续 快捷终端 撤销 关闭 延迟销毁",
+                prefixes: ["sessions.runtime", "sessions.localRuntime", "sessions.quickTerminalRuntime", "sessions.keep", "sessions.closeUndo"]
             ),
             item(.controls, \.quickInputSection,
                  ["keyboard.quickInputHeight", "keyboard.quickInputOpacity", "keyboard.quickInputControlJ",

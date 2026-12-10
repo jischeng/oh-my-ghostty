@@ -5462,16 +5462,59 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         return agentActivities.values.contains(where: { TabInboxModel.isContinue($0.state) })
     }
 
+    private var closeUndoExpiration: Duration {
+        OhMyGhosttySettings.shared.closeUndoRetentionDuration
+    }
+
+    private func resolvedLocalWorkingDirectory(for pane: Ghostty.SurfaceView?) -> String? {
+        guard let pane else { return nil }
+        let isLocalPane = pane.runtimeInlineSession == nil && pane.runtimeDescriptor?.isLocal != false
+        if isLocalPane,
+           let pwd = SessionRuntimeDescriptor.validWorkingDirectory(pane.pwd) {
+            return pwd
+        }
+        if let context = paneSessionContext(for: pane),
+           let localDir = SessionRuntimeDescriptor.validWorkingDirectory(context.local.workingDirectory) {
+            return localDir
+        }
+        return SessionRuntimeDescriptor.validWorkingDirectory(
+            pane.runtimeInlineSession?.descriptor.launchWorkingDirectory
+                ?? pane.runtimeDescriptor?.launchWorkingDirectory
+        )
+    }
+
+    private func makeClosedTabReopenEntry(
+        for pane: Ghostty.SurfaceView? = nil
+    ) -> ClosedTabReopenEntry? {
+        guard let window else { return nil }
+        return ClosedTabReopenEntry(
+            workingDirectory: resolvedLocalWorkingDirectory(for: pane ?? focusedSurface ?? surfaceTree.first),
+            workspaceID: workspaceID,
+            windowSessionID: windowSessionID,
+            workspaceGroupID: workspaceGroupID,
+            tabIndex: workspaceTabWindows.firstIndex(of: window),
+            frame: window.frame,
+            tabColor: (window as? TerminalWindow)?.tabColor ?? .none,
+            tabLayout: tabLayout,
+            workspaceCoordinator: workspaceCoordinator
+        )
+    }
+
     private func closeSplitNode(_ node: SplitTree<Ghostty.SurfaceView>.Node) {
         guard surfaceTree.contains(node) else { return }
         let leaves = node.leaves()
         let leafIDs = leaves.map(\.id)
+        let reopenEntry = makeClosedTabReopenEntry(for: leaves.first)
+        let retention = closeUndoExpiration
         let canRegisterUndo = undoManager != nil
             && undoManager?.isUndoRegistrationEnabled == true
-            && undoExpiration.timeInterval > 0
+            && retention.timeInterval > 0
 
         guard canRegisterUndo, let undoManager else {
             guard SessionRuntimeClose.close(node) else { return }
+            if let reopenEntry, undoManager?.isUndoRegistrationEnabled != false {
+                ClosedTabReopenHistory.shared.record(reopenEntry)
+            }
             EditorWorkspaceStore.shared.remove(surfaceIDs: leafIDs)
             removeSurfaceNode(node, registerUndo: false)
             return
@@ -5491,9 +5534,12 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         undoManager.setActionName("Close Split")
         undoManager.registerUndo(
             withTarget: self,
-            expiresAfter: undoExpiration,
+            expiresAfter: retention,
             onExpire: {
                 SessionRuntimeClose.commitDeferredClose(deferredCloseToken)
+                if let reopenEntry {
+                    ClosedTabReopenHistory.shared.record(reopenEntry)
+                }
             },
             handler: { target in
                 SessionRuntimeClose.cancelDeferredClose(deferredCloseToken)
@@ -5528,6 +5574,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             self?.closeTabImmediately(registerRedo: registerRedo)
         }) else { return }
         workspaceCoordinator.recordLastWorkingDirectory(for: self)
+        let reopenEntry = makeClosedTabReopenEntry()
         for surface in surfaceTree {
             surface.releaseAllRenderFreezes()
         }
@@ -5539,9 +5586,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         var activeWindows = workspaceTabWindows
         let isClosingLastVisibleTabInWorkspace = !wasWorkspaceParked && activeWindows.count <= 1
         var capturedUndoState = undoState
+        let retention = closeUndoExpiration
         let canRegisterUndo = undoManager != nil
             && undoManager?.isUndoRegistrationEnabled == true
-            && undoExpiration.timeInterval > 0
+            && retention.timeInterval > 0
             && capturedUndoState != nil
         var deferredCloseToken: UUID?
         var switchedToFallbackWorkspace = false
@@ -5584,15 +5632,21 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                   let undoManager,
                   let savedUndoState = capturedUndoState else {
                 SessionRuntimeClose.commitDeferredClose(deferredCloseToken)
+                if let reopenEntry, undoManager?.isUndoRegistrationEnabled != false {
+                    ClosedTabReopenHistory.shared.record(reopenEntry)
+                }
                 return
             }
             let token = deferredCloseToken
             undoManager.setActionName("Close Tab")
             undoManager.registerUndo(
                 withTarget: ghostty,
-                expiresAfter: undoExpiration,
+                expiresAfter: retention,
                 onExpire: {
                     SessionRuntimeClose.commitDeferredClose(token)
+                    if let reopenEntry {
+                        ClosedTabReopenHistory.shared.record(reopenEntry)
+                    }
                 },
                 handler: { ghostty in
                     guard let newController = TerminalController.restoreUndoneTab(
@@ -5600,6 +5654,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                         from: savedUndoState
                     ) else {
                         SessionRuntimeClose.commitDeferredClose(token)
+                        if let reopenEntry {
+                            ClosedTabReopenHistory.shared.record(reopenEntry)
+                        }
                         return
                     }
 
@@ -5961,6 +6018,54 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         guard !surface.processExited else { return false }
         if case .failed = surface.runtimeConnectionState { return false }
         return true
+    }
+
+    @discardableResult
+    static func reopenClosedTerminal(
+        _ ghostty: Ghostty.App,
+        from entry: ClosedTabReopenEntry
+    ) -> TerminalController? {
+        let coordinator = entry.workspaceCoordinator ?? .shared
+        var config = Ghostty.SurfaceConfiguration()
+        if let validDirectory = SessionRuntimeDescriptor.validWorkingDirectory(entry.workingDirectory) {
+            config.workingDirectory = validDirectory
+            if OhMyGhosttySettings.shared.localRuntimeEnabled,
+               var descriptor = try? SessionRuntimeConnections.localDescriptor(
+                   workingDirectory: validDirectory,
+                   policy: OhMyGhosttySettings.shared.runtimePolicy
+               ) {
+                descriptor.initialWorkingDirectory = validDirectory
+                try? descriptor.configure(&config)
+                config.environmentVariables.removeValue(forKey: "OMG_RUNTIME_SOCKET")
+                config.environmentVariables.removeValue(forKey: "OMG_RUNTIME_PANE_ID")
+            }
+        } else {
+            config.environmentVariables[Ghostty.SurfaceConfiguration.suppressInheritCwdEnvironmentKey] = "1"
+        }
+
+        return coordinator.restoreUndoneTabs(
+            host: entry.windowSessionID,
+            targetWorkspaceID: entry.workspaceID,
+            tabIndices: [entry.tabIndex],
+            selectingIndex: 0
+        ) {
+            let controller = TerminalController(
+                ghostty,
+                withBaseConfig: config,
+                initialFrame: entry.frame,
+                tabLayout: entry.tabLayout,
+                workspaceID: entry.workspaceID,
+                windowSessionID: entry.windowSessionID,
+                workspaceGroupID: entry.workspaceGroupID,
+                workspaceCoordinator: coordinator
+            )
+            if let loadedWindow = controller.window {
+                (loadedWindow as? TerminalWindow)?.tabColor = entry.tabColor
+                loadedWindow.setFrame(entry.frame, display: false)
+                controller.cancelWorkspacePendingPresentation()
+            }
+            return [controller]
+        }?.first
     }
 
     @discardableResult

@@ -281,6 +281,9 @@ extension NativeSettingsController {
         toggle(form, strings.runtimeKeepSSHOnQuit, \.keepSSHSessionsOnQuit)
         number(form, text("Disconnected lifetime (hours)", "断开后保留时长（小时）"), \.runtimeDetachedHours, range: 0...8760,
                help: text("0 means no time limit.", "0 表示不限时长。"))
+        number(form, text("Close undo retention (minutes)", "关闭后延迟销毁时长（分钟）"), \.closeUndoRetentionMinutes, range: 0...1440,
+               help: text("Default 3 minutes. Undo within this window restores the original session; after expiration, undo opens a new terminal in the same directory. 0 closes immediately.",
+                          "默认 3 分钟。此时间内撤销可无损接回原会话；超时后销毁原会话，再次撤销会在对应目录新开终端。0 表示关闭时立即销毁。"))
         let formatter = ISO8601DateFormatter()
         let date = SettingsDatePicker(value: formatter.date(from: settings.runtimeExpiration) ?? Date().addingTimeInterval(86_400)) { [weak settings] in
             settings?.runtimeExpiration = formatter.string(from: $0)

@@ -1442,7 +1442,11 @@ class AppDelegate: NSObject,
     }
 
     @IBAction func undo(_ sender: Any?) {
-        undoManager.undoSafely()
+        if undoManager.canUndo {
+            undoManager.undoSafely()
+        } else {
+            _ = ClosedTabReopenHistory.shared.reopenLast(ghostty: ghostty)
+        }
     }
 
     @IBAction func redo(_ sender: Any?) {
@@ -1718,10 +1722,14 @@ extension AppDelegate: NSMenuItemValidation {
         case #selector(undo(_:)):
             if undoManager.canUndo {
                 item.title = "Undo \(undoManager.undoActionName)"
+                return true
+            } else if ClosedTabReopenHistory.shared.canReopen {
+                item.title = "Reopen Closed Terminal"
+                return true
             } else {
                 item.title = "Undo"
+                return false
             }
-            return undoManager.canUndo
 
         case #selector(redo(_:)):
             if undoManager.canRedo {

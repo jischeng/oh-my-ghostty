@@ -27,6 +27,7 @@ class ExpiringUndoManager: UndoManager {
     func registerUndo<TargetType: AnyObject>(
         withTarget target: TargetType,
         expiresAfter duration: Duration,
+        onExpire: (() -> Void)? = nil,
         handler: @escaping (TargetType) -> Void
     ) {
         // Ignore instantly expiring undos
@@ -40,12 +41,15 @@ class ExpiringUndoManager: UndoManager {
         let expiringTarget = ExpiringTarget(
             target,
             expiresAfter: duration,
-            in: self)
+            in: self,
+            onExpire: onExpire)
         expiringTargets.insert(expiringTarget)
 
         super.registerUndo(withTarget: expiringTarget) { [weak self] expiringTarget in
             self?.expiringTargets.remove(expiringTarget)
-            guard let target = expiringTarget.target as? TargetType else { return }
+            let target = expiringTarget.target as? TargetType
+            expiringTarget.consume()
+            guard let target else { return }
             handler(target)
         }
     }
@@ -55,8 +59,10 @@ class ExpiringUndoManager: UndoManager {
     /// This override ensures that all expiring targets are also cleared when
     /// the undo manager is reset.
     override func removeAllActions() {
-        super.removeAllActions()
+        let pending = expiringTargets
         expiringTargets = []
+        super.removeAllActions()
+        pending.forEach { $0.expire() }
     }
 
     /// Removes all undo and redo operations involving the specified target.
@@ -105,15 +111,25 @@ private class ExpiringTarget {
     /// The undo manager from which to remove actions when this target expires.
     private weak var undoManager: UndoManager?
 
+    /// Optional callback invoked once when this target expires without being undone.
+    private var onExpire: (() -> Void)?
+
     /// Creates an expiring target that will automatically remove undo actions after the specified duration.
     ///
     /// - Parameters:
     ///   - target: The target object to hold weakly.
     ///   - duration: The time after which the target should expire.
     ///   - undoManager: The UndoManager from which to remove actions when expired.
-    init(_ target: AnyObject? = nil, expiresAfter duration: Duration, in undoManager: UndoManager) {
+    ///   - onExpire: Optional callback invoked once if the target expires before being undone.
+    init(
+        _ target: AnyObject? = nil,
+        expiresAfter duration: Duration,
+        in undoManager: UndoManager,
+        onExpire: (() -> Void)? = nil
+    ) {
         self.target = target
         self.undoManager = undoManager
+        self.onExpire = onExpire
         self.timer = Timer.scheduledTimer(
             withTimeInterval: duration.timeInterval,
             repeats: false) { [weak self] _ in
@@ -121,15 +137,26 @@ private class ExpiringTarget {
         }
     }
 
+    /// Marks the undo action as invoked so expiration cleanup does not fire.
+    func consume() {
+        onExpire = nil
+        target = nil
+        timer?.invalidate()
+        timer = nil
+    }
+
     /// Manually expires the target, removing all associated undo actions and invalidating the timer.
     ///
     /// This method is called automatically when the timer fires, but can also be called manually
     /// to expire the target before the timer duration has elapsed.
     func expire() {
+        let callback = onExpire
+        onExpire = nil
         target = nil
         undoManager?.removeAllActions(withTarget: self)
         timer?.invalidate()
         timer = nil
+        callback?()
     }
 
     deinit {

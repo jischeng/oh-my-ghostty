@@ -265,4 +265,48 @@ struct TerminalFocusRouterTests {
             tabActivities: tabActivities
         ) == 0)
     }
+
+    @Test func closingTabClearsSurfaceKeyedTabActivitiesAndDockAttention() throws {
+        TerminalFocusRouter.resetDockAcknowledgmentsForTesting()
+        defer { TerminalFocusRouter.resetDockAcknowledgmentsForTesting() }
+
+        let appDelegate = try #require(NSApp.delegate as? AppDelegate)
+        let store = TerminalWorkspaceStore(fileURL: nil)
+        let coordinator = TerminalWorkspaceCoordinator(store: store)
+        coordinator.finishRestoring()
+
+        var config = Ghostty.SurfaceConfiguration()
+        config.command = "/bin/sleep 60"
+        config.workingDirectory = "/tmp"
+
+        let controller = TerminalController(
+            appDelegate.ghostty,
+            withBaseConfig: config,
+            workspaceID: store.defaultID,
+            workspaceCoordinator: coordinator
+        )
+        _ = controller.window
+        let surface = try #require(controller.surfaceTree.first)
+
+        #expect(appDelegate.tabActivities.set(
+            PluginSetSessionStatus(
+                sessionID: surface.id,
+                revision: 1,
+                status: PluginSessionStatus(
+                    agent: "agy",
+                    title: "Agy",
+                    state: .waiting,
+                    message: "Needs input"
+                ),
+                ttlMilliseconds: nil
+            ),
+            pluginID: "test.plugin",
+            sessionExists: { $0 == surface.id }
+        ) == nil)
+        #expect(appDelegate.tabActivities.activity(for: surface.id)?.state == .needsAttention)
+
+        controller.window?.close()
+        #expect(appDelegate.tabActivities.activity(for: surface.id) == nil)
+        #expect(controller.agentActivities.isEmpty)
+    }
 }

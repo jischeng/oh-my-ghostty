@@ -320,8 +320,10 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
     /// sibling or parked workspaces remain on the same host window. When other
     /// workspaces share the host window, the closing workspace's tabs stay
     /// suspended in the session store so switching back restores them.
-    func forgetClosedWindowIfStandalone(_ controllers: [TerminalController]) {
-        guard !quitting, !controllers.isEmpty else { return }
+    /// Returns `true` when the tabs were forgotten (standalone window close).
+    @discardableResult
+    func forgetClosedWindowIfStandalone(_ controllers: [TerminalController]) -> Bool {
+        guard !quitting, !controllers.isEmpty else { return false }
         let closingIDs = Set(controllers.map(\.tabSessionID))
         let closingObjects = Set(controllers.map(ObjectIdentifier.init))
         let state = store.snapshot
@@ -338,8 +340,104 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
             }
             return !hasOtherLiveControllers
         }
-        guard !standalone.isEmpty else { return }
+        guard !standalone.isEmpty else { return false }
         forget(standalone)
+        return true
+    }
+
+    func recordLastWorkingDirectory(for controller: TerminalController) {
+        guard let directory = resolvedLocalWorkingDirectory(for: controller) else { return }
+        recordLastWorkingDirectory(directory, for: controller.workspaceID)
+    }
+
+    func recordLastWorkingDirectory(_ directory: String?, for workspaceID: UUID) {
+        guard let valid = SessionRuntimeDescriptor.validWorkingDirectory(directory) else { return }
+        if draft != nil {
+            if let index = draft?.workspaces.firstIndex(where: { $0.id == workspaceID }),
+               draft?.workspaces[index].lastWorkingDirectory != valid {
+                draft?.workspaces[index].lastWorkingDirectory = valid
+            }
+            return
+        }
+        store.transaction { state in
+            guard let index = state.workspaces.firstIndex(where: { $0.id == workspaceID }),
+                  state.workspaces[index].lastWorkingDirectory != valid else { return }
+            state.workspaces[index].lastWorkingDirectory = valid
+        }
+    }
+
+    private func resolvedLocalWorkingDirectory(for controller: TerminalController) -> String? {
+        guard let pane = controller.focusedSurface ?? controller.surfaceTree.first else { return nil }
+        let isLocalPane = pane.runtimeInlineSession == nil && pane.runtimeDescriptor?.isLocal != false
+        if isLocalPane,
+           let pwd = SessionRuntimeDescriptor.validWorkingDirectory(pane.pwd) {
+            return pwd
+        }
+        if let context = controller.paneSessionContext(for: pane),
+           let localDir = SessionRuntimeDescriptor.validWorkingDirectory(context.local.workingDirectory) {
+            return localDir
+        }
+        return SessionRuntimeDescriptor.validWorkingDirectory(
+            pane.runtimeInlineSession?.descriptor.launchWorkingDirectory
+                ?? pane.runtimeDescriptor?.launchWorkingDirectory
+        )
+    }
+
+    /// Restores one or more tabs from an undo operation inside a single atomic
+    /// workspace transaction so native tab attachment, shared `tabLayoutState`,
+    /// and workspace switching (e.g. returning to a workspace emptied on close)
+    /// happen without detached windows or presentation flashes.
+    @discardableResult
+    func restoreUndoneTabs(
+        host: UUID,
+        targetWorkspaceID: UUID,
+        tabIndices: [Int?],
+        selectingIndex: Int? = nil,
+        makeControllers: () -> [TerminalController]
+    ) -> [TerminalController]? {
+        guard !quitting, !isTerminating, !applying,
+              !native.transitioningWindows.contains(host) else { return nil }
+        let existingVisible = liveControllers.filter {
+            $0.windowSessionID == host && !$0.workspacePresentationIsParked
+        }
+        if let anchor = existingVisible.first {
+            reconcileNativeGroup(nativeMembers(anchor))
+        }
+        var created: [TerminalController] = []
+        var selectedController: TerminalController?
+        let resolvedWorkspace = store.snapshot.workspaces.contains(where: { $0.id == targetWorkspaceID })
+            ? targetWorkspaceID
+            : (store.snapshot.windows?[host]?.currentWorkspace ?? store.defaultID)
+        let succeeded = perform(
+            hosts: [host],
+            focus: existingVisible.first,
+            desiredFocus: { selectedController ?? created.last },
+            change: { state in
+                created = makeControllers()
+                guard !created.isEmpty else { return false }
+                state = self.draft ?? state
+                let wsID = state.workspaces.contains(where: { $0.id == resolvedWorkspace })
+                    ? resolvedWorkspace : state.defaultID
+                let groupID = state.windows?[host]?.groups[wsID]?.id
+                    ?? created.first?.workspaceGroupID ?? UUID()
+                for (offset, controller) in created.enumerated() {
+                    let tabIndex = offset < tabIndices.count ? tabIndices[offset] : nil
+                    state.insert(
+                        controller.tabSessionID,
+                        owner: .init(window: host, workspace: wsID, group: groupID),
+                        at: tabIndex
+                    )
+                }
+                let chosen = selectingIndex.flatMap {
+                    created.indices.contains($0) ? created[$0] : nil
+                } ?? created.last
+                selectedController = chosen
+                state.windows?[host]?.groups[wsID]?.selected = chosen?.tabSessionID
+                state.select(wsID, in: host)
+                return true
+            }
+        )
+        return succeeded ? created : nil
     }
 
     func handle(_ event: NSEvent, in controller: TerminalController) -> Bool {
@@ -545,7 +643,8 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
             let members = self.members(host: host, workspace: id, state: state)
             destination = members.first { $0.tabSessionID == group?.selected } ?? members.first
             if destination == nil {
-                destination = TerminalController(source.ghostty, withBaseConfig: self.localShellConfiguration(from: source),
+                destination = TerminalController(source.ghostty,
+                    withBaseConfig: self.localShellConfiguration(forEmptyWorkspace: id, from: source),
                     parent: source.window, tabLayout: source.tabLayout,
                     workspaceID: id, windowSessionID: host, workspaceGroupID: group?.id, workspaceCoordinator: self)
                 destination?.isBackgroundOpaque = source.isBackgroundOpaque
@@ -565,6 +664,7 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
         guard !quitting, !applying, controller.workspaceID != id,
               store.workspaces.contains(where: { $0.id == id }) else { return false }
         adopt(controller)
+        recordLastWorkingDirectory(for: controller)
         if !store.snapshot.isParked(controller.tabSessionID) { reconcileNativeGroup(nativeMembers(controller)) }
         let host = controller.windowSessionID
         let sourceWorkspace = controller.workspaceID
@@ -696,6 +796,50 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
               let surface = pane.surface else { return nil }
         return source.tabConfiguration(inherited: .init(from: ghostty_surface_inherited_config(
             surface, GHOSTTY_SURFACE_CONTEXT_TAB)), from: pane)
+    }
+
+    /// Empty workspaces must not borrow the outgoing workspace's working
+    /// directory. Prefer the directory of the last tab closed in `id`, falling
+    /// back to a fresh default shell when none is recorded.
+    func localShellConfiguration(
+        forEmptyWorkspace id: UUID,
+        from source: TerminalController
+    ) -> Ghostty.SurfaceConfiguration? {
+        let savedDirectory = (draft ?? store.snapshot).workspaces
+            .first(where: { $0.id == id })?
+            .lastWorkingDirectory
+            .flatMap(SessionRuntimeDescriptor.validWorkingDirectory)
+        var config: Ghostty.SurfaceConfiguration
+        if let pane = source.focusedSurface ?? source.surfaceTree.first,
+           let surface = pane.surface,
+           let base = source.tabConfiguration(
+               inherited: .init(from: ghostty_surface_inherited_config(
+                   surface, GHOSTTY_SURFACE_CONTEXT_TAB)),
+               from: pane,
+               inheritsWorkingDirectory: false
+           ) {
+            config = base
+        } else {
+            config = .init()
+            config.environmentVariables[Ghostty.SurfaceConfiguration.suppressInheritCwdEnvironmentKey] = "1"
+        }
+        if let savedDirectory {
+            config.workingDirectory = savedDirectory
+            config.environmentVariables.removeValue(
+                forKey: Ghostty.SurfaceConfiguration.suppressInheritCwdEnvironmentKey
+            )
+            if OhMyGhosttySettings.shared.localRuntimeEnabled,
+               var descriptor = try? SessionRuntimeConnections.localDescriptor(
+                   workingDirectory: savedDirectory,
+                   policy: OhMyGhosttySettings.shared.runtimePolicy
+               ) {
+                descriptor.initialWorkingDirectory = savedDirectory
+                try? descriptor.configure(&config)
+                config.environmentVariables.removeValue(forKey: "OMG_RUNTIME_SOCKET")
+                config.environmentVariables.removeValue(forKey: "OMG_RUNTIME_PANE_ID")
+            }
+        }
+        return config
     }
 
     func hasNonNativeFullscreen(in host: UUID) -> Bool {

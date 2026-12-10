@@ -1067,6 +1067,12 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
         }
     }
 
+    func unsuppressClosing(paneIDs: [UUID]) {
+        guard !paneIDs.isEmpty else { return }
+        let rawIDs = Set(paneIDs.map { $0.uuidString.lowercased() })
+        suppressedSessionIDs.subtract(rawIDs)
+    }
+
     func replaceItemsForTesting(_ newItems: [SessionRuntimeBackgroundItem]) {
         items = newItems
     }

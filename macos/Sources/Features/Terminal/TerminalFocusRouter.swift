@@ -287,6 +287,17 @@ enum TerminalFocusRouter {
         }
     }
 
+    static func clearDockAttention(for ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        var removed = false
+        for id in ids where acknowledgedDockActivities.removeValue(forKey: id) != nil {
+            removed = true
+        }
+        if removed {
+            NotificationCenter.default.post(name: .omgDockAttentionDidChange, object: nil)
+        }
+    }
+
     static func notifyActivityMapChanged(previous: [UUID: TabActivity], current: [UUID: TabActivity]) {
         var needsUpdate = false
         let allIDs = Set(previous.keys).union(current.keys)

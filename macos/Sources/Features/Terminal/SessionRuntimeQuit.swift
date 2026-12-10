@@ -111,6 +111,7 @@ final class SessionRuntimeQuit {
 
     func terminationReply(_ reply: NSApplication.TerminateReply) -> NSApplication.TerminateReply {
         guard reply == .terminateNow else { return reply }
+        SessionRuntimeClose.flushDeferredCloses()
         let plan = SessionRuntimeQuitPlan(sessions: sessions(), policy: OhMyGhosttySettings.shared.runtimeQuitPolicy)
         guard !plan.isEmpty else { return .terminateNow }
         Task {
@@ -121,6 +122,7 @@ final class SessionRuntimeQuit {
     }
 
     func replyToAcceptedQuit() async {
+        SessionRuntimeClose.flushDeferredCloses()
         let plan = SessionRuntimeQuitPlan(sessions: sessions(), policy: OhMyGhosttySettings.shared.runtimeQuitPolicy)
         let allowed = await prepare(plan)
         NSApp.reply(toApplicationShouldTerminate: allowed)

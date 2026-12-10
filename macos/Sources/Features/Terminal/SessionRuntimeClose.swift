@@ -203,10 +203,48 @@ final class SessionRuntimeCloseQueue: ObservableObject {
     }
 }
 
+@MainActor
+final class SessionRuntimeDeferredCloseRegistry {
+    static let shared = SessionRuntimeDeferredCloseRegistry()
+
+    struct Pending {
+        let requests: [SessionRuntimeCloseRequest]
+        let surfaces: [Weak<Ghostty.SurfaceView>]
+    }
+
+    private var pending: [UUID: Pending] = [:]
+
+    var pendingCount: Int { pending.count }
+
+    func register(
+        requests: [SessionRuntimeCloseRequest],
+        surfaces: [Ghostty.SurfaceView]
+    ) -> UUID {
+        let token = UUID()
+        pending[token] = Pending(
+            requests: requests,
+            surfaces: surfaces.map(Weak.init)
+        )
+        return token
+    }
+
+    func take(_ token: UUID) -> Pending? {
+        pending.removeValue(forKey: token)
+    }
+
+    func takeAll() -> [Pending] {
+        let all = Array(pending.values)
+        pending.removeAll()
+        return all
+    }
+}
+
 enum SessionRuntimeClose {
     @MainActor
-    static func close(_ node: SplitTree<Ghostty.SurfaceView>.Node) -> Bool {
-        let requests = node.leaves().flatMap { view -> [SessionRuntimeCloseRequest] in
+    private static func requests(
+        for node: SplitTree<Ghostty.SurfaceView>.Node
+    ) -> [SessionRuntimeCloseRequest] {
+        node.leaves().flatMap { view -> [SessionRuntimeCloseRequest] in
             guard view.pendingRevisionHandoff == nil else { return [] }
             var result = view.runtimeDescriptor.map { [SessionRuntimeCloseRequest(pane: view.id, descriptor: $0)] } ?? []
             if let inline = view.runtimeInlineSession {
@@ -214,21 +252,79 @@ enum SessionRuntimeClose {
             }
             return result
         }
+    }
+
+    @MainActor
+    static func close(_ node: SplitTree<Ghostty.SurfaceView>.Node) -> Bool {
+        let requests = requests(for: node)
         guard !requests.isEmpty else { return true }
         do {
-            try SessionRuntimeCloseQueue.shared.enqueue(requests)
-            SessionRuntimeBackgroundStore.shared.suppressClosing(paneIDs: requests.map(\.pane))
-            // Compatibility: older pinned hosts understand only the existing
-            // attached Close frame. Keep intent pending until a host can confirm.
-            for view in node.leaves() where view.runtimeDescriptor != nil {
-                if let surface = view.surface { ghostty_surface_close_session(surface) }
-            }
-            SessionRuntimeCloseQueue.shared.start()
-            SessionRuntimeCloseQueue.shared.retry()
+            try commitRequests(requests, surfaces: node.leaves())
             return true
         } catch {
             NSAlert(error: error).runModal()
             return false
         }
+    }
+
+    /// Suspends runtime attachment without closing the underlying session so an
+    /// undo within `undo-timeout` can reattach seamlessly. Call `cancelDeferredClose`
+    /// on undo or `commitDeferredClose` when the undo expires.
+    @MainActor
+    static func deferClose(_ node: SplitTree<Ghostty.SurfaceView>.Node) -> UUID? {
+        let requests = requests(for: node)
+        guard !requests.isEmpty else { return nil }
+        let leaves = node.leaves()
+        for view in leaves where view.runtimeDescriptor != nil {
+            view.suspendRuntimeAttachment()
+        }
+        SessionRuntimeBackgroundStore.shared.suppressClosing(paneIDs: requests.map(\.pane))
+        return SessionRuntimeDeferredCloseRegistry.shared.register(
+            requests: requests,
+            surfaces: leaves
+        )
+    }
+
+    @MainActor
+    static func cancelDeferredClose(_ token: UUID?) {
+        guard let token,
+              let pending = SessionRuntimeDeferredCloseRegistry.shared.take(token) else { return }
+        SessionRuntimeBackgroundStore.shared.unsuppressClosing(
+            paneIDs: pending.requests.map(\.pane)
+        )
+    }
+
+    @MainActor
+    static func commitDeferredClose(_ token: UUID?) {
+        guard let token,
+              let pending = SessionRuntimeDeferredCloseRegistry.shared.take(token) else { return }
+        let surfaces = pending.surfaces.compactMap(\.value)
+        try? commitRequests(pending.requests, surfaces: surfaces)
+    }
+
+    @MainActor
+    static func flushDeferredCloses() {
+        let all = SessionRuntimeDeferredCloseRegistry.shared.takeAll()
+        for pending in all {
+            let surfaces = pending.surfaces.compactMap(\.value)
+            try? commitRequests(pending.requests, surfaces: surfaces)
+        }
+    }
+
+    @MainActor
+    private static func commitRequests(
+        _ requests: [SessionRuntimeCloseRequest],
+        surfaces: [Ghostty.SurfaceView]
+    ) throws {
+        guard !requests.isEmpty else { return }
+        try SessionRuntimeCloseQueue.shared.enqueue(requests)
+        SessionRuntimeBackgroundStore.shared.suppressClosing(paneIDs: requests.map(\.pane))
+        // Compatibility: older pinned hosts understand only the existing
+        // attached Close frame. Keep intent pending until a host can confirm.
+        for view in surfaces where view.runtimeDescriptor != nil {
+            if let surface = view.surface { ghostty_surface_close_session(surface) }
+        }
+        SessionRuntimeCloseQueue.shared.start()
+        SessionRuntimeCloseQueue.shared.retry()
     }
 }

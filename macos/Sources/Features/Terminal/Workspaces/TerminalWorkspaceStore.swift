@@ -9,6 +9,7 @@ struct TerminalWorkspace: Codable, Equatable, Identifiable {
     var name: String
     var symbol: String
     var color: String
+    var lastWorkingDirectory: String?
 
     static let symbols = [
         "house", "briefcase", "person.crop.circle", "terminal", "folder", "hammer",

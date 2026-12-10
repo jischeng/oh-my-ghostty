@@ -297,4 +297,83 @@ struct TerminalWorkspaceTabActionsTests {
         #expect(group.selectedWindow === selectedBefore)
         #expect(work.allSatisfy { $0.workspacePresentationIsParked })
     }
+
+    @Test func undoCloseLastTabInWorkspaceSwitchesBackAndAttachesToHostGroup() async throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let tabs = try await makeWorkspaceTabs(fixture, personalCount: 2, workCount: 1)
+        let personal = try #require(tabs.personal.first)
+        let workTab = try #require(tabs.work.first)
+        let host = workTab.windowSessionID
+        let undoManager = try #require(workTab.undoManager)
+        undoManager.removeAllActions()
+
+        workTab.closeTabImmediately()
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(fixture.store.snapshot.windows?[host]?.currentWorkspace == personal.workspaceID)
+        #expect(undoManager.canUndo)
+
+        #expect(undoManager.undoSafely())
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(fixture.store.snapshot.windows?[host]?.currentWorkspace == tabs.workID)
+        let restored = try #require(fixture.coordinator.liveControllers.first { $0.workspaceID == tabs.workID })
+        fixture.controllers.append(restored)
+        #expect(!restored.workspacePresentationIsParked)
+        #expect(restored.window?.tabGroup === personal.window?.tabGroup)
+        #expect(personal.workspacePresentationIsParked)
+        #expect(restored.window?.tabGroup?.selectedWindow === restored.window)
+    }
+
+    @Test func emptyWorkspaceReopensUsingLastRecordedLocalDirectory() async throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let tabs = try await makeWorkspaceTabs(fixture, personalCount: 1, workCount: 1)
+        let personal = try #require(tabs.personal.first)
+        let workTab = try #require(tabs.work.first)
+
+        let tempBase = FileManager.default.temporaryDirectory
+            .appendingPathComponent("omg-ws-cwd-\(UUID().uuidString)", isDirectory: true)
+        let personalDir = tempBase.appendingPathComponent("ws1-other", isDirectory: true)
+        let workDir = tempBase.appendingPathComponent("ws3-project", isDirectory: true)
+        try FileManager.default.createDirectory(at: personalDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempBase) }
+
+        personal.focusedSurface?.pwd = personalDir.path
+        workTab.focusedSurface?.pwd = workDir.path
+        workTab.closeTabImmediately(registerRedo: false)
+        try await Task.sleep(for: .milliseconds(80))
+
+        #expect(fixture.store.snapshot.workspaces.first { $0.id == tabs.workID }?.lastWorkingDirectory == workDir.path)
+        let config = fixture.coordinator.localShellConfiguration(forEmptyWorkspace: tabs.workID, from: personal)
+        #expect(config?.workingDirectory == workDir.path)
+
+        let reopened = try #require(fixture.coordinator.switchWorkspace(to: tabs.workID, from: personal))
+        fixture.controllers.append(reopened)
+        #expect(reopened.workspaceID == tabs.workID)
+    }
+
+    @Test func closeSplitSupportsUndoAndRestoresBothPanes() async throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let tab = try fixture.tab(tabLayout: .vertical)
+        tab.showWindow(nil)
+        try await Task.sleep(for: .milliseconds(80))
+
+        let firstSurface = try #require(tab.focusedSurface)
+        let secondSurface = try #require(tab.newSplit(at: firstSurface, direction: .right))
+        #expect(tab.surfaceTree.count == 2)
+
+        let undoManager = try #require(tab.undoManager)
+        undoManager.removeAllActions()
+        let secondNode = try #require(tab.surfaceTree.root?.node(view: secondSurface))
+        tab.closeSurface(secondNode, withConfirmation: false)
+        #expect(tab.surfaceTree.count == 1)
+        #expect(undoManager.canUndo)
+
+        #expect(undoManager.undoSafely())
+        #expect(tab.surfaceTree.count == 2)
+        #expect(tab.surfaceTree.contains(secondSurface))
+    }
 }

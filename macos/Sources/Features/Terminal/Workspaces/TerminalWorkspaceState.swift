@@ -66,10 +66,26 @@ struct TerminalWorkspaceState: Codable, Equatable {
     }
 
     mutating func register(_ tab: UUID, owner: Owner) {
+        insert(tab, owner: owner, at: nil)
+    }
+
+    mutating func insert(_ tab: UUID, owner: Owner, at index: Int?) {
         if let old = self.owner(of: tab), old != owner { remove(tab) }
         var window = windows?[owner.window] ?? Window(currentWorkspace: owner.workspace)
         var group = window.groups[owner.workspace] ?? Group(id: owner.group)
-        if !group.tabs.contains(tab) { group.tabs.append(tab) }
+        if let existingIndex = group.tabs.firstIndex(of: tab) {
+            if let index {
+                let targetIndex = min(max(0, index), group.tabs.count - 1)
+                if existingIndex != targetIndex {
+                    group.tabs.remove(at: existingIndex)
+                    group.tabs.insert(tab, at: targetIndex)
+                }
+            }
+        } else if let index {
+            group.tabs.insert(tab, at: min(max(0, index), group.tabs.count))
+        } else {
+            group.tabs.append(tab)
+        }
         if group.selected == nil { group.selected = tab }
         window.groups[owner.workspace] = group
         if windows == nil { windows = [:] }

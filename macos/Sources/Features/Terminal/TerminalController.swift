@@ -5142,7 +5142,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                         ghostty,
                         from: parent,
                         withBaseConfig: resolvedBaseConfig,
-                        withSurfaceTree: surfaceTree,
+                        withSurfaceTree: nil,
                         registerUndo: registerUndo)
                 }
             }
@@ -5416,9 +5416,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         if surfaceTree.root != node {
             guard surfaceTree.contains(node) else { return }
             if !withConfirmation {
-                guard SessionRuntimeClose.close(node) else { return }
-                EditorWorkspaceStore.shared.remove(surfaceIDs: leafIDs)
-                removeSurfaceNode(node, registerUndo: false)
+                closeSplitNode(node)
                 return
             }
             confirmClose(
@@ -5426,9 +5424,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 informativeText: "The terminal still has a running process. If you close the terminal the process will be killed."
             ) { [weak self] in
                 guard let self else { return }
-                guard SessionRuntimeClose.close(node) else { return }
-                EditorWorkspaceStore.shared.remove(surfaceIDs: leafIDs)
-                self.removeSurfaceNode(node, registerUndo: false)
+                self.closeSplitNode(node)
             }
             return
         }
@@ -5466,11 +5462,72 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         return agentActivities.values.contains(where: { TabInboxModel.isContinue($0.state) })
     }
 
+    private func closeSplitNode(_ node: SplitTree<Ghostty.SurfaceView>.Node) {
+        guard surfaceTree.contains(node) else { return }
+        let leaves = node.leaves()
+        let leafIDs = leaves.map(\.id)
+        let canRegisterUndo = undoManager != nil
+            && undoManager?.isUndoRegistrationEnabled == true
+            && undoExpiration.timeInterval > 0
+
+        guard canRegisterUndo, let undoManager else {
+            guard SessionRuntimeClose.close(node) else { return }
+            EditorWorkspaceStore.shared.remove(surfaceIDs: leafIDs)
+            removeSurfaceNode(node, registerUndo: false)
+            return
+        }
+
+        let oldTree = surfaceTree
+        let oldFocused = focusedSurface
+        let paneSnapshots = Dictionary(
+            uniqueKeysWithValues: leaves.compactMap { surface in
+                capturePaneSessionState(for: surface.id).map { (surface.id, $0) }
+            }
+        )
+        let deferredCloseToken = SessionRuntimeClose.deferClose(node)
+        EditorWorkspaceStore.shared.remove(surfaceIDs: leafIDs)
+        removeSurfaceNode(node, registerUndo: false)
+
+        undoManager.setActionName("Close Split")
+        undoManager.registerUndo(
+            withTarget: self,
+            expiresAfter: undoExpiration,
+            onExpire: {
+                SessionRuntimeClose.commitDeferredClose(deferredCloseToken)
+            },
+            handler: { target in
+                SessionRuntimeClose.cancelDeferredClose(deferredCloseToken)
+                for leaf in leaves {
+                    leaf.resumeRuntimeAttachment()
+                }
+                TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: oldTree)
+                target.surfaceTree = oldTree
+                for (surfaceID, snapshot) in paneSnapshots {
+                    guard let leaf = leaves.first(where: { $0.id == surfaceID }),
+                          Self.canRestorePaneSessionState(for: leaf) else { continue }
+                    target.restorePaneSessionState(snapshot, for: surfaceID)
+                }
+                if let oldFocused {
+                    DispatchQueue.main.async {
+                        Ghostty.moveFocus(to: oldFocused, from: target.focusedSurface)
+                    }
+                }
+                undoManager.registerUndo(
+                    withTarget: target,
+                    expiresAfter: target.undoExpiration
+                ) { target in
+                    target.closeSplitNode(node)
+                }
+            }
+        )
+    }
+
     func closeTabImmediately(registerRedo: Bool = true) {
         guard let window = window else { return }
         guard EditorWorkspaceStore.shared.prepareToClose(tabIDs: [tabSessionID], window: window, retry: { [weak self] in
             self?.closeTabImmediately(registerRedo: registerRedo)
         }) else { return }
+        workspaceCoordinator.recordLastWorkingDirectory(for: self)
         for surface in surfaceTree {
             surface.releaseAllRenderFreezes()
         }
@@ -5481,15 +5538,33 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         )
         var activeWindows = workspaceTabWindows
         let isClosingLastVisibleTabInWorkspace = !wasWorkspaceParked && activeWindows.count <= 1
-        let capturedUndoState = isClosingLastVisibleTabInWorkspace ? undoState : nil
+        var capturedUndoState = undoState
+        let canRegisterUndo = undoManager != nil
+            && undoManager?.isUndoRegistrationEnabled == true
+            && undoExpiration.timeInterval > 0
+            && capturedUndoState != nil
+        var deferredCloseToken: UUID?
         var switchedToFallbackWorkspace = false
+
+        func closeOrDeferRuntime() -> Bool {
+            guard let root = surfaceTree.root else { return true }
+            if canRegisterUndo {
+                deferredCloseToken = SessionRuntimeClose.deferClose(root)
+                capturedUndoState?.deferredCloseToken = deferredCloseToken
+                return true
+            }
+            return SessionRuntimeClose.close(root)
+        }
+
         if isClosingLastVisibleTabInWorkspace,
            workspaceCoordinator.fallbackWorkspaceID(closingLastTabOf: self) != nil {
-            if let root = surfaceTree.root, !SessionRuntimeClose.close(root) { return }
+            guard closeOrDeferRuntime() else { return }
             if workspaceCoordinator.switchToFallbackWorkspaceBeforeClosingLastTab(self) != nil {
                 switchedToFallbackWorkspace = true
             } else if workspaceCoordinator.usesRetainedNativeTabs(in: windowSessionID),
                       !workspaceCoordinator.isolateWorkspaceTabs(from: self) {
+                SessionRuntimeClose.cancelDeferredClose(deferredCloseToken)
+                surfaceTree.forEach { $0.resumeRuntimeAttachment() }
                 return
             }
         } else {
@@ -5498,63 +5573,59 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                !workspaceCoordinator.isolateWorkspaceTabs(from: self) {
                 return
             }
-            if let root = surfaceTree.root, !SessionRuntimeClose.close(root) { return }
+            guard closeOrDeferRuntime() else { return }
         }
         let treatAsParked = wasWorkspaceParked || switchedToFallbackWorkspace
         activeWindows = workspaceTabWindows
         workspaceCoordinator.forget(self)
-        guard let tabGroup = window.tabGroup,
-              tabGroup.windows.count > 1 else {
-            if switchedToFallbackWorkspace {
-                cancelPendingInitialPresentation()
-                if let undoManager, let savedUndoState = capturedUndoState ?? undoState {
-                    undoManager.setActionName("Close Tab")
-                    undoManager.registerUndo(
-                        withTarget: ghostty,
-                        expiresAfter: undoExpiration
-                    ) { ghostty in
-                        let newController = TerminalController(ghostty, with: savedUndoState)
 
-                        if registerRedo {
-                            undoManager.registerUndo(
-                                withTarget: newController,
-                                expiresAfter: newController.undoExpiration
-                            ) { target in
-                                target.closeTabImmediately()
-                            }
+        func registerCloseTabUndo() {
+            guard canRegisterUndo,
+                  let undoManager,
+                  let savedUndoState = capturedUndoState else {
+                SessionRuntimeClose.commitDeferredClose(deferredCloseToken)
+                return
+            }
+            let token = deferredCloseToken
+            undoManager.setActionName("Close Tab")
+            undoManager.registerUndo(
+                withTarget: ghostty,
+                expiresAfter: undoExpiration,
+                onExpire: {
+                    SessionRuntimeClose.commitDeferredClose(token)
+                },
+                handler: { ghostty in
+                    guard let newController = TerminalController.restoreUndoneTab(
+                        ghostty,
+                        from: savedUndoState
+                    ) else {
+                        SessionRuntimeClose.commitDeferredClose(token)
+                        return
+                    }
+
+                    if registerRedo {
+                        undoManager.registerUndo(
+                            withTarget: newController,
+                            expiresAfter: newController.undoExpiration
+                        ) { target in
+                            target.closeTabImmediately()
                         }
                     }
                 }
-                tabPresentationIsClosing = true
-                window.close()
-                return
-            }
-            closeWindowImmediately()
+            )
+        }
+
+        guard let tabGroup = window.tabGroup,
+              tabGroup.windows.count > 1 else {
+            cancelPendingInitialPresentation()
+            registerCloseTabUndo()
+            tabPresentationIsClosing = true
+            window.close()
             return
         }
 
         cancelPendingInitialPresentation()
-
-        // Undo
-        if let undoManager, let savedUndoState = capturedUndoState ?? undoState {
-            // Register undo action to restore the tab
-            undoManager.setActionName("Close Tab")
-            undoManager.registerUndo(
-                withTarget: ghostty,
-                expiresAfter: undoExpiration
-            ) { ghostty in
-                let newController = TerminalController(ghostty, with: savedUndoState)
-
-                if registerRedo {
-                    undoManager.registerUndo(
-                        withTarget: newController,
-                        expiresAfter: newController.undoExpiration
-                    ) { target in
-                        target.closeTabImmediately()
-                    }
-                }
-            }
-        }
+        registerCloseTabUndo()
 
         // Remove the row before AppKit exposes the successor window. Otherwise
         // its sidebar first selects the successor at the old row position.
@@ -5698,15 +5769,16 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             return
         }
         let activeWindows = workspaceTabWindows
+        workspaceCoordinator.recordLastWorkingDirectory(for: self)
 
         cancelPendingInitialPresentation()
 
-        registerUndoForCloseWindow()
-
         if window.tabGroup != nil, activeWindows.count > 1 {
-            workspaceCoordinator.forgetClosedWindowIfStandalone(
-                activeWindows.compactMap { $0.windowController as? TerminalController }
-            )
+            let controllers = activeWindows.compactMap { $0.windowController as? TerminalController }
+            let wasStandalone = workspaceCoordinator.forgetClosedWindowIfStandalone(controllers)
+            if wasStandalone {
+                registerUndoForCloseWindow()
+            }
             activeWindows.forEach { window in
                 // Clear out the surfacetree to ensure there is no undo state.
                 // This prevents unnecessary undos registered since AppKit may
@@ -5720,7 +5792,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 window.close()
             }
         } else {
-            workspaceCoordinator.forgetClosedWindowIfStandalone([self])
+            let wasStandalone = workspaceCoordinator.forgetClosedWindowIfStandalone([self])
+            if wasStandalone {
+                registerUndoForCloseWindow()
+            }
             window.close()
         }
     }
@@ -5742,7 +5817,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                     withTarget: ghostty,
                     expiresAfter: undoExpiration) { ghostty in
                         // Restore the undo state
-                        let newController = TerminalController(ghostty, with: undoState)
+                        guard let newController = TerminalController.restoreUndoneTab(
+                            ghostty,
+                            from: undoState
+                        ) else { return }
 
                         // Register redo action
                         undoManager.registerUndo(
@@ -5799,32 +5877,11 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             withTarget: ghostty,
             expiresAfter: undoExpiration
         ) { ghostty in
-            // Restore all windows in the tab group
-            let controllers = undoStates.map { undoState in
-                TerminalController(ghostty, with: undoState)
-            }
-
-            // The first controller becomes the parent window for all tabs.
-            // If we don't have a first controller (shouldn't be possible?)
-            // then we can't restore tabs.
-            guard let firstController = controllers.first else { return }
-
-            // Add all subsequent controllers as tabs to the first window
-            for controller in controllers.dropFirst() {
-                controller.showWindow(nil)
-                if let firstWindow = firstController.window,
-                   let newWindow = controller.window {
-                    firstWindow.addTabbedWindowSafely(newWindow, ordered: .above)
-                }
-            }
-
-            // Make the appropriate window key. If we had a key window, restore it.
-            // Otherwise, make the last window key.
-            if let keyWindowIndex, keyWindowIndex < controllers.count {
-                controllers[keyWindowIndex].window?.makeKeyAndOrderFront(nil)
-            } else {
-                controllers.last?.window?.makeKeyAndOrderFront(nil)
-            }
+            guard let controllers = TerminalController.restoreUndoneWindowTabs(
+                ghostty,
+                from: undoStates,
+                keyIndex: keyWindowIndex
+            ), let firstController = controllers.first else { return }
 
             // Register redo action on the first controller
             undoManager.registerUndo(
@@ -5897,9 +5954,53 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         var workspaceGroupID: UUID = UUID()
         let workspaceCoordinator: TerminalWorkspaceCoordinator
         let paneSessionStates: [UUID: PaneSessionStateSnapshot]
+        var deferredCloseToken: UUID?
     }
 
-    convenience init(_ ghostty: Ghostty.App, with undoState: UndoState) {
+    private static func canRestorePaneSessionState(for surface: Ghostty.SurfaceView) -> Bool {
+        guard !surface.processExited else { return false }
+        if case .failed = surface.runtimeConnectionState { return false }
+        return true
+    }
+
+    @discardableResult
+    static func restoreUndoneTab(
+        _ ghostty: Ghostty.App,
+        from undoState: UndoState
+    ) -> TerminalController? {
+        undoState.workspaceCoordinator.restoreUndoneTabs(
+            host: undoState.windowSessionID,
+            targetWorkspaceID: undoState.workspaceID,
+            tabIndices: [undoState.tabIndex],
+            selectingIndex: 0
+        ) {
+            [TerminalController(ghostty, with: undoState, attachImmediately: false)]
+        }?.first
+    }
+
+    @discardableResult
+    static func restoreUndoneWindowTabs(
+        _ ghostty: Ghostty.App,
+        from undoStates: [UndoState],
+        keyIndex: Int?
+    ) -> [TerminalController]? {
+        guard let first = undoStates.first else { return nil }
+        return first.workspaceCoordinator.restoreUndoneTabs(
+            host: first.windowSessionID,
+            targetWorkspaceID: first.workspaceID,
+            tabIndices: undoStates.map(\.tabIndex),
+            selectingIndex: keyIndex
+        ) {
+            undoStates.map { TerminalController(ghostty, with: $0, attachImmediately: false) }
+        }
+    }
+
+    convenience init(
+        _ ghostty: Ghostty.App,
+        with undoState: UndoState,
+        attachImmediately: Bool = true
+    ) {
+        SessionRuntimeClose.cancelDeferredClose(undoState.deferredCloseToken)
         self.init(
             ghostty,
             withSurfaceTree: undoState.surfaceTree,
@@ -5911,40 +6012,51 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             workspaceGroupID: undoState.workspaceGroupID,
             workspaceCoordinator: undoState.workspaceCoordinator
         )
+
+        // Load the window first so `windowDidLoad()` resumes runtime attachment
+        // before we decide whether each surface's cached session state is live.
+        let loadedWindow = window
         for (surfaceID, snapshot) in undoState.paneSessionStates {
+            guard let surface = surfaceTree.first(where: { $0.id == surfaceID }),
+                  Self.canRestorePaneSessionState(for: surface) else { continue }
             restorePaneSessionState(snapshot, for: surfaceID)
         }
 
-        // Show the window and restore its frame
-        showWindow(nil)
-        if let window {
-            window.setFrame(undoState.frame, display: true)
-            if let terminalWindow = window as? TerminalWindow {
+        if let loadedWindow {
+            if let terminalWindow = loadedWindow as? TerminalWindow {
                 terminalWindow.tabColor = undoState.tabColor
             }
+            if attachImmediately {
+                showWindow(nil)
+                loadedWindow.setFrame(undoState.frame, display: true)
 
-            // If we have a tab group and index, restore the tab to its original position
-            if undoState.tabGroup != nil, let tabIndex = undoState.tabIndex {
-                let activeSiblings = workspaceTabWindows.filter { $0 !== window }
-                let siblingWindows = activeSiblings.isEmpty
-                    ? (undoState.tabGroup?.windows ?? []).filter {
-                        $0 !== window &&
-                            ($0.windowController as? TerminalController)?.workspaceID == workspaceID
+                // If we have a tab group and index, restore the tab to its original position
+                if undoState.tabGroup != nil, let tabIndex = undoState.tabIndex {
+                    let activeSiblings = workspaceTabWindows.filter { $0 !== loadedWindow }
+                    let siblingWindows = activeSiblings.isEmpty
+                        ? (undoState.tabGroup?.windows ?? []).filter {
+                            $0 !== loadedWindow &&
+                                ($0.windowController as? TerminalController)?.workspaceID == workspaceID
+                        }
+                        : activeSiblings
+                    if siblingWindows.indices.contains(tabIndex) {
+                        siblingWindows[tabIndex].addTabbedWindowSafely(loadedWindow, ordered: .below)
+                    } else if let last = siblingWindows.last {
+                        last.addTabbedWindowSafely(loadedWindow, ordered: .above)
                     }
-                    : activeSiblings
-                if siblingWindows.indices.contains(tabIndex) {
-                    siblingWindows[tabIndex].addTabbedWindowSafely(window, ordered: .below)
-                } else if let last = siblingWindows.last {
-                    last.addTabbedWindowSafely(window, ordered: .above)
-                }
 
-                // Make it the key window
-                window.makeKeyAndOrderFront(nil)
+                    // Make it the key window
+                    loadedWindow.makeKeyAndOrderFront(nil)
+                }
+            } else {
+                loadedWindow.setFrame(undoState.frame, display: false)
+                cancelWorkspacePendingPresentation()
             }
 
             // Restore focus to the previously focused surface
             if let focusedUUID = undoState.focusedSurface,
                let focusTarget = surfaceTree.first(where: { $0.id == focusedUUID }) {
+                self.focusedSurface = focusTarget
                 DispatchQueue.main.async {
                     Ghostty.moveFocus(to: focusTarget, from: nil)
                 }
@@ -6223,9 +6335,17 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             }
         }
         super.windowWillClose(notification)
+        let closingSurfaceIDs = surfaceTree.map(\.id)
+        agentActivities = [:]
         EditorWorkspaceStore.shared.remove(tabID: tabSessionID)
         (NSApp.delegate as? AppDelegate)?.releaseInspectorState(tabID: tabSessionID)
-        (NSApp.delegate as? AppDelegate)?.tabActivities.removeSession(tabSessionID)
+        if let tabActivities = (NSApp.delegate as? AppDelegate)?.tabActivities {
+            tabActivities.removeSession(tabSessionID)
+            for surfaceID in closingSurfaceIDs {
+                tabActivities.removeSession(surfaceID)
+            }
+        }
+        TerminalFocusRouter.clearDockAttention(for: closingSurfaceIDs + [tabSessionID])
         cancelPendingInitialPresentation()
         guard !terminating else { return }
         relabelTabs()

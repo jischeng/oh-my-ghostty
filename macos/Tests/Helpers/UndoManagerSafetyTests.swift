@@ -47,4 +47,49 @@ struct UndoManagerSafetyTests {
         let result = undoManager.redoSafely()
         #expect(!result)
     }
+
+    @Test @MainActor func expiringUndoFiresOnExpireWhenClearedWithoutUndo() {
+        let undoManager = ExpiringUndoManager()
+        let target = NSObject()
+        var undone = false
+        var expireCount = 0
+
+        undoManager.registerUndo(
+            withTarget: target,
+            expiresAfter: .seconds(30),
+            onExpire: { expireCount += 1 },
+            handler: { _ in
+                undone = true
+            }
+        )
+
+        #expect(undoManager.canUndo)
+        undoManager.removeAllActions()
+        #expect(!undone)
+        #expect(expireCount == 1)
+        undoManager.removeAllActions()
+        #expect(expireCount == 1)
+    }
+
+    @Test @MainActor func expiringUndoDoesNotFireOnExpireWhenUndone() {
+        let undoManager = ExpiringUndoManager()
+        let target = NSObject()
+        var undone = false
+        var expireCount = 0
+
+        undoManager.registerUndo(
+            withTarget: target,
+            expiresAfter: .seconds(30),
+            onExpire: { expireCount += 1 },
+            handler: { _ in
+                undone = true
+            }
+        )
+
+        #expect(undoManager.undoSafely())
+        #expect(undone)
+        #expect(expireCount == 0)
+        undoManager.removeAllActions()
+        #expect(expireCount == 0)
+    }
 }

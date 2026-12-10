@@ -730,10 +730,13 @@ class BaseTerminalController: NSWindowController,
 
         let newTree = surfaceTree.removing(node)
         let nextFocusedSurface = nextFocus ?? focusedSurface
+        let removedIDs = node.leaves().map(\.id)
         for removed in node {
             removed.releaseAllRenderFreezes()
             OMGControlService.shared.notifyPaneClosed(paneID: removed.id)
+            (NSApp.delegate as? AppDelegate)?.tabActivities.removeSession(removed.id)
         }
+        TerminalFocusRouter.clearDockAttention(for: removedIDs)
         guard registerUndo else {
             TerminalSurfaceResizeInteraction.acquirePostResizeRenderFreeze(in: newTree)
             surfaceTree = newTree

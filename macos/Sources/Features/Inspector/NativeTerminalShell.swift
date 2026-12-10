@@ -111,6 +111,8 @@ struct NativeTerminalShell: NSViewControllerRepresentable {
     var tracksLiveInspectorWidth = false
     let leadingVisible: Bool
     let trailingVisible: Bool
+    var leadingToggleGeneration: UInt64 = 0
+    var trailingToggleGeneration: UInt64 = 0
     let chromeBackground: Color
     var fillsCenterUntilSurfaceReady = false
     var trackedSurfaces: [Ghostty.SurfaceView] = []
@@ -139,8 +141,15 @@ struct NativeTerminalShell: NSViewControllerRepresentable {
             leading: AnyView(leading.environment(\.self, context.environment)),
             center: AnyView(center.environment(\.self, context.environment)),
             trailing: AnyView(trailing.environment(\.self, context.environment)),
-            layout: .init(leadingWidth: leadingWidth, trailingWidth: trailingWidth,
-                          leadingVisible: leadingVisible, trailingVisible: trailingVisible),
+            layout: .init(
+                leadingWidth: leadingWidth,
+                trailingWidth: trailingWidth,
+                leadingVisible: leadingVisible,
+                trailingVisible: trailingVisible,
+                layoutStateID: layoutState.map(ObjectIdentifier.init),
+                leadingToggleGeneration: layoutState?.sidebarToggleGeneration ?? leadingToggleGeneration,
+                trailingToggleGeneration: layoutState?.inspectorToggleGeneration ?? trailingToggleGeneration
+            ),
             background: NSColor(chromeBackground),
             fillsCenterUntilSurfaceReady: fillsCenterUntilSurfaceReady,
             trackedSurfaces: trackedSurfaces,
@@ -160,6 +169,9 @@ struct TerminalShellGeometry {
     let trailingWidth: CGFloat
     let leadingVisible: Bool
     let trailingVisible: Bool
+    var layoutStateID: ObjectIdentifier?
+    var leadingToggleGeneration: UInt64 = 0
+    var trailingToggleGeneration: UInt64 = 0
 }
 
 final class TerminalShellController: NSViewController {
@@ -242,6 +254,9 @@ final class TerminalShellNativeView: NSView {
     private var trailingAnimStart: CGFloat = 0
     private var trailingAnimTarget: CGFloat = 0
     private var hasAppliedInitialLayout = false
+    private var lastObservedLayoutStateID: ObjectIdentifier?
+    private var lastObservedLeadingToggleGeneration: UInt64 = 0
+    private var lastObservedTrailingToggleGeneration: UInt64 = 0
     private var wasSelectedInTabGroup = false
     private let transitionAnimator = ShellLayoutTransitionAnimator()
     private weak var activeResizeTransactionWindow: NSWindow?
@@ -378,20 +393,61 @@ final class TerminalShellNativeView: NSView {
         rootViewUpdateCount += 1
         centerHost.rootView = center
 
+        let sameLayoutState = hasAppliedInitialLayout && (layout.layoutStateID == lastObservedLayoutStateID)
         let leadingToggled = hasAppliedInitialLayout && (previousLeadingVisible != layout.leadingVisible)
         let trailingToggled = hasAppliedInitialLayout && (previousTrailingVisible != layout.trailingVisible)
+        let leadingHasExplicitToggle = sameLayoutState
+            && layout.leadingToggleGeneration > 0
+            && layout.leadingToggleGeneration != lastObservedLeadingToggleGeneration
+        let trailingHasExplicitToggle = sameLayoutState
+            && layout.trailingToggleGeneration > 0
+            && layout.trailingToggleGeneration != lastObservedTrailingToggleGeneration
         let width = max(0, bounds.width)
         let targetLeft = resolvedTargetLeadingWidth(totalWidth: width)
         let targetRight = resolvedTargetTrailingWidth(totalWidth: width, leading: targetLeft)
-        let willAnimateTransition = (leadingToggled || trailingToggled) && shouldAnimateTransitions
-        let leadingFrameWidth = (willAnimateTransition || transitionAnimator.isRunning)
-            ? min(max(0, presentedLeadingWidth), width)
-            : targetLeft
+        let canAnimate = shouldAnimateTransitions
+        let animateLeading = leadingToggled && leadingHasExplicitToggle && canAnimate
+        let animateTrailing = trailingToggled && trailingHasExplicitToggle && canAnimate
+        let willAnimateTransition = animateLeading || animateTrailing
 
-        if !willAnimateTransition && !transitionAnimator.isRunning {
+        if hasAppliedInitialLayout && !sameLayoutState {
+            cancelTransitionIfNeeded()
+        }
+
+        if willAnimateTransition {
+            if !animateLeading && (leadingToggled || !transitionAnimator.isRunning) {
+                presentedLeadingWidth = targetLeft
+            }
+            if !animateTrailing && (trailingToggled || !transitionAnimator.isRunning) {
+                presentedTrailingWidth = targetRight
+            }
+        } else if transitionAnimator.isRunning {
+            if leadingToggled {
+                presentedLeadingWidth = targetLeft
+                leadingAnimStart = targetLeft
+                leadingAnimTarget = targetLeft
+            } else {
+                leadingAnimTarget = targetLeft
+            }
+            if trailingToggled {
+                presentedTrailingWidth = targetRight
+                trailingAnimStart = targetRight
+                trailingAnimTarget = targetRight
+            } else {
+                trailingAnimTarget = targetRight
+            }
+            if abs(presentedLeadingWidth - leadingAnimTarget) <= 0.5
+                && abs(presentedTrailingWidth - trailingAnimTarget) <= 0.5 {
+                cancelTransitionIfNeeded()
+            }
+        } else {
             presentedLeadingWidth = targetLeft
             presentedTrailingWidth = targetRight
         }
+
+        let leadingFrameWidth = (willAnimateTransition || transitionAnimator.isRunning)
+            ? min(max(0, presentedLeadingWidth), width)
+            : targetLeft
 
         updateLeadingViews(
             nativeSpec: leadingSidebar,
@@ -403,14 +459,14 @@ final class TerminalShellNativeView: NSView {
 
         if willAnimateTransition {
             startTransition(targetLeft: targetLeft, targetRight: targetRight)
-        } else if transitionAnimator.isRunning {
-            leadingAnimTarget = targetLeft
-            trailingAnimTarget = targetRight
-        } else {
+        } else if !transitionAnimator.isRunning {
             syncSidebarHiddenStates()
         }
 
         hasAppliedInitialLayout = true
+        lastObservedLayoutStateID = layout.layoutStateID
+        lastObservedLeadingToggleGeneration = layout.leadingToggleGeneration
+        lastObservedTrailingToggleGeneration = layout.trailingToggleGeneration
         wasSelectedInTabGroup = isSelectedInTabGroup
         needsLayout = true
     }
@@ -423,6 +479,9 @@ final class TerminalShellNativeView: NSView {
         leadingVisible: Bool,
         trailingWidth: CGFloat? = nil,
         trailingVisible: Bool? = nil,
+        layoutStateID: ObjectIdentifier? = nil,
+        leadingToggleGeneration: UInt64? = nil,
+        trailingToggleGeneration: UInt64? = nil,
         background: NSColor,
         spec: NativeLeadingSidebarSpec
     ) {
@@ -452,7 +511,11 @@ final class TerminalShellNativeView: NSView {
             presentedLeadingWidth: targetLeft
         )
         syncSidebarHiddenStates()
+        let resolvedLayoutState = spec.configuration.layoutState
         hasAppliedInitialLayout = true
+        lastObservedLayoutStateID = layoutStateID ?? ObjectIdentifier(resolvedLayoutState)
+        lastObservedLeadingToggleGeneration = leadingToggleGeneration ?? resolvedLayoutState.sidebarToggleGeneration
+        lastObservedTrailingToggleGeneration = trailingToggleGeneration ?? resolvedLayoutState.inspectorToggleGeneration
         wasSelectedInTabGroup = isSelectedInTabGroup
         if width > 0 {
             applyLayoutSynchronously()

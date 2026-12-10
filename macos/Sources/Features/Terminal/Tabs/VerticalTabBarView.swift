@@ -230,6 +230,11 @@ final class VerticalTabWindowLayoutState: ObservableObject {
     @Published private(set) var inspectorWidth = RightInspectorMetrics.defaultWidth
     @Published private(set) var committedInspectorWidth = RightInspectorMetrics.defaultWidth
     @Published private(set) var selectedInspectorPaneID: String?
+    /// Monotonic counters incremented only by explicit user toggle actions so
+    /// `TerminalShellNativeView` animates real toggles and snaps all layout
+    /// syncs, tab switches, workspace switches, and restores.
+    private(set) var sidebarToggleGeneration: UInt64 = 0
+    private(set) var inspectorToggleGeneration: UInt64 = 0
     /// Transient width during an active drag (`persist == false`). Stored outside
     /// `@Published` so 1px drag movement updates AppKit shell geometry directly
     /// without invalidating SwiftUI root views on every mouse sample.
@@ -290,8 +295,9 @@ final class VerticalTabWindowLayoutState: ObservableObject {
         self.selectedInspectorPaneID = inspectorPresentation.snapshot.selectedPaneID
     }
 
-    func setSidebarVisible(_ visible: Bool) {
+    func setSidebarVisible(_ visible: Bool, animated: Bool = false) {
         guard isSidebarVisible != visible else { return }
+        if animated { sidebarToggleGeneration &+= 1 }
         isSidebarVisible = visible
         saveWorkspacePresentation()
     }
@@ -320,7 +326,7 @@ final class VerticalTabWindowLayoutState: ObservableObject {
     }
 
     func toggleSidebar() {
-        setSidebarVisible(!isSidebarVisible)
+        setSidebarVisible(!isSidebarVisible, animated: true)
     }
 
     func anticipateTabSelection(_ target: ObjectIdentifier, from source: ObjectIdentifier?) {
@@ -351,16 +357,17 @@ final class VerticalTabWindowLayoutState: ObservableObject {
         pendingSelectedTabID = nil
     }
 
-    func setInspectorVisible(_ visible: Bool) {
+    func setInspectorVisible(_ visible: Bool, animated: Bool = false) {
         guard isInspectorVisible != visible else { return }
         if !visible { liveInspectorWidth = nil }
+        if animated { inspectorToggleGeneration &+= 1 }
         isInspectorVisible = visible
         if workspaceID == nil { inspectorPresentation.setVisible(visible) }
         saveWorkspacePresentation()
     }
 
     func toggleInspector() {
-        setInspectorVisible(!isInspectorVisible)
+        setInspectorVisible(!isInspectorVisible, animated: true)
     }
 
     func selectInspectorPane(_ paneID: String?) {
@@ -380,13 +387,13 @@ final class VerticalTabWindowLayoutState: ObservableObject {
 
         if isInspectorVisible {
             if currentSelectedID == targetID {
-                setInspectorVisible(false)
+                setInspectorVisible(false, animated: true)
             } else {
                 selectInspectorPane(targetID)
             }
         } else {
             selectInspectorPane(targetID)
-            setInspectorVisible(true)
+            setInspectorVisible(true, animated: true)
         }
     }
 

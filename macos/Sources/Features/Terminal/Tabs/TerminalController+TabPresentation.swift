@@ -145,6 +145,9 @@ extension TerminalController {
             leadingVisible: sharedState.isSidebarVisible,
             trailingWidth: trailingWidth,
             trailingVisible: trailingVisible,
+            layoutStateID: ObjectIdentifier(sharedState),
+            leadingToggleGeneration: sharedState.sidebarToggleGeneration,
+            trailingToggleGeneration: sharedState.inspectorToggleGeneration,
             background: NSColor(terminalChromeBackground),
             spec: spec
         )

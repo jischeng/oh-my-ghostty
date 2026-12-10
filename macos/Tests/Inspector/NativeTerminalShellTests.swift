@@ -413,27 +413,36 @@ struct NativeTerminalShellTests {
             NotificationCenter.default.removeObserver(endToken)
         }
 
-        func update(_ left: Bool, _ right: Bool) {
+        let layoutState = VerticalTabWindowLayoutState(isSidebarVisible: true, isInspectorVisible: false)
+        func updateFromState() {
             shell.update(
                 leading: AnyView(Color.red),
                 center: AnyView(Color.clear),
                 trailing: AnyView(Color.blue),
-                layout: .init(leadingWidth: 201, trailingWidth: 320,
-                              leadingVisible: left, trailingVisible: right)
+                layout: .init(
+                    leadingWidth: 201,
+                    trailingWidth: 320,
+                    leadingVisible: layoutState.isSidebarVisible,
+                    trailingVisible: layoutState.isInspectorVisible,
+                    layoutStateID: ObjectIdentifier(layoutState),
+                    leadingToggleGeneration: layoutState.sidebarToggleGeneration,
+                    trailingToggleGeneration: layoutState.inspectorToggleGeneration
+                )
             )
             shell.layoutSubtreeIfNeeded()
         }
 
         // Initial mount snaps without animating or starting a resize transaction.
-        update(true, false)
+        updateFromState()
         #expect(!shell.isAnimatingTransition)
         #expect(beginCount == 0)
         #expect(endCount == 0)
         #expect(shell.centerHost.frame.minX == 201)
 
-        // Collapsing left sidebar starts an ease-out animation wrapped in a resize transaction.
+        // Explicit user toggle starts an ease-out animation wrapped in a resize transaction.
         let startTime = CACurrentMediaTime()
-        update(false, false)
+        layoutState.toggleSidebar()
+        updateFromState()
         #expect(shell.isAnimatingTransition)
         #expect(beginCount == 1)
         #expect(endCount == 0)
@@ -644,27 +653,171 @@ struct NativeTerminalShellTests {
         secondWindow.contentView = shell
         defer { secondWindow.contentView = nil }
 
+        let sharedState = VerticalTabWindowLayoutState(isSidebarVisible: false, isInspectorVisible: false)
         // Initial layout while `secondWindow` is unselected with sidebar hidden.
         shell.update(
             leading: AnyView(Color.red),
             center: AnyView(Color.clear),
             trailing: AnyView(Color.blue),
-            layout: .init(leadingWidth: 201, trailingWidth: 320, leadingVisible: false, trailingVisible: false)
+            layout: .init(
+                leadingWidth: 201,
+                trailingWidth: 320,
+                leadingVisible: sharedState.isSidebarVisible,
+                trailingVisible: sharedState.isInspectorVisible,
+                layoutStateID: ObjectIdentifier(sharedState),
+                leadingToggleGeneration: sharedState.sidebarToggleGeneration,
+                trailingToggleGeneration: sharedState.inspectorToggleGeneration
+            )
         )
         #expect(!shell.isAnimatingTransition)
 
-        // Switching to `secondWindow` with updated sidebar visibility must snap
-        // synchronously instead of starting a catch-up slide animation.
+        // Explicit toggle while `secondWindow` is still in the background, followed by
+        // switching to `secondWindow`, must snap synchronously instead of playing a catch-up slide.
+        sharedState.toggleSidebar()
+        sharedState.toggleInspector()
         firstWindow.tabGroup?.selectedWindow = secondWindow
         shell.update(
             leading: AnyView(Color.red),
             center: AnyView(Color.clear),
             trailing: AnyView(Color.blue),
-            layout: .init(leadingWidth: 201, trailingWidth: 320, leadingVisible: true, trailingVisible: true)
+            layout: .init(
+                leadingWidth: 201,
+                trailingWidth: 320,
+                leadingVisible: sharedState.isSidebarVisible,
+                trailingVisible: sharedState.isInspectorVisible,
+                layoutStateID: ObjectIdentifier(sharedState),
+                leadingToggleGeneration: sharedState.sidebarToggleGeneration,
+                trailingToggleGeneration: sharedState.inspectorToggleGeneration
+            )
         )
         shell.layoutSubtreeIfNeeded()
         #expect(!shell.isAnimatingTransition)
         #expect(shell.centerHost.frame.minX == 201)
+    }
+
+    @Test func nonToggleVisibilitySyncOnActiveSingletonWindowSnapsWithoutAnimation() {
+        let shell = TerminalShellNativeView(frame: NSRect(x: 0, y: 0, width: 1_000, height: 600))
+        shell.animationsEnabledOverride = true
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1_000, height: 600),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = shell
+        defer { window.contentView = nil; window.close() }
+
+        let freshState = VerticalTabWindowLayoutState(isSidebarVisible: true, isInspectorVisible: false)
+        func apply(_ state: VerticalTabWindowLayoutState) {
+            shell.update(
+                leading: AnyView(Color.red),
+                center: AnyView(Color.clear),
+                trailing: AnyView(Color.blue),
+                layout: .init(
+                    leadingWidth: 201,
+                    trailingWidth: 320,
+                    leadingVisible: state.isSidebarVisible,
+                    trailingVisible: state.isInspectorVisible,
+                    layoutStateID: ObjectIdentifier(state),
+                    leadingToggleGeneration: state.sidebarToggleGeneration,
+                    trailingToggleGeneration: state.inspectorToggleGeneration
+                )
+            )
+            shell.layoutSubtreeIfNeeded()
+        }
+
+        // Singleton window initializes with default sidebar visible.
+        apply(freshState)
+        #expect(!shell.isAnimatingTransition)
+        #expect(shell.centerHost.frame.minX == 201)
+
+        // Programmatic non-animated sync on the same state must snap without animating.
+        freshState.setSidebarVisible(false)
+        #expect(freshState.sidebarToggleGeneration == 0)
+        apply(freshState)
+        #expect(!shell.isAnimatingTransition)
+        #expect(shell.centerHost.frame == NSRect(x: 0, y: 0, width: 1_000, height: 600))
+        #expect(shell.leadingHost?.isHidden == true)
+
+        // Non-animated inspector sync must also snap without animating.
+        freshState.setInspectorVisible(true)
+        #expect(freshState.inspectorToggleGeneration == 0)
+        apply(freshState)
+        #expect(!shell.isAnimatingTransition)
+        #expect(shell.trailingHost?.isHidden == false)
+    }
+
+    @Test func rebindingToDifferentLayoutStateDoesNotAnimateRegardlessOfToggleGeneration() {
+        let shell = TerminalShellNativeView(frame: NSRect(x: 0, y: 0, width: 1_000, height: 600))
+        shell.animationsEnabledOverride = true
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1_000, height: 600),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = shell
+        defer { window.contentView = nil; window.close() }
+
+        func apply(_ state: VerticalTabWindowLayoutState) {
+            shell.update(
+                leading: AnyView(Color.red),
+                center: AnyView(Color.clear),
+                trailing: AnyView(Color.blue),
+                layout: .init(
+                    leadingWidth: 201,
+                    trailingWidth: 320,
+                    leadingVisible: state.isSidebarVisible,
+                    trailingVisible: state.isInspectorVisible,
+                    layoutStateID: ObjectIdentifier(state),
+                    leadingToggleGeneration: state.sidebarToggleGeneration,
+                    trailingToggleGeneration: state.inspectorToggleGeneration
+                )
+            )
+            shell.layoutSubtreeIfNeeded()
+        }
+
+        // Initial layout state with 2 prior toggles (visible == true, gen == 2).
+        let initialState = VerticalTabWindowLayoutState(isSidebarVisible: true, isInspectorVisible: false)
+        initialState.toggleSidebar()
+        initialState.toggleSidebar()
+        #expect(initialState.sidebarToggleGeneration == 2)
+        apply(initialState)
+        #expect(!shell.isAnimatingTransition)
+        #expect(shell.centerHost.frame.minX == 201)
+
+        // Rebind to workspace state with an older generation (gen == 1, visible == false): must snap.
+        let olderGenState = VerticalTabWindowLayoutState(isSidebarVisible: true, isInspectorVisible: false)
+        olderGenState.toggleSidebar()
+        #expect(olderGenState.sidebarToggleGeneration == 1)
+        #expect(!olderGenState.isSidebarVisible)
+        apply(olderGenState)
+        #expect(!shell.isAnimatingTransition)
+        #expect(shell.centerHost.frame == NSRect(x: 0, y: 0, width: 1_000, height: 600))
+        #expect(shell.leadingHost?.isHidden == true)
+
+        // Rebind to another workspace state with a higher generation (gen == 3, visible == true): must snap.
+        let newerGenState = VerticalTabWindowLayoutState(isSidebarVisible: false, isInspectorVisible: false)
+        newerGenState.toggleSidebar()
+        newerGenState.toggleSidebar()
+        newerGenState.toggleSidebar()
+        #expect(newerGenState.sidebarToggleGeneration == 3)
+        #expect(newerGenState.isSidebarVisible)
+        apply(newerGenState)
+        #expect(!shell.isAnimatingTransition)
+        #expect(shell.centerHost.frame.minX == 201)
+
+        // Subsequent explicit user toggle on the currently bound state animates as expected.
+        let startTime = CACurrentMediaTime()
+        newerGenState.toggleSidebar()
+        #expect(newerGenState.sidebarToggleGeneration == 4)
+        apply(newerGenState)
+        #expect(shell.isAnimatingTransition)
+        shell.stepTransitionForTesting(now: startTime + 0.25)
+        #expect(!shell.isAnimatingTransition)
+        #expect(shell.centerHost.frame == NSRect(x: 0, y: 0, width: 1_000, height: 600))
     }
 
     @Test func shellLayoutTransitionAnimatorCompletesWithoutDuplicateFinalTick() {

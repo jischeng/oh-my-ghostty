@@ -1910,7 +1910,7 @@ class BaseTerminalController: NSWindowController,
         let nextMode: GhosttyTabSidebarViewMode = settings.tabSidebarViewMode == .inbox ? .tabs : .inbox
         settings.tabSidebarViewMode = nextMode
         if nextMode == .inbox && !tabLayoutState.isSidebarVisible {
-            tabLayoutState.setSidebarVisible(true)
+            tabLayoutState.setSidebarVisible(true, animated: true)
         }
         if nextMode == .tabs, tabLayoutState.orderingMode == .recentlyUsed {
             (self as? TerminalController)?.reconcileTabOrganization()

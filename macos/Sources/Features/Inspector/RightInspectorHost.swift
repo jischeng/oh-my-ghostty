@@ -395,7 +395,7 @@ private struct InspectorTitlebarControls: View {
 
     private func select(_ paneID: String) {
         layoutState.selectInspectorPane(paneID)
-        layoutState.setInspectorVisible(true)
+        layoutState.setInspectorVisible(true, animated: true)
     }
 }
 
@@ -473,6 +473,8 @@ struct TerminalShellLayoutContainer<Content: View>: View {
             tracksLiveInspectorWidth: isSelectedTab,
             leadingVisible: leftVisible,
             trailingVisible: rightVisible,
+            leadingToggleGeneration: layoutState.sidebarToggleGeneration,
+            trailingToggleGeneration: layoutState.inspectorToggleGeneration,
             chromeBackground: chromeBackground,
             fillsCenterUntilSurfaceReady: true,
             trackedSurfaces: Array(controller.surfaceTree),

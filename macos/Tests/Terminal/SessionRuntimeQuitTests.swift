@@ -199,6 +199,38 @@ struct SessionRuntimeQuitTests {
         #expect(copy.windowMessage(allWindows: false, strings: strings).contains("持久会话会在后台继续"))
     }
 
+    @Test func closeTabAndSplitCopyDetectsInlineAndDescriptorRuntimes() throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let controller = try fixture.tab()
+        let surface = try #require(controller.surfaceTree.first)
+        let en = SettingsStrings(language: .english)
+        let zh = SettingsStrings(language: .simplifiedChinese)
+
+        surface.runtimeDescriptor = nil
+        surface.runtimeInlineSession = nil
+        let ordinaryCopy = SessionRuntimeCloseCopy(surfaces: [surface])
+        #expect(!ordinaryCopy.hasRuntimeSession)
+        #expect(ordinaryCopy.tabMessage(retentionMinutes: 3, strings: en).contains("process will be killed"))
+
+        surface.runtimeInlineSession = inline(surface.id, descriptor: try descriptor(local: false))
+        let inlineCopy = SessionRuntimeCloseCopy(surfaces: [surface])
+        #expect(inlineCopy.hasRuntimeSession)
+        #expect(inlineCopy.hasRemoteSSH)
+        #expect(inlineCopy.tabMessage(retentionMinutes: 3, strings: en).contains("Cmd+Shift+T / Cmd+Z"))
+        #expect(inlineCopy.tabMessage(retentionMinutes: 3, strings: en).contains("remote SSH sessions"))
+        #expect(inlineCopy.splitMessage(retentionMinutes: 3, strings: zh).contains("3 分钟"))
+        #expect(inlineCopy.tabMessage(retentionMinutes: 0, strings: zh).contains("立即结束"))
+
+        surface.runtimeInlineSession = nil
+        surface.runtimeDescriptor = try descriptor(local: true)
+        let localRuntimeCopy = SessionRuntimeCloseCopy(surfaces: [surface])
+        #expect(localRuntimeCopy.hasRuntimeSession)
+        #expect(!localRuntimeCopy.hasRemoteSSH)
+        #expect(localRuntimeCopy.splitMessage(retentionMinutes: 3, strings: en).contains("3 minutes"))
+        #expect(localRuntimeCopy.splitMessage(retentionMinutes: 0, strings: en).contains("process will be killed"))
+    }
+
     @Test func rewrittenQuitCheckpointIsCompleteAndCancellationRestoresLiveIdentity() throws {
         let fixture = try TerminalWorkspaceRefactorTests.Fixture()
         defer { fixture.close() }

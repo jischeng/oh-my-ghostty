@@ -5419,9 +5419,14 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 closeSplitNode(node)
                 return
             }
+            let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
+            let closeCopy = SessionRuntimeCloseCopy(surfaces: node.leaves())
             confirmClose(
                 messageText: "Close Terminal?",
-                informativeText: "The terminal still has a running process. If you close the terminal the process will be killed."
+                informativeText: closeCopy.splitMessage(
+                    retentionMinutes: OhMyGhosttySettings.shared.closeUndoRetentionMinutes,
+                    strings: strings
+                )
             ) { [weak self] in
                 guard let self else { return }
                 self.closeSplitNode(node)
@@ -6577,9 +6582,14 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             return
         }
 
+        let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
+        let closeCopy = SessionRuntimeCloseCopy(surfaces: Array(surfaceTree))
         confirmClose(
             messageText: "Close Tab?",
-            informativeText: "The terminal still has a running process. If you close the tab the process will be killed."
+            informativeText: closeCopy.tabMessage(
+                retentionMinutes: OhMyGhosttySettings.shared.closeUndoRetentionMinutes,
+                strings: strings
+            )
         ) {
             self.closeTabImmediately()
         }

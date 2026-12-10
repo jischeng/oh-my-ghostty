@@ -326,19 +326,124 @@ enum SessionRuntimeRestorationPolicy {
 struct SessionRuntimeCloseCopy: Equatable {
     let hasPersistentRuntime: Bool
     let hasOrdinaryProcess: Bool
+    let hasRuntimeSession: Bool
+    let hasRemoteSSH: Bool
+    let hasOrdinaryOnlyProcess: Bool
     private var quitPolicy: SessionRuntimeQuitPolicy?
     private var quitSessions: [SessionRuntimeQuitSession]?
 
-    init(hasPersistentRuntime: Bool, hasOrdinaryProcess: Bool) {
+    init(
+        hasPersistentRuntime: Bool,
+        hasOrdinaryProcess: Bool,
+        hasRemoteSSH: Bool = false
+    ) {
         self.hasPersistentRuntime = hasPersistentRuntime
         self.hasOrdinaryProcess = hasOrdinaryProcess
+        self.hasRuntimeSession = hasPersistentRuntime || hasRemoteSSH
+        self.hasRemoteSSH = hasRemoteSSH
+        self.hasOrdinaryOnlyProcess = hasOrdinaryProcess
     }
 
     init(surfaces: [Ghostty.SurfaceView], quitPolicy: SessionRuntimeQuitPolicy? = nil) {
         hasPersistentRuntime = surfaces.contains { $0.runtimeDescriptor != nil }
         hasOrdinaryProcess = surfaces.contains { $0.runtimeDescriptor == nil }
+        hasRuntimeSession = surfaces.contains {
+            $0.runtimeDescriptor != nil || $0.runtimeInlineSession != nil
+        }
+        hasRemoteSSH = surfaces.contains {
+            $0.runtimeDescriptor?.isLocal == false || $0.runtimeInlineSession != nil
+        }
+        hasOrdinaryOnlyProcess = surfaces.contains {
+            $0.runtimeDescriptor == nil && $0.runtimeInlineSession == nil
+        }
         self.quitPolicy = quitPolicy
         quitSessions = quitPolicy.map { _ in surfaces.map(SessionRuntimeQuitSession.init) }
+    }
+
+    func tabMessage(retentionMinutes: Double, strings: SettingsStrings) -> String {
+        closeUndoMessage(isTab: true, retentionMinutes: retentionMinutes, strings: strings)
+    }
+
+    func splitMessage(retentionMinutes: Double, strings: SettingsStrings) -> String {
+        closeUndoMessage(isTab: false, retentionMinutes: retentionMinutes, strings: strings)
+    }
+
+    private func closeUndoMessage(
+        isTab: Bool,
+        retentionMinutes: Double,
+        strings: SettingsStrings
+    ) -> String {
+        let canRecoverViaUndo = hasRuntimeSession && retentionMinutes.isFinite && retentionMinutes > 0
+        if canRecoverViaUndo {
+            let formatted = Self.formattedRetentionMinutes(retentionMinutes)
+            let durationEN = "\(formatted) \(formatted == "1" ? "minute" : "minutes")"
+            let durationZH = "\(formatted) 分钟"
+            switch (hasRemoteSSH, hasOrdinaryOnlyProcess) {
+            case (true, true):
+                return strings.t(
+                    isTab
+                        ? "Persistent sessions in this tab (including remote SSH sessions) will remain recoverable via Undo (Cmd+Shift+T / Cmd+Z) for \(durationEN) before ending. Ordinary terminal processes will be terminated."
+                        : "Persistent sessions in this split (including remote SSH sessions) will remain recoverable via Undo (Cmd+Shift+T / Cmd+Z) for \(durationEN) before ending. Ordinary terminal processes will be terminated.",
+                    isTab
+                        ? "此标签页中的持久会话（包含远程 SSH 会话）在关闭后 \(durationZH)内可通过撤销（Cmd+Shift+T / Cmd+Z）恢复，超时后结束。普通终端进程将被终止。"
+                        : "此分屏中的持久会话（包含远程 SSH 会话）在关闭后 \(durationZH)内可通过撤销（Cmd+Shift+T / Cmd+Z）恢复，超时后结束。普通终端进程将被终止。"
+                )
+            case (true, false):
+                return strings.t(
+                    isTab
+                        ? "Sessions in this tab (including remote SSH sessions) will remain recoverable via Undo (Cmd+Shift+T / Cmd+Z) for \(durationEN) before ending."
+                        : "This session (including remote SSH sessions) will remain recoverable via Undo (Cmd+Shift+T / Cmd+Z) for \(durationEN) before ending.",
+                    isTab
+                        ? "此标签页中的会话（包含远程 SSH 会话）在关闭后 \(durationZH)内可通过撤销（Cmd+Shift+T / Cmd+Z）恢复，超时后结束。"
+                        : "此分屏中的会话（包含远程 SSH 会话）在关闭后 \(durationZH)内可通过撤销（Cmd+Shift+T / Cmd+Z）恢复，超时后结束。"
+                )
+            case (false, true):
+                return strings.t(
+                    isTab
+                        ? "Persistent sessions in this tab will remain recoverable via Undo (Cmd+Shift+T / Cmd+Z) for \(durationEN) before ending. Ordinary terminal processes will be terminated."
+                        : "Persistent sessions in this split will remain recoverable via Undo (Cmd+Shift+T / Cmd+Z) for \(durationEN) before ending. Ordinary terminal processes will be terminated.",
+                    isTab
+                        ? "此标签页中的持久会话在关闭后 \(durationZH)内可通过撤销（Cmd+Shift+T / Cmd+Z）恢复，超时后结束。普通终端进程将被终止。"
+                        : "此分屏中的持久会话在关闭后 \(durationZH)内可通过撤销（Cmd+Shift+T / Cmd+Z）恢复，超时后结束。普通终端进程将被终止。"
+                )
+            case (false, false):
+                return strings.t(
+                    "This session will remain recoverable via Undo (Cmd+Shift+T / Cmd+Z) for \(durationEN) before ending.",
+                    "此会话在关闭后 \(durationZH)内可通过撤销（Cmd+Shift+T / Cmd+Z）恢复，超时后结束。"
+                )
+            }
+        }
+
+        if hasRemoteSSH {
+            return strings.t(
+                isTab
+                    ? "The terminal still has a running process. Closing this tab will immediately end its sessions (including remote SSH sessions)."
+                    : "The terminal still has a running process. Closing this terminal will immediately end its sessions (including remote SSH sessions).",
+                isTab
+                    ? "终端仍有运行中的进程。关闭此标签页后，会话（包含远程 SSH 会话）将被立即结束。"
+                    : "终端仍有运行中的进程。关闭此终端后，会话（包含远程 SSH 会话）将被立即结束。"
+            )
+        }
+
+        return strings.t(
+            isTab
+                ? "The terminal still has a running process. If you close the tab, the process will be killed."
+                : "The terminal still has a running process. If you close the terminal, the process will be killed.",
+            isTab
+                ? "终端仍有运行中的进程。关闭此标签页后，该进程将被立即终止。"
+                : "终端仍有运行中的进程。关闭此终端后，该进程将被立即终止。"
+        )
+    }
+
+    private static func formattedRetentionMinutes(_ minutes: Double) -> String {
+        let clamped = min(max(minutes, 0), 1440)
+        if clamped.rounded() == clamped {
+            return String(Int(clamped))
+        }
+        var text = String(format: "%.2f", clamped)
+        while text.last == "0" { text.removeLast() }
+        if text.last == "." { text.removeLast() }
+        return text
     }
 
     func windowMessage(allWindows: Bool, strings: SettingsStrings) -> String {

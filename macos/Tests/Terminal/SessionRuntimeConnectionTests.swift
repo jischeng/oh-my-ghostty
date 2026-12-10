@@ -1458,6 +1458,52 @@ struct SessionRuntimeConnectionTests {
     }
 
     @MainActor
+    @Test func closeTabAndSplitCopyReflectsRetentionWindowAndSurfaceKind() {
+        let english = SettingsStrings(language: .english)
+        let chinese = SettingsStrings(language: .simplifiedChinese)
+        let ordinary = SessionRuntimeCloseCopy(hasPersistentRuntime: false, hasOrdinaryProcess: true)
+        let persistent = SessionRuntimeCloseCopy(hasPersistentRuntime: true, hasOrdinaryProcess: false)
+        let remoteSSH = SessionRuntimeCloseCopy(hasPersistentRuntime: true, hasOrdinaryProcess: false, hasRemoteSSH: true)
+        let mixed = SessionRuntimeCloseCopy(hasPersistentRuntime: true, hasOrdinaryProcess: true)
+        let mixedSSH = SessionRuntimeCloseCopy(hasPersistentRuntime: true, hasOrdinaryProcess: true, hasRemoteSSH: true)
+
+        #expect(ordinary.tabMessage(retentionMinutes: 3, strings: english)
+                == "The terminal still has a running process. If you close the tab, the process will be killed.")
+        #expect(ordinary.tabMessage(retentionMinutes: 3, strings: chinese)
+                == "终端仍有运行中的进程。关闭此标签页后，该进程将被立即终止。")
+        #expect(ordinary.splitMessage(retentionMinutes: 3, strings: english)
+                == "The terminal still has a running process. If you close the terminal, the process will be killed.")
+        #expect(ordinary.splitMessage(retentionMinutes: 3, strings: chinese)
+                == "终端仍有运行中的进程。关闭此终端后，该进程将被立即终止。")
+
+        #expect(persistent.tabMessage(retentionMinutes: 3, strings: english)
+                == "This session will remain recoverable via Undo (Cmd+Shift+T / Cmd+Z) for 3 minutes before ending.")
+        #expect(persistent.tabMessage(retentionMinutes: 1, strings: english)
+                == "This session will remain recoverable via Undo (Cmd+Shift+T / Cmd+Z) for 1 minute before ending.")
+        #expect(persistent.tabMessage(retentionMinutes: 1.5, strings: english)
+                == "This session will remain recoverable via Undo (Cmd+Shift+T / Cmd+Z) for 1.5 minutes before ending.")
+        #expect(persistent.splitMessage(retentionMinutes: 3, strings: chinese)
+                == "此会话在关闭后 3 分钟内可通过撤销（Cmd+Shift+T / Cmd+Z）恢复，超时后结束。")
+
+        #expect(remoteSSH.tabMessage(retentionMinutes: 5, strings: english).contains("remote SSH sessions"))
+        #expect(remoteSSH.tabMessage(retentionMinutes: 5, strings: english).contains("5 minutes"))
+        #expect(remoteSSH.splitMessage(retentionMinutes: 5, strings: chinese).contains("远程 SSH 会话"))
+        #expect(remoteSSH.splitMessage(retentionMinutes: 5, strings: chinese).contains("5 分钟"))
+
+        #expect(mixed.tabMessage(retentionMinutes: 3, strings: english).contains("Ordinary terminal processes will be terminated."))
+        #expect(mixed.splitMessage(retentionMinutes: 3, strings: chinese).contains("普通终端进程将被终止"))
+        #expect(mixedSSH.tabMessage(retentionMinutes: 3, strings: english).contains("remote SSH sessions"))
+        #expect(mixedSSH.tabMessage(retentionMinutes: 3, strings: english).contains("Ordinary terminal processes will be terminated."))
+
+        #expect(persistent.tabMessage(retentionMinutes: 0, strings: english)
+                == "The terminal still has a running process. If you close the tab, the process will be killed.")
+        #expect(persistent.splitMessage(retentionMinutes: 0, strings: chinese)
+                == "终端仍有运行中的进程。关闭此终端后，该进程将被立即终止。")
+        #expect(remoteSSH.tabMessage(retentionMinutes: 0, strings: english).contains("immediately end its sessions (including remote SSH sessions)"))
+        #expect(remoteSSH.splitMessage(retentionMinutes: 0, strings: chinese).contains("立即结束"))
+    }
+
+    @MainActor
     @Test func runtimeSettingsStringsFollowLanguageAndSearch() {
         let en = SettingsStrings(language: .english)
         let zh = SettingsStrings(language: .simplifiedChinese)

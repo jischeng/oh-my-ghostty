@@ -823,21 +823,22 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
             config = .init()
             config.environmentVariables[Ghostty.SurfaceConfiguration.suppressInheritCwdEnvironmentKey] = "1"
         }
-        if let savedDirectory {
-            config.workingDirectory = savedDirectory
-            config.environmentVariables.removeValue(
-                forKey: Ghostty.SurfaceConfiguration.suppressInheritCwdEnvironmentKey
-            )
-            if OhMyGhosttySettings.shared.localRuntimeEnabled,
-               var descriptor = try? SessionRuntimeConnections.localDescriptor(
-                   workingDirectory: savedDirectory,
-                   policy: OhMyGhosttySettings.shared.runtimePolicy
-               ) {
-                descriptor.initialWorkingDirectory = savedDirectory
-                try? descriptor.configure(&config)
-                config.environmentVariables.removeValue(forKey: "OMG_RUNTIME_SOCKET")
-                config.environmentVariables.removeValue(forKey: "OMG_RUNTIME_PANE_ID")
-            }
+        let targetDirectory = savedDirectory
+            ?? (config.workingDirectory.flatMap(SessionRuntimeDescriptor.validWorkingDirectory))
+            ?? FileManager.default.homeDirectoryForCurrentUser.path
+        config.workingDirectory = targetDirectory
+        config.environmentVariables.removeValue(
+            forKey: Ghostty.SurfaceConfiguration.suppressInheritCwdEnvironmentKey
+        )
+        if OhMyGhosttySettings.shared.localRuntimeEnabled,
+           var descriptor = try? SessionRuntimeConnections.localDescriptor(
+               workingDirectory: targetDirectory,
+               policy: OhMyGhosttySettings.shared.runtimePolicy
+           ) {
+            descriptor.initialWorkingDirectory = targetDirectory
+            try? descriptor.configure(&config)
+            config.environmentVariables.removeValue(forKey: "OMG_RUNTIME_SOCKET")
+            config.environmentVariables.removeValue(forKey: "OMG_RUNTIME_PANE_ID")
         }
         return config
     }

@@ -108,7 +108,9 @@ struct TerminalSurfaceResizeFreezeTests {
         }
         defer { NotificationCenter.default.removeObserver(endToken) }
 
-        func update(leadingVisible: Bool) {
+        var toggleGeneration: UInt64 = 0
+        func update(leadingVisible: Bool, toggle: Bool = false) {
+            if toggle { toggleGeneration &+= 1 }
             shell.update(
                 leading: AnyView(Color.red),
                 center: AnyView(MountProbe(view: surface)),
@@ -117,7 +119,8 @@ struct TerminalSurfaceResizeFreezeTests {
                     leadingWidth: 200,
                     trailingWidth: 300,
                     leadingVisible: leadingVisible,
-                    trailingVisible: false
+                    trailingVisible: false,
+                    leadingToggleGeneration: toggleGeneration
                 )
             )
             shell.layoutSubtreeIfNeeded()
@@ -127,7 +130,7 @@ struct TerminalSurfaceResizeFreezeTests {
         #expect(events.isEmpty)
 
         let start = CACurrentMediaTime()
-        update(leadingVisible: false)
+        update(leadingVisible: false, toggle: true)
         shell.stepTransitionForTesting(now: start + 0.25)
         #expect(events == ["freeze", "resizeEnd"])
     }
@@ -173,7 +176,9 @@ struct TerminalSurfaceResizeFreezeTests {
         }
         defer { NotificationCenter.default.removeObserver(endToken) }
 
-        func update(leadingVisible: Bool) {
+        var toggleGeneration: UInt64 = 0
+        func update(leadingVisible: Bool, toggle: Bool = false) {
+            if toggle { toggleGeneration &+= 1 }
             shell.update(
                 leading: AnyView(Color.red),
                 center: AnyView(MountProbe(view: centerContainer)),
@@ -182,7 +187,8 @@ struct TerminalSurfaceResizeFreezeTests {
                     leadingWidth: 200,
                     trailingWidth: 300,
                     leadingVisible: leadingVisible,
-                    trailingVisible: false
+                    trailingVisible: false,
+                    leadingToggleGeneration: toggleGeneration
                 )
             )
             shell.layoutSubtreeIfNeeded()
@@ -198,14 +204,14 @@ struct TerminalSurfaceResizeFreezeTests {
         //    - newly added secondary surface is frozen on renewal
         //    - completion back at starting widths releases immediately without acquiring 300ms post-resize freeze.
         let t0 = CACurrentMediaTime()
-        update(leadingVisible: false)
+        update(leadingVisible: false, toggle: true)
         #expect(primaryEvents == ["freeze"])
         shell.stepTransitionForTesting(now: t0 + 0.05)
 
         // Mid-transition split adds secondary surface to window.
         centerContainer.addSubview(secondary)
         let t1 = CACurrentMediaTime()
-        update(leadingVisible: true)
+        update(leadingVisible: true, toggle: true)
         #expect(primaryEvents == ["freeze"])
         #expect(secondaryEvents == ["freeze"])
 
@@ -225,13 +231,13 @@ struct TerminalSurfaceResizeFreezeTests {
         primaryEvents.removeAll()
         secondaryEvents.removeAll()
         let t2 = CACurrentMediaTime()
-        update(leadingVisible: false)
+        update(leadingVisible: false, toggle: true)
         shell.stepTransitionForTesting(now: t2 + 0.04)
         let t3 = CACurrentMediaTime()
-        update(leadingVisible: true)
+        update(leadingVisible: true, toggle: true)
         shell.stepTransitionForTesting(now: t3 + 0.04)
         let t4 = CACurrentMediaTime()
-        update(leadingVisible: false)
+        update(leadingVisible: false, toggle: true)
         shell.stepTransitionForTesting(now: t4 + 0.25)
         #expect(primaryEvents == ["freeze", "resizeEnd"])
         #expect(secondaryEvents == ["freeze"])

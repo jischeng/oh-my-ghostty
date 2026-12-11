@@ -20,12 +20,12 @@ use super::{
         print_workspaces,
     },
     protocol::{
-        error_code, DoctorResult, Pane, ReadResult, Tab, WaitResult, Window, Workspace,
-        MAX_READ_BYTES,
+        error_code, method, DoctorResult, Pane, ReadResult, Tab, WaitResult, Window, Workspace,
+        ALL_TOPICS, MAX_READ_BYTES,
     },
     transport::{
-        self, detect_channel, enclosing_app_bundle, read_bundle_version, resolve_socket_path,
-        CallerAnchors, ClientOptions, TransportError,
+        self, detect_channel, enclosing_app_bundle, read_bundle_version, resolve_init_lua_path,
+        resolve_lua_binary, resolve_socket_path, CallerAnchors, ClientOptions, TransportError,
     },
     EXIT_ERR, EXIT_OK, EXIT_TIMEOUT, EXIT_UNAVAILABLE, EXIT_USAGE,
 };
@@ -2513,4 +2513,844 @@ pub fn cmd_ssh(args: &[String]) -> i32 {
     let err = cmd.args(&ssh_args).exec();
     eprintln!("omg ssh: failed to exec `{ssh_bin}`: {err}");
     EXIT_ERR
+}
+
+// ---------------------------------------------------------------------------
+// config
+// ---------------------------------------------------------------------------
+
+pub fn cmd_config(args: &[String], ctx: &GlobalContext) -> Result<i32, String> {
+    let Some(sub) = args.first().map(String::as_str) else {
+        return Err("missing config subcommand (expected path, check, reload, status)".to_owned());
+    };
+    let rest = &args[1..];
+    match sub {
+        "path" => {
+            if !rest.is_empty() {
+                return Err(format!("unexpected argument `{}` for config path", rest[0]));
+            }
+            let channel = detect_channel(&ctx.client);
+            let path = resolve_init_lua_path(&ctx.client);
+            if ctx.json {
+                let _ = print_json(&json!({
+                    "channel": channel,
+                    "path": path.to_string_lossy(),
+                    "exists": path.is_file(),
+                }));
+            } else {
+                println!("{}", path.display());
+            }
+            Ok(EXIT_OK)
+        }
+        "check" => {
+            let mut target_path: Option<PathBuf> = None;
+            let mut live = false;
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--live" => {
+                        live = true;
+                        i += 1;
+                    }
+                    other if other.starts_with('-') => {
+                        return Err(format!("unknown option `{other}` for config check"));
+                    }
+                    positional => {
+                        if target_path.is_some() {
+                            return Err(format!(
+                                "unexpected extra path `{positional}` for config check"
+                            ));
+                        }
+                        target_path = Some(PathBuf::from(positional));
+                        i += 1;
+                    }
+                }
+            }
+            let path = target_path.unwrap_or_else(|| resolve_init_lua_path(&ctx.client));
+            let Some(lua_bin) = resolve_lua_binary() else {
+                return Ok(handle_transport_error(
+                    TransportError::Unavailable(
+                        "bundled `omg-lua` binary not found (set OMG_LUA_BIN or install OMG)"
+                            .to_owned(),
+                    ),
+                    ctx.json,
+                ));
+            };
+
+            let output = Command::new(&lua_bin)
+                .arg("check")
+                .arg(&path)
+                .output()
+                .map_err(|e| format!("failed to run `{}`: {e}", lua_bin.display()))?;
+            let check_ok = output.status.success();
+            let check_code =
+                output
+                    .status
+                    .code()
+                    .unwrap_or(if check_ok { EXIT_OK } else { EXIT_ERR });
+            let stdout_str = String::from_utf8_lossy(&output.stdout).into_owned();
+            let stderr_str = String::from_utf8_lossy(&output.stderr).into_owned();
+
+            if !live {
+                if ctx.json {
+                    let _ = print_json(&json!({
+                        "ok": check_ok,
+                        "path": path.to_string_lossy(),
+                        "exit_code": check_code,
+                        "stdout": stdout_str,
+                        "stderr": stderr_str,
+                    }));
+                } else {
+                    if !stdout_str.is_empty() {
+                        print!("{stdout_str}");
+                    }
+                    if !stderr_str.is_empty() {
+                        eprint!("{stderr_str}");
+                    }
+                    if check_ok && stdout_str.is_empty() && stderr_str.is_empty() {
+                        println!("ok: {}", path.display());
+                    }
+                }
+                return Ok(if check_ok {
+                    EXIT_OK
+                } else {
+                    check_code.clamp(1, 255)
+                });
+            }
+
+            // --live: also query running host `config.status`, `api.list`, and `keymap.check`.
+            let host_status =
+                match transport::call(&ctx.client, "config.status", Some(json!({})), false) {
+                    Ok(v) => v,
+                    Err(e) => return Ok(handle_transport_error(e, ctx.json)),
+                };
+            let api_list =
+                match transport::call(&ctx.client, method::API_LIST, Some(json!({})), false) {
+                    Ok(v) => v,
+                    Err(e) => return Ok(handle_transport_error(e, ctx.json)),
+                };
+            let keymap_check =
+                match transport::call(&ctx.client, method::KEYMAP_CHECK, Some(json!({})), false) {
+                    Ok(v) => v,
+                    Err(e) => return Ok(handle_transport_error(e, ctx.json)),
+                };
+
+            let method_count = api_list
+                .get("methods")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let live_error = host_status
+                .get("last_error")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            let conflicts = keymap_check
+                .get("conflicts")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let unknown_actions = keymap_check
+                .get("unknown_actions")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let keymap_warnings = keymap_check
+                .get("warnings")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let keymap_ok = keymap_check
+                .get("ok")
+                .and_then(Value::as_bool)
+                .unwrap_or(unknown_actions.is_empty());
+            let overall_ok =
+                check_ok && live_error.is_none() && keymap_ok && unknown_actions.is_empty();
+
+            if ctx.json {
+                let _ = print_json(&json!({
+                    "ok": overall_ok,
+                    "path": path.to_string_lossy(),
+                    "exit_code": check_code,
+                    "stdout": stdout_str,
+                    "stderr": stderr_str,
+                    "live": {
+                        "config_status": host_status,
+                        "api_method_count": method_count,
+                        "api": api_list,
+                        "keymap_check": keymap_check,
+                    }
+                }));
+            } else {
+                if !stdout_str.is_empty() {
+                    print!("{stdout_str}");
+                }
+                if !stderr_str.is_empty() {
+                    eprint!("{stderr_str}");
+                }
+                if check_ok && stdout_str.is_empty() && stderr_str.is_empty() {
+                    println!("check: ok ({})", path.display());
+                }
+                let state = host_status
+                    .get("state")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown");
+                let gen = host_status
+                    .get("generation")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                println!(
+                    "live: state={state} generation={gen} methods={method_count} conflicts={} unknown_actions={}",
+                    conflicts.len(),
+                    unknown_actions.len()
+                );
+                if let Some(err) = live_error {
+                    eprintln!("live error: {err}");
+                }
+                print_keymap_check_issues(&conflicts, &unknown_actions, &keymap_warnings);
+            }
+            Ok(if overall_ok {
+                EXIT_OK
+            } else if !check_ok {
+                check_code.clamp(1, 255)
+            } else {
+                EXIT_ERR
+            })
+        }
+        "reload" => {
+            if !rest.is_empty() {
+                return Err(format!(
+                    "unexpected argument `{}` for config reload",
+                    rest[0]
+                ));
+            }
+            match transport::call(&ctx.client, "config.reload", Some(json!({})), false) {
+                Ok(val) => {
+                    if ctx.json {
+                        let _ = print_json(&val);
+                    } else {
+                        let ok = val.get("ok").and_then(Value::as_bool).unwrap_or(true);
+                        let gen = val.get("generation").and_then(Value::as_u64);
+                        if let Some(err) = val.get("error").and_then(Value::as_str) {
+                            eprintln!("omg config reload: {err}");
+                            return Ok(EXIT_ERR);
+                        }
+                        match (ok, gen) {
+                            (true, Some(g)) => println!("reloaded (generation {g})"),
+                            (true, None) => println!("reloaded"),
+                            (false, _) => {
+                                let _ = print_json(&val);
+                                return Ok(EXIT_ERR);
+                            }
+                        }
+                    }
+                    let ok = val.get("ok").and_then(Value::as_bool).unwrap_or(true);
+                    Ok(if ok { EXIT_OK } else { EXIT_ERR })
+                }
+                Err(e) => Ok(handle_transport_error(e, ctx.json)),
+            }
+        }
+        "status" => {
+            if !rest.is_empty() {
+                return Err(format!(
+                    "unexpected argument `{}` for config status",
+                    rest[0]
+                ));
+            }
+            match transport::call(&ctx.client, "config.status", Some(json!({})), false) {
+                Ok(val) => {
+                    if ctx.json {
+                        let _ = print_json(&val);
+                    } else {
+                        let state = val
+                            .get("state")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown");
+                        let gen = val.get("generation").and_then(Value::as_u64).unwrap_or(0);
+                        println!("state: {state}");
+                        println!("generation: {gen}");
+                        if let Some(p) = val.get("config_path").and_then(Value::as_str) {
+                            println!("config_path: {p}");
+                        }
+                        if let Some(err) = val
+                            .get("last_error")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                        {
+                            println!("last_error: {err}");
+                        }
+                    }
+                    Ok(EXIT_OK)
+                }
+                Err(e) => Ok(handle_transport_error(e, ctx.json)),
+            }
+        }
+        other => Err(format!(
+            "unknown config subcommand `{other}` (expected path, check, reload, status)"
+        )),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// do
+// ---------------------------------------------------------------------------
+
+pub fn cmd_do(args: &[String], ctx: &GlobalContext) -> Result<i32, String> {
+    let mut script: Option<String> = None;
+    let mut action: Option<String> = None;
+    let mut script_args: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--" {
+            script_args.extend_from_slice(&args[i + 1..]);
+            break;
+        }
+        if arg == "--action" {
+            let val = args
+                .get(i + 1)
+                .ok_or_else(|| "--action requires an action name".to_owned())?;
+            action = Some(val.clone());
+            i += 2;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--action=") {
+            if val.is_empty() {
+                return Err("--action requires a non-empty action name".to_owned());
+            }
+            action = Some(val.to_owned());
+            i += 1;
+            continue;
+        }
+        if script.is_none() {
+            if arg.starts_with('-') {
+                return Err(format!("unknown option `{arg}` for do"));
+            }
+            script = Some(arg.clone());
+        } else {
+            script_args.push(arg.clone());
+        }
+        i += 1;
+    }
+
+    let Some(script_path) = script else {
+        return Err("missing <script> argument for do".to_owned());
+    };
+    let Some(lua_bin) = resolve_lua_binary() else {
+        return Ok(handle_transport_error(
+            TransportError::Unavailable(
+                "bundled `omg-lua` binary not found (set OMG_LUA_BIN or install OMG)".to_owned(),
+            ),
+            ctx.json,
+        ));
+    };
+
+    let socket_path = resolve_socket_path(&ctx.client);
+    let mut cmd = Command::new(&lua_bin);
+    cmd.arg("run").arg(&script_path);
+    if let Some(ref act) = action {
+        cmd.arg("--action").arg(act);
+    }
+    cmd.arg("--socket").arg(&socket_path);
+    if !script_args.is_empty() {
+        cmd.arg("--").args(&script_args);
+    }
+
+    let status = cmd
+        .status()
+        .map_err(|e| format!("failed to run `{}`: {e}", lua_bin.display()))?;
+    Ok(status
+        .code()
+        .unwrap_or(if status.success() { EXIT_OK } else { EXIT_ERR })
+        .clamp(0, 255))
+}
+
+// ---------------------------------------------------------------------------
+// api
+// ---------------------------------------------------------------------------
+
+pub fn cmd_api(args: &[String], ctx: &GlobalContext) -> Result<i32, String> {
+    let Some(sub) = args.first().map(String::as_str) else {
+        return Err("missing api subcommand (expected list, describe, call)".to_owned());
+    };
+    let rest = &args[1..];
+    match sub {
+        "list" => {
+            let mut family: Option<String> = None;
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--family" => {
+                        let val = rest
+                            .get(i + 1)
+                            .ok_or_else(|| "--family requires a family name".to_owned())?;
+                        family = Some(val.clone());
+                        i += 2;
+                    }
+                    s if s.starts_with("--family=") => {
+                        family = Some(s["--family=".len()..].to_owned());
+                        i += 1;
+                    }
+                    other => return Err(format!("unknown option `{other}` for api list")),
+                }
+            }
+            let mut params = Map::new();
+            if let Some(f) = family {
+                params.insert("family".to_owned(), Value::String(f));
+            }
+            match transport::call(
+                &ctx.client,
+                method::API_LIST,
+                Some(Value::Object(params)),
+                false,
+            ) {
+                Ok(val) => {
+                    if ctx.json {
+                        let _ = print_json(&val);
+                    } else if let Some(methods) = val.get("methods").and_then(Value::as_array) {
+                        for item in methods {
+                            let name = item.get("name").and_then(Value::as_str).unwrap_or("-");
+                            let fam = item.get("family").and_then(Value::as_str).unwrap_or("-");
+                            let cap = item
+                                .get("capability")
+                                .and_then(Value::as_str)
+                                .unwrap_or("-");
+                            let summary = item.get("summary").and_then(Value::as_str).unwrap_or("");
+                            println!("{name}\t{fam}\t{cap}\t{summary}");
+                        }
+                    } else {
+                        let _ = print_json(&val);
+                    }
+                    Ok(EXIT_OK)
+                }
+                Err(e) => Ok(handle_transport_error(e, ctx.json)),
+            }
+        }
+        "describe" => {
+            let Some(target) = rest.first() else {
+                return Err("api describe requires a <method> name".to_owned());
+            };
+            if rest.len() > 1 {
+                return Err(format!(
+                    "unexpected argument `{}` for api describe",
+                    rest[1]
+                ));
+            }
+            match transport::call(
+                &ctx.client,
+                method::API_DESCRIBE,
+                Some(json!({ "name": target })),
+                false,
+            ) {
+                Ok(val) => {
+                    let _ = print_json(&val);
+                    Ok(EXIT_OK)
+                }
+                Err(e) => Ok(handle_transport_error(e, ctx.json)),
+            }
+        }
+        "call" => {
+            let Some(rpc_method) = rest.first() else {
+                return Err("api call requires a <method> name".to_owned());
+            };
+            if rest.len() > 2 {
+                return Err(format!("unexpected argument `{}` for api call", rest[2]));
+            }
+            let params = if let Some(raw_json) = rest.get(1) {
+                let parsed: Value = serde_json::from_str(raw_json)
+                    .map_err(|e| format!("invalid JSON params for api call: {e}"))?;
+                Some(parsed)
+            } else {
+                Some(json!({}))
+            };
+            match transport::call(&ctx.client, rpc_method, params, false) {
+                Ok(val) => {
+                    let _ = print_json(&val);
+                    Ok(EXIT_OK)
+                }
+                Err(e) => Ok(handle_transport_error(e, ctx.json)),
+            }
+        }
+        other => Err(format!(
+            "unknown api subcommand `{other}` (expected list, describe, call)"
+        )),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// events (v2)
+// ---------------------------------------------------------------------------
+
+pub fn cmd_events(args: &[String], ctx: &GlobalContext) -> Result<i32, String> {
+    let mut topics: Vec<String> = Vec::new();
+    let mut snapshot = false;
+    let mut filter = Map::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--topic" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "--topic requires a topic name".to_owned())?;
+                topics.push(val.clone());
+                i += 2;
+            }
+            s if s.starts_with("--topic=") => {
+                let val = &s["--topic=".len()..];
+                if val.is_empty() {
+                    return Err("--topic requires a non-empty topic name".to_owned());
+                }
+                topics.push(val.to_owned());
+                i += 1;
+            }
+            "--topics" => {
+                let raw = args
+                    .get(i + 1)
+                    .ok_or_else(|| "--topics requires comma-separated topic names".to_owned())?;
+                topics.extend(raw.split(',').filter(|t| !t.is_empty()).map(str::to_owned));
+                i += 2;
+            }
+            s if s.starts_with("--topics=") => {
+                topics.extend(
+                    s["--topics=".len()..]
+                        .split(',')
+                        .filter(|t| !t.is_empty())
+                        .map(str::to_owned),
+                );
+                i += 1;
+            }
+            "--snapshot" => {
+                snapshot = true;
+                i += 1;
+            }
+            "--pane" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "--pane requires a pane id".to_owned())?;
+                filter.insert("pane_id".to_owned(), Value::String(val.clone()));
+                i += 2;
+            }
+            "--tab" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "--tab requires a tab id".to_owned())?;
+                filter.insert("tab_id".to_owned(), Value::String(val.clone()));
+                i += 2;
+            }
+            "--window" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "--window requires a window id".to_owned())?;
+                filter.insert("window_id".to_owned(), Value::String(val.clone()));
+                i += 2;
+            }
+            other => return Err(format!("unknown option `{other}` for events")),
+        }
+    }
+
+    if topics.is_empty() {
+        topics = ALL_TOPICS.iter().map(|s| (*s).to_owned()).collect();
+    }
+    let filter_val = if filter.is_empty() {
+        None
+    } else {
+        Some(Value::Object(filter))
+    };
+
+    let stop = install_sigint_flag();
+    let json_mode = ctx.json;
+    match transport::stream_v2_events(
+        &ctx.client,
+        &topics,
+        filter_val,
+        snapshot,
+        false,
+        stop,
+        |snap| {
+            let mut out = io::stdout().lock();
+            if json_mode {
+                let payload = json!({ "snapshot": snap });
+                serde_json::to_writer(&mut out, &payload)
+                    .map_err(|e| io::Error::other(e.to_string()))?;
+                out.write_all(b"\n")?;
+            } else {
+                let compact = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_owned());
+                writeln!(out, "snapshot\t{compact}")?;
+            }
+            out.flush()?;
+            Ok(())
+        },
+        |notif| {
+            let mut out = io::stdout().lock();
+            if json_mode {
+                let payload = notif.params.unwrap_or(Value::Null);
+                serde_json::to_writer(&mut out, &payload)
+                    .map_err(|e| io::Error::other(e.to_string()))?;
+                out.write_all(b"\n")?;
+            } else if notif.method == method::EVENTS_OVERFLOW {
+                if let Some(p) = notif.params {
+                    let sub = p.get("subscription").and_then(Value::as_str).unwrap_or("-");
+                    let dropped = p.get("dropped").and_then(Value::as_u64).unwrap_or(0);
+                    let last_seq = p.get("last_seq").and_then(Value::as_u64).unwrap_or(0);
+                    writeln!(
+                        out,
+                        "overflow\tsubscription={sub}\tdropped={dropped}\tlast_seq={last_seq}"
+                    )?;
+                }
+            } else if let Some(p) = notif.params {
+                let ts = p.get("ts_ms").and_then(Value::as_u64).unwrap_or(0);
+                let seq = p.get("seq").and_then(Value::as_u64).unwrap_or(0);
+                let topic = p.get("topic").and_then(Value::as_str).unwrap_or("event");
+                let data = p.get("data").cloned().unwrap_or(Value::Null);
+                let compact = serde_json::to_string(&data).unwrap_or_else(|_| "null".to_owned());
+                writeln!(out, "{ts}\t#{seq}\t{topic}\t{compact}")?;
+            }
+            out.flush()?;
+            Ok(true)
+        },
+    ) {
+        Ok(()) => Ok(EXIT_OK),
+        Err(e) => Ok(handle_transport_error(e, ctx.json)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// keymap
+// ---------------------------------------------------------------------------
+
+pub fn cmd_keymap(args: &[String], ctx: &GlobalContext) -> Result<i32, String> {
+    let mut sub = "all";
+    let mut rest = args;
+    if let Some(first) = args.first().map(String::as_str) {
+        match first {
+            "list" | "ls" => {
+                sub = "list";
+                rest = &args[1..];
+            }
+            "check" => {
+                sub = "check";
+                rest = &args[1..];
+            }
+            s if s.starts_with('-') => {}
+            other => {
+                return Err(format!(
+                    "unknown keymap subcommand `{other}` (expected list or check)"
+                ));
+            }
+        }
+    }
+
+    let mut mode_filter: Option<String> = None;
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--mode" => {
+                let val = rest
+                    .get(i + 1)
+                    .ok_or_else(|| "--mode requires a mode name".to_owned())?;
+                mode_filter = Some(val.clone());
+                i += 2;
+            }
+            s if s.starts_with("--mode=") => {
+                mode_filter = Some(s["--mode=".len()..].to_owned());
+                i += 1;
+            }
+            other => {
+                return Err(format!("unknown option `{other}` for keymap"));
+            }
+        }
+    }
+
+    if sub == "check" {
+        if mode_filter.is_some() {
+            return Err("--mode is not supported with `omg keymap check`".to_owned());
+        }
+        return match transport::call(&ctx.client, method::KEYMAP_CHECK, Some(json!({})), false) {
+            Ok(check_val) => {
+                let conflicts = check_val
+                    .get("conflicts")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let unknown_actions = check_val
+                    .get("unknown_actions")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let warnings = check_val
+                    .get("warnings")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let ok = check_val
+                    .get("ok")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(unknown_actions.is_empty());
+
+                if ctx.json {
+                    let _ = print_json(&check_val);
+                } else if conflicts.is_empty() && unknown_actions.is_empty() && warnings.is_empty()
+                {
+                    println!("keymap: ok (no conflicts or unknown actions)");
+                } else {
+                    print_keymap_check_issues(&conflicts, &unknown_actions, &warnings);
+                }
+                Ok(if ok && unknown_actions.is_empty() {
+                    EXIT_OK
+                } else {
+                    EXIT_ERR
+                })
+            }
+            Err(e) => Ok(handle_transport_error(e, ctx.json)),
+        };
+    }
+
+    let mut list_params = Map::new();
+    if let Some(m) = mode_filter {
+        list_params.insert("mode".to_owned(), Value::String(m));
+    }
+    let list_val = match transport::call(
+        &ctx.client,
+        method::KEYMAP_LIST,
+        Some(Value::Object(list_params)),
+        false,
+    ) {
+        Ok(v) => v,
+        Err(e) => return Ok(handle_transport_error(e, ctx.json)),
+    };
+
+    if sub == "list" {
+        if ctx.json {
+            let _ = print_json(&list_val);
+        } else {
+            print_keymap_list(&list_val);
+        }
+        return Ok(EXIT_OK);
+    }
+
+    // Default `omg keymap`: merge `keymap.list` and `keymap.check`.
+    let check_val = match transport::call(&ctx.client, method::KEYMAP_CHECK, Some(json!({})), false)
+    {
+        Ok(v) => v,
+        Err(e) => return Ok(handle_transport_error(e, ctx.json)),
+    };
+
+    let conflicts = check_val
+        .get("conflicts")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let unknown_actions = check_val
+        .get("unknown_actions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let warnings = check_val
+        .get("warnings")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let ok = check_val
+        .get("ok")
+        .and_then(Value::as_bool)
+        .unwrap_or(unknown_actions.is_empty());
+
+    if ctx.json {
+        let _ = print_json(&json!({
+            "ok": ok,
+            "generation": list_val.get("generation").cloned().unwrap_or(Value::Null),
+            "active_modes": list_val.get("active_modes").cloned().unwrap_or_else(|| json!([])),
+            "bindings": list_val.get("bindings").cloned().unwrap_or_else(|| json!([])),
+            "modes": list_val.get("modes").cloned().unwrap_or_else(|| json!([])),
+            "conflicts": conflicts,
+            "unknown_actions": unknown_actions,
+            "warnings": warnings,
+        }));
+    } else {
+        print_keymap_list(&list_val);
+        if !conflicts.is_empty() || !unknown_actions.is_empty() || !warnings.is_empty() {
+            println!();
+            print_keymap_check_issues(&conflicts, &unknown_actions, &warnings);
+        }
+    }
+    Ok(EXIT_OK)
+}
+
+fn print_keymap_list(list_val: &Value) {
+    let bindings = list_val
+        .get("bindings")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    println!("KEY\tTARGET\tWHEN\tSOURCE\tSTATUS");
+    for b in bindings {
+        let key = b.get("key").and_then(Value::as_str).unwrap_or("-");
+        let target = if let Some(act) = b.get("action").and_then(Value::as_str) {
+            act.to_owned()
+        } else if let Some(cb) = b.get("callback_id").and_then(Value::as_str) {
+            format!("lua:{cb}")
+        } else {
+            "-".to_owned()
+        };
+        let when = b
+            .get("when")
+            .and_then(Value::as_str)
+            .unwrap_or("terminal_or_layer");
+        let source = b
+            .get("source")
+            .and_then(Value::as_str)
+            .or_else(|| b.get("source_kind").and_then(Value::as_str))
+            .unwrap_or("-");
+        let status = if b.get("shadowed").and_then(Value::as_bool).unwrap_or(false) {
+            "shadowed"
+        } else {
+            "active"
+        };
+        println!("{key}\t{target}\t{when}\t{source}\t{status}");
+    }
+
+    if let Some(modes) = list_val.get("modes").and_then(Value::as_array) {
+        if !modes.is_empty() {
+            println!();
+            println!("MODE\tEXCLUSIVE\tSOURCE");
+            for m in modes {
+                let name = m.get("name").and_then(Value::as_str).unwrap_or("-");
+                let exclusive = m.get("exclusive").and_then(Value::as_bool).unwrap_or(false);
+                let source = m.get("source").and_then(Value::as_str).unwrap_or("-");
+                println!("{name}\t{exclusive}\t{source}");
+            }
+        }
+    }
+}
+
+fn print_keymap_check_issues(conflicts: &[Value], unknown_actions: &[Value], warnings: &[Value]) {
+    for c in conflicts {
+        let key = c.get("key").and_then(Value::as_str).unwrap_or("-");
+        if let Some(msg) = c.get("message").and_then(Value::as_str) {
+            println!("conflict: {key}: {msg}");
+        } else {
+            let winner = c
+                .get("winner")
+                .and_then(|w| w.get("source").and_then(Value::as_str))
+                .unwrap_or("unknown");
+            let shadowed = c
+                .get("shadowed")
+                .and_then(|s| s.get("source").and_then(Value::as_str))
+                .unwrap_or("unknown");
+            println!("conflict: {key} ({winner} shadows {shadowed})");
+        }
+    }
+    for u in unknown_actions {
+        let key = u.get("key").and_then(Value::as_str).unwrap_or("-");
+        let action = u.get("action").and_then(Value::as_str).unwrap_or("-");
+        let source = u.get("source").and_then(Value::as_str).unwrap_or("-");
+        if let Some(msg) = u.get("message").and_then(Value::as_str) {
+            eprintln!("unknown action: {key} -> {action} ({source}): {msg}");
+        } else {
+            eprintln!("unknown action: {key} -> {action} ({source})");
+        }
+    }
+    for w in warnings {
+        let source = w.get("source").and_then(Value::as_str).unwrap_or("-");
+        let msg = w.get("message").and_then(Value::as_str).unwrap_or("-");
+        eprintln!("warning: {source}: {msg}");
+    }
 }

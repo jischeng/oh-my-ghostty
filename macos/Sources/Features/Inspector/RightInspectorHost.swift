@@ -482,6 +482,7 @@ struct TerminalShellLayoutContainer<Content: View>: View {
                 controller?.editorWorkspaceStore.isEditorCovering(surfaceID: surfaceID) ?? false
             },
             leadingSidebar: leadingSidebarSpec,
+            layerStack: controller.tabLayerStack,
             leading: AnyView(EmptyView()),
             center: AnyView(AgentQuickInputDock(
                 controller: controller, model: controller.quickInputModel
@@ -514,6 +515,7 @@ struct TerminalShellLayoutContainer<Content: View>: View {
                 )
             })
         )
+        .bridgingTabLayerFocusedSurface(controller.tabLayerStack)
     }
 
     private var isSelectedTab: Bool {
@@ -662,6 +664,251 @@ struct InspectorPaneContentView: View {
                     )
                 }
             )
+        case .declarative(let node):
+            ScrollView {
+                InspectorDeclarativeNodeView(
+                    node: node,
+                    perform: { actionID, itemID, payload in
+                        registry.performAction(
+                            paneID: paneID,
+                            action: .init(
+                                context: context,
+                                kind: .plugin(actionID: actionID, itemID: itemID, payload: payload)
+                            )
+                        )
+                    }
+                )
+                .padding(InspectorContentMetrics.leadingInset)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        }
+    }
+}
+
+struct InspectorDeclarativeNodeView: View {
+    let node: InspectorNode
+    let perform: (String, String?, JSONValue?) -> Void
+
+    var body: some View {
+        switch node {
+        case .section(let title, let collapsible, let collapsed, let children):
+            InspectorDeclarativeSectionView(
+                title: title,
+                collapsible: collapsible,
+                initiallyCollapsed: collapsed,
+                children: children,
+                perform: perform
+            )
+        case .text(let text, let style, let tone):
+            Text(text)
+                .font(font(for: style))
+                .foregroundStyle(color(for: tone))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .markdown(let markdown):
+            Text(LocalizedStringKey(markdown))
+                .font(.body)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .fields(let items):
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                ForEach(items) { field in
+                    GridRow {
+                        Text(field.label)
+                            .foregroundStyle(.secondary)
+                        Text(field.value)
+                            .font(field.monospaced ? .system(.body, design: .monospaced) : .body)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .list(let items):
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(items) { item in
+                    InspectorDeclarativeListRowView(item: item, perform: perform)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .button(let title, let action, let icon, let role, let disabled, let payload):
+            Button(role: buttonRole(for: role)) {
+                perform(action, nil, payload)
+            } label: {
+                if let icon {
+                    Label(title, systemImage: icon)
+                } else {
+                    Text(title)
+                }
+            }
+            .disabled(disabled)
+        case .toggle(let title, let value, let action, let disabled):
+            Toggle(
+                title,
+                isOn: Binding(
+                    get: { value },
+                    set: { newValue in
+                        perform(action, nil, .object(["value": .bool(newValue)]))
+                    }
+                )
+            )
+            .disabled(disabled)
+        case .progress(let label, let value, let total):
+            VStack(alignment: .leading, spacing: 4) {
+                if let label {
+                    Text(label)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let value {
+                    ProgressView(value: value, total: total ?? 1.0)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .separator:
+            Divider()
+        case .empty(let title, let message, let icon):
+            VStack(spacing: 8) {
+                Image(systemName: icon ?? "sidebar.trailing")
+                    .font(.system(size: 24))
+                    .foregroundStyle(.secondary)
+                Text(title)
+                    .font(.headline)
+                if let message {
+                    Text(message)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func font(for style: InspectorNodeTextStyle?) -> Font {
+        switch style ?? .body {
+        case .body: .body
+        case .caption: .caption
+        case .headline: .headline
+        case .monospaced: .system(.body, design: .monospaced)
+        }
+    }
+
+    private func color(for tone: InspectorNodeTone?) -> Color {
+        switch tone ?? .default {
+        case .default: .primary
+        case .secondary: .secondary
+        case .accent: .accentColor
+        case .success: .green
+        case .warning: .orange
+        case .error: .red
+        }
+    }
+
+    private func buttonRole(for role: InspectorNodeActionRole?) -> ButtonRole? {
+        role == .destructive ? .destructive : nil
+    }
+}
+
+private struct InspectorDeclarativeSectionView: View {
+    let title: String?
+    let collapsible: Bool
+    let children: [InspectorNode]
+    let perform: (String, String?, JSONValue?) -> Void
+    @State private var isExpanded: Bool
+
+    init(
+        title: String?,
+        collapsible: Bool,
+        initiallyCollapsed: Bool,
+        children: [InspectorNode],
+        perform: @escaping (String, String?, JSONValue?) -> Void
+    ) {
+        self.title = title
+        self.collapsible = collapsible
+        self.children = children
+        self.perform = perform
+        self._isExpanded = State(initialValue: !initiallyCollapsed)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if collapsible, let title {
+                DisclosureGroup(title, isExpanded: $isExpanded) {
+                    childrenContent
+                }
+            } else {
+                if let title {
+                    Text(title)
+                        .font(.headline)
+                }
+                childrenContent
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var childrenContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(children.enumerated()), id: \.offset) { _, child in
+                InspectorDeclarativeNodeView(node: child, perform: perform)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct InspectorDeclarativeListRowView: View {
+    let item: InspectorDeclarativeListItem
+    let perform: (String, String?, JSONValue?) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let icon = item.icon {
+                Image(systemName: icon)
+                    .foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                if let subtitle = item.subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 4)
+            if let badge = item.badge {
+                Text(badge)
+                    .font(.caption2)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.secondary.opacity(0.15), in: Capsule())
+            }
+            if let actions = item.actions {
+                ForEach(actions) { rowAction in
+                    Button(role: rowAction.role == .destructive ? .destructive : nil) {
+                        perform(rowAction.id, item.id, rowAction.payload)
+                    } label: {
+                        if let icon = rowAction.icon {
+                            Label(rowAction.title, systemImage: icon)
+                                .labelStyle(.iconOnly)
+                        } else {
+                            Text(rowAction.title)
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .help(rowAction.title)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let action = item.action {
+                perform(action, item.id, nil)
+            }
         }
     }
 }

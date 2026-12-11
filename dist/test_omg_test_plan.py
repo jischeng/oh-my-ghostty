@@ -256,6 +256,41 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(result["root_modules"], ["settings"])
         self.assertTrue(result["run_swift"])
 
+    def test_extensibility_and_control_protocol_schema_select_extensibility_module(self):
+        for path in [
+            "macos/Sources/Features/Extensibility/Example.swift",
+            "control-protocol/schema/protocol.json",
+            "control-protocol/schema/fixtures/frames.json",
+        ]:
+            with self.subTest(path=path):
+                result = self.plan(paths=[path])
+                self.assertEqual(result["scope"], "changed")
+                self.assertEqual(result["root_modules"], ["extensibility"])
+                self.assertEqual(result["modules"], ["control", "extensibility"])
+                self.assertTrue(result["run_swift"])
+                self.assertEqual(result["unknown_paths"], [])
+
+    def test_control_protocol_rust_only_changes_do_not_launch_xcode(self):
+        result = self.plan(paths=[
+            "control-protocol/src/lib.rs",
+            "control-protocol/src/codec.rs",
+            "control-protocol/tests/contract_fixtures.rs",
+            "control-protocol/Cargo.toml",
+            "control-protocol/Cargo.lock",
+        ])
+        self.assertFalse(result["run_swift"])
+        self.assertEqual(result["unknown_paths"], [])
+
+    def test_lua_runtime_changes_do_not_launch_xcode(self):
+        result = self.plan(paths=[
+            "lua-runtime/Cargo.toml",
+            "lua-runtime/Cargo.lock",
+            "lua-runtime/src/main.rs",
+            "lua-runtime/lua/omg/compat/rex.lua",
+        ])
+        self.assertFalse(result["run_swift"])
+        self.assertEqual(result["unknown_paths"], [])
+
     def test_ai_channel_selects_ai_and_its_dependents(self):
         result = self.plan(paths=["macos/Sources/Features/AI/AITitleService.swift"])
         self.assertEqual(result["root_modules"], ["ai"])

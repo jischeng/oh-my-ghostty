@@ -145,13 +145,21 @@ def main():
     use_cache = not args.no_cache and os.environ.get('OMG_RELEASE_NO_CACHE') != '1'
     # Content-derived revision also distinguishes uncommitted development builds.
     digest = hashlib.sha256()
-    for base in ['session-runtime/src', 'session-runtime/mobile-support', 'include/ghostty/vt', 'src/terminal']:
+    for base in [
+        'control-protocol/src',
+        'control-protocol/schema',
+        'session-runtime/src',
+        'session-runtime/mobile-support',
+        'include/ghostty/vt',
+        'src/terminal',
+    ]:
         for path in sorted((ROOT / base).rglob('*')):
             if path.is_file():
                 digest.update(str(path.relative_to(ROOT)).encode())
                 digest.update(path.read_bytes())
     for path in [
         ROOT/'dist/macos/build-mobile-support.py',
+        ROOT/'control-protocol/Cargo.toml', ROOT/'control-protocol/Cargo.lock',
         ROOT/'session-runtime/Cargo.toml', ROOT/'session-runtime/Cargo.lock',
         ROOT/'session-runtime/build.rs', ROOT/'session-runtime/LICENSE.herdr',
         ROOT/'src/shell-integration/omg/omg.py',

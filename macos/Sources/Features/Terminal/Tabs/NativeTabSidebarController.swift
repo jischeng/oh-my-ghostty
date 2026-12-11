@@ -4,13 +4,14 @@ import SwiftUI
 
 private let tabPresentationDidChangeNotification = Notification.Name("GhosttyTabPresentationDidChange")
 
+@MainActor
 struct NativeTabSidebarConfiguration {
     let controller: TerminalController
     let layoutState: VerticalTabWindowLayoutState
     let statusStore: TabActivityStore
     let backgroundColor: NSColor
     var backgroundOpacity: Double = 1
-    var iconProvider = AnyGhosttyTabIconProvider(CompositeGhosttyTabIconProvider(overrides: []))
+    var iconProvider = AnyGhosttyTabIconProvider(CompositeGhosttyTabIconProvider.withExtensions)
 }
 
 /// The window container retains this view; the group retains it weakly.

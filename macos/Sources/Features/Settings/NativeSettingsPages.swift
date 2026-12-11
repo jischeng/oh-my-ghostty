@@ -682,8 +682,10 @@ extension NativeSettingsController {
         conflict.textColor = .systemOrange
         let copy = strings
         func update(_ value: String) {
+            let parsedShortcut = OMGKeyboardShortcut(storageValue: value)
             let duplicate = workspaceSlot.flatMap { TerminalWorkspaceStore.shared.shortcutConflict(slot: $0) } ??
-                OMGKeyboardShortcut(storageValue: value)?.conflictingMenuItemTitle(excluding: menuAction)
+                parsedShortcut.flatMap { OMGKeymapStore.shared.luaConflictDescription(for: $0) } ??
+                parsedShortcut?.conflictingMenuItemTitle(excluding: menuAction)
             conflict.stringValue = duplicate.map {
                 copy.shortcutConflictCaption($0)
             } ?? ""

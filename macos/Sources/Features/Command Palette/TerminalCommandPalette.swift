@@ -27,6 +27,12 @@ struct TerminalCommandPaletteView: View {
     /// The configuration so we can lookup keyboard shortcuts.
     @ObservedObject var ghosttyConfig: Ghostty.Config
 
+    /// Registered Lua extension commands and "Reload Lua Config" with stable IDs.
+    @ObservedObject private var extensionCommandStore = ExtensionCommandStore.shared
+
+    /// Active `ui.pick` / `ui.input` prompt coordinator for this window.
+    @ObservedObject private var uiPromptCoordinator = OMGControlUIPromptCoordinator.shared
+
     /// The update view model for showing update commands.
     var updateViewModel: UpdateViewModel?
 
@@ -47,7 +53,33 @@ struct TerminalCommandPaletteView: View {
 
     var body: some View {
         ZStack {
-            if isPresented {
+            if let prompt = activeWindowPrompt {
+                GeometryReader { geometry in
+                    VStack {
+                        Spacer().frame(height: geometry.size.height * 0.05)
+
+                        NativePromptPalette(prompt: prompt) { outcome in
+                            uiPromptCoordinator.completePrompt(id: prompt.id, outcome: outcome)
+                        }
+                        .frame(maxWidth: 500)
+                        .frame(height: prompt.kind == .input ? 56 : 248)
+                        .background(ghosttyConfig.backgroundColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10)
+                            .stroke(Color(nsColor: .tertiaryLabelColor).opacity(0.75)))
+                        .shadow(radius: 32, x: 0, y: 12)
+                        .padding()
+                        .environment(
+                            \.colorScheme,
+                            NSColor(ghosttyConfig.backgroundColor).isLightColor ? .light : .dark
+                        )
+                        .zIndex(2)
+
+                        Spacer()
+                    }
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+                }
+            } else if isPresented {
                 GeometryReader { geometry in
                     VStack {
                         Spacer().frame(height: geometry.size.height * 0.05)
@@ -67,7 +99,14 @@ struct TerminalCommandPaletteView: View {
         }
     }
 
-    /// All commands available in the command palette, combining update and terminal options.
+    private var activeWindowPrompt: OMGControlActiveUIPrompt? {
+        guard let controller = surfaceView.window?.windowController as? TerminalController else {
+            return nil
+        }
+        return uiPromptCoordinator.activePrompt(forWindow: controller.windowSessionID.uuidString)
+    }
+
+    /// All commands available in the command palette, combining update, host, extension, and terminal options.
     private var commandOptions: [CommandOption] {
         var options: [CommandOption] = []
         // Updates always appear first
@@ -77,8 +116,27 @@ struct TerminalCommandPaletteView: View {
         // Sort the rest. We replace ":" with a character that sorts before space
         // so that "Foo:" sorts before "Foo Bar:". Use sortKey as a tie-breaker
         // for stable ordering when titles are equal.
-        options.append(contentsOf: sortedTerminalPaletteOptions(jumpOptions + terminalOptions))
+        options.append(contentsOf: sortedTerminalPaletteOptions(extensionOptions + jumpOptions + terminalOptions))
         return options
+    }
+
+    /// Commands published by `ExtensionCommandStore` with stable action-name IDs.
+    private var extensionOptions: [CommandOption] {
+        let controller = surfaceView.window?.windowController as? TerminalController
+        let ctx = OMGControlActionContext(
+            workspaceID: controller?.workspaceID.uuidString,
+            windowID: controller?.windowSessionID.uuidString,
+            tabID: controller?.tabSessionID.uuidString,
+            paneID: surfaceView.id.uuidString,
+            blockID: surfaceView.id.uuidString,
+            layerID: nil,
+            origin: "palette"
+        )
+        return extensionCommandStore.paletteOptions { actionName in
+            Task { @MainActor in
+                _ = try? await OMGControlService.shared.invokeAction(named: actionName, ctx: ctx)
+            }
+        }
     }
 
     /// Commands implemented by the native terminal host.

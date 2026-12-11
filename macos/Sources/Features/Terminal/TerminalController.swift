@@ -471,6 +471,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
     @Published private(set) var tabPaneFocusHistory = TabPaneFocusHistory()
     @Published var agentResumeDescriptors: [UUID: AgentResumeDescriptor] = [:]
+    lazy var tabLayerStack: TabLayerStack = makeTabLayerStack()
     let quickInputModel = AgentQuickInputModel(historyStore: .shared)
     var quickInputDraftImportTask: Task<Void, Never>? {
         didSet {
@@ -481,7 +482,6 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
     var quickInputSubmissionTasks: [UUID: Task<Void, Never>] = [:]
     var quickInputAutomaticTasks: [UUID: Task<Void, Never>] = [:]
-    private var quickInputEventMonitor: Any?
     private var quickInputSecureInputCancellable: AnyCancellable?
     var quickInputLastTerminalSurfaceID: UUID?
     var agentResumeContextIDs: [UUID: String] = [:]
@@ -619,13 +619,93 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     func preferredAgentActivity() -> TabActivity? {
         let focusedID = focusedSurface?.id
-        return AgentActivitySelection.preferred(surfaceTree.compactMap { surface in
+        return AgentActivitySelection.preferred(allTabSurfaces.compactMap { surface in
             guard let activity = agentActivities[surface.id] else { return nil }
             return AgentActivityCandidate(
                 activity: activity,
                 isFocused: surface.id == focusedID
             )
         })
+    }
+
+    /// True if any terminal surface in Base or a floating Layer currently has Secure Input active.
+    var hasSecureInputSurface: Bool {
+        allTabSurfaces.contains(where: { $0.passwordInput })
+    }
+
+    private func makeTabLayerStack() -> TabLayerStack {
+        let stack = TabLayerStack(tabID: tabSessionID)
+        stack.baseSurfaceExists = { [weak self] surfaceID in
+            self?.surfaceTree.contains(where: { $0.id == surfaceID }) ?? false
+        }
+        stack.currentBaseFocusedSurfaceID = { [weak self] in
+            self?.focusedSurface?.id ?? self?.surfaceTree.first?.id
+        }
+        stack.baseFallbackSurfaceID = { [weak self] in
+            guard let self else { return nil }
+            if let focused = self.focusedSurface, self.surfaceTree.contains(focused) {
+                return focused.id
+            }
+            return self.surfaceTree.first?.id
+        }
+        stack.onFocusRestored = { [weak self] target in
+            guard let self else { return }
+            switch target {
+            case .base(let surfaceID):
+                let surface = surfaceID.flatMap { id in self.surfaceTree.first(where: { $0.id == id }) }
+                    ?? self.surfaceTree.first
+                if let surface {
+                    self.focusedSurface = surface
+                    DispatchQueue.main.async {
+                        Ghostty.moveFocus(to: surface)
+                    }
+                }
+            case .layer(let layerID, let blockID):
+                if let layer = self.tabLayerStack.layer(id: layerID) {
+                    let resolvedBlockID = blockID ?? layer.focusedBlockID ?? layer.layout.leaves.first?.id
+                    if let resolvedBlockID,
+                       let surface = self.tabLayerStack.terminalSurfaces[resolvedBlockID] {
+                        self.focusedSurface = surface
+                        DispatchQueue.main.async {
+                            Ghostty.moveFocus(to: surface)
+                        }
+                    }
+                }
+            }
+        }
+        stack.onEvent = { event in
+            OMGControlService.shared.notifyLayerEvent(event)
+        }
+        return stack
+    }
+
+    override func handleLayerSurfaceClosed(_ surface: Ghostty.SurfaceView) -> Bool {
+        guard tabLayerStack.layer(containingSurface: surface) != nil else { return false }
+        OMGControlService.shared.notifyPaneClosed(paneID: surface.id)
+        return tabLayerStack.handleTerminalBlockClosed(blockID: surface.id)
+    }
+
+    override func handleLayerFocusSplit(
+        from surface: Ghostty.SurfaceView,
+        direction: Ghostty.SplitFocusDirection
+    ) -> Bool {
+        guard tabLayerStack.layer(containingSurface: surface) != nil else { return false }
+        let mapped: OMGBlockFocusDirection = switch direction {
+        case .previous: .previous
+        case .next: .next
+        case .up: .up
+        case .down: .down
+        case .left: .left
+        case .right: .right
+        }
+        _ = tabLayerStack.navigateFocus(direction: mapped, fromBlockID: surface.id)
+        return true
+    }
+
+    override func handleLayerPresentTerminal(_ surface: Ghostty.SurfaceView) -> Bool {
+        guard let layer = tabLayerStack.layer(containingSurface: surface) else { return false }
+        _ = try? tabLayerStack.focus(id: layer.id, blockID: surface.id)
+        return true
     }
 
     func paneSessionContext(
@@ -812,11 +892,6 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             name: .ghosttyCloseWindow,
             object: nil
         )
-        quickInputEventMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.keyDown]
-        ) { [weak self] event in
-            Self.routeMonitoredKeyEvent(event, handler: self?.handleQuickInputKeyEvent)
-        }
         quickInputSecureInputCancellable = SecureInput.shared.$enabled
             .dropFirst()
             .filter { !$0 }
@@ -849,9 +924,6 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         for task in quickInputSubmissionTasks.values { task.cancel() }
         for task in quickInputAutomaticTasks.values { task.cancel() }
         for task in remoteConversationDiscoveryTasks.values { task.cancel() }
-        if let quickInputEventMonitor {
-            NSEvent.removeMonitor(quickInputEventMonitor)
-        }
 
         // Remove all of our notificationcenter subscriptions
         let center = NotificationCenter.default
@@ -2532,6 +2604,32 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             } ?? false
         )
         applyAgentActivityUpdate(activity.map(AgentActivityUpdate.set) ?? .clear, for: surface.id)
+    }
+
+    /// Routes a Phase 3 `slot.status.set`/`slot.status.clear` virtual context (`omg-lua-<owner>`)
+    /// through the per-surface 32-context `agentReducers` -> `agentActivities` pipeline.
+    func applyVirtualExtensionStatus(
+        contextID: String,
+        state: TabActivityState?,
+        message: String?,
+        for surfaceID: UUID
+    ) {
+        guard surfaceTree.contains(where: { $0.id == surfaceID }) else { return }
+        var reducer = agentReducers[surfaceID] ?? AgentContextSignalReducer()
+        let update: AgentActivityUpdate?
+        if let state {
+            update = reducer.setVirtualExtensionStatus(
+                contextID: contextID,
+                state: state,
+                message: message
+            )
+        } else {
+            update = reducer.clearVirtualExtensionStatus(contextID: contextID)
+        }
+        agentReducers[surfaceID] = reducer
+        if let update {
+            applyAgentActivityUpdate(update, for: surfaceID)
+        }
     }
 
     private func applyAgentActivityUpdate(
@@ -5459,9 +5557,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     )
 
     var requiresCloseTabConfirmation: Bool {
-        if surfaceTree.contains(where: { $0.needsConfirmQuit }) { return true }
+        if allTabSurfaces.contains(where: { $0.needsConfirmQuit }) { return true }
         guard ghostty.config.confirmCloseSurface else { return false }
-        if surfaceTree.contains(where: { !$0.processExited && $0.runtimeInlineSession != nil }) {
+        if allTabSurfaces.contains(where: { !$0.processExited && $0.runtimeInlineSession != nil }) {
             return true
         }
         return agentActivities.values.contains(where: { TabInboxModel.isContinue($0.state) })
@@ -6614,7 +6712,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             }
 
             // Check if any surfaces require confirmation
-            return controller.surfaceTree.contains(where: { $0.needsConfirmQuit })
+            return controller.allTabSurfaces.contains(where: { $0.needsConfirmQuit })
         }) else {
             self.closeOtherTabsImmediately()
             return
@@ -6642,7 +6740,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 return false
             }
 
-            return controller.surfaceTree.contains(where: { $0.needsConfirmQuit })
+            return controller.allTabSurfaces.contains(where: { $0.needsConfirmQuit })
         }
 
         if !needsConfirm {
@@ -6700,7 +6798,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let windows = workspaceTabWindows
         let confirmControllers = windows
             .compactMap({ $0.windowController as? TerminalController })
-            .filter({ $0.surfaceTree.contains(where: { $0.needsConfirmQuit }) })
+            .filter({ $0.allTabSurfaces.contains(where: { $0.needsConfirmQuit }) })
         guard
             !confirmControllers.isEmpty
         else {

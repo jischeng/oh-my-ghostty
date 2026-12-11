@@ -440,6 +440,23 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
         return succeeded ? created : nil
     }
 
+    func switchToWorkspaceSlot(_ slot: Int, from controller: TerminalController) -> Bool {
+        guard slot >= 1, slot <= min(9, store.workspaces.count) else { return false }
+        requestWorkspaceSwitch(to: store.workspaces[slot - 1].id, from: controller) { _ in }
+        return true
+    }
+
+    func stepWorkspace(delta: Int, from controller: TerminalController) -> Bool {
+        let current = deferredSwitches[controller.windowSessionID] ?? controller.workspaceID
+        if let index = store.workspaces.firstIndex(where: { $0.id == current }) {
+            let next = index + delta
+            if store.workspaces.indices.contains(next) {
+                requestWorkspaceSwitch(to: store.workspaces[next].id, from: controller) { _ in }
+            }
+        }
+        return true
+    }
+
     func handle(_ event: NSEvent, in controller: TerminalController) -> Bool {
         guard controller.window?.attachedSheet == nil,
               (controller.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }

@@ -158,6 +158,12 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
     var tabLastInteractionAt: Date?
     /// Absent in state saved before Quick Input persistence.
     var quickInputState: AgentQuickInputRestorableState?
+    /// Sidecar table for `persist = true` floating Layers in this tab (Section 11.6).
+    /// Keeps `surfaceTree.version == 1` unchanged.
+    var persistedLayers: [TabLayerPersistedDescriptor]?
+    /// Sidecar table for Base `PaneContentDeck` overlays per pane (Section 12.2).
+    /// Keeps `surfaceTree.version == 1` unchanged.
+    var paneContentDecks: [PaneContentDeckPersistedEntry]?
     static let paneIDsPreRemappedKey = CodingUserInfoKey(
         rawValue: "omg.workspace.pane-ids-pre-remapped"
     )!
@@ -176,6 +182,10 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
         tabCreatedAt = controller.tabCreatedAt
         tabLastInteractionAt = controller.tabLastInteractionAt
         quickInputState = controller.persistedQuickInputState()
+        let savedLayers = controller.tabLayerStack.persistedLayerDescriptors()
+        persistedLayers = savedLayers.isEmpty ? nil : savedLayers
+        let savedDecks = PaneContentDeckStore.shared.persistedDescriptors(forPaneIDs: tree.map(\.id))
+        paneContentDecks = savedDecks.isEmpty ? nil : savedDecks
     }
 
     var paneIDs: [UUID]? {
@@ -186,6 +196,18 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
 
     mutating func prepareRuntimeQuit(_ replacements: [UUID: SessionRuntimeQuitReplacement]) {
         surfaceTree.root?.prepareRuntimeQuit(replacements)
+        if var layers = persistedLayers {
+            for idx in layers.indices {
+                layers[idx].prepareRuntimeQuit(replacements)
+            }
+            persistedLayers = layers
+        }
+        if var decks = paneContentDecks {
+            for idx in decks.indices {
+                decks[idx].prepareRuntimeQuit(replacements)
+            }
+            paneContentDecks = decks
+        }
         if let focusedSurface, let id = UUID(uuidString: focusedSurface), let replacement = replacements[id] {
             self.focusedSurface = replacement.pane.uuidString
         }
@@ -198,6 +220,18 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
     mutating func remapPaneIDsForRestoreTabs() {
         var mapping: [String: String] = [:]
         surfaceTree.root?.remapPaneIDs(using: &mapping)
+        if var layers = persistedLayers {
+            for idx in layers.indices {
+                layers[idx].remapPaneIDs(using: &mapping)
+            }
+            persistedLayers = layers
+        }
+        if var decks = paneContentDecks {
+            for idx in decks.indices {
+                decks[idx].remapPaneIDs(using: mapping)
+            }
+            paneContentDecks = decks
+        }
         if let focusedSurface {
             self.focusedSurface = mapping[focusedSurface]
         }

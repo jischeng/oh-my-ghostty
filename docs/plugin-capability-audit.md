@@ -1,6 +1,6 @@
 # Plugin Capability Audit
 
-Audit date: 2026-08-21
+Audit date: 2026-12-09
 
 Developer-facing status, protocol reference, and maintenance rules live in
 [`PLUGIN_DEVELOPMENT.md`](PLUGIN_DEVELOPMENT.md). This matrix and that guide
@@ -18,53 +18,50 @@ Status vocabulary:
 
 | Capability | Status | Implementation / Gap |
 | --- | --- | --- |
-| Discover plugins | Missing | No runtime discovery/registry loader; `PluginInstallationManager` only finds a manifest during an explicit GitHub archive install. |
-| Load manifest | Partial | `PluginManifest` is Codable and the experimental installer validates `manifest.json`; no runtime loader calls it. |
-| Enable/disable | Partial | Experimental installer persists disabled IDs and exposes enable/disable storage operations; no runtime lifecycle action. |
-| Persist plugin state | Missing | Status entries are intentionally ephemeral; no plugin state store exists. |
-| Plugin settings | Stub | `PluginSettingDescriptor` defines safe data types; no contribution registry or renderer is connected. |
-| Tab icon provider | Partial | Host-owned icon provider and validated status icon descriptor render in Vertical Tabs; no discovered plugin can currently connect. |
-| Tab metadata | Partial | Host-owned metadata provider and project fallback are connected; no out-of-process metadata command/router exists. |
-| Inspector pane | Partial | Core host, tab-scoped typed tree snapshots/actions, persistence, shortcut, recursive `builtin.files`, diagnostics, and pane lifecycle are connected; v1 wire registration/update/action messages are not implemented. |
-| Workspace filesystem | Partial | Shared local/SSH provider boundary and system-SFTP SSH provider exist; external plugin registration, remote helper, and file watching are not connected. |
-| Status events | Partial | Versioned message, validation, revision/ownership/TTL store, core activity mapping, mock adapter and Vertical UI exist; no production socket/CLI ingress exists. |
-| Badge / activity indicator | Partial | Host-owned per-tab activity indicator exists. Dock badge policy is not connected to plugin activity. |
-| Notifications | Design only | Host settings exist; no activity-to-UNUserNotificationCenter policy dispatcher exists. |
-| Commands | Stub | Capability enum exists; no command descriptor, registry or invocation router. |
-| Process lifecycle | Missing | No plugin launch, monitor, restart or termination implementation; installed packages remain inert. |
-| Protocol versioning | Partial | v1 handshake negotiation and frame version validation exist. Manifest compatibility is not enforced end-to-end. |
-| Host compatibility | Stub | Manifest field exists; no semantic-version evaluator/loader enforcement. |
-| Error isolation | Partial | Inputs have frame limits, Codable validation, status limits and failure responses. There is no supervised out-of-process runtime yet. |
-| Permissions/security | Partial | Nonce/manifest capability intersection policy exists. No socket, peer UID/PID validation or executable ownership checks exist. |
-| Unload/reload | Missing | Router cleanup can clear one plugin's statuses, but no loaded plugin lifecycle exists. |
-| Documentation | Done | Architecture baseline, this audit, settings docs/schema, and `PLUGIN_DEVELOPMENT.md` document the current boundary and gaps. |
+| Discover plugins | Missing | No runtime discovery/registry loader; `PluginInstallationManager` only scans installed directories under Application Support `Plugins/`. |
+| Load manifest | Partial | `PluginManifest` is Codable with v2 `PluginCapability` (plus legacy v1 name decoding); no runtime loader launches external plugins yet. |
+| Enable/disable | Partial | `PluginInstallationManager` persists disabled IDs and exposes enable/disable storage operations; no external runtime lifecycle action yet. |
+| Persist plugin state | Missing | Status entries are intentionally ephemeral; per-instance `omg.state` storage is planned with `omg-lua`. |
+| Plugin settings | Stub | `PluginSettingDescriptor` defines safe data types; no contribution registry or renderer is connected (`settingsContribution` deferred). |
+| Control Plane v2 (`events`, `api.*`, `$/cancel`) | Done | NDJSON JSON-RPC 2.0 on `control/v1.sock` supports `client.hello`/`ready`/`bye`, `LOCAL_PEERPID`, bounded send queues with coalescing/`events.overflow`, `events.subscribe`/`unsubscribe`/`snapshot`, `api.list`/`describe`, and v1 compatibility. |
+| `actions` (command palette) | Stub | v2 capability is defined; dynamic extension command registry (`action.register`/`invoke`) ships with `omg-lua` (Phase 1). |
+| `ui.prompt` (`ui.pick`/`input`/`notify`) | Stub | v2 capability is defined; prompt RPCs ship with `omg-lua` (Phase 1). |
+| `slots` (Inspector, Tab icon/metadata, status) | Partial | Host-owned Inspector registry, Tab icon/metadata providers, and `TabActivityStore` exist in-process; external slot RPCs ship in Phase 3. |
+| `layer` (floating layers) | Design only | v2 capability is defined; `layerHost` and `TabLayerStack` ship in Phase 4. |
+| `topology.write` | Partial | Local control socket supports tab/pane/workspace mutations for same-UID `user` clients; third-party plugin gating and audit log ship in Phase 6. |
+| `pane.read` / `pane.write` | Partial | Same-UID `user` CLI supports `pane.read` and `pane.send` (guarded by Secure Input and readonly); per-write confirmation and plugin audit log ship in Phase 6. |
+| `process.exec` | Design only | v2 capability is defined; `omg.exec` ships in Phase 1 and separate full-trust plugin confirmation ships in Phase 6. |
+| Workspace filesystem | Partial | Shared local/SSH provider boundary and system-SFTP SSH provider exist; external plugin registration and file watching are not connected. |
+| Process lifecycle (`omg-lua`) | Missing | Supervised `omg-lua` runtime launch, heartbeat, backoff restart, and atomic reload ship in Phase 1. |
+| Protocol versioning | Done | Control Plane v2 (`protocol == 2`) negotiates via `client.hello` with `-32011` on mismatch while keeping un-handshaked v1 clients compatible. |
+| Host compatibility | Stub | Manifest `minimumHostVersion` field exists; no semantic-version loader enforcement yet. |
+| Permissions/security | Partial | `getpeereid` UID, `LOCAL_PEERPID`, and v2 principal/capability intersection exist on the control socket; third-party Lua sandbox and audit log ship in Phase 6. |
+| Documentation | Done | Architecture baseline, extensibility design, this audit, settings docs/schema, and `PLUGIN_DEVELOPMENT.md` document the current boundary and gaps. |
 
 ## What Actually Runs Today
 
-The running app owns the normalized `TabActivity` model and validated `TabActivityStore`. The manifest-driven in-tree Agent Status bridge reduces bounded, process-instance-scoped hook/plugin/TOML/script/title/screen signals per Surface for the bundled Agent roster, including idle identity, working/progress, approval, completion, error, clear, and optional conversation identity. Vertical Tabs aggregate all split activities into one identity icon slot and host-owned status presentation; Horizontal Tabs remain native Ghostty UI. Typed v9 Surface restoration may resume only bundled allowlisted agents locally or through validated SSH replay; manifests and persisted state cannot supply arbitrary commands. `MockAgentStatusAdapter` still exercises the future process-plugin store.
+The running app owns the normalized `TabActivity` model and validated `TabActivityStore` in `TabActivityModel.swift`. The manifest-driven in-tree Agent Status bridge reduces bounded, process-instance-scoped hook/plugin/TOML/script/title/screen signals per Surface for the bundled Agent roster, including idle identity, working/progress, approval, completion, error, clear, and optional conversation identity. Vertical Tabs aggregate all split activities into one identity icon slot and host-owned status presentation; Horizontal Tabs remain native Ghostty UI. Typed v9 Surface restoration may resume only bundled allowlisted agents locally or through validated SSH replay; manifests and persisted state cannot supply arbitrary commands.
 
-No third-party executable can reach that store in a production build yet. `PluginAuthorizationPolicy`, `PluginMessageRouter` and the frame codec are tested components, not a connected daemon. `SSHPlugin` and the Agent hook bridge are trusted in-tree code using generic workspace/activity boundaries, not installable third-party plugins.
+The retired 4-byte length-prefixed plugin wire protocol (`PluginWireCodec`, `PluginWireMessage`, `PluginMessageRouter`) has been removed. All local automation and future extensions converge on Control Plane v2 over the channel-isolated NDJSON JSON-RPC 2.0 socket (`control/v1.sock`). `SSHPlugin` and the Agent hook bridge remain trusted in-tree code using generic workspace/activity boundaries, not installable third-party plugins.
 
 ## Stable Extension Boundary
 
-Plugins may eventually contribute only data and events:
+Extensions contribute only declarative data, actions, and events over Control Plane v2:
 
-- tab icon descriptor
-- tab metadata descriptor
-- normalized tab activity event
-- command descriptor
-- declarative setting descriptor
-- lifecycle messages through a supervised transport
+- event subscriptions (`events`)
+- command palette actions (`actions`)
+- host-presented prompts (`ui.prompt`)
+- Inspector, tab decoration/menu, and status slots (`slots`)
+- floating layers (`layer`)
 
-Plugins do not receive `NSView`, `NSWindow`, SwiftUI `View`, `TerminalController`, PTY or renderer objects. The host validates data, owns state reduction and chooses presentation.
+Plugins do not receive `NSView`, `NSWindow`, SwiftUI `View`, `TerminalController`, PTY, or renderer objects. The host validates all data, owns state reduction, and controls presentation.
 
 ## Required Next Runtime Block
 
-1. Create an Application Support runtime directory with restrictive permissions.
-2. Start a Unix-domain socket listener and verify peer UID/PID.
-3. Discover and validate manifests without executing them.
-4. Launch only enabled executables with capability-specific tokens/nonces.
-5. Supervise child processes and route bounded frames through `PluginMessageRouter`.
-6. Add authenticated public CLI ingress only if external producers need it; the built-in Codex/Claude/Pi adapters already use presentation-only TTY events and do not require a socket.
+1. Ship the supervised `omg-lua` runtime (`lua-runtime/`) and `LuaRuntimeSupervisor` for user `init.lua` (Phase 1).
+2. Connect the unified key dispatcher (`OMGKeyDispatcher`) for `omg.bind`, sequences, and modes (Phase 2).
+3. Connect declarative extension slots (`slot.inspector.*`, `slot.tab.*`, `slot.status.*`) with owner/revision/TTL leases (Phase 3).
+4. Add floating layers (`TabLayerStack`) and unified Block abstractions (Phases 4–5).
+5. Enable sandboxed third-party Lua plugins with manifest v2, per-plugin `omg-lua` instances, capability confirmation UI, and write audit logging (Phase 6).
 
-A plugin crash or invalid event must terminate/disable only that plugin connection. The terminal Surface, PTY and app process remain host-owned and are never passed across the boundary.
+A plugin crash or invalid message must terminate/disable only that plugin instance. The terminal Surface, PTY, and app process remain host-owned and are never passed across the boundary.

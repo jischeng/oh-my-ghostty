@@ -208,6 +208,7 @@ enum InspectorPaneActionKind: Equatable, Sendable {
     case forkAgentHistorySession(id: String, placement: AgentHistoryForkPlacement = .newTab)
     case jumpToHistoryItem(InspectorHistoryItem)
     case gitAction(InspectorGitAction)
+    case plugin(actionID: String, itemID: String?, payload: JSONValue?)
 }
 
 enum InspectorHistoryItemKind: String, Codable, Equatable, Sendable {
@@ -288,6 +289,7 @@ enum InspectorPaneContent: Equatable, Sendable {
     case info(InspectorInfoContent)
     case agentHistory(InspectorAgentHistoryContent)
     case git(InspectorGitContent)
+    case declarative(InspectorNode)
 }
 
 struct InspectorPaneContext: Equatable, Sendable {
@@ -543,6 +545,29 @@ final class InspectorRegistry: ObservableObject {
         contentChanges.send(.init(paneID: nil, tabID: tabID))
     }
 
+    func unregisterPluginPane(id: String, pluginID: String) throws {
+        guard let descriptor = descriptor(id: id) else {
+            throw RegistryError.paneNotFound
+        }
+        guard descriptor.source == .plugin(pluginID) else {
+            throw RegistryError.ownerMismatch
+        }
+        let removedHosts = presentedPanes.compactMap { hostID, presentation in
+            presentation.paneID == id ? (hostID, presentation) : nil
+        }
+        for (hostID, presentation) in removedHosts {
+            lifecycleHandlers[presentation.paneID]?(
+                .disappeared(presentation.context)
+            )
+            presentedPanes.removeValue(forKey: hostID)
+        }
+        entries.removeAll { $0.id == id }
+        contentProviders.removeValue(forKey: id)
+        lifecycleHandlers.removeValue(forKey: id)
+        actionHandlers.removeValue(forKey: id)
+        pluginContent = pluginContent.filter { $0.key.paneID != id }
+    }
+
     func disconnectPlugin(_ pluginID: String) {
         unregister(source: .plugin(pluginID))
     }
@@ -557,16 +582,11 @@ final class InspectorRegistry: ObservableObject {
         let next = paneID.map { PresentedPane(paneID: $0, context: context) }
         guard presentedPanes[hostID] != next else { return }
         if let previous = presentedPanes[hostID], let next,
-           [
-               BuiltInGitInspectorProvider.paneID,
-               BuiltInFilesInspectorProvider.paneID,
-               BuiltInInfoInspectorProvider.paneID,
-           ].contains(next.paneID),
            previous.paneID == next.paneID,
            previous.context.hasSameLocation(as: context) {
             // Retain current metadata for the eventual disappearance without
-            // cancelling repository/file work or churning Info state for
-            // terminal title updates.
+            // churning lifecycle callbacks for terminal title updates on any
+            // registered pane.
             presentedPanes[hostID] = next
             return
         }

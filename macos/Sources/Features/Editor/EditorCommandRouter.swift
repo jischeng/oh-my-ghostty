@@ -178,18 +178,6 @@ final class EditorCommandRouter {
     }
 
     func handle(_ event: NSEvent) -> Bool {
-        // Tab numbers follow the modifier chosen in Settings > Shortcuts.
-        let tabModifiers = OhMyGhosttySettings.shared.tabNumberModifiers?.flags ?? [.command]
-        if event.type == .keyDown,
-           event.modifierFlags.intersection([.command, .control, .option]) == tabModifiers,
-           let char = event.charactersIgnoringModifiers?.first,
-           let digit = char.wholeNumberValue,
-           (1...9).contains(digit) {
-            if TerminalController.selectTab(digit: digit, in: event.window) {
-                return true
-            }
-        }
-
         let deadIdentifiers = registrationOrder.filter { entries[$0]?.owner == nil }
         for identifier in deadIdentifiers {
             entries.removeValue(forKey: identifier)

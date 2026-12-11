@@ -127,9 +127,10 @@ enum TerminalTabPresentationResolver {
 
     static func resolve(_ controller: TerminalController, index: Int, selected: Bool,
                         activities: TabActivityStore?,
-                        icons: AnyGhosttyTabIconProvider = .init(CompositeGhosttyTabIconProvider(overrides: [])),
+                        icons: AnyGhosttyTabIconProvider? = nil,
                         style: Style = .chrome,
                         includeRemoteHost: Bool = true) -> GhosttyTabPresentation? {
+        let icons = icons ?? .init(CompositeGhosttyTabIconProvider.withExtensions)
         guard let surface = controller.focusedSurface ?? controller.surfaceTree.first else { return nil }
         let settings = OhMyGhosttySettings.shared
         let session = controller.paneSessionContext(for: surface)
@@ -260,12 +261,13 @@ enum TerminalTabPresentationResolver {
         let splitAgentSummaries: [TabActivity] = controller.surfaceTree.isSplit
             ? controller.surfaceTree.compactMap { paneSummaryActivity(for: $0, in: controller) }
             : []
+        let extensionDecoration = ExtensionTabDecorationProvider.shared.decoration(for: controller.tabSessionID)
         let resolvedToolTip: String? = if splitAgentSummaries.count >= 2 {
             AgentLogoStyle.toolTip(title: headerTitle, activities: splitAgentSummaries)
         } else if splitAgentSummaries.count == 1, activity == nil {
             AgentLogoStyle.toolTip(title: headerTitle, activity: splitAgentSummaries[0])
         } else {
-            nil
+            extensionDecoration?.tooltip
         }
         return .init(
             title: title,
@@ -276,6 +278,7 @@ enum TerminalTabPresentationResolver {
             icon: icons.icon(for: context) ?? .systemSymbol("terminal"),
             activity: activity,
             toolTip: resolvedToolTip,
+            extensionDecoration: extensionDecoration,
             selected: selected,
             hovered: false
         )

@@ -88,7 +88,8 @@ struct EditorWorkspaceHost<Terminal: View>: View {
                     }
                 })))
         ], selectedID: workspace.isVisible ? .workspace : .terminal) { selected in
-            if selected == .terminal, controller.focusedSurface === surfaceView,
+            if selected == .terminal,
+               (controller.focusedSurface ?? controller.surfaceTree.first) === surfaceView,
                surfaceView.window?.isKeyWindow == true {
                 Ghostty.moveFocus(to: surfaceView)
             }
@@ -373,6 +374,10 @@ struct EditorWorkspaceHost<Terminal: View>: View {
     }
 
     private func close(_ document: EditorDocument) {
+        if !document.isDirty && !document.isSaving {
+            workspace.remove(document)
+            return
+        }
         Task { await workspace.close(document, window: controller.window) }
     }
 
@@ -1338,7 +1343,7 @@ struct EditorSharedWorkbenchPane: View {
                     controller: workspace.workbenchController,
                     binding: surfaceBinding,
                     ownsWorkbench: false,
-                    isActive: effectiveIsActive,
+                    isActive: effectiveIsActive && !showsSelectedMarkdownPreview,
                     allowsEnsureWebView: !showsSelectedMarkdownPreview,
                     rehydrationRevision: workspace.workbenchRehydrationRevision,
                     onActivate: {
@@ -1363,7 +1368,11 @@ struct EditorSharedWorkbenchPane: View {
                         isDarkTheme: isDarkTheme,
                         onFocus: onFocus,
                         open: open,
-                        close: { close(document) },
+                        close: {
+                            if let active = workspace.selectedDocument {
+                                close(active)
+                            }
+                        },
                         onHide: onHide,
                         onAskAgent: onAskAgent,
                         onNavigateDefinition: onNavigateDefinition,
@@ -1409,7 +1418,7 @@ struct EditorSharedWorkbenchPane: View {
     }
 
     private func deactivateWorkbenchIfOwnedByEditor() {
-        if workspace.gitDiff == nil && workspace.workbenchController.activeURI != nil {
+        if workspace.gitDiff == nil && workspace.workbenchController.activeDiff == nil {
             workspace.workbenchController.isActive = false
         }
     }
@@ -1437,7 +1446,11 @@ struct EditorSharedWorkbenchPane: View {
             preserveView: preserveView,
             onFocus: onFocus,
             open: open,
-            close: { close(document) },
+            close: {
+                if let active = workspace.selectedDocument {
+                    close(active)
+                }
+            },
             onHide: onHide,
             onAskAgent: onAskAgent,
             onNavigateDefinition: onNavigateDefinition
@@ -1565,7 +1578,7 @@ private enum EditorWorkbenchSynchronizer {
         let showsMarkdownPreview = context.document.isMarkdown && context.document.isPreviewMode
         if showsMarkdownPreview {
             workbench.isPreview = true
-            if context.workspace.gitDiff == nil && workbench.activeURI != nil {
+            if context.workspace.gitDiff == nil && workbench.activeDiff == nil {
                 workbench.isActive = false
             }
             return
@@ -1670,10 +1683,33 @@ private struct EditorActiveDocumentObserver: View {
                     terminalBackground: terminalBackground,
                     foregroundColor: resolvedTheme.text.color,
                     isActive: isActive,
+                    isSurfaceFocused: isSurfaceFocused,
+                    keymap: settings.editorSettings.keymap,
                     onFocus: onFocus,
                     onSave: { Task { await workspace.save(document) } },
                     onSaveAll: { Task { await workspace.saveAll() } },
                     onHide: onHide,
+                    onCommand: { action in
+                        switch action {
+                        case .close:
+                            close()
+                            return true
+                        case .open:
+                            open()
+                            return true
+                        case .nextDocument:
+                            workspace.selectAdjacentDocument(offset: 1)
+                            return true
+                        case .previousDocument:
+                            workspace.selectAdjacentDocument(offset: -1)
+                            return true
+                        case .hide:
+                            onHide()
+                            return true
+                        default:
+                            return false
+                        }
+                    },
                     onOpenLink: openMarkdownLink
                 )
                 .id("\(document.id.monacoURI)-\(document.contentGeneration)")
@@ -1717,7 +1753,7 @@ private struct EditorActiveDocumentObserver: View {
             if active {
                 syncDocumentToWorkbench(preserveView: true)
                 applyPendingNavigation()
-            } else if workspace.gitDiff == nil && workspace.workbenchController.activeURI != nil {
+            } else if workspace.gitDiff == nil && workspace.workbenchController.activeDiff == nil {
                 workspace.workbenchController.isActive = false
             }
         }
@@ -1738,7 +1774,7 @@ private struct EditorActiveDocumentObserver: View {
         guard canControlWorkbench else { return }
         if showsMarkdownPreview {
             workspace.workbenchController.isPreview = true
-            if workspace.gitDiff == nil && workspace.workbenchController.activeURI != nil {
+            if workspace.gitDiff == nil && workspace.workbenchController.activeDiff == nil {
                 workspace.workbenchController.isActive = false
             }
             return

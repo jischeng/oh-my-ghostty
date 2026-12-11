@@ -438,6 +438,257 @@ struct MarkdownLiveEditorTests {
         #expect(findWebView(host) == nil)
     }
 
+    @Test func cmdWClosesLastMarkdownPreviewDocumentAndDismissesEditor() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("omg-md-cmdw-last-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let mdFile = dir.appendingPathComponent("notes.md")
+        try Data("# Last Page\n\nClose me with Cmd+W.\n".utf8).write(to: mdFile)
+
+        let workspace = EditorWorkspace()
+        defer { workspace.cancelAndClear() }
+        let filesystem = LocalWorkspaceFilesystem(workingDirectory: dir.path)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 760, height: 460),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(
+            rootView: EditorSharedWorkbenchPane(
+                workspace: workspace,
+                terminalBackground: .black,
+                terminalTheme: .oneDark,
+                close: { doc in workspace.remove(doc) }
+            )
+        )
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+
+        // 1. Open .md directly in Preview mode without focusing the WebView; Cmd+W closes it and hides editor.
+        workspace.open(path: mdFile.path, filesystem: filesystem)
+        try await waitUntil { !workspace.isLoading && workspace.selectedDocument != nil }
+        _ = try await waitForWebView(in: window)
+        window.makeFirstResponder(nil)
+
+        let cmdW = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13
+        ))
+        #expect(EditorCommandRouter.shared.handle(cmdW))
+        #expect(workspace.documents.isEmpty)
+        #expect(!workspace.isVisible)
+
+        // 2. Re-open .md, focus the MarkdownPreviewWebView, and verify Cmd+W closes it cleanly too.
+        workspace.open(path: mdFile.path, filesystem: filesystem)
+        try await waitUntil { !workspace.isLoading && workspace.selectedDocument != nil }
+        let previewWeb = try await waitForWebView(in: window)
+        window.makeFirstResponder(previewWeb)
+
+        #expect(EditorCommandRouter.shared.handle(cmdW))
+        #expect(workspace.documents.isEmpty)
+        #expect(!workspace.isVisible)
+
+        // 3. After the preview dismantles, Cmd+W is no longer intercepted by the closed editor.
+        try await waitUntil { self.findWebView(host) == nil }
+        #expect(!EditorCommandRouter.shared.handle(cmdW))
+    }
+
+    @Test func cmdWClosesMultipleDocumentsDownToLastMarkdownPreviewWithoutLeaking() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("omg-md-cmdw-multi-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let mdFile = dir.appendingPathComponent("readme.md")
+        let swiftFile = dir.appendingPathComponent("main.swift")
+        try Data("# Readme\n".utf8).write(to: mdFile)
+        try Data("let value = 1\n".utf8).write(to: swiftFile)
+
+        let workspace = EditorWorkspace()
+        defer { workspace.cancelAndClear() }
+        let filesystem = LocalWorkspaceFilesystem(workingDirectory: dir.path)
+
+        workspace.open(path: mdFile.path, filesystem: filesystem)
+        try await waitUntil { !workspace.isLoading && workspace.documents.count == 1 }
+        workspace.open(path: swiftFile.path, filesystem: filesystem)
+        try await waitUntil { !workspace.isLoading && workspace.documents.count == 2 }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 760, height: 460),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(
+            rootView: EditorSharedWorkbenchPane(
+                workspace: workspace,
+                terminalBackground: .black,
+                terminalTheme: .oneDark,
+                close: { doc in workspace.remove(doc) }
+            )
+        )
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+
+        _ = try await EditorTestSupport.waitForMonacoReady(in: host)
+        window.makeFirstResponder(nil)
+
+        let cmdW = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13
+        ))
+
+        // First Cmd+W closes main.swift, leaving readme.md as the last remaining page in Preview mode.
+        #expect(EditorCommandRouter.shared.handle(cmdW))
+        #expect(workspace.documents.count == 1)
+        #expect(workspace.selectedDocument?.path == mdFile.path)
+        #expect(workspace.selectedDocument?.isPreviewMode == true)
+        #expect(workspace.isVisible)
+
+        // Second Cmd+W closes the last remaining readme.md preview page instead of falling through.
+        _ = try await waitForWebView(in: window)
+        #expect(EditorCommandRouter.shared.handle(cmdW))
+        #expect(workspace.documents.isEmpty)
+        #expect(!workspace.isVisible)
+    }
+
+    @Test func cmdWRespectsPaneFocusAndExternalTextInputsInMarkdownPreview() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("omg-md-cmdw-focus-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let mdFile = dir.appendingPathComponent("focus.md")
+        try Data("# Focus Guard\n".utf8).write(to: mdFile)
+
+        let workspace = EditorWorkspace()
+        defer { workspace.cancelAndClear() }
+        let filesystem = LocalWorkspaceFilesystem(workingDirectory: dir.path)
+        workspace.open(path: mdFile.path, filesystem: filesystem)
+        try await waitUntil { !workspace.isLoading && workspace.selectedDocument != nil }
+
+        var surfaceFocused = false
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 760, height: 460),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 760, height: 460))
+        let host = NSHostingView(
+            rootView: EditorSharedWorkbenchPane(
+                workspace: workspace,
+                isSurfaceFocused: { surfaceFocused },
+                terminalBackground: .black,
+                terminalTheme: .oneDark,
+                close: { doc in workspace.remove(doc) }
+            )
+        )
+        host.frame = container.bounds
+        let externalTextView = NSTextView(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+        container.addSubview(host)
+        container.addSubview(externalTextView)
+        window.contentView = container
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+
+        let previewWeb = try await waitForWebView(in: window)
+        let cmdW = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13
+        ))
+
+        // 1. Another split pane is focused: do not steal Cmd+W.
+        window.makeFirstResponder(nil)
+        #expect(!EditorCommandRouter.shared.handle(cmdW))
+        #expect(workspace.documents.count == 1)
+
+        // 2. External text input (e.g. search field) is focused: do not steal Cmd+W.
+        surfaceFocused = true
+        window.makeFirstResponder(externalTextView)
+        #expect(!EditorCommandRouter.shared.handle(cmdW))
+        #expect(workspace.documents.count == 1)
+
+        // 3. MarkdownPreviewWebView is focused: Cmd+W closes the document and hides the editor.
+        window.makeFirstResponder(previewWeb)
+        #expect(EditorCommandRouter.shared.handle(cmdW))
+        #expect(workspace.documents.isEmpty)
+        #expect(!workspace.isVisible)
+    }
+
+    @Test func cmdWClosesMarkdownInSourceEditModeWhenHeaderHasFocus() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("omg-md-cmdw-source-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let mdFile = dir.appendingPathComponent("source.md")
+        try Data("# Source Mode\n".utf8).write(to: mdFile)
+
+        let workspace = EditorWorkspace()
+        defer { workspace.cancelAndClear() }
+        let filesystem = LocalWorkspaceFilesystem(workingDirectory: dir.path)
+        workspace.open(path: mdFile.path, filesystem: filesystem)
+        try await waitUntil { !workspace.isLoading && workspace.selectedDocument != nil }
+        let doc = try #require(workspace.selectedDocument)
+        doc.isPreviewMode = false
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 760, height: 460),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(
+            rootView: EditorSharedWorkbenchPane(
+                workspace: workspace,
+                terminalBackground: .black,
+                terminalTheme: .oneDark,
+                close: { doc in workspace.remove(doc) }
+            )
+        )
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+
+        _ = try await EditorTestSupport.waitForMonacoReady(in: host)
+        window.makeFirstResponder(nil)
+
+        let cmdW = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13
+        ))
+        #expect(EditorCommandRouter.shared.handle(cmdW))
+        #expect(workspace.documents.isEmpty)
+        #expect(!workspace.isVisible)
+    }
+
     private func waitForWebView(in window: NSWindow) async throws -> MarkdownPreviewWebView {
         for _ in 0..<150 {
             if let found = findWebView(window.contentView) {

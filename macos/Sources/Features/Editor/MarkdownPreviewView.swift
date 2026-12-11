@@ -12,10 +12,13 @@ struct MarkdownPreviewView: NSViewRepresentable {
     let terminalBackground: NSColor
     let foregroundColor: NSColor
     var isActive = true
+    var isSurfaceFocused: () -> Bool = { true }
+    var keymap: EditorKeymap = .idea
     var onFocus: () -> Void = {}
     var onSave: () -> Void = {}
     var onSaveAll: () -> Void = {}
     var onHide: () -> Void = {}
+    var onCommand: ((EditorAction) -> Bool)?
     var onOpenLink: (String) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -65,20 +68,26 @@ struct MarkdownPreviewView: NSViewRepresentable {
         private var payloadText: String?
         private var binding: Binding<String>?
         private var isActive = false
+        private var isSurfaceFocused: () -> Bool = { true }
+        private var keymap: EditorKeymap = .idea
         private var onFocus: () -> Void = {}
         private var onSave: () -> Void = {}
         private var onSaveAll: () -> Void = {}
         private var onHide: () -> Void = {}
+        private var onCommand: ((EditorAction) -> Bool)?
         private var onOpenLink: (String) -> Void = { _ in }
 
         func update(_ preview: MarkdownPreviewView) {
             let becameActive = preview.isActive && !isActive
             binding = preview.$text
             isActive = preview.isActive
+            isSurfaceFocused = preview.isSurfaceFocused
+            keymap = preview.keymap
             onFocus = preview.onFocus
             onSave = preview.onSave
             onSaveAll = preview.onSaveAll
             onHide = preview.onHide
+            onCommand = preview.onCommand
             onOpenLink = preview.onOpenLink
             let directory = preview.fileURL?.deletingLastPathComponent()
                 ?? URL(fileURLWithPath: NSTemporaryDirectory())
@@ -146,10 +155,34 @@ struct MarkdownPreviewView: NSViewRepresentable {
         }
 
         func handleKey(_ event: NSEvent) -> Bool {
-            guard isActive, let webView, event.window === webView.window,
-                  let responder = webView.window?.firstResponder as? NSView,
-                  responder === webView || responder.isDescendant(of: webView) else { return false }
+            guard isActive, let webView, webView.window != nil, event.window === webView.window,
+                  !webView.isHiddenOrHasHiddenAncestor else { return false }
+            let responder = webView.window?.firstResponder
+            let isFocusedInWebView = responder === webView
+                || (responder as? NSView)?.isDescendant(of: webView) == true
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+
+            if !isFocusedInWebView {
+                guard isSurfaceFocused() else { return false }
+                let externalTextInputFocused = (responder as? NSText) != nil
+                    && (responder as? NSView)?.isDescendant(of: webView) != true
+                guard !externalTextInputFocused else { return false }
+                if event.keyCode == 53, mods == .shift {
+                    onHide()
+                    return true
+                }
+                guard let action = keymap.action(for: event) else { return false }
+                switch action {
+                case .close, .open, .nextDocument, .previousDocument:
+                    return onCommand?(action) ?? false
+                case .hide:
+                    onHide()
+                    return true
+                default:
+                    return false
+                }
+            }
+
             if event.keyCode == 53, mods == .shift {
                 onHide()
                 return true
@@ -172,8 +205,8 @@ struct MarkdownPreviewView: NSViewRepresentable {
                 webView.evaluateJavaScript("window.selectAllMarkdown ? window.selectAllMarkdown() : document.execCommand('selectAll')", completionHandler: nil)
                 return true
             }
-            if key == "s", mods == .command || mods == [.command, .option] {
-                let saveAll = mods.contains(.option)
+            if key == "s", mods == .command || mods == [.command, .option] || mods == [.command, .shift] {
+                let saveAll = mods.contains(.option) || mods.contains(.shift)
                 let base = binding?.wrappedValue
                 webView.callAsyncJavaScript("return window.getMarkdown ? await window.getMarkdown() : null;",
                                             arguments: [:], in: nil, in: .page) { [weak self] result in
@@ -185,6 +218,17 @@ struct MarkdownPreviewView: NSViewRepresentable {
                     if saveAll { self.onSaveAll() } else { self.onSave() }
                 }
                 return true
+            }
+            if let action = keymap.action(for: event) {
+                switch action {
+                case .close, .open, .nextDocument, .previousDocument:
+                    return onCommand?(action) ?? false
+                case .hide:
+                    onHide()
+                    return true
+                default:
+                    break
+                }
             }
             return false
         }

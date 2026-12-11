@@ -574,7 +574,12 @@ final class MonacoWorkbenchController: NSObject, ObservableObject, WKNavigationD
             updateCommandRegistration()
         }
     }
-    var isPreview = false
+    var isPreview = false {
+        didSet {
+            guard isPreview != oldValue else { return }
+            updateCommandRegistration()
+        }
+    }
     var keymap = EditorKeymap.idea
     var isSurfaceFocused: () -> Bool = { true }
 
@@ -1103,7 +1108,7 @@ final class MonacoWorkbenchController: NSObject, ObservableObject, WKNavigationD
     // MARK: - Command Routing
 
     private func updateCommandRegistration() {
-        if isActive {
+        if isActive && !isPreview {
             EditorCommandRouter.shared.register(owner: self) { [weak self] event in
                 self?.handleKeyEvent(event) ?? false
             }
@@ -1113,18 +1118,8 @@ final class MonacoWorkbenchController: NSObject, ObservableObject, WKNavigationD
     }
 
     private func handleKeyEvent(_ event: NSEvent) -> Bool {
-        guard isActive, let webView, webView.window != nil, event.window === webView.window else {
+        guard isActive, !isPreview, let webView, webView.window != nil, event.window === webView.window else {
             return false
-        }
-
-        if isPreview {
-            guard isSurfaceFocused(), let action = keymap.action(for: event) else { return false }
-            switch action {
-            case .close, .open, .nextDocument, .previousDocument, .hide:
-                return onCommand?(action) ?? false
-            default:
-                return false
-            }
         }
 
         let responder = webView.window?.firstResponder
@@ -1136,22 +1131,24 @@ final class MonacoWorkbenchController: NSObject, ObservableObject, WKNavigationD
         let isAskAgentShortcut = modifiers == [.command, .shift] && (key == "l" || key == "i")
 
         if !isFocusedInWebView {
-            guard activeDiff != nil, isSurfaceFocused() else { return false }
+            guard !webView.isHiddenOrHasHiddenAncestor, isSurfaceFocused() else { return false }
             let externalTextInputFocused = (responder as? NSText) != nil
                 && (responder as? NSView)?.isDescendant(of: webView) != true
             guard !externalTextInputFocused else { return false }
             if event.keyCode == 53, modifiers == .shift {
                 return onCommand?(.hide) ?? false
             }
-            if isAskAgentShortcut {
+            if activeDiff != nil, isAskAgentShortcut {
                 _ = webView.window?.makeFirstResponder(webView)
                 performEditorAction("askAgent")
                 return true
             }
             guard let action = keymap.action(for: event) else { return false }
             switch action {
-            case .save, .saveAll, .close, .open, .nextDocument, .previousDocument,
-                 .nextDiffChange, .previousDiffChange, .nextDiffFile, .previousDiffFile, .hide:
+            case .save, .saveAll, .close, .open, .nextDocument, .previousDocument, .hide:
+                return onCommand?(action) ?? false
+            case .nextDiffChange, .previousDiffChange, .nextDiffFile, .previousDiffFile:
+                guard activeDiff != nil else { return false }
                 return onCommand?(action) ?? false
             default:
                 return false

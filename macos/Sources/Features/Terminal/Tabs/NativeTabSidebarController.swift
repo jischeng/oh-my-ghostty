@@ -29,6 +29,23 @@ final class NativeTabSidebarHostingView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        syncContentFrame()
+    }
+
+    override func layout() {
+        syncContentFrame()
+        super.layout()
+    }
+
+    func syncContentFrame() {
+        let content = sidebar.view
+        guard content.frame != bounds else { return }
+        content.frame = bounds
+        content.needsLayout = true
+    }
+
     func configure(_ configuration: NativeTabSidebarConfiguration) {
         sidebar.configure(configuration)
     }
@@ -120,9 +137,13 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
         workspaceWidth = width
         let bgWidth = backgroundButton.widthAnchor.constraint(equalToConstant: 26)
         backgroundWidth = bgWidth
+        let headerTrailing = header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10)
+        headerTrailing.priority = NSLayoutConstraint.Priority(999)
+        let listTrailing = listContent.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6)
+        listTrailing.priority = NSLayoutConstraint.Priority(999)
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            headerTrailing,
             header.topAnchor.constraint(equalTo: root.topAnchor),
             header.heightAnchor.constraint(equalToConstant: 32),
             bgWidth,
@@ -134,7 +155,7 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
             workspaceButton.heightAnchor.constraint(equalToConstant: 28),
             width,
             listContent.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
-            listContent.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6),
+            listTrailing,
             listContent.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 2),
             listContent.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -6),
             inboxContent.leadingAnchor.constraint(equalTo: root.leadingAnchor),

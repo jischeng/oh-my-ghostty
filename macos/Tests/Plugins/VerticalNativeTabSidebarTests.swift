@@ -307,4 +307,40 @@ struct VerticalNativeTabSidebarTests {
         #expect(secondShell.chromeBackdrop.fillColor == NSColor(second.terminalChromeBackground).cgColor)
         #expect(secondShell.chromeBackdrop.fillColor != NSColor.clear.cgColor)
     }
+
+    @Test func sidebarHostAndContentHealWidthDriftToFillContainer() async throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+
+        let tab = try fixture.tab()
+        tab.tabLayoutState.setSidebarVisible(true)
+        tab.showWindow(nil)
+        try await Task.sleep(for: .milliseconds(80))
+
+        let host = try #require(tab.tabLayoutState.sidebarHost.liveView as? NativeTabSidebarHostingView)
+        let container = try #require(host.superview as? VerticalTabSidebarContainer)
+        let content = host.sidebar.view
+        #expect(container.bounds.width > 0)
+        #expect(host.frame == container.bounds)
+        #expect(content.frame == host.bounds)
+
+        // Simulate stale narrower frames on both host and content (e.g. after
+        // reparenting or an intermediate resize) and verify layout self-heals.
+        let drifted = NSRect(x: 0, y: 0, width: max(1, container.bounds.width - 40), height: container.bounds.height)
+        host.frame = drifted
+        content.frame = NSRect(x: 0, y: 0, width: max(1, drifted.width - 20), height: drifted.height)
+        container.needsLayout = true
+        container.layoutSubtreeIfNeeded()
+        #expect(host.frame == container.bounds)
+        #expect(content.frame == host.bounds)
+
+        // Verify zero-width intermediate resize followed by widening keeps all layers flush.
+        let restoredSize = container.frame.size
+        container.setFrameSize(NSSize(width: 0, height: restoredSize.height))
+        container.layoutSubtreeIfNeeded()
+        container.setFrameSize(NSSize(width: restoredSize.width + 32, height: restoredSize.height))
+        container.layoutSubtreeIfNeeded()
+        #expect(host.frame == container.bounds)
+        #expect(content.frame == host.bounds)
+    }
 }

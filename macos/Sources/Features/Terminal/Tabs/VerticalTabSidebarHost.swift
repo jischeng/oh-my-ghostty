@@ -122,7 +122,10 @@ final class VerticalTabSidebarHost {
             }
             // Reconfigure the existing controller without replacing row/scroll
             // identity. Background containers never update this root.
-            if !moved && updateContent { hostingView.configure(content) }
+            if !moved {
+                destination.syncHostedFrameIfNeeded(hostingView)
+                if updateContent { hostingView.configure(content) }
+            }
         } else {
             let host = NativeTabSidebarHostingView(configuration: content)
             self.hostingView = host
@@ -186,7 +189,17 @@ final class VerticalTabSidebarContainer: NSView {
         }
     }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if let host = owner?.liveView as? NativeTabSidebarHostingView, host.superview === self {
+            syncHostedFrameIfNeeded(host)
+        }
+    }
+
     override func layout() {
+        if let host = owner?.liveView as? NativeTabSidebarHostingView, host.superview === self {
+            syncHostedFrameIfNeeded(host)
+        }
         super.layout()
         guard controller?.workspaceCoordinator.isTerminating != true else { return }
         // Fullscreen tab attachment may register while selection/publication is
@@ -195,6 +208,14 @@ final class VerticalTabSidebarContainer: NSView {
         if isSelectedWindow, owner?.liveView?.superview !== self {
             owner?.presentSelectedWindow()
         }
+    }
+
+    func syncHostedFrameIfNeeded(_ host: NativeTabSidebarHostingView) {
+        if host.frame != bounds {
+            host.frame = bounds
+            host.needsLayout = true
+        }
+        host.syncContentFrame()
     }
 
     func configure(
@@ -219,6 +240,7 @@ final class VerticalTabSidebarContainer: NSView {
     func install(_ host: NativeTabSidebarHostingView) {
         host.frame = bounds
         host.autoresizingMask = [.width, .height]
+        host.syncContentFrame()
         addSubview(host)
         if !isHiddenOrHasHiddenAncestor, bounds.width > 0, bounds.height > 0 {
             NSAnimationContext.runAnimationGroup { context in

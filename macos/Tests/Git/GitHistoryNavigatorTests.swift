@@ -326,6 +326,103 @@ struct GitHistoryNavigatorTests {
         #expect(plain.alphaComponent < 0.2, "Only the HEAD node draws an outer halo")
     }
 
+    @Test func expandedConvergingCommitDrawsIncomingBranchAndSkipsItAtExpansionEnd() throws {
+        func makeCommit(_ value: String, _ parents: [String]) -> GitHistoryCommit {
+            GitHistoryCommit(id: GitCommitID(value), parentIDs: parents.map(GitCommitID.init),
+                             authorName: "Author", authorEmail: "a@example.com",
+                             authoredAt: .distantPast, subject: value)
+        }
+        let rows = GitGraphLayout.rows(for: [
+            makeCommit("main", ["base"]),
+            makeCommit("side", ["base"]),
+            makeCommit("base", ["root"]),
+            makeCommit("root", []),
+        ])
+        let baseRow = rows[2]
+        #expect(baseRow.nodeLane == 0)
+        let layout = GitGraphColumnLayout(row: baseRow)
+
+        func render(section: GitGraphCellView.Section, height: Int) throws -> NSBitmapImageRep {
+            let width = Int(ceil(layout.width))
+            let view = GitGraphCellView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+            view.configure(row: baseRow, layout: layout, section: section)
+            let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width * 2,
+                pixelsHigh: height * 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            let context = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            context.cgContext.translateBy(x: 0, y: CGFloat(height * 2))
+            context.cgContext.scaleBy(x: 2, y: -2)
+            view.draw(view.bounds)
+            NSGraphicsContext.restoreGraphicsState()
+            return bitmap
+        }
+        func isGreen(_ color: NSColor?) -> Bool {
+            guard let c = color?.usingColorSpace(.deviceRGB) else { return false }
+            return c.alphaComponent > 0.2 && c.greenComponent - c.blueComponent > 0.2 && c.greenComponent - c.redComponent > 0.2
+        }
+        func isBlue(_ color: NSColor?) -> Bool {
+            guard let c = color?.usingColorSpace(.deviceRGB) else { return false }
+            return c.alphaComponent > 0.2 && c.blueComponent - c.redComponent > 0.2
+        }
+
+        // Expanded commit header must draw the green branch converging from lane 1 (x = 18) into lane 0.
+        let header = try render(section: .expandedCommit, height: 56)
+        let topLane1HasGreen = (34...38).contains { x in isGreen(header.colorAt(x: x, y: 2)) }
+        #expect(topLane1HasGreen, "Expanded commit must draw converging branch entering at top of lane 1")
+        let curveHasGreen = (20...34).contains { x in
+            (6...22).contains { y in isGreen(header.colorAt(x: x, y: y)) }
+        }
+        #expect(curveHasGreen, "Expanded commit must draw converging branch curve toward lane 0 node")
+
+        // Expansion tail row must only draw outgoing parent edges, never the incoming green edge back up to nodeY.
+        let tail = try render(section: .expansionEnd, height: 28)
+        for y in 0..<28 {
+            let lane0HasGreen = (14...18).contains { x in isGreen(tail.colorAt(x: x, y: y * 2)) }
+            #expect(!lane0HasGreen, "Expansion end must not paint converging branch over lane 0 at y=\(y)")
+            let lane0HasBlue = (15...16).contains { x in isBlue(tail.colorAt(x: x, y: y * 2)) }
+            #expect(lane0HasBlue, "Expansion end must keep outgoing trunk line intact at y=\(y)")
+        }
+    }
+
+    @Test func expandedRootCommitDrawsNoLineBelowNode() throws {
+        let root = GitCommitID("root")
+        let row = GitGraphRow(commitID: root, parentIDs: [], topLanes: [root], bottomLanes: [],
+            nodeLane: 0, nodeColorIndex: 0, segments: [
+                .init(kind: .incoming, from: .top(lane: 0), to: .node(lane: 0),
+                      colorIndex: 0, commitID: root, parentID: nil),
+            ])
+        func render(section: GitGraphCellView.Section, height: Int) throws -> NSBitmapImageRep {
+            let view = GitGraphCellView(frame: NSRect(x: 0, y: 0, width: 20, height: height))
+            view.configure(row: row, section: section)
+            let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40,
+                pixelsHigh: height * 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            let context = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            context.cgContext.translateBy(x: 0, y: CGFloat(height * 2))
+            context.cgContext.scaleBy(x: 2, y: -2)
+            view.draw(view.bounds)
+            NSGraphicsContext.restoreGraphicsState()
+            return bitmap
+        }
+        func hasLine(_ bitmap: NSBitmapImageRep, at y: Int) -> Bool {
+            (15...16).contains { x in
+                guard let c = bitmap.colorAt(x: x, y: y * 2)?.usingColorSpace(.deviceRGB) else { return false }
+                return c.alphaComponent > 0.2
+            }
+        }
+        let header = try render(section: .expandedCommit, height: 56)
+        for y in 0..<4 { #expect(hasLine(header, at: y)) }
+        for y in 22..<56 { #expect(!hasLine(header, at: y), "Root commit must not draw line below node at y=\(y)") }
+        for section in [GitGraphCellView.Section.continuation, .expansionEnd] {
+            let child = try render(section: section, height: 28)
+            for y in 0..<28 { #expect(!hasLine(child, at: y), "Expanded root child \(section) must not draw line at y=\(y)") }
+        }
+    }
+
     private func find<T: NSView>(_ type: T.Type, in view: NSView?) -> T? {
         if let value = view as? T { return value }
         return view?.subviews.compactMap { find(type, in: $0) }.first

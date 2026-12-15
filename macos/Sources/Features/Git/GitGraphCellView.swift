@@ -68,16 +68,29 @@ final class GitGraphCellView: NSView {
             if ending { points.append(point(for: segment.to)) }
             stroke(points, colorIndex: segment.colorIndex)
         }
-        let start = point(for: section == .expandedCommit ? .node(lane: row.nodeLane) : .top(lane: row.nodeLane))
-        let bend = NSPoint(x: start.x, y: bendY)
-        stroke([start, bend], colorIndex: row.nodeColorIndex)
-        if ending {
-            for segment in row.segments where segment.kind == .parent {
-                stroke([bend, point(for: segment.to)], colorIndex: segment.colorIndex)
+        let outgoingParents = row.segments.filter {
+            if case .parent = $0.kind, case .bottom = $0.to { return true }
+            return false
+        }
+        if !outgoingParents.isEmpty {
+            let start = point(for: section == .expandedCommit ? .node(lane: row.nodeLane) : .top(lane: row.nodeLane))
+            let bend = NSPoint(x: start.x, y: bendY)
+            stroke([start, bend], colorIndex: row.nodeColorIndex)
+            if ending {
+                for segment in outgoingParents {
+                    stroke([bend, point(for: segment.to)], colorIndex: segment.colorIndex)
+                }
             }
         }
         if section == .expandedCommit {
-            for segment in row.segments where segment.kind == .incoming { draw(segment) }
+            for segment in row.segments {
+                switch (segment.kind, segment.to) {
+                case (.incoming, _), (.parent, .node):
+                    draw(segment)
+                default:
+                    break
+                }
+            }
             drawNode(row)
         }
     }

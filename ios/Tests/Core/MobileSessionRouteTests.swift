@@ -40,8 +40,8 @@ final class MobileSessionRouteTests: XCTestCase {
         XCTAssertTrue(MobileSessionIcon.isRemoteSSHProject(deviceAlias: nil, sessionRemoteHosts: ["cloud", "devbox"]))
     }
 
-    func testAllNineteenMobileAgentsAndAliasesResolveCanonicalDescriptors() {
-        XCTAssertEqual(MobileSessionIcon.allAgents.count, 19)
+    func testAllTwentyMobileAgentsAndAliasesResolveCanonicalDescriptors() {
+        XCTAssertEqual(MobileSessionIcon.allAgents.count, 20)
         for descriptor in MobileSessionIcon.allAgents {
             XCTAssertFalse(descriptor.displayName.isEmpty)
             XCTAssertTrue(descriptor.vectorIcon != nil || descriptor.assetIcon != nil, "Missing icon for \(descriptor.id)")
@@ -51,6 +51,8 @@ final class MobileSessionRouteTests: XCTestCase {
         XCTAssertEqual(MobileSessionIcon.normalizeAgentID("agy"), "antigravity")
         XCTAssertEqual(MobileSessionIcon.normalizeAgentID("jetski"), "antigravity")
         XCTAssertEqual(MobileSessionIcon.normalizeAgentID("qodercli"), "qoder")
+        XCTAssertEqual(MobileSessionIcon.normalizeAgentID("qoderclicn"), "qodercn")
+        XCTAssertEqual(MobileSessionIcon.normalizeAgentID("qoder-cn"), "qodercn")
         XCTAssertEqual(MobileSessionIcon.normalizeAgentID("oh-my-pi"), "omp")
         XCTAssertEqual(MobileSessionIcon.normalizeAgentID("aider-chat"), "aider")
         XCTAssertEqual(MobileSessionIcon.normalizeAgentID("cursor-agent"), "cursor")

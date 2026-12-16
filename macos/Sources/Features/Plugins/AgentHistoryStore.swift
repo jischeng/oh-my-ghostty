@@ -2028,7 +2028,7 @@ enum AgentHistoryStore {
 
         init(_ agent: SupportedAgent) {
             switch agent {
-            case .claude, .qoder: self = .claude
+            case .claude, .qoder, .qodercn: self = .claude
             case .codex: self = .codex
             case .pi, .omp: self = .pi
             default: self = .generic

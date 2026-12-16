@@ -893,6 +893,7 @@ fn eighteen_plus_agent_recovery_descriptors_validate_and_format_arguments() {
         ("qwen", "c-7", vec!["qwen", "--resume", "c-7"]),
         ("hermes", "c-8", vec!["hermes", "--resume", "c-8"]),
         ("qoder", "c-9", vec!["qodercli", "--resume", "c-9"]),
+        ("qodercn", "c-10", vec!["qoderclicn", "--resume", "c-10"]),
         ("reasonix", "c-10", vec!["reasonix", "--resume", "c-10"]),
         ("omp", "c-11", vec!["omp", "--resume=c-11"]),
     ];

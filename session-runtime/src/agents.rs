@@ -271,6 +271,22 @@ pub const AGENTS: &[AgentSpec] = &[
         native_status: NativeStatusCapabilities::NONE,
     },
     AgentSpec {
+        id: "qodercn",
+        display_name: "Qoder CN CLI",
+        command: "qoderclicn",
+        vector_icon: "qoder",
+        mobile_icon: "qoder",
+        executables: &["qoderclicn", "qodercn", "qoder-cn"],
+        aliases: &[],
+        resume_args: &["--resume", "{id}"],
+        store: Some(StoreKind::Pattern {
+            root: ".qoder-cn/projects",
+            suffix: ".jsonl",
+            wildcard_prefix: false,
+        }),
+        native_status: NativeStatusCapabilities::NONE,
+    },
+    AgentSpec {
         id: "reasonix",
         display_name: "Reasonix",
         command: "reasonix",
@@ -625,6 +641,9 @@ mod tests {
         assert_eq!(canonicalize_app("openai-codex"), Some("codex"));
         assert_eq!(canonicalize_app("oh-my-pi"), Some("omp"));
         assert_eq!(canonicalize_app("qodercli"), Some("qoder"));
+        assert_eq!(canonicalize_app("qoderclicn"), Some("qodercn"));
+        assert_eq!(canonicalize_app("qodercn"), Some("qodercn"));
+        assert_eq!(canonicalize_app("qoder-cn"), Some("qodercn"));
         assert_eq!(canonicalize_app("cargo"), None);
         assert_eq!(canonicalize_app("terraform"), None);
         assert_eq!(canonicalize_app("my-custom-tool"), None);

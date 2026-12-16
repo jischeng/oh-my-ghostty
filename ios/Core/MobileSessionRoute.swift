@@ -277,6 +277,7 @@ public enum MobileSessionIcon {
         .init(id: "hermes", displayName: "Hermes", assetIcon: "hermes-favicon"),
         .init(id: "crush", displayName: "Crush", assetIcon: "crush-favicon"),
         .init(id: "qoder", displayName: "Qoder CLI", vectorIcon: "qoder", aliases: ["qodercli"]),
+        .init(id: "qodercn", displayName: "Qoder CN CLI", vectorIcon: "qoder", aliases: ["qoderclicn", "qoder-cn"]),
         .init(id: "reasonix", displayName: "Reasonix", vectorIcon: "reasonix"),
         .init(id: "omp", displayName: "OMP", assetIcon: "omp-favicon", aliases: ["oh-my-pi"]),
         .init(id: "aider", displayName: "Aider", vectorIcon: "aider", aliases: ["aider-chat"]),

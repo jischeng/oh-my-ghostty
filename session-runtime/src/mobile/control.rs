@@ -3124,6 +3124,7 @@ mod tests {
             "hermes",
             "crush",
             "qoder",
+            "qodercn",
             "reasonix",
             "omp",
             "aider",
@@ -3136,6 +3137,7 @@ mod tests {
         assert_eq!(normalize_agent("agy"), "antigravity");
         assert_eq!(normalize_agent("cursor-agent"), "cursor");
         assert_eq!(normalize_agent("qodercli"), "qoder");
+        assert_eq!(normalize_agent("qoderclicn"), "qodercn");
         assert_eq!(normalize_agent("oh-my-pi"), "omp");
 
         // Verify a relay endpoint serving `activity` inside `L` never receives an `H` viewer attach.

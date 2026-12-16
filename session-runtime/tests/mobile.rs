@@ -709,6 +709,7 @@ fn full_ui_control_projects_roster_without_taking_input_and_serves_real_files() 
         "hermes",
         "crush",
         "qoder",
+        "qodercn",
         "reasonix",
         "omp",
         "aider",

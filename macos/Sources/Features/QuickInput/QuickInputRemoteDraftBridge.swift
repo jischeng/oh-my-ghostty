@@ -52,7 +52,7 @@ enum QuickInputRemoteDraftBridge {
             'claude', 'claude-code', 'codex', 'openai-codex', 'gemini',
             'opencode', 'pi', 'pi-coding-agent', 'omp', 'oh-my-pi', 'aider',
             'goose', 'amp', 'crush', 'droid', 'kimi', 'kimi-code', 'qwen',
-            'qwen-code', 'qoder', 'copilot', 'gh-copilot', 'github-copilot-cli',
+            'qwen-code', 'qoder', 'qodercli', 'qodercn', 'qoderclicn', 'qoder-cn', 'copilot', 'gh-copilot', 'github-copilot-cli',
             'cline', 'cursor', 'hermes', 'grok', 'reasonix',
         }
         def is_wrapper(name):
@@ -232,7 +232,7 @@ enum QuickInputRemoteDraftBridge {
             'claude', 'claude-code', 'codex', 'openai-codex', 'gemini',
             'opencode', 'pi', 'pi-coding-agent', 'omp', 'oh-my-pi', 'aider',
             'goose', 'amp', 'crush', 'droid', 'kimi', 'kimi-code', 'qwen',
-            'qwen-code', 'qoder', 'copilot', 'gh-copilot', 'github-copilot-cli',
+            'qwen-code', 'qoder', 'qodercli', 'qodercn', 'qoderclicn', 'qoder-cn', 'copilot', 'gh-copilot', 'github-copilot-cli',
             'cline', 'cursor', 'hermes', 'grok', 'reasonix',
         }
         def is_wrapper(name):

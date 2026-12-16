@@ -360,6 +360,9 @@ AGENT_ALIASES = {
     "qwen-code": "qwen",
     "qoder": "qoder",
     "qodercli": "qoder",
+    "qodercn": "qodercn",
+    "qoderclicn": "qodercn",
+    "qoder-cn": "qodercn",
     "grok": "grok",
     "hermes": "hermes",
     "cursor-agent": "cursor",
@@ -914,6 +917,7 @@ def generic_store_contains(agent, cid, home):
         "omp": (".omp/agent/sessions", ".jsonl"),
         "qwen": (".qwen/tmp", ".jsonl"),
         "qoder": (".qoder/projects", ".jsonl"),
+        "qodercn": (".qoder-cn/projects", ".jsonl"),
         "grok": (".grok/sessions", ""),
     }
     if agent == "opencode":
@@ -952,6 +956,7 @@ def resolve_generic_for_proc(proc, home, fallback_cwd, excluded):
         "opencode": (("--session", "-s"), None),
         "qwen": (("--resume",), None),
         "qoder": (("--resume",), None),
+        "qodercn": (("--resume",), None),
         "grok": (("--resume",), None),
         "hermes": (("--resume",), None),
     }

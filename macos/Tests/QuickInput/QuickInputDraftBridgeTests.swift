@@ -839,6 +839,8 @@ struct QuickInputDraftBridgeTests {
         #expect(LocalAgentProcessDetector.detect(in: "node /usr/local/bin/pi") == .pi)
         #expect(LocalAgentProcessDetector.detect(in: "node /usr/local/bin/omp") == .omp)
         #expect(LocalAgentProcessDetector.detect(in: "node /usr/local/bin/qoder") == .qoder)
+        #expect(LocalAgentProcessDetector.detect(in: "/home/test/.local/bin/qoderclicn") == .qodercn)
+        #expect(LocalAgentProcessDetector.detect(in: "bash /home/test/.qoder-cn/entry/qodercn") == .qodercn)
         #expect(LocalAgentProcessDetector.detect(
             in: "python3.12 -u /opt/venv/lib/python3.12/site-packages/hermes/cli.py"
         ) == .hermes)

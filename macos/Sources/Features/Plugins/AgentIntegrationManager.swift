@@ -705,7 +705,7 @@ CHECK_LATEST = \#(checkLatest ? "True" : "False")
 # Explicit policy, not a capability probe: vendor commands own version checks.
 NATIVE_UPDATES = {
     "codex": ["update"], "claude": ["update"],
-    "omp": ["update"], "qoder": ["update"],
+    "omp": ["update"], "qoder": ["update"], "qodercn": ["update"],
     "opencode": ["upgrade"], "pi": ["update", "--all"],
     "reasonix": ["upgrade"], "antigravity": ["update"],
     "cursor": ["update"], "devin": ["update"], "amp": ["update"],

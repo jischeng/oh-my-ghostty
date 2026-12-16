@@ -349,7 +349,7 @@ else: sys.exit(2)
         _ = try await python(AgentIntegrationManager.cliScript(update: .codex), environment: environment)
         #expect(try String(contentsOf: log, encoding: .utf8) == "native update")
     }
-    @Test(arguments: [SupportedAgent.codex, .claude, .omp, .qoder, .opencode, .pi, .reasonix,
+    @Test(arguments: [SupportedAgent.codex, .claude, .omp, .qoder, .qodercn, .opencode, .pi, .reasonix,
                       .antigravity, .cursor, .devin, .amp, .copilot, .droid, .kimi, .hermes,
                       .grok, .cline, .qwen, .trae])
     func nativeUpdatePolicyNeverProbesHelp(agent: SupportedAgent) async throws {

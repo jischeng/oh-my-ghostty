@@ -122,6 +122,7 @@ struct AgentStatusPluginTests {
             .claude: ("claude", "AgentClaude", 13),
             .pi: ("pi", "AgentPi", 7),
             .qoder: ("qodercli", "AgentQoder", 7),
+            .qodercn: ("qoderclicn", "AgentQoder", 7),
             .reasonix: ("reasonix", "AgentReasonixGlyph", 8),
             .omp: ("omp", "AgentOMP", 4),
             .opencode: ("opencode", "AgentOpenCode", 4),
@@ -260,6 +261,7 @@ struct AgentStatusPluginTests {
         let expectedResumeTokens: [SupportedAgent: [String]] = [
             .claude: ["claude", "--resume", "019f-test_session"],
             .qoder: ["qodercli", "--resume", "019f-test_session"],
+            .qodercn: ["qoderclicn", "--resume", "019f-test_session"],
             .reasonix: ["reasonix", "--resume", "019f-test_session"],
             .omp: ["omp", "--resume=019f-test_session"],
             .opencode: ["opencode", "--session", "019f-test_session"],
@@ -646,6 +648,12 @@ struct AgentStatusPluginTests {
         #expect(LocalAgentProcessDetector.detect(
             in: "/Users/test/.local/bin/qodercli\n"
         ) == .qoder)
+        #expect(LocalAgentProcessDetector.detect(
+            in: "/home/test/.local/bin/qoderclicn\n"
+        ) == .qodercn)
+        #expect(LocalAgentProcessDetector.detect(
+            in: "/home/test/.qoder-cn/entry/qodercn\n"
+        ) == .qodercn)
         #expect(LocalAgentProcessDetector.detect(
             in: "/usr/local/bin/reasonix\n"
         ) == .reasonix)

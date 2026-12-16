@@ -6,6 +6,7 @@ enum SupportedAgent: String, CaseIterable, Codable, Identifiable, Sendable {
     case claude
     case pi
     case qoder
+    case qodercn
     case reasonix
     case omp
     case opencode
@@ -34,7 +35,7 @@ enum SupportedAgent: String, CaseIterable, Codable, Identifiable, Sendable {
 
     func normalizedTitle(_ title: String) -> String {
         switch self {
-        case .codex, .qoder, .reasonix, .opencode, .amp, .antigravity,
+        case .codex, .qoder, .qodercn, .reasonix, .opencode, .amp, .antigravity,
              .cline, .copilot, .crush, .cursor, .devin, .droid, .grok, .hermes,
              .kimi, .qwen, .trae:
             return title
@@ -500,6 +501,7 @@ final class AgentCatalog: @unchecked Sendable {
             .claude: "AgentClaudeManifest",
             .pi: "AgentPiManifest",
             .qoder: "AgentQoderManifest",
+            .qodercn: "AgentQoderCNManifest",
             .reasonix: "AgentReasonixManifest",
             .omp: "AgentOMPManifest",
             .opencode: "AgentOpenCodeManifest",

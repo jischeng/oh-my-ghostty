@@ -916,6 +916,7 @@ struct AgentHistoryInspectorTests {
             .codex: "'codex' 'fork' 'id-123'",
             .pi: "'pi' '--fork' 'id-123'",
             .qoder: "'qodercli' '--resume' 'id-123' '--fork-session'",
+            .qodercn: "'qoderclicn' '--resume' 'id-123' '--fork-session'",
         ]
         for agent in SupportedAgent.allCases {
             let entry = try session(agent)

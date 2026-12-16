@@ -397,8 +397,9 @@ private final class SplitDividersOverlayView: NSView {
     override var isFlipped: Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
         for subview in subviews.reversed() where !subview.isHidden {
-            let local = convert(point, to: subview)
             if let hit = subview.hitTest(local) {
                 return hit
             }

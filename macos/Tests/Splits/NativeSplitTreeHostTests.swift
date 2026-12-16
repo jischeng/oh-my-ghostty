@@ -246,6 +246,13 @@ struct NativeSplitTreeHostTests {
         )
 
         let divider = try #require(container.dividerViews[SplitDividerPath(steps: [])])
+        // Hit-testing on the divider itself (in container superview coordinates) must return the divider,
+        // while points away from the divider (including 2 * divider.minX) must pass through to leaves.
+        let centerHit = container.hitTest(CGPoint(x: divider.frame.midX, y: divider.frame.midY))
+        #expect(centerHit === divider)
+        let phantomDoubleOffsetHit = container.hitTest(CGPoint(x: min(container.bounds.maxX - 1, divider.frame.minX * 2 + 2), y: divider.frame.midY))
+        #expect(phantomDoubleOffsetHit !== divider)
+
         divider.simulateDrag(to: CGPoint(x: 200, y: 300), ended: false)
         divider.simulateDrag(to: CGPoint(x: 600, y: 300), ended: true)
         divider.simulateDoubleClick()
@@ -253,6 +260,19 @@ struct NativeSplitTreeHostTests {
         #expect(events == ["began", "resize", "resize", "ended"])
         #expect(lastRatio == 0.75)
         #expect(equalizedCount == 1)
+
+        // After updating the tree to a new ratio, hit-testing must track the moved divider frame.
+        let resizedTree = try tree.replacing(node: divider.node, with: divider.node.resizing(to: 0.3))
+        container.update(
+            tree: resizedTree,
+            dividerColor: .separatorColor,
+            action: { _ in },
+            onEqualize: { _ in },
+            makeLeafView: { _, _ in AnyView(EmptyView()) }
+        )
+        let movedDivider = try #require(container.dividerViews[SplitDividerPath(steps: [])])
+        #expect(container.hitTest(CGPoint(x: movedDivider.frame.midX, y: movedDivider.frame.midY)) === movedDivider)
+        #expect(container.hitTest(CGPoint(x: movedDivider.frame.minX * 2 + 2, y: movedDivider.frame.midY)) !== movedDivider)
     }
 
     private func enclosingScrollView(of view: NSView) -> SurfaceScrollView? {

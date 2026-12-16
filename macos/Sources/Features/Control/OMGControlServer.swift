@@ -2,19 +2,37 @@ import Foundation
 import OSLog
 
 /// One accepted control-plane client. All socket work happens on the
-/// server's serial queue; `send`, `close` and `onClose` are safe from any
-/// thread.
+/// server's serial queue; `send`, `sendEvent`, `close` and `onClose` are safe
+/// from any thread.
 final class OMGControlConnection: @unchecked Sendable {
+    /// Connected peer's PID read via `LOCAL_PEERPID` at accept time (0 if unavailable).
+    let peerPID: pid_t
+
     private let fd: Int32
     private let queue: DispatchQueue
-    private var source: DispatchSourceRead?
+    private var readSource: DispatchSourceRead?
+    private var writeSource: DispatchSourceWrite?
+    private var writeSourceSuspended = false
     private var framer = OMGControlLineFramer()
+    private var sendQueue: OMGControlSendQueue
+    private var activeWriteLine: Data?
+    private var activeWriteOffset = 0
+    private var closeWhenDrained = false
     private var closeHandlers: [@Sendable () -> Void] = []
+    private var finishedHandler: ((OMGControlConnection) -> Void)?
+    private var remainingCancels = 0
     private var isClosed = false
 
-    fileprivate init(fd: Int32, queue: DispatchQueue) {
+    fileprivate init(
+        fd: Int32,
+        peerPID: pid_t,
+        queue: DispatchQueue,
+        sendQueueLimits: OMGControlSendQueueLimits = .default
+    ) {
         self.fd = fd
+        self.peerPID = peerPID
         self.queue = queue
+        self.sendQueue = OMGControlSendQueue(limits: sendQueueLimits)
     }
 
     /// Queue-confined. `receive` gets each complete frame; `finished` runs
@@ -23,6 +41,7 @@ final class OMGControlConnection: @unchecked Sendable {
         receive: @escaping (Data, OMGControlConnection) -> Void,
         finished: @escaping (OMGControlConnection) -> Void
     ) {
+        finishedHandler = finished
         let descriptor = fd
         let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
         source.setEventHandler { [weak self] in
@@ -37,16 +56,12 @@ final class OMGControlConnection: @unchecked Sendable {
             }
             for frame in frames where !self.isClosed { receive(frame, self) }
         }
-        // Strong on purpose: the close handlers must run even when the server
+        // Strong on purpose: close handlers must run even when the server
         // has already dropped this connection. Cancellation ends the cycle.
         source.setCancelHandler { [self] in
-            Darwin.close(descriptor)
-            let handlers = closeHandlers
-            closeHandlers = []
-            handlers.forEach { $0() }
-            finished(self)
+            completeOneSourceCancel()
         }
-        self.source = source
+        self.readSource = source
         source.resume()
     }
 
@@ -54,15 +69,101 @@ final class OMGControlConnection: @unchecked Sendable {
     fileprivate func closeOnQueue() {
         guard !isClosed else { return }
         isClosed = true
-        source?.cancel()
-        source = nil
+        sendQueue.removeAll()
+        activeWriteLine = nil
+        activeWriteOffset = 0
+
+        let activeRead = readSource
+        let activeWrite = writeSource
+        readSource = nil
+        writeSource = nil
+
+        remainingCancels = (activeRead != nil ? 1 : 0) + (activeWrite != nil ? 1 : 0)
+        if remainingCancels == 0 {
+            finalizeCloseOnQueue()
+            return
+        }
+        activeRead?.cancel()
+        if let activeWrite {
+            if writeSourceSuspended {
+                writeSourceSuspended = false
+                activeWrite.resume()
+            }
+            activeWrite.cancel()
+        }
     }
 
-    /// Writes one frame. A peer that cannot take a small reply is dropped.
+    private func completeOneSourceCancel() {
+        remainingCancels -= 1
+        if remainingCancels <= 0 {
+            finalizeCloseOnQueue()
+        }
+    }
+
+    private func finalizeCloseOnQueue() {
+        Darwin.close(fd)
+        let handlers = closeHandlers
+        closeHandlers = []
+        handlers.forEach { $0() }
+        let finished = finishedHandler
+        finishedHandler = nil
+        finished?(self)
+    }
+
+    /// Enqueues a priority frame (response or server request).
+    /// Responses and server requests are never dropped; the connection is only
+    /// closed if the 32 MiB hard limit is exceeded or the socket errors.
     func send(_ frame: Data) {
         queue.async { [self] in
             guard !isClosed else { return }
-            if !OMGControlSocket.writeAll(fd, frame + [0x0A]) { closeOnQueue() }
+            var line = frame
+            line.append(0x0A)
+            guard sendQueue.enqueuePriority(line) else {
+                closeOnQueue()
+                return
+            }
+            flushWritesOnQueue()
+        }
+    }
+
+    /// Enqueues an event notification frame onto the bounded event channel with
+    /// optional coalescing and per-subscription overflow tracking.
+    func sendEvent(
+        _ frame: Data,
+        subscription: String?,
+        seq: UInt64,
+        coalesceKey: OMGControlSendQueue.CoalesceKey?
+    ) {
+        queue.async { [self] in
+            guard !isClosed else { return }
+            var line = frame
+            line.append(0x0A)
+            let result = sendQueue.enqueueEvent(
+                line,
+                subscription: subscription,
+                seq: seq,
+                coalesceKey: coalesceKey
+            )
+            if result != .overflowDropped {
+                flushWritesOnQueue()
+            }
+        }
+    }
+
+    /// Updates the connection's send queue limits (primarily for testing).
+    func configureSendQueueLimits(_ limits: OMGControlSendQueueLimits) {
+        queue.async { [self] in
+            guard !isClosed else { return }
+            sendQueue.limits = limits
+        }
+    }
+
+    /// Closes the connection once all queued frames have been flushed.
+    func closeAfterFlush() {
+        queue.async { [self] in
+            guard !isClosed else { return }
+            closeWhenDrained = true
+            flushWritesOnQueue()
         }
     }
 
@@ -75,6 +176,79 @@ final class OMGControlConnection: @unchecked Sendable {
         queue.async { [self] in
             if isClosed { handler() } else { closeHandlers.append(handler) }
         }
+    }
+
+    // MARK: - Writable-Event-Driven Flushing
+
+    private func flushWritesOnQueue() {
+        guard !isClosed else { return }
+        while true {
+            if activeWriteLine == nil {
+                activeWriteLine = sendQueue.dequeueNext()
+                activeWriteOffset = 0
+            }
+            guard let line = activeWriteLine else {
+                suspendWriteSourceOnQueue()
+                if closeWhenDrained {
+                    closeOnQueue()
+                }
+                return
+            }
+
+            let writeResult: Int = line.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return 0 }
+                let remaining = line.count - activeWriteOffset
+                return Darwin.write(fd, base.advanced(by: activeWriteOffset), remaining)
+            }
+
+            if writeResult > 0 {
+                activeWriteOffset += writeResult
+                if activeWriteOffset >= line.count {
+                    activeWriteLine = nil
+                    activeWriteOffset = 0
+                }
+                continue
+            }
+
+            if writeResult < 0 {
+                let err = errno
+                if err == EINTR { continue }
+                if err == EAGAIN || err == EWOULDBLOCK {
+                    armWriteSourceOnQueue()
+                    return
+                }
+            }
+
+            // Broken pipe / reset / unrecoverable socket write error.
+            closeOnQueue()
+            return
+        }
+    }
+
+    private func armWriteSourceOnQueue() {
+        if let existing = writeSource {
+            if writeSourceSuspended {
+                writeSourceSuspended = false
+                existing.resume()
+            }
+            return
+        }
+        let source = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in
+            self?.flushWritesOnQueue()
+        }
+        source.setCancelHandler { [self] in
+            completeOneSourceCancel()
+        }
+        writeSource = source
+        writeSourceSuspended = false
+        source.resume()
+    }
+
+    private func suspendWriteSourceOnQueue() {
+        guard let existing = writeSource, !writeSourceSuspended else { return }
+        writeSourceSuspended = true
+        existing.suspend()
     }
 }
 
@@ -95,10 +269,15 @@ final class OMGControlServer: @unchecked Sendable {
     private static let logger = Logger(subsystem: "com.jischeng.omg", category: "control")
 
     private let queue = DispatchQueue(label: "com.jischeng.omg.control")
+    private let sendQueueLimits: OMGControlSendQueueLimits
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
     private var connections: [ObjectIdentifier: OMGControlConnection] = [:]
     private var boundPath: String?
+
+    init(sendQueueLimits: OMGControlSendQueueLimits = .default) {
+        self.sendQueueLimits = sendQueueLimits
+    }
 
     var activeConnectionCount: Int {
         queue.sync { connections.count }
@@ -172,7 +351,15 @@ final class OMGControlServer: @unchecked Sendable {
             _ = fcntl(fd, F_SETFL, O_NONBLOCK)
             var enabled: Int32 = 1
             _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
-            let connection = OMGControlConnection(fd: fd, queue: queue)
+            var sendLowWater: Int32 = 1
+            _ = setsockopt(fd, SOL_SOCKET, SO_SNDLOWAT, &sendLowWater, socklen_t(MemoryLayout<Int32>.size))
+            let peerPID = OMGControlSocket.peerPID(fd) ?? 0
+            let connection = OMGControlConnection(
+                fd: fd,
+                peerPID: peerPID,
+                queue: queue,
+                sendQueueLimits: sendQueueLimits
+            )
             connections[ObjectIdentifier(connection)] = connection
             connection.resume(receive: handler) { [weak self] finished in
                 self?.connections.removeValue(forKey: ObjectIdentifier(finished))

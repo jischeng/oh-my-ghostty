@@ -32,7 +32,8 @@ enum NativeTabContextMenu {
     static func make(
         for tab: TerminalController,
         host: TerminalController,
-        style: TerminalTabPresentationResolver.Style = .inbox
+        style: TerminalTabPresentationResolver.Style = .inbox,
+        extensionProvider: ExtensionTabDecorationProvider = .shared
     ) -> NSMenu {
         let strings = ChromeStrings.current
         let workspaces = tab.workspaceCoordinator.store.workspaces
@@ -87,6 +88,16 @@ enum NativeTabContextMenu {
                 tab?.closeTab(nil)
             },
         ])
+        let extensionItems = extensionProvider.menuItems()
+        if !extensionItems.isEmpty {
+            entries.append(.separator)
+            for item in extensionItems {
+                entries.append(.action(item.title, symbol: item.icon) { [weak tab] in
+                    guard let tab else { return }
+                    extensionProvider.invokeMenuAction(item, tab: tab)
+                })
+            }
+        }
         return NativeActionMenu.make(entries)
     }
 }

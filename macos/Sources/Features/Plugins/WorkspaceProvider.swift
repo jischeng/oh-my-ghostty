@@ -1214,7 +1214,7 @@ struct SSHPlugin: Sendable {
         id: pluginID,
         version: "0.5.0",
         executable: "builtin",
-        capabilities: [.terminalEvents, .tabMetadata, .tabIcon, .inspectorPane],
+        capabilities: [.events, .slots],
         minimumHostVersion: "0.1.0"
     )
 

@@ -1,0 +1,193 @@
+{
+  "schema_version": 1,
+  "valid_frames": [
+    {
+      "name": "v1_ping_request",
+      "kind": "request",
+      "id_number": 1,
+      "method": "ping",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+    },
+    {
+      "name": "v1_request_string_id",
+      "kind": "request",
+      "id_string": "req-42",
+      "method": "pane.list",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":\"req-42\",\"method\":\"pane.list\",\"params\":{\"all_workspaces\":true}}"
+    },
+    {
+      "name": "v2_client_hello_request",
+      "kind": "request",
+      "id_number": 1,
+      "method": "client.hello",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"client.hello\",\"params\":{\"protocol\":{\"min\":2,\"max\":2},\"client\":{\"kind\":\"lua\",\"name\":\"omg-lua\",\"version\":\"0.27.0\",\"instance\":\"user\"},\"capabilities\":[\"events\",\"actions\",\"ui.prompt\",\"layer\",\"slots\"],\"features\":[\"server_requests\",\"cancel\"]}}"
+    },
+    {
+      "name": "v2_client_hello_welcome_response",
+      "kind": "response",
+      "id_number": 1,
+      "is_error": false,
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocol\":2,\"principal\":{\"kind\":\"user\"},\"granted\":[\"events\",\"actions\",\"ui.prompt\",\"layer\",\"slots\"],\"host\":{\"app_version\":\"0.27.0\",\"channel\":\"release\"},\"limits\":{\"max_frame_bytes\":1048576,\"max_pending_events\":4096}}}"
+    },
+    {
+      "name": "v2_client_ready_request",
+      "kind": "request",
+      "id_number": 2,
+      "method": "client.ready",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"client.ready\",\"params\":{\"generation\":3}}"
+    },
+    {
+      "name": "v2_client_bye_request",
+      "kind": "request",
+      "id_number": 3,
+      "method": "client.bye",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"client.bye\",\"params\":{\"reason\":\"shutdown\"}}"
+    },
+    {
+      "name": "v2_api_list_request",
+      "kind": "request",
+      "id_number": 4,
+      "method": "api.list",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"api.list\"}"
+    },
+    {
+      "name": "v2_api_describe_request",
+      "kind": "request",
+      "id_number": 5,
+      "method": "api.describe",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"api.describe\",\"params\":{\"name\":\"events.subscribe\"}}"
+    },
+    {
+      "name": "v2_events_subscribe_request",
+      "kind": "request",
+      "id_number": 7,
+      "method": "events.subscribe",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"events.subscribe\",\"params\":{\"topics\":[\"pane.title_changed\",\"pane.command_finished\",\"tab.activity_changed\"],\"filter\":{\"tab_id\":\"tab-1\"},\"snapshot\":true}}"
+    },
+    {
+      "name": "v2_events_subscribe_response",
+      "kind": "response",
+      "id_number": 7,
+      "is_error": false,
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"subscription\":\"s1\",\"seq\":120,\"snapshot\":{\"tabs\":[]}}}"
+    },
+    {
+      "name": "v2_events_unsubscribe_request",
+      "kind": "request",
+      "id_number": 8,
+      "method": "events.unsubscribe",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"events.unsubscribe\",\"params\":{\"subscription\":\"s1\"}}"
+    },
+    {
+      "name": "v2_events_snapshot_request",
+      "kind": "request",
+      "id_number": 9,
+      "method": "events.snapshot",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"events.snapshot\",\"params\":{\"subscription\":\"s1\"}}"
+    },
+    {
+      "name": "v2_event_notification",
+      "kind": "notification",
+      "method": "event",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"subscription\":\"s1\",\"seq\":121,\"topic\":\"pane.title_changed\",\"ts_ms\":1765278000000,\"data\":{\"pane_id\":\"p1\",\"tab_id\":\"t1\",\"title\":\"vim\"}}}"
+    },
+    {
+      "name": "v2_events_overflow_notification",
+      "kind": "notification",
+      "method": "events.overflow",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"method\":\"events.overflow\",\"params\":{\"subscription\":\"s1\",\"dropped\":42,\"last_seq\":500}}"
+    },
+    {
+      "name": "v2_cancel_notification",
+      "kind": "notification",
+      "method": "$/cancel",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"method\":\"$/cancel\",\"params\":{\"id\":7}}"
+    },
+    {
+      "name": "v2_server_request_action_invoke",
+      "kind": "request",
+      "id_string": "srv-1",
+      "method": "action.invoke",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":\"srv-1\",\"method\":\"action.invoke\",\"params\":{\"action\":\"open_project\",\"ctx\":{\"origin\":\"palette\"}}}"
+    },
+    {
+      "name": "v2_error_response_capability_denied",
+      "kind": "response",
+      "id_number": 10,
+      "is_error": true,
+      "error_code": -32010,
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":10,\"error\":{\"code\":-32010,\"message\":\"Capability pane.read not granted\"}}"
+    },
+    {
+      "name": "v2_error_response_protocol_incompatible",
+      "kind": "response",
+      "id_number": 11,
+      "is_error": true,
+      "error_code": -32011,
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":11,\"error\":{\"code\":-32011,\"message\":\"Incompatible protocol version range\"}}"
+    },
+    {
+      "name": "v2_error_response_cancelled",
+      "kind": "response",
+      "id_number": 12,
+      "is_error": true,
+      "error_code": -32012,
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":12,\"error\":{\"code\":-32012,\"message\":\"Request cancelled\"}}"
+    },
+    {
+      "name": "v1_pane_event_notification",
+      "kind": "notification",
+      "method": "pane.event",
+      "ndjson": "{\"jsonrpc\":\"2.0\",\"method\":\"pane.event\",\"params\":{\"event\":\"command_finished\",\"pane_id\":\"p1\",\"exit_code\":0}}"
+    }
+  ],
+  "invalid_frames": [
+    {
+      "name": "malformed_json",
+      "raw_line": "{\"jsonrpc\":\"2.0\",\"id\":1,",
+      "expected_error_kind": "parse_error",
+      "expected_error_code": -32700
+    },
+    {
+      "name": "wrong_jsonrpc_version",
+      "raw_line": "{\"jsonrpc\":\"1.0\",\"id\":1,\"method\":\"ping\"}",
+      "expected_error_kind": "invalid_request",
+      "expected_error_code": -32600
+    },
+    {
+      "name": "missing_jsonrpc_field",
+      "raw_line": "{\"id\":1,\"method\":\"ping\"}",
+      "expected_error_kind": "invalid_request",
+      "expected_error_code": -32600
+    },
+    {
+      "name": "empty_object",
+      "raw_line": "{\"jsonrpc\":\"2.0\"}",
+      "expected_error_kind": "invalid_request",
+      "expected_error_code": -32600
+    },
+    {
+      "name": "response_missing_id",
+      "raw_line": "{\"jsonrpc\":\"2.0\",\"result\":{\"ok\":true}}",
+      "expected_error_kind": "invalid_request",
+      "expected_error_code": -32600
+    },
+    {
+      "name": "response_both_result_and_error",
+      "raw_line": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true},\"error\":{\"code\":-32000,\"message\":\"fail\"}}",
+      "expected_error_kind": "invalid_request",
+      "expected_error_code": -32600
+    },
+    {
+      "name": "request_non_object_params",
+      "raw_line": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"params\":[1,2,3]}",
+      "expected_error_kind": "invalid_params",
+      "expected_error_code": -32602
+    },
+    {
+      "name": "oversize_frame",
+      "oversize_bytes": 1048577,
+      "expected_error_kind": "frame_too_large"
+    }
+  ]
+}

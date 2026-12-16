@@ -130,6 +130,9 @@ def component_targets(app):
     cli_bin = app / "Contents/Resources/bin/omg"
     if cli_bin.is_file() and not cli_bin.is_symlink():
         targets.append((cli_bin, "com.jischeng.omg.cli"))
+    lua_bin = app / "Contents/Resources/bin/omg-lua"
+    if lua_bin.is_file() and not lua_bin.is_symlink():
+        targets.append((lua_bin, "com.jischeng.omg.lua"))
     return targets
 
 

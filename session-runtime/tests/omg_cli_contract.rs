@@ -13,8 +13,9 @@ use omg_session_runtime::omg_cli::{
     format::parse_duration_ms,
     protocol::{error_code, RpcRequest},
     transport::{
-        bundle_identifier_for_channel, channel_for_bundle_identifier, compute_socket_path,
-        normalize_channel, support_directory_name, MAX_SUN_PATH_BYTES,
+        bundle_identifier_for_channel, channel_for_bundle_identifier, compute_init_lua_path,
+        compute_socket_path, config_directory_name, normalize_channel, support_directory_name,
+        MAX_SUN_PATH_BYTES,
     },
     EXIT_ERR, EXIT_OK, EXIT_TIMEOUT, EXIT_UNAVAILABLE, EXIT_USAGE,
 };
@@ -606,4 +607,526 @@ fn exit_codes_for_unavailable_usage_install_cli_and_in_process_modules() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(EXIT_OK));
+}
+
+#[test]
+fn config_path_matches_channel_isolated_settings_directories() {
+    assert_eq!(config_directory_name("release"), "oh-my-ghostty");
+    assert_eq!(config_directory_name("debug"), "oh-my-ghostty-dev");
+    assert_eq!(
+        config_directory_name("debug-workspace"),
+        "oh-my-ghostty-dev-workspace"
+    );
+    assert_eq!(config_directory_name("debug-pty"), "oh-my-ghostty-dev-pty");
+
+    let home = Path::new("/Users/tester");
+    assert_eq!(
+        compute_init_lua_path("release", home),
+        PathBuf::from("/Users/tester/.config/oh-my-ghostty/init.lua")
+    );
+    assert_eq!(
+        compute_init_lua_path("debug", home),
+        PathBuf::from("/Users/tester/.config/oh-my-ghostty-dev/init.lua")
+    );
+    assert_eq!(
+        compute_init_lua_path("debug-workspace", home),
+        PathBuf::from("/Users/tester/.config/oh-my-ghostty-dev-workspace/init.lua")
+    );
+    assert_eq!(
+        compute_init_lua_path("debug-pty", home),
+        PathBuf::from("/Users/tester/.config/oh-my-ghostty-dev-pty/init.lua")
+    );
+
+    let out = Command::new(omg_bin())
+        .env("HOME", "/Users/tester")
+        .args(["--channel", "debug", "config", "path"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "/Users/tester/.config/oh-my-ghostty-dev/init.lua"
+    );
+
+    let out = Command::new(omg_bin())
+        .env("HOME", "/Users/tester")
+        .args(["--channel", "debug-pty", "--json", "config", "path"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["channel"], json!("debug-pty"));
+    assert_eq!(
+        v["path"],
+        json!("/Users/tester/.config/oh-my-ghostty-dev-pty/init.lua")
+    );
+}
+
+#[test]
+fn contract_config_check_reload_status_and_do() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = std::env::temp_dir().join(format!("omg-lua-cli-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    // Fake omg-lua binary that echoes its argv and supports failing on "bad.lua".
+    let fake_lua = tmp.join("omg-lua");
+    std::fs::write(
+        &fake_lua,
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"check\" ] && echo \"$2\" | grep -q 'bad.lua'; then\n\
+           echo 'bad.lua:3: syntax error' >&2\n\
+           exit 1\n\
+         fi\n\
+         printf 'ARGS:'\n\
+         for a in \"$@\"; do printf ' [%s]' \"$a\"; done\n\
+         printf '\\n'\n",
+    )
+    .unwrap();
+    let mut perms = std::fs::metadata(&fake_lua).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&fake_lua, perms).unwrap();
+
+    let srv = MockControlServer::start("config-rpc", |req, stream| match req.method.as_str() {
+        "config.reload" => write_result(stream, req, json!({ "ok": true, "generation": 4 })),
+        "config.status" => write_result(
+            stream,
+            req,
+            json!({
+                "state": "running",
+                "generation": 4,
+                "config_path": "/Users/tester/.config/oh-my-ghostty/init.lua",
+                "last_error": null
+            }),
+        ),
+        "api.list" => write_result(
+            stream,
+            req,
+            json!({
+                "protocol": 2,
+                "methods": [
+                    { "name": "config.reload", "family": "config", "capability": null, "summary": "Reload Lua config", "cancellable": false }
+                ],
+                "events": [],
+                "capabilities": []
+            }),
+        ),
+        "keymap.check" => write_result(
+            stream,
+            req,
+            json!({
+                "ok": true,
+                "conflicts": [],
+                "unknown_actions": [],
+                "warnings": []
+            }),
+        ),
+        other => write_error(stream, req, -32601, &format!("unexpected {other}"), None),
+    });
+
+    // Offline `omg config check` (ok)
+    let good_cfg = tmp.join("init.lua");
+    std::fs::write(&good_cfg, "return {}\n").unwrap();
+    let out = srv.run_omg(
+        &["--json", "config", "check", good_cfg.to_str().unwrap()],
+        &[("OMG_LUA_BIN", fake_lua.to_str().unwrap())],
+    );
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["ok"], json!(true));
+    assert!(v["stdout"]
+        .as_str()
+        .unwrap()
+        .contains(&format!("[check] [{}]", good_cfg.display())));
+
+    // Offline `omg config check` (error)
+    let bad_cfg = tmp.join("bad.lua");
+    std::fs::write(&bad_cfg, "broken(\n").unwrap();
+    let out = srv.run_omg(
+        &["config", "check", bad_cfg.to_str().unwrap()],
+        &[("OMG_LUA_BIN", fake_lua.to_str().unwrap())],
+    );
+    assert_eq!(out.status.code(), Some(EXIT_ERR));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("bad.lua:3: syntax error"));
+
+    // Live `omg config check --live`
+    let out = srv.run_omg(
+        &[
+            "--json",
+            "config",
+            "check",
+            good_cfg.to_str().unwrap(),
+            "--live",
+        ],
+        &[("OMG_LUA_BIN", fake_lua.to_str().unwrap())],
+    );
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["ok"], json!(true));
+    assert_eq!(v["live"]["config_status"]["generation"], json!(4));
+    assert_eq!(v["live"]["api_method_count"], json!(1));
+    assert_eq!(v["live"]["keymap_check"]["ok"], json!(true));
+
+    // `omg config reload`
+    let out = srv.run_omg(&["config", "reload"], &[]);
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("reloaded (generation 4)"));
+
+    // `omg config status --json`
+    let out = srv.run_omg(&["--json", "config", "status"], &[]);
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["state"], json!("running"));
+    assert_eq!(v["generation"], json!(4));
+
+    // `omg do <script> --action <name> arg1 arg2`
+    let out = srv.run_omg(
+        &["do", "script.lua", "--action", "deploy", "prod", "--dry"],
+        &[("OMG_LUA_BIN", fake_lua.to_str().unwrap())],
+    );
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let expected = format!(
+        "ARGS: [run] [script.lua] [--action] [deploy] [--socket] [{}] [--] [prod] [--dry]",
+        srv.socket_path.display()
+    );
+    assert_eq!(stdout.trim(), expected);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn contract_api_list_describe_and_call() {
+    let srv = MockControlServer::start("api-rpc", |req, stream| match req.method.as_str() {
+        "api.list" => write_result(
+            stream,
+            req,
+            json!({
+                "protocol": 2,
+                "methods": [
+                    { "name": "pane.list", "family": "pane", "capability": null, "summary": "List panes", "cancellable": false }
+                ],
+                "events": [],
+                "capabilities": []
+            }),
+        ),
+        "api.describe" => write_result(
+            stream,
+            req,
+            json!({
+                "kind": "method",
+                "method": { "name": "pane.list", "family": "pane", "capability": null, "summary": "List panes", "cancellable": false }
+            }),
+        ),
+        "ping" => write_result(stream, req, json!({ "ok": true, "echo": req.params })),
+        other => write_error(stream, req, -32601, &format!("unexpected {other}"), None),
+    });
+
+    let out = srv.run_omg(&["api", "list", "--family", "pane"], &[]);
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("pane.list\tpane\t-\tList panes"));
+
+    let out = srv.run_omg(&["api", "describe", "pane.list"], &[]);
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["kind"], json!("method"));
+    assert_eq!(v["method"]["name"], json!("pane.list"));
+
+    let out = srv.run_omg(&["api", "call", "ping", r#"{"hello":"world"}"#], &[]);
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["ok"], json!(true));
+    assert_eq!(v["echo"], json!({ "hello": "world" }));
+
+    // Invalid JSON params -> EXIT_USAGE
+    let out = srv.run_omg(&["api", "call", "ping", "{bad-json"], &[]);
+    assert_eq!(out.status.code(), Some(EXIT_USAGE));
+
+    let reqs = srv.requests();
+    assert_eq!(reqs.len(), 3);
+    assert_eq!(reqs[0].method, "api.list");
+    assert_eq!(reqs[0].params, Some(json!({ "family": "pane" })));
+    assert_eq!(reqs[1].method, "api.describe");
+    assert_eq!(reqs[1].params, Some(json!({ "name": "pane.list" })));
+    assert_eq!(reqs[2].method, "ping");
+}
+
+#[test]
+fn contract_v2_events_handshakes_subscribes_and_streams() {
+    let nonce = omg_session_runtime::record::nonce().unwrap_or_else(|_| "0".into());
+    let short_nonce = &nonce[..8.min(nonce.len())];
+    let dir = PathBuf::from(format!(
+        "/tmp/omg-t-v2ev-{}-{short_nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket_path = dir.join("v1.sock");
+    let listener = UnixListener::bind(&socket_path).unwrap();
+
+    let recorded: Arc<Mutex<Vec<RpcRequest>>> = Arc::new(Mutex::new(Vec::new()));
+    let recorded_srv = Arc::clone(&recorded);
+
+    let handle = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let mut reader = BufReader::new(stream);
+
+        // 1. Expect client.hello
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let hello: RpcRequest = serde_json::from_str(line.trim()).unwrap();
+        recorded_srv.lock().unwrap().push(hello.clone());
+        write_result(
+            &mut writer,
+            &hello,
+            json!({
+                "protocol": 2,
+                "principal": { "kind": "user" },
+                "granted": ["events"],
+                "host": { "app_version": "0.27.0", "channel": "release" },
+                "limits": { "max_frame_bytes": 1048576, "max_pending_events": 4096 }
+            }),
+        );
+
+        // 2. Expect events.subscribe
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let sub: RpcRequest = serde_json::from_str(line.trim()).unwrap();
+        recorded_srv.lock().unwrap().push(sub.clone());
+        write_result(
+            &mut writer,
+            &sub,
+            json!({ "subscription": "s1", "seq": 10 }),
+        );
+
+        // 3. Emit one event notification and one overflow notification, then close.
+        let ev = json!({
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "subscription": "s1",
+                "seq": 11,
+                "topic": "pane.title_changed",
+                "ts_ms": 1765278000000u64,
+                "data": { "pane_id": "p1", "title": "vim" }
+            }
+        });
+        writer
+            .write_all(format!("{}\n", serde_json::to_string(&ev).unwrap()).as_bytes())
+            .unwrap();
+
+        let overflow = json!({
+            "jsonrpc": "2.0",
+            "method": "events.overflow",
+            "params": {
+                "subscription": "s1",
+                "dropped": 3,
+                "last_seq": 14
+            }
+        });
+        writer
+            .write_all(format!("{}\n", serde_json::to_string(&overflow).unwrap()).as_bytes())
+            .unwrap();
+    });
+
+    let out = Command::new(omg_bin())
+        .env("OMG_CONTROL_SOCKET", &socket_path)
+        .args([
+            "events",
+            "--topic",
+            "pane.title_changed",
+            "--topic",
+            "config.reloaded",
+        ])
+        .output()
+        .unwrap();
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("1765278000000\t#11\tpane.title_changed\t"));
+    assert!(stdout.contains("\"title\":\"vim\""));
+    assert!(stdout.contains("overflow\tsubscription=s1\tdropped=3\tlast_seq=14"));
+
+    let reqs = recorded.lock().unwrap();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0].method, "client.hello");
+    assert_eq!(
+        reqs[0].params.as_ref().unwrap()["protocol"],
+        json!({ "min": 2, "max": 2 })
+    );
+    assert_eq!(reqs[1].method, "events.subscribe");
+    assert_eq!(
+        reqs[1].params.as_ref().unwrap()["topics"],
+        json!(["pane.title_changed", "config.reloaded"])
+    );
+}
+
+#[test]
+fn contract_keymap_and_config_check_live_conflicts() {
+    let nonce = omg_session_runtime::record::nonce().unwrap_or_else(|_| "0".into());
+    let short_nonce = &nonce[..8.min(nonce.len())];
+    let tmp = PathBuf::from(format!(
+        "/tmp/omg-t-km-{}-{short_nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    let fake_lua = tmp.join("fake-omg-lua.sh");
+    std::fs::write(&fake_lua, "#!/bin/sh\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&fake_lua).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&fake_lua, perms).unwrap();
+    }
+
+    let good_cfg = tmp.join("init.lua");
+    std::fs::write(&good_cfg, "return {}\n").unwrap();
+
+    let srv = MockControlServer::start("keymap-rpc", |req, stream| match req.method.as_str() {
+        "keymap.list" => write_result(
+            stream,
+            req,
+            json!({
+                "generation": 5,
+                "active_modes": [],
+                "bindings": [
+                    {
+                        "key": "cmd+t",
+                        "action": "my_tab",
+                        "when": "terminal_or_layer",
+                        "passthrough": false,
+                        "source": "init.lua:12",
+                        "source_kind": "lua",
+                        "tier": 2,
+                        "shadowed": false
+                    },
+                    {
+                        "key": "cmd+t",
+                        "action": "new_tab",
+                        "when": "terminal_or_layer",
+                        "passthrough": false,
+                        "source": "ghostty config",
+                        "source_kind": "ghostty",
+                        "tier": 4,
+                        "shadowed": true
+                    },
+                    {
+                        "key": "cmd+k",
+                        "callback_id": "kb_1",
+                        "when": "any",
+                        "passthrough": true,
+                        "source": "init.lua:20",
+                        "source_kind": "lua",
+                        "tier": 2,
+                        "shadowed": false
+                    }
+                ],
+                "modes": [
+                    { "name": "resize", "exclusive": true, "source": "init.lua:4" }
+                ]
+            }),
+        ),
+        "keymap.check" => write_result(
+            stream,
+            req,
+            json!({
+                "ok": false,
+                "conflicts": [
+                    {
+                        "key": "cmd+t",
+                        "kind": "shadow",
+                        "winner": { "source": "init.lua:12", "source_kind": "lua", "action": "my_tab" },
+                        "shadowed": { "source": "ghostty config", "source_kind": "ghostty", "action": "new_tab" }
+                    }
+                ],
+                "unknown_actions": [
+                    {
+                        "key": "cmd+shift+x",
+                        "action": "does_not_exist",
+                        "source": "init.lua:30"
+                    }
+                ],
+                "warnings": []
+            }),
+        ),
+        "config.status" => write_result(
+            stream,
+            req,
+            json!({
+                "state": "running",
+                "generation": 5,
+                "config_path": "/Users/tester/.config/oh-my-ghostty/init.lua",
+                "last_error": null
+            }),
+        ),
+        "api.list" => write_result(
+            stream,
+            req,
+            json!({
+                "protocol": 2,
+                "methods": [{ "name": "keymap.list", "family": "keymap" }],
+                "events": [],
+                "capabilities": []
+            }),
+        ),
+        other => write_error(stream, req, -32601, &format!("unexpected {other}"), None),
+    });
+
+    // 1. `omg keymap` human output shows merged bindings, sources, modes, conflicts, and unknown actions
+    let out = srv.run_omg(&["keymap"], &[]);
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stdout.contains("cmd+t\tmy_tab\tterminal_or_layer\tinit.lua:12\tactive"));
+    assert!(stdout.contains("cmd+t\tnew_tab\tterminal_or_layer\tghostty config\tshadowed"));
+    assert!(stdout.contains("cmd+k\tlua:kb_1\tany\tinit.lua:20\tactive"));
+    assert!(stdout.contains("resize\ttrue\tinit.lua:4"));
+    assert!(stdout.contains("conflict: cmd+t (init.lua:12 shadows ghostty config)"));
+    assert!(stderr.contains("unknown action: cmd+shift+x -> does_not_exist (init.lua:30)"));
+
+    // 2. `omg --json keymap`
+    let out = srv.run_omg(&["--json", "keymap"], &[]);
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["generation"], json!(5));
+    assert_eq!(v["bindings"].as_array().unwrap().len(), 3);
+    assert_eq!(v["conflicts"].as_array().unwrap().len(), 1);
+    assert_eq!(v["unknown_actions"].as_array().unwrap().len(), 1);
+
+    // 3. `omg keymap list --mode resize`
+    let out = srv.run_omg(&["--json", "keymap", "list", "--mode", "resize"], &[]);
+    assert_eq!(out.status.code(), Some(EXIT_OK));
+
+    // 4. `omg keymap check` exits non-zero when unknown_actions exist
+    let out = srv.run_omg(&["keymap", "check"], &[]);
+    assert_eq!(out.status.code(), Some(EXIT_ERR));
+    assert!(String::from_utf8_lossy(&out.stdout)
+        .contains("conflict: cmd+t (init.lua:12 shadows ghostty config)"));
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .contains("unknown action: cmd+shift+x -> does_not_exist (init.lua:30)"));
+
+    // 5. `omg config check --live` reports key conflicts and unknown actions and exits non-zero
+    let out = srv.run_omg(
+        &["config", "check", good_cfg.to_str().unwrap(), "--live"],
+        &[("OMG_LUA_BIN", fake_lua.to_str().unwrap())],
+    );
+    assert_eq!(out.status.code(), Some(EXIT_ERR));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stdout.contains("conflicts=1 unknown_actions=1"));
+    assert!(stdout.contains("conflict: cmd+t (init.lua:12 shadows ghostty config)"));
+    assert!(stderr.contains("unknown action: cmd+shift+x -> does_not_exist (init.lua:30)"));
+
+    // Verify `keymap.list` received `{ "mode": "resize" }`
+    let reqs = srv.requests();
+    assert!(reqs
+        .iter()
+        .any(|r| r.method == "keymap.list" && r.params == Some(json!({ "mode": "resize" }))));
+
+    let _ = std::fs::remove_dir_all(&tmp);
 }

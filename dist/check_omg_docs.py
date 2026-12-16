@@ -57,28 +57,38 @@ for relative in required_paths:
     if not (ROOT / relative).exists():
         fail(f"documented path does not exist: {relative}")
 
-protocol_source = (
-    ROOT / "macos/Sources/Features/Plugins/PluginProtocol.swift"
+plugin_host_source = (
+    ROOT / "macos/Sources/Features/Plugins/PluginHost.swift"
 ).read_text()
 plugin_doc = (ROOT / "docs/PLUGIN_DEVELOPMENT.md").read_text()
-match = re.search(r"currentVersion:\s*UInt16\s*=\s*(\d+)", protocol_source)
+match = re.search(r"protocolVersion:\s*UInt16\s*=\s*(\d+)", plugin_host_source)
 if not match:
-    fail("could not read PluginProtocolContract.currentVersion")
-elif f"currentVersion == {match.group(1)}" not in plugin_doc:
+    fail("could not read PluginControlProtocolContract.protocolVersion")
+elif f"protocol == {match.group(1)}" not in plugin_doc:
     fail("Plugin guide does not match current protocol version")
 
 capability_block = re.search(
     r"enum PluginCapability:.*?\{(.*?)\n\}",
-    protocol_source,
+    plugin_host_source,
     re.DOTALL,
 )
 if not capability_block:
     fail("could not read PluginCapability cases")
 else:
-    capabilities = re.findall(r"^\s*case\s+(\w+)\s*$", capability_block.group(1), re.MULTILINE)
-    undocumented = [name for name in capabilities if f"`{name}`" not in plugin_doc]
-    if undocumented:
-        fail(f"Plugin guide is missing capabilities: {', '.join(undocumented)}")
+    capabilities = [
+        raw or ident
+        for ident, raw in re.findall(
+            r'^\s*case\s+(\w+)(?:\s*=\s*"([^"]+)")?\s*$',
+            capability_block.group(1),
+            re.MULTILINE,
+        )
+    ]
+    if not capabilities:
+        fail("could not parse any PluginCapability cases")
+    else:
+        undocumented = [name for name in capabilities if f"`{name}`" not in plugin_doc]
+        if undocumented:
+            fail(f"Plugin guide is missing capabilities: {', '.join(undocumented)}")
 
 release_guide = (ROOT / "docs/RELEASING.md").read_text()
 for required in [

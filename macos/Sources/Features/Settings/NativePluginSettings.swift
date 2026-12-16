@@ -99,6 +99,178 @@ extension NativeSettingsController {
                 }
             )
         }
+
+        thirdPartyPlugins(form)
+    }
+
+    func thirdPartyPlugins(_ form: NativeSettingsForm) {
+        let supervisor = PluginSupervisor.shared
+        let store = supervisor.authorizationStore
+        _ = supervisor.refreshDiscovery()
+
+        form.section(text("Third-Party Lua Plugins", "第三方 Lua 插件"))
+
+        let pluginStatuses = supervisor.allStatuses()
+        if pluginStatuses.isEmpty {
+            form.note(
+                text(
+                    "No third-party manifest v2 plugins discovered in Plugins/<id>/manifest.json.",
+                    "未在 Plugins/<id>/manifest.json 中发现第三方 manifest v2 插件。"
+                )
+            )
+        }
+
+        for status in pluginStatuses {
+            let manifest = status.plugin.manifest
+            let pluginID = manifest.id
+            let stateText = formatThirdPartyPluginState(status)
+            let subtitle = "v\(manifest.version) · \(stateText)"
+
+            var headerControls: [NSView] = []
+            if status.disabledByCrash {
+                let reEnableButton = SettingsActionButton(text("Re-enable", "重新启用")) { [weak self] in
+                    do {
+                        try supervisor.reEnablePlugin(pluginID)
+                        self?.select(.advanced)
+                    } catch {
+                        self?.showError(error)
+                    }
+                }
+                headerControls.append(reEnableButton)
+            }
+            let enableSwitch = SettingsSwitch(value: status.enabled && !status.disabledByCrash) { [weak self] on in
+                do {
+                    try supervisor.setPluginEnabled(on, pluginID: pluginID)
+                    self?.select(.advanced)
+                } catch {
+                    self?.showError(error)
+                }
+            }
+            headerControls.append(enableSwitch)
+            let headerStack = NSStackView(views: headerControls)
+            headerStack.spacing = 10
+            form.row(pluginID, subtitle: subtitle, control: headerStack)
+
+            let granted = store.grantedCapabilities(for: manifest)
+            for capability in manifest.capabilities {
+                let isGranted = granted.contains(capability)
+                if capability == .processExec {
+                    let capSubtitle = text(
+                        "Equivalent to full trust — requires separate confirmation.",
+                        "等同完全信任 — 需单独确认。"
+                    )
+                    let execSwitch = SettingsSwitch(value: isGranted) { [weak self] on in
+                        guard let self else { return }
+                        if on {
+                            let warning = self.text(
+                                PluginAuthorizationStore.fullTrustWarningEnglish,
+                                PluginAuthorizationStore.fullTrustWarningChinese
+                            )
+                            self.confirm(warning) { [weak self] in
+                                do {
+                                    try store.grantProcessExecWithFullTrustConfirmation(
+                                        for: manifest,
+                                        confirmedFullTrust: true
+                                    )
+                                    supervisor.reloadPlugin(pluginID)
+                                    self?.select(.advanced)
+                                } catch {
+                                    self?.showError(error)
+                                }
+                            }
+                            self.select(.advanced)
+                        } else {
+                            do {
+                                try store.revokeCapability(.processExec, for: pluginID)
+                                supervisor.reloadPlugin(pluginID)
+                                self.select(.advanced)
+                            } catch {
+                                self.showError(error)
+                            }
+                        }
+                    }
+                    form.row("  \(capability.rawValue)", subtitle: capSubtitle, control: execSwitch)
+                } else {
+                    let capSubtitle = thirdPartyCapabilitySubtitle(capability)
+                    let capSwitch = SettingsSwitch(value: isGranted) { [weak self] on in
+                        do {
+                            if on {
+                                try store.grantCapability(capability, for: manifest)
+                            } else {
+                                try store.revokeCapability(capability, for: pluginID)
+                            }
+                            supervisor.reloadPlugin(pluginID)
+                        } catch {
+                            self?.showError(error)
+                            self?.select(.advanced)
+                        }
+                    }
+                    form.row("  \(capability.rawValue)", subtitle: capSubtitle, control: capSwitch)
+                }
+            }
+
+            let adopted = Set(store.adoptedBindings(for: pluginID))
+            for binding in store.suggestedBindings(for: manifest) {
+                let bindingSwitch = SettingsSwitch(value: adopted.contains(binding)) { [weak self] on in
+                    do {
+                        try store.setSuggestedBinding(binding, adopted: on, for: manifest)
+                    } catch {
+                        self?.showError(error)
+                        self?.select(.advanced)
+                    }
+                }
+                form.row(
+                    "  \(text("Suggested Binding", "建议快捷键")): \(binding.key)",
+                    subtitle: binding.action,
+                    control: bindingSwitch
+                )
+            }
+        }
+
+        if !supervisor.discoveryFailures.isEmpty {
+            let summary = supervisor.discoveryFailures
+                .map { "\($0.directoryName): \($0.error.localizedDescription)" }
+                .joined(separator: "\n")
+            form.note(summary)
+        }
+    }
+
+    private func formatThirdPartyPluginState(_ status: PluginRuntimeStatus) -> String {
+        if status.disabledByCrash {
+            return text(
+                "Disabled after \(status.crashCount) crashes",
+                "崩溃 \(status.crashCount) 次后已停用"
+            )
+        }
+        switch status.state {
+        case .running:
+            return text("Running", "运行中")
+        case .starting:
+            return text("Starting", "启动中")
+        case .backoff:
+            return text("Restarting after crash (\(status.crashCount))", "崩溃后退避重启（\(status.crashCount)）")
+        case .disabled:
+            return text("Disabled", "已停用")
+        case .idle:
+            return status.enabled ? text("Enabled", "已启用") : text("Off", "未启用")
+        }
+    }
+
+    private func thirdPartyCapabilitySubtitle(_ capability: PluginCapability) -> String {
+        switch capability {
+        case .paneRead:
+            return text("High risk · Default-denied unless granted.", "高风险 · 默认拒绝，需显式授权。")
+        case .paneWrite:
+            return text("High risk · Confirmed on every invocation.", "高风险 · 每次调用均需确认。")
+        case .topologyWrite:
+            return text("Medium risk · Create/close/move tabs & panes.", "中风险 · 创建/关闭/移动标签与分屏。")
+        case .layer:
+            return text("Medium risk · Floating widget layers.", "中风险 · 浮动组件层。")
+        case .events, .actions, .uiPrompt, .slots:
+            return text("Low risk · \(capability.controlCapability.summary)", "低风险 · \(capability.rawValue)")
+        case .processExec:
+            return text("Equivalent to full trust.", "等同完全信任。")
+        }
     }
 
     func buildOMGDoctorSection(_ form: NativeSettingsForm, doctor: OMGDoctorService) {

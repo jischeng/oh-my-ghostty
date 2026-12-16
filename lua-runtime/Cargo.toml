@@ -1,0 +1,17 @@
+[package]
+name = "lua-runtime"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "omg-lua"
+path = "src/main.rs"
+
+[dependencies]
+control-protocol = { path = "../control-protocol" }
+libc = "0.2"
+mlua = { version = "0.10", features = ["lua51", "vendored", "async", "serialize"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "net", "io-util", "time", "process", "sync", "macros", "signal"] }

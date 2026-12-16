@@ -48,21 +48,20 @@ WebView 不是首批架构依赖。它只可能在第三方生态开放后作为
 
 ### 4.1 进程拓扑
 
-宿主为每个已启用插件启动一个受监管子进程。首版不把多个插件装入同一个共享进程，避免一个插件崩溃拖垮其他插件。
+宿主为每个已启用插件启动一个受监管的 `omg-lua` 子进程实例（故障隔离）。不把多个第三方插件装入同一个共享实例，避免一个插件崩溃或内存失控拖垮其他插件。
 
-首版只允许随应用签名和发布的官方插件。第三方可执行代码必须等到系统沙箱、签名校验、安装与升级策略完成后开放。
+第三方扩展只能是运行在 `omg-lua` 沙箱中的 Lua 代码；任意第三方原生可执行文件仍不开放。
 
-独立进程只提供故障隔离，不自动提供安全沙箱。Ghostty 能力授权可以阻止未授权 IPC 调用，但无法单独阻止一个普通子进程读取用户文件或访问网络。
+独立进程只提供故障隔离，不自动提供安全沙箱。Ghostty 能力授权可以阻止未授权 IPC 调用，因此第三方实例在 `omg-lua` 中禁用原始 socket、`io` 与进程 API，并由宿主在控制面再做能力校验。
 
 ### 4.2 Socket
 
-- 每次 Ghostty 启动创建私有运行目录，目录权限为 `0700`。
-- 每个插件使用独立 socket，socket 权限为 `0600`。
-- 路径和一次性随机 nonce 只通过子进程环境传递。
-- 宿主校验连接方 UID、预期 PID 和握手 nonce；未知连接立即关闭。
-- wire format 是 4 字节网络字节序长度加 UTF-8 JSON payload。
-- 单帧上限 1 MiB。队列必须有界；慢消费者不能阻塞 UI 或 terminal I/O。
-- 握手协商协议版本和能力。版本不兼容时拒绝启动，不做猜测性降级。
+- 宿主复用 channel 隔离的共享本地控制面 socket（`<Application Support>/<OMG channel>/control/v1.sock`，路径过长回退 `/tmp/omg-control-<uid>-<channel>/v1.sock`），目录权限 `0700`，socket 权限 `0600`。
+- 一次性随机 token 仅通过受监管子进程环境传递。
+- 宿主校验连接方 UID（`getpeereid`）、对端 PID（`LOCAL_PEERPID`）与 `client.hello` 握手 token，以区分 `user` 与 `plugin:<id>` 主体；未知或无效凭据拒绝授权。
+- wire format 统一为 NDJSON JSON-RPC 2.0（控制面 v2，支持双向请求、通知与 `$/cancel`），已退役未上线的 4 字节长度前缀格式。
+- 单帧上限 1 MiB。每个连接使用有界发送队列（默认 4,096 帧 / 8 MiB，回复与服务端请求走优先通道）并由可写事件驱动写出；可合并高频事件按 `(topic, object_id)` 合并，不可合并事件溢出时丢弃并发送 `events.overflow`，慢消费者不能阻塞 UI 或 terminal I/O。
+- 握手通过 `client.hello` 协商协议版本（v2）和能力；未发送 `client.hello` 的连接保持 v1 兼容。版本不兼容时返回 `-32011`，不做猜测性降级。
 
 ### 4.3 生命周期
 
@@ -72,17 +71,18 @@ WebView 不是首批架构依赖。它只可能在第三方生态开放后作为
 
 ### 5.1 Terminal Event API
 
-稳定首版事件：
+控制面 v2 事件通过 `events.subscribe` / `events.unsubscribe` / `events.snapshot` 按主题订阅（未知主题返回 `-32602`），保留 `pane.events` 作为 v1 兼容别名。主题目录如下：
 
-- session opened/closed
-- title changed
-- OSC 9;4 progress changed
-- foreground process changed
-- focus changed
+- `pane.`：`opened`、`closed`、`focused`、`title_changed`、`cwd_changed`、`bell`、`command_finished`（透出 `duration_ms`，不含命令正文）、`child_exited`、`progress_changed`、`process_changed`、`input_blocked_changed`
+- `agent.`：`activity_changed`（五态：`idle` | `working` | `done` | `needsAttention` | `error`）
+- `tab.`：`created`、`closed`、`selected`、`title_changed`、`moved`、`activity_changed`
+- `workspace.`：`created`、`renamed`、`deleted`、`switched`
+- `window.`：`created`、`closed`、`focused`
+- `layer.`、`block.`、`config.`、`keymap.`：面向后续浮层、Block、配置重载与按键路由的保留主题族
 
-前台 PID 当前是读取接口，不是推送源。首版由宿主低频采样，仅在值变化时发事件；应用不活跃或 session 不可见时降低采样频率。
+前台 PID 复用现有每秒一次的前台进程组采样，仅在值变化时发出 `pane.process_changed`，不新增轮询。
 
-原始 terminal output 不属于稳定首版。它需要修改高吞吐路径，并必须先解决背压、敏感输入、密码模式、日志留存和每插件授权。未来若实现，能力名为实验性的 `rawTerminalOutput`，默认拒绝，丢弃策略优先于阻塞 terminal。
+原始 terminal output 不提供（`rawTerminalOutput` 继续默认拒绝）。读取屏幕内容走 `pane.read`，受 Secure Input 与只读状态约束。
 
 状态识别优先级：
 
@@ -197,25 +197,29 @@ QuickInput 以聚焦 terminal 区域底部 dock 呈现，默认快捷键为 `⌘
 
 macOS App Bundle 在 `Contents/Resources/bin/omg` 随包内置独立的轻量 Rust `omg` CLI（以 `com.jischeng.omg.cli` 签名），终端 shell 启动时由 `src/termio/Exec.zig` 将 `GHOSTTY_BIN_DIR` 与 `PATH` 优先指向 `Contents/Resources/bin`，使日常 CLI 调用无需加载 AppKit/GhosttyKit GUI 主二进制。`Contents/MacOS/omg` 仅保留 GUI 启动、`--version`、`SessionRuntimeHostLauncher` 及供 SSH 远端 bootstrap 复用的窄内部 `+ssh` 入口。面向用户的 CLI 子命令采用无 `+` 前缀设计（`workspace`、`window`、`tab`、`pane`、`run`、`edit`、`view`、`quick-terminal`、`session`/`sessions`、`mobile`、`ssh`、`doctor`、`version`、`install-cli`，并保留隐藏 `+ssh` 兼容别名），支持全局 `--json` 输出；其中 `session` 与 `mobile` 直接进程内复用 `session-runtime` Rust 模块，其余 GUI 控制命令通过本地控制 socket 与运行中的 OMG 通信（未启动时默认自动拉起对应通道 `.app`，`--no-launch` 关闭）。
 
-本地控制面由 app 在 channel 隔离的 `<Application Support>/<OMG channel>/control/v1.sock` 监听 Unix stream socket（目录 `0700`、socket `0600`、`getpeereid` 校验同 UID，最多 256 并发连接，JSON-RPC 2.0 按行分帧、单帧上限 1 MiB），支持请求/响应与服务端推送通知（`pane.event`），覆盖 `ping`、`doctor`、`workspace.*`、`window.*`、`tab.*`、`pane.*`（`split`/`list`/`focus`/`close`/`zoom`/`send`/`read`/`wait`/`events`）、`run`、`quick_terminal.*`、`editor.open` 与 `viewer.open`。每个 Surface 向 shell 导出 `OMG_PANE_ID`（Surface UUID）与 `OH_MY_GHOSTTY_SESSION`（Tab ID）作为调用锚点；`omg edit --wait` 可直接作为 `$EDITOR`。`pane.send` 与 `pane.read` 开箱可用，但在密码输入（`blocksProgrammaticInput`）或 `readonly` 状态下始终拒绝（`-32002`）。该 socket 服务于本机同 UID 的 CLI 自动化，不是第三方插件加载器；SSH Pane 内的远端 `omg` 尚不支持本地 GUI 控制动作。协议细节见 `docs/PLUGIN_DEVELOPMENT.md` 的 “Local control socket”。
+本地控制面由 app 在 channel 隔离的 `<Application Support>/<OMG channel>/control/v1.sock` 监听 Unix stream socket（目录 `0700`、socket `0600`、`getpeereid` 校验同 UID 并记录 `LOCAL_PEERPID`，最多 256 并发连接，NDJSON JSON-RPC 2.0 按行分帧、单帧上限 1 MiB、有界发送队列与事件合并）。未发送 `client.hello` 的连接保持 v1 完全兼容；v2 连接通过 `client.hello` / `client.ready` / `client.bye` 协商协议版本、主体（`user` 或 `plugin:<id>`）与能力，支持双向请求、`$/cancel`、`api.list`/`api.describe`、`events.subscribe`/`unsubscribe`/`snapshot` 与 `events.overflow`，并覆盖 `ping`、`doctor`、`workspace.*`、`window.*`、`tab.*`、`pane.*`（`split`/`list`/`focus`/`close`/`zoom`/`send`/`read`/`wait`/`events`）、`run`、`quick_terminal.*`、`editor.open` 与 `viewer.open`。每个 Surface 向 shell 导出 `OMG_PANE_ID`（Surface UUID）与 `OH_MY_GHOSTTY_SESSION`（Tab ID）作为调用锚点；`omg edit --wait` 可直接作为 `$EDITOR`。`pane.send` 与 `pane.read` 开箱可用，但在密码输入（`blocksProgrammaticInput`）或 `readonly` 状态下始终拒绝（`-32002`）。SSH Pane 内的远端 `omg` 尚不支持本地 GUI 控制动作。协议细节见 `docs/PLUGIN_DEVELOPMENT.md` 的 “Local control socket”。
 
 剪贴板粘贴在没有文本/文件内容但包含图片时，会先把图片写成 `NSTemporaryDirectory()/omg-paste/omg-paste-<uuid>.png`；本地 Pane 把 shell-escaped 本机绝对路径作为文本粘贴。ready SSH Pane 则由 Host 使用该 Pane 保存的 exact OpenSSH destination 启动独立 `/usr/bin/sftp`，把 PNG 上传为远端 `/tmp/omg-paste-<uuid>.png`、强制 mode 0600，并仅在上传成功后粘贴远端 shell-escaped 路径；失败时保留原有本机路径回退，QuickInput 同时显示失败状态。普通 terminal paste 与 QuickInput 共用这条解析路径，不向插件开放 filesystem/network/clipboard 能力。独立 SFTP 会复用用户的 OpenSSH config、agent、ProxyJump 等配置，但不共享当前 Pane 的 TCP connection。局部目录强制 mode 0700、PNG 强制 mode 0600，并拒绝 symlink/非目录重定向；每次写入只清理超过 7 天的 regular PNG 文件。有文本/文件内容时行为不变，不会触发图片回退。
 
 ## 7. 权限模型
 
-首版能力：
+控制面 v2 能力清单（详见 `docs/omg-extensibility-design.md` 第 13.2 节）：
 
-- `terminalEvents`
-- `sessionStatus`
-- `sidebarModel`
-- `inspectorPane`
-- `quickInput`
-- `terminalControl`
-- `rawTerminalOutput`（实验，默认拒绝）
+- `events`：订阅非敏感事件（低风险）
+- `actions`：注册命令面板动作（低风险）
+- `ui.prompt`：`ui.pick`、`ui.input`、`ui.notify`（低风险）
+- `slots`：Inspector pane、Tab 装饰、Tab 菜单、状态槽位（低风险）
+- `layer`：打开浮层，不含终端 Block（中风险）
+- `topology.write`：新建/关闭/移动 Tab、Pane 与终端 Block（中风险）
+- `pane.read`：读取屏幕文本（高风险，默认拒绝）
+- `pane.write`：向 PTY 发送文本（高风险，每次需用户确认）
+- `process.exec`：`omg.exec` 本地命令执行（等同完全信任，安装时必须单独确认）
 
-能力由 manifest 声明、宿主静态 allowlist 和握手结果三者取交集。插件不能在运行期自行扩大权限。高风险能力升级需要重新确认并重启插件。
+`rawTerminalOutput` 继续不提供（默认拒绝）。
 
-首版官方插件仍按最小权限授权。官方身份不是授予全部能力的理由。
+能力由客户端请求、manifest 声明与主体授权三者取交集，运行期不能自行扩大权限。高风险能力升级需要重新确认并重启插件实例；第三方插件的写操作写入 `<Application Support>/<channel>/extensions/audit.log`（`0600`）。
+
+官方插件仍按最小权限授权。官方身份不是授予全部能力的理由。
 
 ## 8. 宿主边界与上游同步策略
 

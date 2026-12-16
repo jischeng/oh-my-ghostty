@@ -6,6 +6,8 @@ import Foundation
 enum OMGControlProtocol {
     static let version = "2.0"
     static let protocolVersion = 1
+    static let protocolVersionV2 = 2
+    static let supportedV2ProtocolRange = 2...2
     /// A frame is one request, response, or notification line, excluding its newline.
     static let maximumFrameBytes = 1 << 20
     /// Maximum text payload returned by `pane.read` / `pane.wait` so the
@@ -15,6 +17,17 @@ enum OMGControlProtocol {
     enum Method: String, Codable, CaseIterable, Sendable {
         case ping
         case doctor
+
+        case clientHello = "client.hello"
+        case clientReady = "client.ready"
+        case clientBye = "client.bye"
+
+        case apiList = "api.list"
+        case apiDescribe = "api.describe"
+
+        case eventsSubscribe = "events.subscribe"
+        case eventsUnsubscribe = "events.unsubscribe"
+        case eventsSnapshot = "events.snapshot"
 
         case workspaceList = "workspace.list"
         case workspaceSwitch = "workspace.switch"
@@ -48,6 +61,64 @@ enum OMGControlProtocol {
 
         case editorOpen = "editor.open"
         case viewerOpen = "viewer.open"
+
+        // Phase 1 Extensibility methods
+        case actionRegister = "action.register"
+        case actionUnregister = "action.unregister"
+        case actionList = "action.list"
+        case actionInvoke = "action.invoke"
+
+        case uiPick = "ui.pick"
+        case uiInput = "ui.input"
+        case uiNotify = "ui.notify"
+
+        case configReload = "config.reload"
+        case configStatus = "config.status"
+        case settingsGet = "settings.get"
+
+        // Phase 2 Keymap & Modes methods
+        case keymapApply = "keymap.apply"
+        case keymapList = "keymap.list"
+        case keymapCheck = "keymap.check"
+        case modeEnter = "mode.enter"
+        case modeExit = "mode.exit"
+
+        // Phase 3 Extension Slots & QuickInput methods
+        case slotInspectorRegister = "slot.inspector.register"
+        case slotInspectorUnregister = "slot.inspector.unregister"
+        case slotInspectorUpdate = "slot.inspector.update"
+        case slotTabDecorate = "slot.tab.decorate"
+        case slotTabClear = "slot.tab.clear"
+        case slotTabMenu = "slot.tab.menu"
+        case slotStatusSet = "slot.status.set"
+        case slotStatusClear = "slot.status.clear"
+        case quickInputInsert = "quick_input.insert"
+
+        // Phase 4 Floating Layers & omgd Sessions methods
+        case layerOpen = "layer.open"
+        case layerClose = "layer.close"
+        case layerUpdate = "layer.update"
+        case layerRaise = "layer.raise"
+        case layerLower = "layer.lower"
+        case layerFocus = "layer.focus"
+        case layerList = "layer.list"
+
+        case sessionList = "session.list"
+        case sessionAttach = "session.attach"
+        case sessionTerminate = "session.terminate"
+
+        // Phase 5 Unified Blocks & Remaining Section 5.3 Topology methods
+        case blockList = "block.list"
+        case blockDescribe = "block.describe"
+        case blockCall = "block.call"
+        case blockMove = "block.move"
+        case blockFloat = "block.float"
+        case blockDock = "block.dock"
+
+        case tabMove = "tab.move"
+        case paneMove = "pane.move"
+        case paneSwap = "pane.swap"
+        case paneResize = "pane.resize"
     }
 }
 
@@ -233,6 +304,34 @@ struct OMGControlError: Codable, Equatable, Sendable, Error {
     static func paneClosed(_ message: String = "Pane closed") -> Self { .init(code: -32_004, message: message) }
     /// No terminal window or host is available.
     static func unavailable(_ message: String) -> Self { .init(code: -32_005, message: message) }
+    /// Required capability was not granted to this connection.
+    static func capabilityDenied(_ message: String = "Capability not granted", data: OMGControlJSON? = nil) -> Self {
+        .init(code: -32_010, message: message, data: data)
+    }
+    /// Protocol version mismatch or handshake not completed / authentication rejected.
+    static func protocolMismatch(_ message: String = "Incompatible protocol version") -> Self {
+        .init(code: -32_011, message: message)
+    }
+    /// Pending request was cancelled via `$/cancel`.
+    static func cancelled(_ message: String = "Request cancelled") -> Self {
+        .init(code: -32_012, message: message)
+    }
+    /// Resource is busy (e.g. UI prompt queue full).
+    static func busy(_ message: String = "Resource busy") -> Self {
+        .init(code: -32_013, message: message)
+    }
+    /// Generation is stale or conflicts with current state.
+    static func generationConflict(_ message: String = "Generation stale or conflict") -> Self {
+        .init(code: -32_014, message: message)
+    }
+    /// Rate or quota limit exceeded.
+    static func rateLimitExceeded(_ message: String = "Rate or quota limit exceeded") -> Self {
+        .init(code: -32_015, message: message)
+    }
+    /// Operation is unsupported in the current context.
+    static func unsupported(_ message: String = "Unsupported in current context") -> Self {
+        .init(code: -32_016, message: message)
+    }
 }
 
 struct OMGControlRequest: Codable, Equatable, Sendable {
@@ -305,6 +404,13 @@ struct OMGControlNotification: Codable, Equatable, Sendable {
     }
 }
 
+/// Any valid incoming JSON-RPC 2.0 frame on a bidirectional control connection.
+enum OMGControlIncomingFrame: Equatable, Sendable {
+    case request(OMGControlRequest)
+    case notification(OMGControlNotification)
+    case response(OMGControlResponse)
+}
+
 enum OMGControlFrame {
     struct TooLarge: Error {}
 
@@ -318,13 +424,16 @@ enum OMGControlFrame {
         return data
     }
 
-    /// Decodes a request frame envelope and validates the method name.
-    static func decodeRequest(_ frame: Data) -> Result<OMGControlRequest, OMGControlResponse> {
+    /// Decodes a bidirectional JSON-RPC 2.0 frame into a request (`method` + `id`),
+    /// notification (`method` without `id`), or response (`result`/`error` + `id`).
+    static func decode(_ frame: Data) -> Result<OMGControlIncomingFrame, OMGControlResponse> {
         struct Envelope: Decodable {
             let jsonrpc: String?
             let id: OMGControlID?
             let method: String?
             let params: OMGControlJSON?
+            let result: OMGControlJSON?
+            let error: OMGControlError?
         }
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: frame) else {
             return .failure(.failure(nil, .parseError()))
@@ -332,28 +441,65 @@ enum OMGControlFrame {
         guard envelope.jsonrpc == OMGControlProtocol.version else {
             return .failure(.failure(envelope.id, .invalidRequest("Expected JSON-RPC 2.0")))
         }
-        guard let id = envelope.id else {
-            return .failure(.failure(nil, .invalidRequest("A request needs an id")))
-        }
-        guard let method = envelope.method else {
-            return .failure(.failure(id, .invalidRequest("A request needs a method")))
-        }
-        guard OMGControlProtocol.Method(rawValue: method) != nil else {
-            return .failure(.failure(id, .methodNotFound(method)))
-        }
-        if let params = envelope.params {
-            switch params {
-            case .object, .null:
-                break
-            default:
-                return .failure(.failure(id, .invalidParams("`params` must be a JSON object")))
+
+        if let method = envelope.method {
+            if let params = envelope.params {
+                switch params {
+                case .object, .null:
+                    break
+                default:
+                    return .failure(.failure(envelope.id, .invalidParams("`params` must be a JSON object")))
+                }
             }
+            if let id = envelope.id {
+                return .success(.request(OMGControlRequest(
+                    id: id,
+                    method: method,
+                    params: envelope.params == .null ? nil : envelope.params
+                )))
+            }
+            let normalizedParams: OMGControlJSON = switch envelope.params {
+            case .object(let dict): .object(dict)
+            default: .object([:])
+            }
+            return .success(.notification(OMGControlNotification(
+                method: method,
+                params: normalizedParams
+            )))
         }
-        return .success(OMGControlRequest(
-            id: id,
-            method: method,
-            params: envelope.params == .null ? nil : envelope.params
-        ))
+
+        if envelope.result != nil || envelope.error != nil {
+            guard let id = envelope.id else {
+                return .failure(.failure(nil, .invalidRequest("A response needs an id")))
+            }
+            if envelope.result != nil && envelope.error != nil {
+                return .failure(.failure(id, .invalidRequest("A response cannot contain both result and error")))
+            }
+            return .success(.response(OMGControlResponse(
+                id: id,
+                result: envelope.result,
+                error: envelope.error
+            )))
+        }
+
+        return .failure(.failure(envelope.id, .invalidRequest("Frame must contain method, result, or error")))
+    }
+
+    /// Decodes a request frame envelope and validates the method name.
+    static func decodeRequest(_ frame: Data) -> Result<OMGControlRequest, OMGControlResponse> {
+        switch decode(frame) {
+        case .failure(let response):
+            return .failure(response)
+        case .success(.request(let request)):
+            guard request.typedMethod != nil else {
+                return .failure(.failure(request.id, .methodNotFound(request.method)))
+            }
+            return .success(request)
+        case .success(.notification):
+            return .failure(.failure(nil, .invalidRequest("A request needs an id")))
+        case .success(.response(let response)):
+            return .failure(.failure(response.id, .invalidRequest("A request needs a method")))
+        }
     }
 }
 
@@ -416,6 +562,16 @@ enum OMGControlSocket {
         var uid: uid_t = 0
         var gid: gid_t = 0
         return getpeereid(fd, &uid, &gid) == 0 && uid == getuid()
+    }
+
+    /// Reads the connected Unix-socket peer's PID via `LOCAL_PEERPID`.
+    static func peerPID(_ fd: Int32) -> pid_t? {
+        var pid: pid_t = 0
+        var size = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0, pid > 0 else {
+            return nil
+        }
+        return pid
     }
 
     static func writeAll(_ fd: Int32, _ data: Data) -> Bool {

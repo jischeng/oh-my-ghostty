@@ -39,6 +39,9 @@ target_app='/Applications/OMG Dev PTY.app'
 bash "$dev_tool" python3 dist/macos/build-session-runtime.py \
   --output "$source_app/Contents/Resources/session-runtime" \
   --cli-output "$source_app/Contents/Resources/bin/omg"
+bash "$dev_tool" python3 dist/macos/build-lua-runtime.py \
+  --output "$source_app/Contents/Resources/bin/omg-lua" \
+  --lua-resources-output "$source_app/Contents/Resources/lua"
 [[ "$(git rev-parse HEAD)" == "$commit" && -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || { echo 'Source changed while packaging runtime.' >&2; exit 1; }
 bash "$dev_tool" python3 - "$source_app/Contents/Info.plist" <<'PY'
 import plistlib, sys

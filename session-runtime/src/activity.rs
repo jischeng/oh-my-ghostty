@@ -1462,6 +1462,16 @@ pub(crate) fn is_login_shell_child(pid: i32, leader: i32) -> bool {
         .is_some_and(is_interactive_shell_argv)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EventOwner {
+    pub owner_id: i32,
+    pub owner_is_group: bool,
+    pub job_pgid: i32,
+    /// True when neither `event_pid` nor any ancestor up to 32 hops belongs to
+    /// `session_leader` (for example, a shared daemon reparented to PID 1).
+    pub detached_outside_session: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_event_owner_with<FInfo, FSid, FShell, FLoginShell, FAgent, FDesc, FForeign>(
     event_pid: i32,
@@ -1477,7 +1487,7 @@ pub(crate) fn resolve_event_owner_with<FInfo, FSid, FShell, FLoginShell, FAgent,
     is_agent_fn: FAgent,
     is_descendant_fn: FDesc,
     pid_exists_foreign: FForeign,
-) -> Option<(i32, bool, i32)>
+) -> Option<EventOwner>
 where
     FInfo: Fn(i32) -> Option<(i32, u32, i32, bool)>,
     FSid: Fn(i32) -> i32,
@@ -1493,26 +1503,6 @@ where
     let (caller_ppid, caller_uid, caller_pgid, caller_zombie) = proc_info(event_pid)?;
     if caller_zombie || caller_uid != euid || caller_pgid != event_group {
         return None;
-    }
-
-    if let Some(opid) = explicit_owner_pid {
-        if opid <= 1 {
-            return None;
-        }
-        return match proc_info(opid) {
-            Some((_, o_uid, o_pgid, _o_zombie)) => {
-                if o_uid != euid {
-                    return None;
-                }
-                Some((opid, false, o_pgid.max(session_leader)))
-            }
-            None => {
-                if pid_exists_foreign(opid) {
-                    return None;
-                }
-                Some((opid, false, fg_pgid.max(session_leader)))
-            }
-        };
     }
 
     let originally_in_session = get_sid(event_pid) == session_leader;
@@ -1561,6 +1551,42 @@ where
         }
     }
 
+    if let Some(opid) = explicit_owner_pid {
+        if opid <= 1 {
+            return None;
+        }
+        return match proc_info(opid) {
+            Some((_, o_uid, o_pgid, _o_zombie)) => {
+                if o_uid != euid {
+                    return None;
+                }
+                let owner_in_session = opid == session_leader
+                    || get_sid(opid) == session_leader
+                    || is_descendant_fn(opid, session_leader);
+                if !owner_in_session {
+                    return None;
+                }
+                Some(EventOwner {
+                    owner_id: opid,
+                    owner_is_group: false,
+                    job_pgid: o_pgid.max(session_leader),
+                    detached_outside_session: false,
+                })
+            }
+            None => {
+                if pid_exists_foreign(opid) || in_session_anchor.is_none() {
+                    return None;
+                }
+                Some(EventOwner {
+                    owner_id: opid,
+                    owner_is_group: false,
+                    job_pgid: fg_pgid.max(session_leader),
+                    detached_outside_session: false,
+                })
+            }
+        };
+    }
+
     if let Some(anchor) = in_session_anchor {
         let mut chain = Vec::with_capacity(8);
         let mut current = anchor;
@@ -1602,7 +1628,12 @@ where
         {
             if let Some((d_pid, d_pgid)) = detached_non_shell_leader {
                 let job = if fg_pgid > 1 { fg_pgid } else { d_pgid };
-                return Some((d_pid, false, job));
+                return Some(EventOwner {
+                    owner_id: d_pid,
+                    owner_is_group: false,
+                    job_pgid: job,
+                    detached_outside_session: false,
+                });
             }
         }
 
@@ -1623,9 +1654,19 @@ where
                             && agent_pgid != session_leader
                             && agent_pgid != shell_root
                         {
-                            return Some((agent_pgid, true, agent_pgid));
+                            return Some(EventOwner {
+                                owner_id: agent_pgid,
+                                owner_is_group: true,
+                                job_pgid: agent_pgid,
+                                detached_outside_session: false,
+                            });
                         }
-                        return Some((agent_pid, false, agent_pgid.max(shell_root)));
+                        return Some(EventOwner {
+                            owner_id: agent_pid,
+                            owner_is_group: false,
+                            job_pgid: agent_pgid.max(shell_root),
+                            detached_outside_session: false,
+                        });
                     }
 
                     let p1_pgid = proc_info(p1).map(|(_, _, pg, _)| pg).unwrap_or(event_group);
@@ -1636,33 +1677,68 @@ where
                         && p1_pgid != shell_root
                         && (is_fg_job || (!originally_in_session && !is_shell_fn(p1)))
                     {
-                        return Some((p1_pgid, true, p1_pgid));
+                        return Some(EventOwner {
+                            owner_id: p1_pgid,
+                            owner_is_group: true,
+                            job_pgid: p1_pgid,
+                            detached_outside_session: false,
+                        });
                     }
-                    return Some((shell_root, true, shell_root));
+                    return Some(EventOwner {
+                        owner_id: shell_root,
+                        owner_is_group: true,
+                        job_pgid: shell_root,
+                        detached_outside_session: false,
+                    });
                 }
                 let job = if fg_pgid > 1 { fg_pgid } else { shell_root };
-                return Some((shell_root, true, job));
+                return Some(EventOwner {
+                    owner_id: shell_root,
+                    owner_is_group: true,
+                    job_pgid: job,
+                    detached_outside_session: false,
+                });
             }
             let job = if fg_pgid > 1 { fg_pgid } else { shell_root };
-            return Some((shell_root, true, job));
+            return Some(EventOwner {
+                owner_id: shell_root,
+                owner_is_group: true,
+                job_pgid: job,
+                detached_outside_session: false,
+            });
         }
 
         if fg_pgid > 1 && fg_pgid != session_leader {
-            return Some((fg_pgid, true, fg_pgid));
+            return Some(EventOwner {
+                owner_id: fg_pgid,
+                owner_is_group: true,
+                job_pgid: fg_pgid,
+                detached_outside_session: false,
+            });
         }
-        return Some((session_leader, true, session_leader));
+        return Some(EventOwner {
+            owner_id: session_leader,
+            owner_is_group: true,
+            job_pgid: session_leader,
+            detached_outside_session: false,
+        });
     }
 
     // Same-UID detached daemon whose ancestry no longer reaches `session_leader`
     // (e.g. reparented to PID 1).
     if let Some((root_pid, root_pgid)) = detached_non_shell_leader.or(detached_root) {
         let job = if fg_pgid > 1 { fg_pgid } else { root_pgid };
-        return Some((root_pid, false, job));
+        return Some(EventOwner {
+            owner_id: root_pid,
+            owner_is_group: false,
+            job_pgid: job,
+            detached_outside_session: true,
+        });
     }
     None
 }
 
-/// Validates a socket `AgentEvent` sender and resolves `(owner_id, is_group, job_pgid)`.
+/// Validates a socket `AgentEvent` sender and resolves its `EventOwner`.
 /// Supports foreground child process groups, detached `setsid()` hook subprocesses whose
 /// parent/ancestor belongs to `session_leader`, interactive shells (including macOS
 /// `/usr/bin/login -> -/bin/zsh`), direct `exec` launches, and inherited-capability
@@ -1673,7 +1749,7 @@ pub fn resolve_event_owner(
     explicit_owner_pid: Option<i32>,
     session_leader: i32,
     fg_pgid: i32,
-) -> Option<(i32, bool, i32)> {
+) -> Option<EventOwner> {
     let euid = unsafe { libc::geteuid() };
     resolve_event_owner_with(
         event_pid,
@@ -4997,21 +5073,30 @@ mod tests {
             },
         );
 
+        let in_session = |owner_id: i32, owner_is_group: bool, job_pgid: i32| {
+            Some(EventOwner {
+                owner_id,
+                owner_is_group,
+                job_pgid,
+                detached_outside_session: false,
+            })
+        };
+
         // Foreground `claude` (`fg_pgid == 66221`) AND unfocused/shell `fg_pgid == 28644`
         // both resolve to `(66221, true, 66221)` — never `(70001, false, ...)` or `(28644, ...)`!
         assert_eq!(
             run(&t, 70002, 70001, None, 28643, 66221),
-            Some((66221, true, 66221))
+            in_session(66221, true, 66221)
         );
         assert_eq!(
             run(&t, 70002, 70001, None, 28643, 28644),
-            Some((66221, true, 66221))
+            in_session(66221, true, 66221)
         );
         // Also when `/bin/sh` `exec`s `omgd` in place (`event_pid == 70001`, `ppid == 66221`).
         t.get_mut(&70001).unwrap().shell = false;
         assert_eq!(
             run(&t, 70001, 70001, None, 28643, 66221),
-            Some((66221, true, 66221))
+            in_session(66221, true, 66221)
         );
 
         // 2) Non-job-control shell where `claude` (66221) shares `shell_root` PGID (28644):
@@ -5020,7 +5105,7 @@ mod tests {
         t.get_mut(&66221).unwrap().pgid = 28644;
         assert_eq!(
             run(&t, 70002, 70001, None, 28643, 28644),
-            Some((66221, false, 28644))
+            in_session(66221, false, 28644)
         );
 
         // 3) `exec claude` replacing the login shell (`28644` IS `claude`, `login_shell == false`).
@@ -5057,7 +5142,7 @@ mod tests {
         exec_t.insert(70002, t[&70002]);
         assert_eq!(
             run(&exec_t, 70002, 70001, None, 28643, 28644),
-            Some((28644, true, 28644))
+            in_session(28644, true, 28644)
         );
 
         // 4) Detached non-shell daemon (`opencode` PID 80000, SID=80000) spawned by bare shell:
@@ -5109,18 +5194,102 @@ mod tests {
         );
         assert_eq!(
             run(&daemon_t, 80002, 80000, None, 28643, 28644),
-            Some((80000, false, 28644))
+            in_session(80000, false, 28644)
         );
 
-        // 5) Explicit `--pid` on `SessionEnd` after `66221` already exited (`ESRCH`) succeeds,
-        //    whereas pointing `--pid` at a foreign-UID PID (`28643`) is rejected.
+        // 5) Explicit `--pid` on `SessionEnd` after `66221` already exited (`ESRCH`) succeeds
+        //    when the caller is descended from `session_leader`, whereas pointing `--pid` at a
+        //    foreign-UID PID (`28643`) is rejected.
         assert_eq!(
             run(&daemon_t, 80002, 80000, Some(99999), 28643, 28644),
-            Some((99999, false, 28644))
+            in_session(99999, false, 28644)
         );
         assert_eq!(
             run(&daemon_t, 80002, 80000, Some(28643), 28643, 28644),
             None
+        );
+
+        // 6) Shared background daemon reparented outside the PTY session (e.g. `codex app-server
+        //    --managed-daemon`, PID 2433123 -> `pid-update-loop` 96843 -> PID 1) that inherited a
+        //    stale pane's `OMG_RUNTIME_EVENT_SOCKET`:
+        //    - Explicit `--pid 2433123` (or exited `--pid 99999`) MUST be rejected (`None`).
+        //    - Without `--pid`, it is flagged `detached_outside_session: true` so `server.rs`
+        //      rejects all non-Hermes events (and gates Hermes on TTY breadcrumb verification).
+        let mut shared_t = HashMap::new();
+        shared_t.insert(28643, t[&28643]);
+        shared_t.insert(28644, t[&28644]);
+        shared_t.insert(
+            96843,
+            FakeProc {
+                ppid: 1,
+                uid: euid,
+                pgid: 96843,
+                sid: 96843,
+                zombie: false,
+                shell: false,
+                login_shell: false,
+                agent: true,
+                setuid_unreadable: false,
+            },
+        );
+        shared_t.insert(
+            2433123,
+            FakeProc {
+                ppid: 96843,
+                uid: euid,
+                pgid: 2433123,
+                sid: 2433123,
+                zombie: false,
+                shell: false,
+                login_shell: false,
+                agent: true,
+                setuid_unreadable: false,
+            },
+        );
+        shared_t.insert(
+            2433200,
+            FakeProc {
+                ppid: 2433123,
+                uid: euid,
+                pgid: 2433200,
+                sid: 2433123,
+                zombie: false,
+                shell: true,
+                login_shell: false,
+                agent: false,
+                setuid_unreadable: false,
+            },
+        );
+        shared_t.insert(
+            2433201,
+            FakeProc {
+                ppid: 2433200,
+                uid: euid,
+                pgid: 2433200,
+                sid: 2433123,
+                zombie: false,
+                shell: false,
+                login_shell: false,
+                agent: false,
+                setuid_unreadable: false,
+            },
+        );
+        assert_eq!(
+            run(&shared_t, 2433201, 2433200, Some(2433123), 28643, 28644),
+            None
+        );
+        assert_eq!(
+            run(&shared_t, 2433201, 2433200, Some(99999), 28643, 28644),
+            None
+        );
+        assert_eq!(
+            run(&shared_t, 2433201, 2433200, None, 28643, 28644),
+            Some(EventOwner {
+                owner_id: 96843,
+                owner_is_group: false,
+                job_pgid: 28644,
+                detached_outside_session: true,
+            })
         );
     }
 

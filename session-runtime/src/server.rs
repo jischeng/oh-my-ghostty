@@ -1594,11 +1594,7 @@ pub fn serve_managed(
                             && resume_check_ok
                             && session_id_ok
                         {
-                            if let (
-                                Some(state_str),
-                                Some(agent_str),
-                                Some((owner_id, owner_is_group, job_pgid)),
-                            ) = (
+                            if let (Some(state_str), Some(agent_str), Some(owner)) = (
                                 canonical_state,
                                 raw_agent.and_then(crate::agents::normalize_id),
                                 crate::activity::resolve_event_owner(
@@ -1614,16 +1610,17 @@ pub fn serve_managed(
                                     .as_ref()
                                     .map(|r| r.conversation_id.as_str())
                                     .filter(|s| !s.is_empty());
-                                let hermes_ok = agent_str != "hermes"
-                                    || detached_hermes_event_authorized(
-                                        event.pid,
-                                        event.owner_pid,
-                                        child.id() as i32,
-                                        tty_name.as_deref(),
-                                        conv_id,
-                                        pane_hermes_home.as_deref(),
-                                    );
-                                if hermes_ok {
+                                let detached_ok = !owner.detached_outside_session
+                                    || (agent_str == "hermes"
+                                        && detached_hermes_event_authorized(
+                                            event.pid,
+                                            event.owner_pid,
+                                            child.id() as i32,
+                                            tty_name.as_deref(),
+                                            conv_id,
+                                            pane_hermes_home.as_deref(),
+                                        ));
+                                if detached_ok {
                                     let report_cwd = event
                                         .cwd
                                         .as_deref()
@@ -1632,8 +1629,8 @@ pub fn serve_managed(
                                     vt.activity_mut().consume_report(
                                         &agent_str,
                                         state_str,
-                                        owner_id,
-                                        owner_is_group,
+                                        owner.owner_id,
+                                        owner.owner_is_group,
                                         local_mode,
                                         conv_id,
                                         report_cwd,
@@ -1669,7 +1666,7 @@ pub fn serve_managed(
                                         }
                                         // Only arm `close_on_agent_done` if recovery data persisted.
                                         agent_done = state_str == "done" && resume_persisted;
-                                        completed_group = agent_done.then_some(job_pgid);
+                                        completed_group = agent_done.then_some(owner.job_pgid);
                                         recovery_checked_at =
                                             Instant::now() - Duration::from_secs(5);
                                         lifetime.activity(agent_done, Instant::now());

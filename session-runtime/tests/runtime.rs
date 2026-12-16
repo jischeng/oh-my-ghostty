@@ -1553,6 +1553,35 @@ fn detached_hermes_hook_rejects_cross_pane_bleed_and_unwritable_resume_save_keep
     let rec_path = sessions_dir.join(format!("{id}.json"));
     assert!(record::Record::load(&rec_path).unwrap().resume.is_none());
 
+    // 1b) Detached shared daemon outside the PTY session (such as `codex app-server
+    //     --managed-daemon` inheriting a stale pane's `OMG_RUNTIME_EVENT_SOCKET`) MUST be
+    //     rejected both with an explicit `--pid` and without `--pid`, and must NOT overwrite
+    //     the pane's `resume` metadata.
+    let foreign_pid = std::process::id().to_string();
+    for with_pid in [true, false] {
+        let mut codex_bleed = Command::new(env!("CARGO_BIN_EXE_omgd"));
+        codex_bleed
+            .args(["report", "codex", "working", "conv-foreign-codex", "/tmp"])
+            .env("OMG_RUNTIME_EVENT_SOCKET", evt_sock)
+            .env("OMG_RUNTIME_EVENT_TOKEN", evt_token)
+            .env("OMG_RUNTIME_GENERATION", evt_gen)
+            .env_remove("OMG_REPORT_SESSION_ID");
+        if with_pid {
+            codex_bleed.args(["--pid", &foreign_pid]);
+        }
+        unsafe {
+            codex_bleed.pre_exec(|| {
+                let _ = libc::setsid();
+                Ok(())
+            });
+        }
+        assert!(
+            !codex_bleed.status().unwrap().success(),
+            "detached foreign codex daemon event (with_pid={with_pid}) must be rejected"
+        );
+    }
+    assert!(record::Record::load(&rec_path).unwrap().resume.is_none());
+
     // 2) Explicit mismatched `--session-id` is also rejected even for non-Hermes events.
     let bad_sid_status = Command::new(env!("CARGO_BIN_EXE_omgd"))
         .args([

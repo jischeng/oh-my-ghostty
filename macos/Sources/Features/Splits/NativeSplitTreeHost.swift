@@ -175,7 +175,7 @@ final class NativeSplitDividerView: NSView {
     private let lineLayer = CALayer()
     private var trackingArea: NSTrackingArea?
     private var isHovered = false
-    private var isDragging = false
+    private(set) var isDragging = false
     private var didBeginResize = false
 
     private(set) var node: SplitTree<Ghostty.SurfaceView>.Node
@@ -317,7 +317,10 @@ final class NativeSplitDividerView: NSView {
             in: splitBounds,
             direction: direction
         ) else { return }
-        onResize?(node, newRatio)
+        let previousNode = node
+        node = node.resizing(to: newRatio)
+        ratio = newRatio
+        onResize?(previousNode, newRatio)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -424,6 +427,8 @@ final class NativeSplitTreeContainerView: NSView {
 
     private(set) var leafHosts: [UUID: NSHostingView<AnyView>] = [:]
     private(set) var dividerViews: [SplitDividerPath: NativeSplitDividerView] = [:]
+    private var leafMetadata: [UUID: (isSplit: Bool, leaseID: ObjectIdentifier)] = [:]
+    private(set) var leafRootViewUpdateCount = 0
 
     private var tree: SplitTree<Ghostty.SurfaceView> = .init()
     private var dividerColor: NSColor = .separatorColor
@@ -451,6 +456,7 @@ final class NativeSplitTreeContainerView: NSView {
 
     func update(
         tree: SplitTree<Ghostty.SurfaceView>,
+        presentationLease: SurfacePresentationLease? = nil,
         dividerColor: NSColor,
         action: @escaping (TerminalSplitOperation) -> Void,
         onEqualize: @escaping (SplitTree<Ghostty.SurfaceView>.Node) -> Void,
@@ -461,7 +467,10 @@ final class NativeSplitTreeContainerView: NSView {
         self.onAction = action
         self.onEqualize = onEqualize
 
-        reconcileAndLayout(makeLeafView: makeLeafView)
+        reconcileAndLayout(
+            presentationLease: presentationLease,
+            makeLeafView: makeLeafView
+        )
     }
 
     override func layout() {
@@ -481,10 +490,12 @@ final class NativeSplitTreeContainerView: NSView {
             host.removeFromSuperview()
         }
         leafHosts.removeAll()
+        leafMetadata.removeAll()
         tree = .init()
     }
 
     private func reconcileAndLayout(
+        presentationLease: SurfacePresentationLease?,
         makeLeafView: (Ghostty.SurfaceView, Bool) -> AnyView
     ) {
         guard !isApplyingLayout else { return }
@@ -505,6 +516,7 @@ final class NativeSplitTreeContainerView: NSView {
             if let host = leafHosts.removeValue(forKey: surfaceID) {
                 host.removeFromSuperview()
             }
+            leafMetadata.removeValue(forKey: surfaceID)
         }
 
         let displayedNode = tree.zoomed ?? tree.root
@@ -514,21 +526,32 @@ final class NativeSplitTreeContainerView: NSView {
         )
 
         let isSplit = tree.isSplit
+        let leaseID = presentationLease.map(ObjectIdentifier.init) ?? ObjectIdentifier(self)
+        let isDraggingDivider = dividerViews.values.contains(where: \.isDragging)
+        var newlyCreatedIDs = Set<UUID>()
         for surface in allSurfaces {
-            let content = makeLeafView(surface, isSplit)
             if let host = leafHosts[surface.id] {
-                host.rootView = content
+                let previous = leafMetadata[surface.id]
+                let metadataChanged = previous?.isSplit != isSplit || previous?.leaseID != leaseID
+                if !isDraggingDivider || metadataChanged {
+                    host.rootView = makeLeafView(surface, isSplit)
+                    leafMetadata[surface.id] = (isSplit, leaseID)
+                    leafRootViewUpdateCount += 1
+                }
             } else {
                 let initialFrame = visibleFramesByID[surface.id] ?? .zero
-                let host = NSHostingView(rootView: content)
+                let host = NSHostingView(rootView: makeLeafView(surface, isSplit))
                 host.sizingOptions = []
                 host.frame = initialFrame
                 leavesContainer.addSubview(host)
                 leafHosts[surface.id] = host
+                leafMetadata[surface.id] = (isSplit, leaseID)
+                leafRootViewUpdateCount += 1
+                newlyCreatedIDs.insert(surface.id)
             }
         }
 
-        applyLeafAndDividerFrames(layout: layout)
+        applyLeafAndDividerFrames(layout: layout, newlyCreatedIDs: newlyCreatedIDs)
     }
 
     private func applyGeometryLayout() {
@@ -556,7 +579,8 @@ final class NativeSplitTreeContainerView: NSView {
     }
 
     private func applyLeafAndDividerFrames(
-        layout: SplitTreeLayout<Ghostty.SurfaceView>
+        layout: SplitTreeLayout<Ghostty.SurfaceView>,
+        newlyCreatedIDs: Set<UUID> = []
     ) {
         let visibleFramesByID = Dictionary(
             uniqueKeysWithValues: layout.leaves.map { ($0.view.id, $0.frame) }
@@ -564,13 +588,15 @@ final class NativeSplitTreeContainerView: NSView {
 
         for (surfaceID, host) in leafHosts {
             if let frame = visibleFramesByID[surfaceID] {
-                if host.isHidden {
+                let wasHidden = host.isHidden
+                if wasHidden {
                     host.isHidden = false
                 }
-                if host.frame != frame {
+                let frameChanged = host.frame != frame
+                if frameChanged {
                     host.frame = frame
                 }
-                if !frame.isEmpty {
+                if frameChanged || wasHidden || newlyCreatedIDs.contains(surfaceID), !frame.isEmpty {
                     host.layoutSubtreeIfNeeded()
                 }
             } else if !host.isHidden {
@@ -632,6 +658,7 @@ struct NativeSplitTreeRepresentable: NSViewRepresentable {
         let environment = context.environment
         nsView.update(
             tree: tree,
+            presentationLease: presentationLease,
             dividerColor: NSColor(dividerColor),
             action: action,
             onEqualize: onEqualize

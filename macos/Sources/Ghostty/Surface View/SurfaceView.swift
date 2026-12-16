@@ -116,6 +116,7 @@ extension Ghostty {
                     if let surfaceSize = surfaceView.surfaceSize {
                         SurfaceResizeOverlay(
                             geoSize: geo.size,
+                            backingSize: surfaceView.convertToBacking(geo.size),
                             size: surfaceSize,
                             overlay: ghostty.config.resizeOverlay,
                             position: ghostty.config.resizeOverlayPosition,
@@ -284,11 +285,41 @@ extension Ghostty {
     // size during a resize operation.
     struct SurfaceResizeOverlay: View {
         let geoSize: CGSize
+        let backingSize: CGSize
         let size: ghostty_surface_size_s
         let overlay: Ghostty.Config.ResizeOverlay
         let position: Ghostty.Config.ResizeOverlayPosition
         let duration: UInt
         let focusInstant: ContinuousClock.Instant?
+
+        /// During deferred `.onRelease` resize interactions, `surfaceView.surfaceSize`
+        /// stays at the last committed PTY grid while `geoSize` tracks the live drag.
+        /// Project the live columns and rows from the current cell metrics so the
+        /// resize overlay updates continuously instead of appearing frozen.
+        static func displayedGridSize(
+            backingSize: CGSize,
+            committed size: ghostty_surface_size_s
+        ) -> (columns: UInt16, rows: UInt16) {
+            let committedWidth = CGFloat(size.width_px)
+            let committedHeight = CGFloat(size.height_px)
+            guard size.cell_width_px > 0,
+                  size.cell_height_px > 0,
+                  backingSize.width > 0,
+                  backingSize.height > 0,
+                  abs(backingSize.width - committedWidth) >= 1 || abs(backingSize.height - committedHeight) >= 1 else {
+                return (size.columns, size.rows)
+            }
+            let cellW = CGFloat(size.cell_width_px)
+            let cellH = CGFloat(size.cell_height_px)
+            let padX = max(0, committedWidth - CGFloat(size.columns) * cellW)
+            let padY = max(0, committedHeight - CGFloat(size.rows) * cellH)
+            let cols = max(1, Int(floor((backingSize.width - padX) / cellW)))
+            let rows = max(1, Int(floor((backingSize.height - padY) / cellH)))
+            return (
+                UInt16(min(cols, Int(UInt16.max))),
+                UInt16(min(rows, Int(UInt16.max)))
+            )
+        }
 
         // This is the last size that we processed. This is how we handle our
         // timer state.
@@ -343,7 +374,8 @@ extension Ghostty {
                         Spacer()
                     }
 
-                    Text(verbatim: "\(size.columns) ⨯ \(size.rows)")
+                    let displayed = Self.displayedGridSize(backingSize: backingSize, committed: size)
+                    Text(verbatim: "\(displayed.columns) ⨯ \(displayed.rows)")
                         .padding(.init(top: padding, leading: padding, bottom: padding, trailing: padding))
                         .background(
                             RoundedRectangle(cornerRadius: 4)

@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyKit
 import SwiftUI
 import Testing
 @testable import Ghostty
@@ -273,6 +274,48 @@ struct NativeSplitTreeHostTests {
         let movedDivider = try #require(container.dividerViews[SplitDividerPath(steps: [])])
         #expect(container.hitTest(CGPoint(x: movedDivider.frame.midX, y: movedDivider.frame.midY)) === movedDivider)
         #expect(container.hitTest(CGPoint(x: movedDivider.frame.minX * 2 + 2, y: movedDivider.frame.midY)) !== movedDivider)
+
+        // While dragging a divider, ratio-only tree updates must update AppKit frames
+        // without replacing leaf NSHostingView rootViews on every mouseDragged tick.
+        let baselineRootUpdates = container.leafRootViewUpdateCount
+        movedDivider.simulateDrag(to: CGPoint(x: 480, y: 300), ended: false)
+        let midDragTree = try resizedTree.replacing(node: movedDivider.node.resizing(to: 0.3), with: movedDivider.node.resizing(to: 0.6))
+        container.update(
+            tree: midDragTree,
+            dividerColor: .separatorColor,
+            action: { _ in },
+            onEqualize: { _ in },
+            makeLeafView: { _, _ in AnyView(EmptyView()) }
+        )
+        #expect(container.leafRootViewUpdateCount == baselineRootUpdates)
+        movedDivider.finishResizeIfNeeded()
+    }
+
+    @Test func resizeOverlayProjectsLiveGridSizeDuringDeferredDrag() {
+        let committed = ghostty_surface_size_s(
+            columns: 95,
+            rows: 67,
+            width_px: 1920,
+            height_px: 2030,
+            cell_width_px: 20,
+            cell_height_px: 30
+        )
+        // Matching backing size returns committed dimensions unchanged.
+        let exact = Ghostty.SurfaceResizeOverlay.displayedGridSize(
+            backingSize: CGSize(width: 1920, height: 2030),
+            committed: committed
+        )
+        #expect(exact.columns == 95)
+        #expect(exact.rows == 67)
+
+        // Growing width by 200px (10 cells) while preserving the 20px horizontal padding
+        // projects 105 x 67 even before the PTY commits the resize.
+        let wider = Ghostty.SurfaceResizeOverlay.displayedGridSize(
+            backingSize: CGSize(width: 2120, height: 2030),
+            committed: committed
+        )
+        #expect(wider.columns == 105)
+        #expect(wider.rows == 67)
     }
 
     private func enclosingScrollView(of view: NSView) -> SurfaceScrollView? {

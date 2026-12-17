@@ -472,6 +472,11 @@ struct TerminalLiveTabLayoutTests {
         // Codex appends the project after the thread name.
         #expect(name("Write the DBX guide | project", .codex) == "Write the DBX guide")
         #expect(name("编写南天门DBX链接文档 | chengjisheng", .codex, in: "~") == "编写南天门DBX链接文档")
+        // Codex animates a Braille spinner before the thread name while a turn
+        // runs; the tab shows activity with its own indicator instead.
+        #expect(name("⠋ 评审产线机器人故障自愈 | pp-prod-agent", .codex) == "评审产线机器人故障自愈")
+        #expect(name("⠹ Write the DBX guide | project", .codex) == "Write the DBX guide")
+        #expect(name("•Bullet first | project", .codex) == "•Bullet first")
         #expect(name("π - Refactor parser", .pi) == "Refactor parser")
         // What the shell leaves behind is the command line, not a name.
         #expect(name("claude --resume 1234", .claude) == nil)

@@ -304,9 +304,11 @@ enum TerminalTabPresentationResolver {
                   title.dropFirst().first == " " else { return nil }
             name = title.dropFirst(2)
         case .codex:
-            // "<thread name> | <project folder>".
+            // "[<spinner> ]<thread name> | <project folder>". Codex leads the
+            // title with a Braille spinner while a turn runs; the tab already
+            // shows activity with its own indicator, so drop the spinner.
             guard let separator = title.range(of: " | ", options: .backwards) else { return nil }
-            name = title[..<separator.lowerBound]
+            name = strippingLeadingStatusGlyph(title[..<separator.lowerBound])
         case .pi, .omp:
             // "π - <session name>"; `normalizedTitle` knows the prefixes.
             let stripped = agent.normalizedTitle(title)
@@ -335,6 +337,23 @@ enum TerminalTabPresentationResolver {
         guard !excluded.contains(cleaned) else { return nil }
         return AgentConversationTitleStore.displayTitle(
             cleaned, columns: AgentConversationTitleStore.maximumTitleColumns)
+    }
+
+    /// Drops a leading spinner or status glyph ("⠋ ", "✳ ", "• ") that an
+    /// Agent animates in its terminal title. Text that merely starts with a
+    /// symbol, without the separating space, is left alone.
+    static func strippingLeadingStatusGlyph(_ text: Substring) -> Substring {
+        guard let first = text.unicodeScalars.first,
+              isStatusGlyph(first) else { return text }
+        let rest = text.unicodeScalars.dropFirst()
+        guard let next = rest.first, next.properties.isWhitespace else { return text }
+        return Substring(rest).drop(while: { $0.isWhitespace })
+    }
+
+    private static func isStatusGlyph(_ scalar: Unicode.Scalar) -> Bool {
+        // Braille Patterns: the dots spinner most CLIs animate.
+        if (0x2800...0x28FF).contains(scalar.value) { return true }
+        return "✳✻✶✢✽·•*●○◐◓◑◒".unicodeScalars.contains(scalar)
     }
 
     /// What a named tab shows below its name: the place, else what the row

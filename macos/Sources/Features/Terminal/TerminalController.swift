@@ -208,7 +208,7 @@ struct VerticalTabWindowGroupSnapshot {
                 } else {
                     physicalDestination = group.windows.count
                 }
-                group.insertWindow(window, at: physicalDestination)
+                guard group.insertWindowSafely(window, at: physicalDestination) else { return false }
             }
             group.setGhosttyTerminalShellLayoutState(layoutState)
             for controller in restoration.memberControllers {
@@ -218,7 +218,7 @@ struct VerticalTabWindowGroupSnapshot {
             guard let selectedWindow = restoration.selectedWindow,
                   group.windows.contains(selectedWindow),
                   (selectedWindow.windowController as? TerminalController)?.workspaceID == workspaceID else { return false }
-            group.selectedWindow = selectedWindow
+            group.selectWindowSafely(selectedWindow)
             let restoredWindows = anchor.workspaceTabWindows
             return window.tabGroup === group &&
                 restoredWindows.count == memberSessionIDs.count &&
@@ -3771,7 +3771,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         } else {
             controller.prepareLeadingSidebarForPresentation(in: tabGroup)
         }
-        tabGroup?.selectedWindow = targetWindow
+        tabGroup?.selectWindowSafely(targetWindow)
         if targetWindow.styleMask.contains(.fullScreen) {
             targetWindow.contentView?.superview?.layoutSubtreeIfNeeded()
             controller.prepareLeadingSidebarForPresentation(in: tabGroup)
@@ -3849,10 +3849,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             // insertWindow already removes the window from its old position.
             // An explicit removal first can leave AppKit's hidden native tab
             // bar out of sync with its window stack during a real drag.
-            tabGroup.insertWindow(movedWindow, at: physicalDestination)
+            tabGroup.insertWindowSafely(movedWindow, at: physicalDestination)
         }
         if let selectedWindow, tabGroup.windows.contains(selectedWindow) {
-            tabGroup.selectedWindow = selectedWindow
+            tabGroup.selectWindowSafely(selectedWindow)
         }
         movedWindow.invalidateRestorableState()
         presentation.publish { Self.refreshTabs(in: tabGroup) }
@@ -3915,12 +3915,12 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                       tabGroup.windows.contains(currentWindow) else { continue }
                 tabGroup.removeWindow(candidate)
                 guard let physicalIndex = tabGroup.windows.firstIndex(of: currentWindow) else { continue }
-                tabGroup.insertWindow(candidate, at: physicalIndex)
+                tabGroup.insertWindowSafely(candidate, at: physicalIndex)
             }
         }
 
         if let selectedWindow, tabGroup.windows.contains(selectedWindow) {
-            tabGroup.selectedWindow = selectedWindow
+            tabGroup.selectWindowSafely(selectedWindow)
         }
         for candidate in workspaceTabWindows {
             candidate.invalidateRestorableState()
@@ -5714,7 +5714,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         )
         if !treatAsParked, chooseActiveSuccessor, let nextWindow {
             (nextWindow.windowController as? TerminalController)?.prepareTabPresentation(from: window)
-            tabGroup.selectedWindow = nextWindow
+            tabGroup.selectWindowSafely(nextWindow)
         }
         window.close()
         // Do not leave the newly visible window rendering the pre-close rows
@@ -7093,7 +7093,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             selectVerticalTab(target)
             return
         }
-        tabGroup.selectedWindow = targetWindow
+        tabGroup.selectWindowSafely(targetWindow)
         (targetWindow.windowController as? TerminalController)?.markTabActivated()
         targetWindow.makeKeyAndOrderFront(nil)
         Self.refreshTabs(in: tabGroup)
@@ -7120,7 +7120,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             target.selectVerticalTab(target)
             return true
         }
-        tabGroup.selectedWindow = targetWindow
+        tabGroup.selectWindowSafely(targetWindow)
         (targetWindow.windowController as? TerminalController)?.markTabActivated()
         targetWindow.makeKeyAndOrderFront(nil)
         Self.refreshTabs(in: tabGroup)

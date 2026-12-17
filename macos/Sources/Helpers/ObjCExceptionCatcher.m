@@ -35,6 +35,45 @@ BOOL GhosttyAddTabbedWindowSafely(
     }
 }
 
+BOOL GhosttyInsertTabbedWindowSafely(
+    id tabGroup,
+    id window,
+    NSInteger index,
+    NSError * _Nullable * _Nullable error
+) {
+    // insertWindow:atIndex: reselects through NSWindowStackController. In a
+    // native fullscreen stack whose selection has not finished its fullscreen
+    // handoff, AppKit raises "windowToTakeFrom should be in FS".
+    @try {
+        [((NSWindowTabGroup *)tabGroup) insertWindow:(NSWindow *)window atIndex:index];
+        return YES;
+    } @catch (NSException *exception) {
+        if (error != NULL) {
+            *error = GhosttyErrorFromException(exception, 6);
+        }
+
+        return NO;
+    }
+}
+
+BOOL GhosttySelectTabbedWindowSafely(
+    id tabGroup,
+    id window,
+    NSError * _Nullable * _Nullable error
+) {
+    // Same NSWindowStackController fullscreen swap path as insertWindow.
+    @try {
+        ((NSWindowTabGroup *)tabGroup).selectedWindow = (NSWindow *)window;
+        return YES;
+    } @catch (NSException *exception) {
+        if (error != NULL) {
+            *error = GhosttyErrorFromException(exception, 7);
+        }
+
+        return NO;
+    }
+}
+
 BOOL GhosttyShowWindowSafely(
     id controller,
     id _Nullable sender,

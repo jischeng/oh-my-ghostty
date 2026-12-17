@@ -421,4 +421,54 @@ struct TerminalWorkspaceTabActionsTests {
         #expect(reopened.focusedSurface !== originalSurface)
         #expect(!reopened.workspacePresentationIsParked)
     }
+
+    /// Regression: in native fullscreen, AppKit raised
+    /// `windowToTakeFrom should be in FS` from `insertWindow(_:at:)` while a
+    /// reopened tab was moved to its original index, aborting the app. A
+    /// failed native reorder must roll back and keep the reopen entry.
+    @Test func reopenSurvivesFailedNativeReorderAndKeepsEntry() async throws {
+        ClosedTabReopenHistory.shared.clear()
+        defer { ClosedTabReopenHistory.shared.clear() }
+
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let tabs = try await makeWorkspaceTabs(fixture, personalCount: 2, workCount: 3)
+        let closing = try #require(tabs.work.first)
+        let survivor = try #require(tabs.work.last)
+        let host = closing.windowSessionID
+        let undoManager = try #require(closing.undoManager)
+        undoManager.removeAllActions()
+
+        closing.closeTabImmediately()
+        try await Task.sleep(for: .milliseconds(80))
+        undoManager.removeAllActions()
+        #expect(ClosedTabReopenHistory.shared.entries.last?.tabIndex == 0)
+        let workBefore = fixture.coordinator.controllers(in: tabs.workID).map(\.tabSessionID)
+        #expect(workBefore.count == 2)
+
+        let native = fixture.coordinator.native
+        let originalInsert = native.insert
+        var failedInserts = 0
+        native.insert = { _, _, _ in
+            failedInserts += 1
+            return false
+        }
+        defer { native.insert = originalInsert }
+
+        #expect(!ClosedTabReopenHistory.shared.reopenLast(ghostty: survivor.ghostty))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(failedInserts > 0, "Reopening at index 0 must exercise the native reorder")
+        #expect(ClosedTabReopenHistory.shared.canReopen, "A failed reopen must keep its entry")
+        #expect(fixture.coordinator.controllers(in: tabs.workID).map(\.tabSessionID) == workBefore)
+        #expect(fixture.store.snapshot.windows?[host]?.currentWorkspace == tabs.workID)
+
+        native.insert = originalInsert
+        #expect(ClosedTabReopenHistory.shared.reopenLast(ghostty: survivor.ghostty))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!ClosedTabReopenHistory.shared.canReopen)
+        let workAfter = fixture.coordinator.controllers(in: tabs.workID)
+        fixture.controllers.append(contentsOf: workAfter.filter { !workBefore.contains($0.tabSessionID) })
+        #expect(workAfter.count == 3)
+        #expect(Array(workAfter.map(\.tabSessionID).dropFirst()) == workBefore)
+    }
 }

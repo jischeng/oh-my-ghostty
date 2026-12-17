@@ -12,6 +12,21 @@ FOUNDATION_EXPORT BOOL GhosttyAddTabbedWindowSafely(
     NSError * _Nullable * _Nullable error
 );
 
+/// NSWindowTabGroup.insertWindow:atIndex: wrapper
+FOUNDATION_EXPORT BOOL GhosttyInsertTabbedWindowSafely(
+    id _Nonnull tabGroup,
+    id _Nonnull window,
+    NSInteger index,
+    NSError * _Nullable * _Nullable error
+);
+
+/// NSWindowTabGroup.selectedWindow setter wrapper
+FOUNDATION_EXPORT BOOL GhosttySelectTabbedWindowSafely(
+    id _Nonnull tabGroup,
+    id _Nonnull window,
+    NSError * _Nullable * _Nullable error
+);
+
 /// NSWindowController.showWindow wrapper
 FOUNDATION_EXPORT BOOL GhosttyShowWindowSafely(
     id _Nonnull controller,

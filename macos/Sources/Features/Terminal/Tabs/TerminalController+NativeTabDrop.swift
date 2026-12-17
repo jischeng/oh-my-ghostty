@@ -29,7 +29,7 @@ extension TerminalController {
         guard target.workspaceTabWindows.firstIndex(of: incoming) == expected else {
             incoming.tabGroup?.removeWindow(incoming)
             if let oldGroup {
-                oldGroup.insertWindow(incoming, at: min(oldIndex, oldGroup.windows.count))
+                oldGroup.insertWindowSafely(incoming, at: min(oldIndex, oldGroup.windows.count))
                 Self.refreshTabs(in: oldGroup)
             } else {
                 incoming.makeKeyAndOrderFront(nil)
@@ -39,9 +39,9 @@ extension TerminalController {
         }
         if group.windows.contains(selected),
            (selected.windowController as? TerminalController)?.workspaceID == target.workspaceID {
-            group.selectedWindow = selected
+            group.selectWindowSafely(selected)
         } else {
-            group.selectedWindow = destination
+            group.selectWindowSafely(destination)
         }
         Self.refreshTabs(in: group)
         if let oldGroup, !oldGroup.windows.isEmpty { Self.refreshTabs(in: oldGroup) }

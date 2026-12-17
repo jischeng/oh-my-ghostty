@@ -931,7 +931,7 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
                 window.deminiaturize(nil)
             }
             if let tabGroup = window.tabGroup, tabGroup.selectedWindow !== window {
-                tabGroup.selectedWindow = window
+                tabGroup.selectWindowSafely(window)
             }
         }
         if snapshot.owner(of: controller.tabSessionID) != nil {

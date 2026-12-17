@@ -367,6 +367,12 @@ final class ClosedTabReopenHistory {
     @discardableResult
     func reopenLast(ghostty: Ghostty.App) -> Bool {
         guard let entry = entries.popLast() else { return false }
-        return TerminalController.reopenClosedTerminal(ghostty, from: entry) != nil
+        guard TerminalController.reopenClosedTerminal(ghostty, from: entry) != nil else {
+            // A refused or rolled-back reopen (for example during a native
+            // fullscreen handoff) keeps the entry so the user can retry.
+            entries.append(entry)
+            return false
+        }
+        return true
     }
 }

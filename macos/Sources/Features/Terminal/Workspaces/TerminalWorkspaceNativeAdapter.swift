@@ -18,6 +18,10 @@ final class TerminalWorkspaceNativeAdapter {
         $0.addTabbedWindowSafely($1, ordered: $2)
     }
     var show: (TerminalController) -> Bool = { $0.showWindowSafely(nil) }
+    /// Native fullscreen can make AppKit raise while reordering or selecting a
+    /// stack member. A caught failure takes the normal rollback path.
+    var insert: (NSWindowTabGroup, NSWindow, Int) -> Bool = { $0.insertWindowSafely($1, at: $2) }
+    var select: (NSWindowTabGroup, NSWindow) -> Bool = { $0.selectWindowSafely($1) }
     var selectRetained: (TerminalController) -> Bool = {
         $0.window?.makeKeyAndOrderFrontSafely(nil) ?? false
     }
@@ -283,12 +287,12 @@ final class TerminalWorkspaceNativeAdapter {
                 // emptying the native stack or removing its selected anchor.
                 var order = currentOrder
                 for (index, member) in desiredOrder.enumerated() where order[index] !== member {
-                    native.insertWindow(member, at: index)
+                    guard insert(native, member, index) else { return false }
                     order.removeAll { $0 === member }
                     order.insert(member, at: index)
                 }
                 guard native.windows == desiredOrder else { return false }
-                if native.selectedWindow !== window { native.selectedWindow = window }
+                if native.selectedWindow !== window, !select(native, window) { return false }
             } else if windows.count != 1 { return false }
             if window.isMiniaturized { window.deminiaturize(nil) }
             if group.selected !== focus, !window.isVisible {
@@ -384,9 +388,13 @@ final class TerminalWorkspaceNativeAdapter {
                   retainingVerticalHosts: Set<UUID>? = nil) -> Bool {
         let savedAttach = attach
         let savedShow = show
+        let savedInsert = insert
+        let savedSelect = select
         attach = { $0.addTabbedWindowSafely($1, ordered: $2) }
         show = { $0.showWindowSafely(nil) }
-        defer { attach = savedAttach; show = savedShow }
+        insert = { $0.insertWindowSafely($1, at: $2) }
+        select = { $0.selectWindowSafely($1) }
+        defer { attach = savedAttach; show = savedShow; insert = savedInsert; select = savedSelect }
         let originalIDs = Set(previous.flatMap(\.members).map(\.tabSessionID))
         let additions = attempted.compactMap { group -> Group? in
             let members = group.members.filter { !originalIDs.contains($0.tabSessionID) }

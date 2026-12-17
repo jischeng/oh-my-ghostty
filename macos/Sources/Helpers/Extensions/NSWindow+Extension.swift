@@ -82,6 +82,33 @@ extension NSWindow {
     }
 }
 
+extension NSWindowTabGroup {
+    /// Wraps `insertWindow(_:at:)`. Inside native fullscreen it reselects
+    /// through `NSWindowStackController`, which can raise
+    /// `windowToTakeFrom should be in FS` and would otherwise abort the app.
+    @discardableResult
+    func insertWindowSafely(_ window: NSWindow, at index: Int) -> Bool {
+        var error: NSError?
+        let success = GhosttyInsertTabbedWindowSafely(self, window, index, &error)
+        if let error {
+            Ghostty.logger.error("insertWindow failed: \(error.localizedDescription, privacy: .public)")
+        }
+        return success
+    }
+
+    /// Wraps the `selectedWindow` setter, which uses the same fullscreen
+    /// window-stack swap as `insertWindow(_:at:)`.
+    @discardableResult
+    func selectWindowSafely(_ window: NSWindow) -> Bool {
+        var error: NSError?
+        let success = GhosttySelectTabbedWindowSafely(self, window, &error)
+        if let error {
+            Ghostty.logger.error("selectedWindow failed: \(error.localizedDescription, privacy: .public)")
+        }
+        return success
+    }
+}
+
 extension NSWindowController {
     /// Wraps `showWindow` with an Objective-C exception catcher because selecting
     /// a tab can raise an AppKit fullscreen window-stack exception.

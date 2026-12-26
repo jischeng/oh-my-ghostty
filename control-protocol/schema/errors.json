@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "errors": [
+    {
+      "code": -32700,
+      "name": "parse_error",
+      "since_protocol": 1,
+      "description": "Invalid JSON payload."
+    },
+    {
+      "code": -32600,
+      "name": "invalid_request",
+      "since_protocol": 1,
+      "description": "JSON-RPC envelope is invalid or missing required fields."
+    },
+    {
+      "code": -32601,
+      "name": "method_not_found",
+      "since_protocol": 1,
+      "description": "Requested method does not exist."
+    },
+    {
+      "code": -32602,
+      "name": "invalid_params",
+      "since_protocol": 1,
+      "description": "Method parameters are invalid or contain unknown values."
+    },
+    {
+      "code": -32603,
+      "name": "internal_error",
+      "since_protocol": 1,
+      "description": "Internal host error."
+    },
+    {
+      "code": -32000,
+      "name": "operation_failed",
+      "since_protocol": 1,
+      "description": "The request was valid but OMG could not carry it out."
+    },
+    {
+      "code": -32001,
+      "name": "not_found",
+      "since_protocol": 1,
+      "description": "Requested workspace, window, tab, pane, or resource was not found."
+    },
+    {
+      "code": -32002,
+      "name": "blocked",
+      "since_protocol": 1,
+      "description": "Operation rejected because Secure Input or readonly mode is active."
+    },
+    {
+      "code": -32003,
+      "name": "timeout",
+      "since_protocol": 1,
+      "description": "Operation timed out."
+    },
+    {
+      "code": -32004,
+      "name": "pane_closed",
+      "since_protocol": 1,
+      "description": "Target pane closed while the operation was in flight."
+    },
+    {
+      "code": -32005,
+      "name": "unavailable",
+      "since_protocol": 1,
+      "description": "No terminal window or host is available."
+    },
+    {
+      "code": -32010,
+      "name": "capability_denied",
+      "since_protocol": 2,
+      "description": "Required capability was not granted to this connection."
+    },
+    {
+      "code": -32011,
+      "name": "protocol_incompatible",
+      "since_protocol": 2,
+      "description": "Protocol version range is incompatible or handshake has not completed."
+    },
+    {
+      "code": -32012,
+      "name": "cancelled",
+      "since_protocol": 2,
+      "description": "Pending request was cancelled via $/cancel."
+    },
+    {
+      "code": -32013,
+      "name": "resource_busy",
+      "since_protocol": 2,
+      "description": "Target resource is busy (for example, UI prompt queue is full)."
+    },
+    {
+      "code": -32014,
+      "name": "generation_conflict",
+      "since_protocol": 2,
+      "description": "Submitted generation is stale or conflicts with the active generation."
+    },
+    {
+      "code": -32015,
+      "name": "rate_limited",
+      "since_protocol": 2,
+      "description": "Connection exceeded rate or object count limits."
+    },
+    {
+      "code": -32016,
+      "name": "unsupported_context",
+      "since_protocol": 2,
+      "description": "Operation is not supported in the current execution context."
+    }
+  ]
+}

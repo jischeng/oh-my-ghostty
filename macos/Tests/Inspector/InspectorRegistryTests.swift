@@ -63,7 +63,7 @@ struct InspectorRegistryTests {
             session.updateLocalMetadata(workingDirectory: "/repo", terminalTitle: "title \(index)")
             registry.presentationDidChange(to: paneID, context: context())
         }
-        #expect(events.count == (paneID == "builtin.git" ? 1 : 201))
+        #expect(events.count == 1)
         let latest = context()
         session.updateLocalMetadata(workingDirectory: "/other", terminalTitle: "title 99")
         let moved = context()

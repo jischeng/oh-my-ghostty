@@ -1,0 +1,262 @@
+{
+  "schema_version": 1,
+  "topics": [
+    {
+      "topic": "pane.opened",
+      "prefix": "pane.",
+      "coalesceable": false,
+      "description": "A terminal pane was opened.",
+      "data_fields": ["pane_id", "tab_id", "window_id", "workspace_id"]
+    },
+    {
+      "topic": "pane.closed",
+      "prefix": "pane.",
+      "coalesceable": false,
+      "description": "A terminal pane was closed.",
+      "data_fields": ["pane_id", "tab_id", "window_id", "workspace_id"]
+    },
+    {
+      "topic": "pane.focused",
+      "prefix": "pane.",
+      "coalesceable": false,
+      "description": "Keyboard focus moved to a terminal pane.",
+      "data_fields": ["pane_id", "tab_id", "window_id", "workspace_id"]
+    },
+    {
+      "topic": "pane.title_changed",
+      "prefix": "pane.",
+      "coalesceable": true,
+      "coalesce_key": "pane_id",
+      "description": "A pane's title changed.",
+      "data_fields": ["pane_id", "tab_id", "title"]
+    },
+    {
+      "topic": "pane.cwd_changed",
+      "prefix": "pane.",
+      "coalesceable": true,
+      "coalesce_key": "pane_id",
+      "description": "A pane's working directory changed.",
+      "data_fields": ["pane_id", "tab_id", "cwd"]
+    },
+    {
+      "topic": "pane.bell",
+      "prefix": "pane.",
+      "coalesceable": false,
+      "description": "A terminal bell rang in a pane.",
+      "data_fields": ["pane_id", "tab_id"]
+    },
+    {
+      "topic": "pane.command_finished",
+      "prefix": "pane.",
+      "coalesceable": false,
+      "description": "A shell-integrated command finished in a pane (includes duration_ms, omits raw command text).",
+      "data_fields": ["pane_id", "tab_id", "exit_code", "duration_ms"]
+    },
+    {
+      "topic": "pane.child_exited",
+      "prefix": "pane.",
+      "coalesceable": false,
+      "description": "A pane's child process exited.",
+      "data_fields": ["pane_id", "tab_id", "exit_code", "signal"]
+    },
+    {
+      "topic": "pane.progress_changed",
+      "prefix": "pane.",
+      "coalesceable": true,
+      "coalesce_key": "pane_id",
+      "description": "A pane's OSC 9;4 progress indicator changed.",
+      "data_fields": ["pane_id", "tab_id", "state", "progress"]
+    },
+    {
+      "topic": "pane.process_changed",
+      "prefix": "pane.",
+      "coalesceable": false,
+      "description": "A pane's sampled foreground process changed.",
+      "data_fields": ["pane_id", "tab_id", "pid", "name"]
+    },
+    {
+      "topic": "pane.input_blocked_changed",
+      "prefix": "pane.",
+      "coalesceable": false,
+      "description": "A pane's programmatic input block status (Secure Input / readonly) changed.",
+      "data_fields": ["pane_id", "tab_id", "blocked"]
+    },
+    {
+      "topic": "agent.activity_changed",
+      "prefix": "agent.",
+      "coalesceable": false,
+      "description": "An agent's normalized activity state changed (idle|working|done|needsAttention|error).",
+      "data_fields": ["pane_id", "tab_id", "state", "attention_kind", "message"]
+    },
+    {
+      "topic": "tab.created",
+      "prefix": "tab.",
+      "coalesceable": false,
+      "description": "A tab was created.",
+      "data_fields": ["tab_id", "window_id", "workspace_id", "title"]
+    },
+    {
+      "topic": "tab.closed",
+      "prefix": "tab.",
+      "coalesceable": false,
+      "description": "A tab was closed.",
+      "data_fields": ["tab_id", "window_id", "workspace_id"]
+    },
+    {
+      "topic": "tab.selected",
+      "prefix": "tab.",
+      "coalesceable": false,
+      "description": "A tab became the selected tab in its window.",
+      "data_fields": ["tab_id", "window_id", "workspace_id"]
+    },
+    {
+      "topic": "tab.title_changed",
+      "prefix": "tab.",
+      "coalesceable": true,
+      "coalesce_key": "tab_id",
+      "description": "A tab's title changed.",
+      "data_fields": ["tab_id", "window_id", "title"]
+    },
+    {
+      "topic": "tab.moved",
+      "prefix": "tab.",
+      "coalesceable": false,
+      "description": "A tab was moved to a new index, window, or workspace.",
+      "data_fields": ["tab_id", "window_id", "workspace_id", "index"]
+    },
+    {
+      "topic": "tab.activity_changed",
+      "prefix": "tab.",
+      "coalesceable": false,
+      "description": "A tab's aggregated activity state changed.",
+      "data_fields": ["tab_id", "window_id", "state"]
+    },
+    {
+      "topic": "workspace.created",
+      "prefix": "workspace.",
+      "coalesceable": false,
+      "description": "A workspace was created.",
+      "data_fields": ["workspace_id", "name"]
+    },
+    {
+      "topic": "workspace.renamed",
+      "prefix": "workspace.",
+      "coalesceable": false,
+      "description": "A workspace was renamed.",
+      "data_fields": ["workspace_id", "name"]
+    },
+    {
+      "topic": "workspace.deleted",
+      "prefix": "workspace.",
+      "coalesceable": false,
+      "description": "A workspace was deleted.",
+      "data_fields": ["workspace_id"]
+    },
+    {
+      "topic": "workspace.switched",
+      "prefix": "workspace.",
+      "coalesceable": false,
+      "description": "The active workspace changed.",
+      "data_fields": ["workspace_id", "name"]
+    },
+    {
+      "topic": "window.created",
+      "prefix": "window.",
+      "coalesceable": false,
+      "description": "A terminal window was created.",
+      "data_fields": ["window_id", "workspace_id"]
+    },
+    {
+      "topic": "window.closed",
+      "prefix": "window.",
+      "coalesceable": false,
+      "description": "A terminal window was closed.",
+      "data_fields": ["window_id", "workspace_id"]
+    },
+    {
+      "topic": "window.focused",
+      "prefix": "window.",
+      "coalesceable": false,
+      "description": "A terminal window gained focus.",
+      "data_fields": ["window_id", "workspace_id"]
+    },
+    {
+      "topic": "layer.opened",
+      "prefix": "layer.",
+      "coalesceable": false,
+      "description": "A floating layer was opened.",
+      "data_fields": ["layer_id", "tab_id", "key", "bounds"]
+    },
+    {
+      "topic": "layer.closed",
+      "prefix": "layer.",
+      "coalesceable": false,
+      "description": "A floating layer was closed.",
+      "data_fields": ["layer_id", "tab_id", "key"]
+    },
+    {
+      "topic": "layer.focused",
+      "prefix": "layer.",
+      "coalesceable": false,
+      "description": "Focus moved into a floating layer.",
+      "data_fields": ["layer_id", "tab_id"]
+    },
+    {
+      "topic": "layer.bounds_changed",
+      "prefix": "layer.",
+      "coalesceable": true,
+      "coalesce_key": "layer_id",
+      "description": "A floating layer's normalized bounds changed.",
+      "data_fields": ["layer_id", "tab_id", "bounds"]
+    },
+    {
+      "topic": "block.created",
+      "prefix": "block.",
+      "coalesceable": false,
+      "description": "A block was created.",
+      "data_fields": ["block_id", "flavor", "tab_id"]
+    },
+    {
+      "topic": "block.closed",
+      "prefix": "block.",
+      "coalesceable": false,
+      "description": "A block was closed.",
+      "data_fields": ["block_id", "tab_id"]
+    },
+    {
+      "topic": "block.moved",
+      "prefix": "block.",
+      "coalesceable": false,
+      "description": "A block moved between containers.",
+      "data_fields": ["block_id", "tab_id", "container"]
+    },
+    {
+      "topic": "config.reloaded",
+      "prefix": "config.",
+      "coalesceable": false,
+      "description": "Extension configuration reloaded and committed a new generation.",
+      "data_fields": ["generation", "instance"]
+    },
+    {
+      "topic": "config.failed",
+      "prefix": "config.",
+      "coalesceable": false,
+      "description": "Extension configuration reload failed; previous generation retained.",
+      "data_fields": ["instance", "message"]
+    },
+    {
+      "topic": "keymap.changed",
+      "prefix": "keymap.",
+      "coalesceable": false,
+      "description": "The merged keymap changed.",
+      "data_fields": ["generation"]
+    },
+    {
+      "topic": "keymap.mode_changed",
+      "prefix": "keymap.",
+      "coalesceable": false,
+      "description": "The active keymap mode changed.",
+      "data_fields": ["mode", "exclusive"]
+    }
+  ]
+}

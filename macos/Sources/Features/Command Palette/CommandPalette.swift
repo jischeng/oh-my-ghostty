@@ -1,8 +1,8 @@
 import SwiftUI
 
 struct CommandOption: Identifiable, Hashable {
-    /// Unique identifier for this option.
-    let id = UUID()
+    /// Unique stable identifier for this option (action name for extension commands).
+    let id: String
     /// The primary text displayed for this command.
     let title: String
     /// Secondary text displayed below the title.
@@ -25,6 +25,7 @@ struct CommandOption: Identifiable, Hashable {
     let action: () -> Void
 
     init(
+        id: String = UUID().uuidString,
         title: String,
         subtitle: String? = nil,
         description: String? = nil,
@@ -36,6 +37,7 @@ struct CommandOption: Identifiable, Hashable {
         sortKey: ObjectIdentifier? = nil,
         action: @escaping () -> Void
     ) {
+        self.id = id
         self.title = title
         self.subtitle = subtitle
         self.description = description

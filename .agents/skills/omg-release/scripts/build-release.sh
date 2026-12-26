@@ -188,6 +188,16 @@ fi
 python3 dist/macos/build-session-runtime.py "${runtime_args[@]}"
 ditto "$build_root/session-runtime" "$build_root/universal/Release/OMG.app/Contents/Resources/session-runtime"
 
+lua_runtime_args=(
+  --output "$build_root/universal/Release/OMG.app/Contents/Resources/bin/omg-lua"
+  --lua-resources-output "$build_root/universal/Release/OMG.app/Contents/Resources/lua"
+  --macos all
+)
+if [[ "$no_cache" == "1" ]]; then
+  lua_runtime_args+=(--no-cache)
+fi
+python3 dist/macos/build-lua-runtime.py "${lua_runtime_args[@]}"
+
 # 4. Derive arm64 and x86_64 apps by thinning Xcode-built universal Mach-O slices.
 #    Sparkle.framework (prebuilt universal) and session-runtime (multi-platform payload) stay intact.
 for arch in arm64 x86_64; do
@@ -232,9 +242,9 @@ for arch in ("arm64", "x86_64"):
             thin.chmod(path.stat().st_mode)
             thin.replace(path)
     # Restore valid ad-hoc signatures on thinned bundles prior to persistent release signing.
-    cli_bin = app / "Contents/Resources/bin/omg"
-    if cli_bin.is_file():
-        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(cli_bin)], check=True)
+    for helper_bin in (app / "Contents/Resources/bin/omg", app / "Contents/Resources/bin/omg-lua"):
+        if helper_bin.is_file():
+            subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(helper_bin)], check=True)
     for fw in sorted((app / "Contents/Frameworks").glob("*.framework")):
         if fw.name != "Sparkle.framework":
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(fw)], check=True)
@@ -248,11 +258,14 @@ for arch in arm64 x86_64 universal; do
   app="$build_root/$arch/Release/OMG.app"
   bin="$app/Contents/MacOS/omg"
   cli_bin="$app/Contents/Resources/bin/omg"
+  lua_bin="$app/Contents/Resources/bin/omg-lua"
   [[ -x "$bin" ]] || { echo "missing $app" >&2; exit 1; }
   [[ -x "$cli_bin" ]] || { echo "missing standalone CLI $cli_bin" >&2; exit 1; }
+  [[ -x "$lua_bin" ]] || { echo "missing bundled Lua runtime $lua_bin" >&2; exit 1; }
 
   actual_archs=$(lipo -archs "$bin")
   cli_archs=$(lipo -archs "$cli_bin")
+  lua_archs=$(lipo -archs "$lua_bin")
   if [[ "$arch" == universal ]]; then
     [[ " $actual_archs " == *" arm64 "* && " $actual_archs " == *" x86_64 "* ]] || {
       echo "universal app has wrong architectures: $actual_archs" >&2
@@ -262,6 +275,10 @@ for arch in arm64 x86_64 universal; do
       echo "universal CLI has wrong architectures: $cli_archs" >&2
       exit 1
     }
+    [[ " $lua_archs " == *" arm64 "* && " $lua_archs " == *" x86_64 "* ]] || {
+      echo "universal omg-lua has wrong architectures: $lua_archs" >&2
+      exit 1
+    }
   else
     [[ "$actual_archs" == "$arch" ]] || {
       echo "$arch app has wrong architecture: $actual_archs" >&2
@@ -269,6 +286,10 @@ for arch in arm64 x86_64 universal; do
     }
     [[ "$cli_archs" == "$arch" ]] || {
       echo "$arch CLI has wrong architecture: $cli_archs" >&2
+      exit 1
+    }
+    [[ "$lua_archs" == "$arch" ]] || {
+      echo "$arch omg-lua has wrong architecture: $lua_archs" >&2
       exit 1
     }
   fi

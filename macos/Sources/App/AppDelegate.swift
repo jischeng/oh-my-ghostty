@@ -366,6 +366,10 @@ class AppDelegate: NSObject,
         MobileDeviceProvisioner.shared.startAutoRefreshMonitor()
         if !OMGApplicationEnvironment.isRunningTests {
             OMGControlService.shared.start()
+            LuaRuntimeSupervisor.shared.attach(to: OMGControlService.shared)
+            LuaRuntimeSupervisor.shared.startIfNeeded()
+            PluginSupervisor.shared.attach(to: OMGControlService.shared)
+            PluginSupervisor.shared.startIfNeeded()
             let supportURL = OMGApplicationEnvironment.applicationSupportURL()
             DispatchQueue.global(qos: .utility).async {
                 SSHReplayStore.pruneExpired(applicationSupportURL: supportURL)
@@ -645,6 +649,8 @@ class AppDelegate: NSObject,
             TerminalWorkspaceCoordinator.shared.commitTermination()
             TerminalWorkspaceSessionStore.shared.capture()
             SessionRuntimeConnections.shared.shutdown()
+            PluginSupervisor.shared.stop()
+            LuaRuntimeSupervisor.shared.stop()
             OMGControlService.shared.stop()
             TerminalWorkspaceCoordinator.shared.savePresentation()
             TerminalWorkspaceStore.shared.flush()
@@ -844,7 +850,7 @@ class AppDelegate: NSObject,
     }
 
     private func localEventKeyDown(_ event: NSEvent) -> NSEvent? {
-        if MainActor.assumeIsolated({ EditorCommandRouter.shared.handle(event) }) { return nil }
+        if MainActor.assumeIsolated({ OMGKeyDispatcher.shared.handle(event) }) { return nil }
         // If the tab overview is visible and escape is pressed, close it.
         // This can't POSSIBLY be right and is probably a FirstResponder problem
         // that we should handle elsewhere in our program. But this works and it

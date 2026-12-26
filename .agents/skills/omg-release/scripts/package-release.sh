@@ -85,6 +85,18 @@ for arch in arm64 x86_64 universal; do
       echo "$arch CLI has wrong architecture: $cli_archs" >&2; exit 1;
     }
   fi
+  lua_bin="$app/Contents/Resources/bin/omg-lua"
+  [[ -x "$lua_bin" ]] || { echo "missing bundled Lua runtime $lua_bin" >&2; exit 1; }
+  lua_archs=$(lipo -archs "$lua_bin")
+  if [[ "$arch" == universal ]]; then
+    [[ " $lua_archs " == *" arm64 "* && " $lua_archs " == *" x86_64 "* ]] || {
+      echo "universal omg-lua has wrong architectures: $lua_archs" >&2; exit 1;
+    }
+  else
+    [[ "$lua_archs" == "$arch" ]] || {
+      echo "$arch omg-lua has wrong architecture: $lua_archs" >&2; exit 1;
+    }
+  fi
 
   if [[ "$arch" == x86_64 ]] && ! arch -x86_64 true >/dev/null 2>&1; then
     # Rosetta 2 is not installed; verify x86_64 slice and _ghostty_info ReleaseFast (mode=2)

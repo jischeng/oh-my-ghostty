@@ -685,12 +685,18 @@ extension TerminalController {
             noteRemoteAgentDiscoveryAfterUserSubmit(on: surface)
         }
 
+        return handleQuickInputFocusNavigation(event) ? nil : event
+    }
+
+    /// Handles `⌥⌘` arrow navigation between the docked QuickInput composer and terminal splits.
+    /// Invoked by `OMGKeyDispatcher` Stage 6 (migrated from `TerminalController`'s local monitor).
+    func handleQuickInputFocusNavigation(_ event: NSEvent) -> Bool {
         guard quickInputModel.isPresented,
               let direction = AgentQuickInputFocusDirection.resolve(
                 keyCode: event.keyCode,
                 modifiers: event.modifierFlags
               ) else {
-            return event
+            return false
         }
 
         if window?.firstResponder is ComposerTextView {
@@ -705,16 +711,16 @@ extension TerminalController {
             case .down:
                 break
             }
-            return nil
+            return true
         }
 
         guard direction == .down,
               let surface = focusedSurface ?? surfaceTree.first,
               !hasSplitFocusTarget(from: surface, direction: .down) else {
-            return event
+            return false
         }
         presentQuickInput(for: surface, requestFocus: true)
-        return nil
+        return true
     }
 
     private func hasSplitFocusTarget(
@@ -790,6 +796,8 @@ extension TerminalController {
         return .milliseconds(60)
     }
 
+    static let quickInputMaximumFrameLength = 1_048_576
+
     @discardableResult
     func submitQuickInputText(
         _ text: String,
@@ -803,7 +811,7 @@ extension TerminalController {
             quickInputModel.setStatusMessage(strings.t("Enter a message first.", "请先输入消息内容。"))
             return false
         }
-        guard text.utf8.count <= PluginProtocolContract.maximumFrameLength, !text.contains("\0") else {
+        guard text.utf8.count <= Self.quickInputMaximumFrameLength, !text.contains("\0") else {
             quickInputModel.setStatusMessage(strings.t("Message exceeds the 1 MiB limit.", "消息大小超过 1 MiB 限制。"))
             return false
         }

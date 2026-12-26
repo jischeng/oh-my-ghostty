@@ -1,0 +1,376 @@
+{
+  "schema_version": 1,
+  "valid_specs": [
+    {
+      "name": "single_cmd_shift_p",
+      "input": "cmd+shift+p",
+      "canonical": "cmd+shift+p",
+      "kind": "single",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": ["cmd", "shift"],
+          "key_kind": "logical",
+          "key": "p",
+          "canonical": "cmd+shift+p"
+        }
+      ]
+    },
+    {
+      "name": "modifier_aliases_and_reordering",
+      "input": "opt+Super+Shift+Ctrl+P",
+      "canonical": "cmd+ctrl+alt+shift+p",
+      "kind": "single",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": ["cmd", "ctrl", "alt", "shift"],
+          "key_kind": "logical",
+          "key": "p",
+          "canonical": "cmd+ctrl+alt+shift+p"
+        }
+      ]
+    },
+    {
+      "name": "sequence_ctrl_b_c",
+      "input": "ctrl+b>c",
+      "canonical": "ctrl+b>c",
+      "kind": "sequence",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": ["ctrl"],
+          "key_kind": "logical",
+          "key": "b",
+          "canonical": "ctrl+b"
+        },
+        {
+          "modifiers": [],
+          "key_kind": "logical",
+          "key": "c",
+          "canonical": "c"
+        }
+      ]
+    },
+    {
+      "name": "sequence_three_chords_with_aliases",
+      "input": "control+space>shift+5>opt+enter",
+      "canonical": "ctrl+space>shift+5>alt+enter",
+      "kind": "sequence",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": ["ctrl"],
+          "key_kind": "logical",
+          "key": "space",
+          "canonical": "ctrl+space"
+        },
+        {
+          "modifiers": ["shift"],
+          "key_kind": "logical",
+          "key": "5",
+          "canonical": "shift+5"
+        },
+        {
+          "modifiers": ["alt"],
+          "key_kind": "logical",
+          "key": "enter",
+          "canonical": "alt+enter"
+        }
+      ]
+    },
+    {
+      "name": "mode_binding_resize_left",
+      "input": "resize/left",
+      "canonical": "resize/left",
+      "kind": "mode",
+      "mode": "resize",
+      "chords": [
+        {
+          "modifiers": [],
+          "key_kind": "logical",
+          "key": "left",
+          "canonical": "left"
+        }
+      ]
+    },
+    {
+      "name": "mode_binding_with_modifiers_and_alias",
+      "input": "nav_mode/super+right",
+      "canonical": "nav_mode/cmd+right",
+      "kind": "mode",
+      "mode": "nav_mode",
+      "chords": [
+        {
+          "modifiers": ["cmd"],
+          "key_kind": "logical",
+          "key": "right",
+          "canonical": "cmd+right"
+        }
+      ]
+    },
+    {
+      "name": "physical_key_code_key_a",
+      "input": "cmd+code:KeyA",
+      "canonical": "cmd+code:KeyA",
+      "kind": "single",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": ["cmd"],
+          "key_kind": "physical",
+          "key": "KeyA",
+          "canonical": "cmd+code:KeyA"
+        }
+      ]
+    },
+    {
+      "name": "physical_key_bare",
+      "input": "CODE:Digit1",
+      "canonical": "code:Digit1",
+      "kind": "single",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": [],
+          "key_kind": "physical",
+          "key": "Digit1",
+          "canonical": "code:Digit1"
+        }
+      ]
+    },
+    {
+      "name": "special_key_esc_alias",
+      "input": "escape",
+      "canonical": "esc",
+      "kind": "single",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": [],
+          "key_kind": "logical",
+          "key": "esc",
+          "canonical": "esc"
+        }
+      ]
+    },
+    {
+      "name": "special_key_tab",
+      "input": "ctrl+tab",
+      "canonical": "ctrl+tab",
+      "kind": "single",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": ["ctrl"],
+          "key_kind": "logical",
+          "key": "tab",
+          "canonical": "ctrl+tab"
+        }
+      ]
+    },
+    {
+      "name": "special_key_return_alias",
+      "input": "cmd+return",
+      "canonical": "cmd+enter",
+      "kind": "single",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": ["cmd"],
+          "key_kind": "logical",
+          "key": "enter",
+          "canonical": "cmd+enter"
+        }
+      ]
+    },
+    {
+      "name": "special_key_arrows_up_down",
+      "input": "alt+up>alt+down",
+      "canonical": "alt+up>alt+down",
+      "kind": "sequence",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": ["alt"],
+          "key_kind": "logical",
+          "key": "up",
+          "canonical": "alt+up"
+        },
+        {
+          "modifiers": ["alt"],
+          "key_kind": "logical",
+          "key": "down",
+          "canonical": "alt+down"
+        }
+      ]
+    },
+    {
+      "name": "special_key_f1_to_f12_low",
+      "input": "f1",
+      "canonical": "f1",
+      "kind": "single",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": [],
+          "key_kind": "logical",
+          "key": "f1",
+          "canonical": "f1"
+        }
+      ]
+    },
+    {
+      "name": "special_key_f12_with_mod",
+      "input": "cmd+shift+F12",
+      "canonical": "cmd+shift+f12",
+      "kind": "single",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": ["cmd", "shift"],
+          "key_kind": "logical",
+          "key": "f12",
+          "canonical": "cmd+shift+f12"
+        }
+      ]
+    },
+    {
+      "name": "punctuation_backtick",
+      "input": "cmd+`",
+      "canonical": "cmd+`",
+      "kind": "single",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": ["cmd"],
+          "key_kind": "logical",
+          "key": "`",
+          "canonical": "cmd+`"
+        }
+      ]
+    },
+    {
+      "name": "punctuation_slash_with_mod",
+      "input": "cmd+/",
+      "canonical": "cmd+/",
+      "kind": "single",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": ["cmd"],
+          "key_kind": "logical",
+          "key": "/",
+          "canonical": "cmd+/"
+        }
+      ]
+    },
+    {
+      "name": "punctuation_plus_with_mod",
+      "input": "cmd++",
+      "canonical": "cmd++",
+      "kind": "single",
+      "mode": null,
+      "chords": [
+        {
+          "modifiers": ["cmd"],
+          "key_kind": "logical",
+          "key": "+",
+          "canonical": "cmd++"
+        }
+      ]
+    }
+  ],
+  "invalid_specs": [
+    {
+      "name": "empty_string",
+      "input": "",
+      "expected_error_kind": "empty"
+    },
+    {
+      "name": "whitespace_only",
+      "input": "   ",
+      "expected_error_kind": "empty"
+    },
+    {
+      "name": "embedded_whitespace",
+      "input": "cmd + p",
+      "expected_error_kind": "invalid_whitespace"
+    },
+    {
+      "name": "trailing_plus",
+      "input": "cmd+",
+      "expected_error_kind": "empty_token"
+    },
+    {
+      "name": "leading_plus",
+      "input": "+p",
+      "expected_error_kind": "empty_token"
+    },
+    {
+      "name": "bare_modifier_missing_key",
+      "input": "cmd+shift",
+      "expected_error_kind": "missing_key"
+    },
+    {
+      "name": "duplicate_modifier_via_alias",
+      "input": "cmd+super+p",
+      "expected_error_kind": "duplicate_modifier"
+    },
+    {
+      "name": "duplicate_alt_opt",
+      "input": "alt+opt+a",
+      "expected_error_kind": "duplicate_modifier"
+    },
+    {
+      "name": "unknown_modifier",
+      "input": "hyper+a",
+      "expected_error_kind": "unknown_modifier"
+    },
+    {
+      "name": "unknown_key_name",
+      "input": "cmd+unknownkey",
+      "expected_error_kind": "unknown_key"
+    },
+    {
+      "name": "trailing_sequence_separator",
+      "input": "ctrl+b>",
+      "expected_error_kind": "empty_chord"
+    },
+    {
+      "name": "leading_sequence_separator",
+      "input": ">c",
+      "expected_error_kind": "empty_chord"
+    },
+    {
+      "name": "double_sequence_separator",
+      "input": "a>>b",
+      "expected_error_kind": "empty_chord"
+    },
+    {
+      "name": "mode_missing_key",
+      "input": "resize/",
+      "expected_error_kind": "missing_key"
+    },
+    {
+      "name": "empty_mode_name",
+      "input": "/a",
+      "expected_error_kind": "invalid_mode"
+    },
+    {
+      "name": "uppercase_mode_name",
+      "input": "Resize/left",
+      "expected_error_kind": "invalid_mode"
+    },
+    {
+      "name": "empty_physical_code",
+      "input": "code:",
+      "expected_error_kind": "invalid_physical_code"
+    },
+    {
+      "name": "invalid_physical_code_punctuation",
+      "input": "cmd+code:Key-A",
+      "expected_error_kind": "invalid_physical_code"
+    }
+  ]
+}

@@ -127,7 +127,57 @@ protocol OMGControlHostBackend: AnyObject {
     func readPaneOutputIfAllowed(paneID: UUID, lines: Int?, maxBytes: Int?) -> (text: String, truncated: Bool)?
 
     func quickTerminal(action: QuickTerminalControlAction) throws -> Bool
+    func insertQuickInputDraft(text: String, paneID: String?, replace: Bool) throws -> String
+    func liveLayerStack(forTabID tabID: String?) throws -> TabLayerStack?
+    func allLiveLayerStacks() -> [TabLayerStack]
+    func allLiveControllers() -> [TerminalController]
+    func moveTab(_ params: OMGControlTabMoveParams) throws -> OMGControlTabInfo
+    func listOmgdSessions(_ params: OMGControlSessionListParams) throws -> [OMGControlSessionInfo]
+    func attachOmgdSession(
+        _ params: OMGControlSessionAttachParams,
+        owner: String?,
+        ownerConnectionID: ObjectIdentifier?
+    ) throws -> OMGControlJSON
+    func terminateOmgdSession(_ params: OMGControlSessionTerminateParams) throws -> OMGControlSessionTerminateResult
     func appVersionInfo() -> (appVersion: String, ghosttyVersion: String, buildMode: String)
+}
+
+extension OMGControlHostBackend {
+    func insertQuickInputDraft(text: String, paneID: String?, replace: Bool) throws -> String {
+        throw OMGControlError.unavailable("QuickInput draft insertion is unavailable in this host backend")
+    }
+
+    func liveLayerStack(forTabID tabID: String?) throws -> TabLayerStack? {
+        nil
+    }
+
+    func allLiveLayerStacks() -> [TabLayerStack] {
+        []
+    }
+
+    func allLiveControllers() -> [TerminalController] {
+        []
+    }
+
+    func moveTab(_ params: OMGControlTabMoveParams) throws -> OMGControlTabInfo {
+        throw OMGControlError.unavailable("tab.move is unavailable in this host backend")
+    }
+
+    func listOmgdSessions(_ params: OMGControlSessionListParams) throws -> [OMGControlSessionInfo] {
+        []
+    }
+
+    func attachOmgdSession(
+        _ params: OMGControlSessionAttachParams,
+        owner: String?,
+        ownerConnectionID: ObjectIdentifier?
+    ) throws -> OMGControlJSON {
+        throw OMGControlError.unavailable("omgd session attach is unavailable in this host backend")
+    }
+
+    func terminateOmgdSession(_ params: OMGControlSessionTerminateParams) throws -> OMGControlSessionTerminateResult {
+        throw OMGControlError.notFound("omgd session `\(params.sessionID)` not found")
+    }
 }
 
 enum QuickTerminalControlAction {
@@ -444,7 +494,7 @@ final class OMGControlLiveHostBackend: OMGControlHostBackend {
         let controller = try resolveTabController(tab: params.tab, callerPane: params.callerPane, callerTab: params.callerTab)
         let tabID = controller.tabSessionID.uuidString
         if params.force == true {
-            for view in controller.surfaceTree {
+            for view in controller.allTabSurfaces {
                 OMGControlService.shared.notifyPaneClosed(paneID: view.id)
             }
             controller.window?.close()
@@ -472,7 +522,7 @@ final class OMGControlLiveHostBackend: OMGControlHostBackend {
             if filterTabID == nil && filterWorkspaceID == nil && !allWorkspaces && controller.workspacePresentationIsParked {
                 continue
             }
-            for view in controller.surfaceTree {
+            for view in controller.allTabSurfaces {
                 panes.append(makePaneInfo(view, in: controller, snapshot: snapshot))
             }
         }
@@ -694,6 +744,26 @@ final class OMGControlLiveHostBackend: OMGControlHostBackend {
             if quick.visible { quick.animateOut() }
         }
         return quick.visible
+    }
+
+    func insertQuickInputDraft(text: String, paneID: String?, replace: Bool) throws -> String {
+        let (surface, owner) = try resolveSurfaceAndController(
+            pane: paneID,
+            callerPane: nil,
+            callerTab: nil
+        )
+        guard let controller = owner as? TerminalController else {
+            throw OMGControlError.unsupported("QuickInput is only supported on terminal tab panes")
+        }
+        if !controller.quickInputModel.isPresented || controller.quickInputModel.targetSurfaceID != surface.id {
+            controller.presentQuickInput(for: surface, requestFocus: false)
+        }
+        if controller.quickInputModel.isEditingQueuedItem {
+            controller.quickInputModel.cancelQueuedItemEdit()
+        }
+        // Draft-only insertion: never submits to PTY (docs/omg-extensibility-design.md Section 9.6).
+        controller.quickInputModel.useHistoryText(text, mode: replace ? .replace : .append)
+        return surface.id.uuidString
     }
 
     // MARK: - Private Helpers
@@ -940,7 +1010,7 @@ final class OMGControlLiveHostBackend: OMGControlHostBackend {
         let wsName = snapshot.workspaces.first(where: { $0.id == wsID })?.name
         let isParked = controller.workspacePresentationIsParked || snapshot.isParked(controller.tabSessionID)
         let isSelected = !isParked && (controller.window?.tabGroup?.selectedWindow === controller.window || controller.window?.tabGroup == nil)
-        let panes = Array(controller.surfaceTree)
+        let panes = controller.allTabSurfaces
         return OMGControlTabInfo(
             id: controller.tabSessionID.uuidString,
             windowID: controller.windowSessionID.uuidString,
@@ -986,5 +1056,208 @@ final class OMGControlLiveHostBackend: OMGControlHostBackend {
             cols: surface.surfaceSize.map { Int($0.columns) },
             rows: surface.surfaceSize.map { Int($0.rows) }
         )
+    }
+
+    // MARK: Floating Layers & omgd Sessions (Phase 4)
+
+    func liveLayerStack(forTabID tabID: String?) throws -> TabLayerStack? {
+        let controller = try resolveTabController(tab: tabID, callerPane: nil, callerTab: nil)
+        return controller.tabLayerStack
+    }
+
+    func allLiveLayerStacks() -> [TabLayerStack] {
+        TerminalFocusRouter.allTerminalControllers(coordinator: coordinator).map(\.tabLayerStack)
+    }
+
+    func allLiveControllers() -> [TerminalController] {
+        TerminalFocusRouter.allTerminalControllers(coordinator: coordinator)
+    }
+
+    func moveTab(_ params: OMGControlTabMoveParams) throws -> OMGControlTabInfo {
+        let controller = try resolveTabController(tab: params.tabID, callerPane: nil, callerTab: nil)
+        if let workspaceID = params.workspaceID, !workspaceID.isEmpty {
+            _ = try switchWorkspace(workspaceID)
+        }
+        if let index = params.index,
+           let window = controller.window,
+           let tabGroup = window.tabGroup {
+            let clamped = max(0, min(index, max(0, tabGroup.windows.count - 1)))
+            if let currentIdx = tabGroup.windows.firstIndex(of: window), currentIdx != clamped {
+                tabGroup.removeWindow(window)
+                tabGroup.addWindow(window)
+            }
+        }
+        return try focusTab(id: controller.tabSessionID.uuidString)
+    }
+
+    func listOmgdSessions(_ params: OMGControlSessionListParams) throws -> [OMGControlSessionInfo] {
+        let includeDetached = params.includeDetached ?? true
+        let stateFilter = params.state?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let controllers = TerminalFocusRouter.allTerminalControllers(coordinator: coordinator)
+
+        var sessions: [OMGControlSessionInfo] = []
+        var seenIDs: Set<String> = []
+
+        for controller in controllers {
+            let tabID = controller.tabSessionID.uuidString
+            for surface in controller.allTabSurfaces {
+                guard let descriptor = surface.runtimeDescriptor else { continue }
+                let sessionID = surface.id.uuidString
+                guard seenIDs.insert(sessionID).inserted else { continue }
+                let layerID = controller.tabLayerStack.layer(containingSurface: surface)?.id.uuidString
+                let state = surface.processExited ? "exited" : "running"
+                if let stateFilter, !stateFilter.isEmpty, state != stateFilter { continue }
+                sessions.append(OMGControlSessionInfo(
+                    id: sessionID,
+                    title: surface.title,
+                    cwd: surface.pwd,
+                    command: descriptor.identity,
+                    state: state,
+                    attached: true,
+                    paneID: sessionID,
+                    tabID: tabID,
+                    layerID: layerID,
+                    pid: nil,
+                    createdAtMs: nil
+                ))
+            }
+        }
+
+        if includeDetached {
+            // Also expose any detached persisted omgd layer blocks not currently attached to a live surface.
+            for controller in controllers {
+                let tabID = controller.tabSessionID.uuidString
+                for layer in controller.tabLayerStack.layers {
+                    for leaf in layer.layout.leaves where leaf.isOmgdSession {
+                        let sessionID = leaf.sessionID ?? leaf.id.uuidString
+                        guard seenIDs.insert(sessionID).inserted else { continue }
+                        let state = "detached"
+                        if let stateFilter, !stateFilter.isEmpty, state != stateFilter { continue }
+                        sessions.append(OMGControlSessionInfo(
+                            id: sessionID,
+                            title: leaf.label,
+                            cwd: nil,
+                            command: nil,
+                            state: state,
+                            attached: false,
+                            paneID: nil,
+                            tabID: tabID,
+                            layerID: layer.id.uuidString,
+                            pid: nil,
+                            createdAtMs: nil
+                        ))
+                    }
+                }
+            }
+        }
+
+        return sessions
+    }
+
+    func attachOmgdSession(
+        _ params: OMGControlSessionAttachParams,
+        owner: String?,
+        ownerConnectionID: ObjectIdentifier?
+    ) throws -> OMGControlJSON {
+        let trimmedID = params.sessionID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else {
+            throw OMGControlError.invalidParams("`session_id` must not be empty")
+        }
+        let target = params.target?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "layer"
+        switch target {
+        case "layer":
+            let controller = try resolveTabController(tab: params.tabID, callerPane: nil, callerTab: nil)
+            let bounds = params.bounds ?? TabLayerBounds(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
+            let blockID = UUID(uuidString: trimmedID) ?? UUID()
+            let leaf = OMGBlockLeaf(
+                id: blockID,
+                flavor: .terminal,
+                label: params.key ?? "Session",
+                options: [
+                    "session": .string("attach"),
+                    "session_id": .string(trimmedID),
+                ]
+            )
+            let layer = try controller.tabLayerStack.open(
+                bounds: bounds,
+                layout: OMGBlockTree(root: .block(leaf)),
+                options: TabLayerOptions(
+                    onClose: .detach,
+                    persist: true,
+                    focus: params.focus ?? true,
+                    key: params.key
+                ),
+                owner: owner,
+                ownerConnectionID: ownerConnectionID
+            )
+            let zIndex = controller.tabLayerStack.zIndex(of: layer.id) ?? 0
+            let info = OMGControlLayerInfo.from(
+                layer: layer,
+                zIndex: zIndex,
+                isFocused: controller.tabLayerStack.focusedLayerID == layer.id
+            )
+            return .object([
+                "attached": .bool(true),
+                "session_id": .string(trimmedID),
+                "target": .string("layer"),
+                "layer": try OMGControlJSON.from(info),
+            ])
+        case "tab":
+            let created = try newTab(OMGControlTabNewParams(focus: params.focus))
+            return .object([
+                "attached": .bool(true),
+                "session_id": .string(trimmedID),
+                "target": .string("tab"),
+                "tab_id": .string(created.tab.id),
+                "pane_id": .string(created.pane.id),
+            ])
+        case "split":
+            let created = try splitPane(
+                OMGControlPaneSplitParams(
+                    pane: params.paneID,
+                    direction: params.direction ?? "right",
+                    focus: params.focus
+                ),
+                waitAfterCommand: false
+            )
+            return .object([
+                "attached": .bool(true),
+                "session_id": .string(trimmedID),
+                "target": .string("split"),
+                "tab_id": .string(created.tabID),
+                "pane_id": .string(created.pane.id),
+            ])
+        default:
+            throw OMGControlError.invalidParams("Unsupported session.attach target `\(target)`")
+        }
+    }
+
+    func terminateOmgdSession(_ params: OMGControlSessionTerminateParams) throws -> OMGControlSessionTerminateResult {
+        let trimmedID = params.sessionID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else {
+            throw OMGControlError.invalidParams("`session_id` must not be empty")
+        }
+        guard let uuid = UUID(uuidString: trimmedID) else {
+            throw OMGControlError.notFound("omgd session `\(trimmedID)` not found")
+        }
+
+        let controllers = TerminalFocusRouter.allTerminalControllers(coordinator: coordinator)
+        for controller in controllers {
+            if let surface = controller.tabSurface(id: uuid) {
+                if controller.tabLayerStack.layer(containingSurface: surface) != nil {
+                    _ = controller.tabLayerStack.handleTerminalBlockClosed(blockID: uuid)
+                } else {
+                    _ = try? closePane(OMGControlPaneTargetParams(pane: trimmedID, force: params.force ?? true))
+                }
+                return OMGControlSessionTerminateResult(terminated: true, sessionID: trimmedID)
+            }
+            for layer in controller.tabLayerStack.layers {
+                if let leaf = layer.layout.leaves.first(where: { $0.id == uuid || $0.sessionID == trimmedID }) {
+                    _ = controller.tabLayerStack.handleTerminalBlockClosed(blockID: leaf.id)
+                    return OMGControlSessionTerminateResult(terminated: true, sessionID: trimmedID)
+                }
+            }
+        }
+        throw OMGControlError.notFound("omgd session `\(trimmedID)` not found")
     }
 }

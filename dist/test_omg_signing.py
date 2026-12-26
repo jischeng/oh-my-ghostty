@@ -135,8 +135,9 @@ class SignatureVerificationTests(unittest.TestCase):
         libvt = runtime / "libghostty-vt.0.1.0.dylib"
         arch_omgd = runtime / "macos-aarch64/omgd"
         cli_bin = self.app / "Contents/Resources/bin/omg"
+        lua_bin = self.app / "Contents/Resources/bin/omg-lua"
         cli_bin.parent.mkdir(parents=True, exist_ok=True)
-        for item in (omgd, mobile, libvt, arch_omgd, cli_bin):
+        for item in (omgd, mobile, libvt, arch_omgd, cli_bin, lua_bin):
             item.write_bytes(b"macho")
         askpass = runtime / "askpass"
         askpass.write_text("#!/bin/sh\n")
@@ -152,11 +153,12 @@ class SignatureVerificationTests(unittest.TestCase):
             str(libvt): "com.jischeng.omg.libghostty-vt",
             str(arch_omgd): "com.jischeng.omg.omgd",
             str(cli_bin): "com.jischeng.omg.cli",
+            str(lua_bin): "com.jischeng.omg.lua",
         }
         with patch.object(signing, "run", side_effect=self.fake_run):
             self.assertEqual(signing.verify(self.app), self.dr)
         leaf_checks = [c for c in self.commands if "-R" in c]
-        self.assertEqual(len(leaf_checks), 8)
+        self.assertEqual(len(leaf_checks), 9)
         self.assertTrue(all(f'H"{PIN}"' in c[c.index("-R") + 1] for c in leaf_checks))
 
     def test_rejects_wrong_nested_identifier_or_nested_cdhash(self):
@@ -419,7 +421,7 @@ class NativeSigningSmokeTests(unittest.TestCase):
                     (runtime / "macos-aarch64").mkdir(parents=True)
                     cli_dir = app / "Contents/Resources/bin"
                     cli_dir.mkdir(parents=True)
-                    for exe in (runtime / "omgd", runtime / "omg-mobile-support", runtime / "macos-aarch64/omgd", cli_dir / "omg"):
+                    for exe in (runtime / "omgd", runtime / "omg-mobile-support", runtime / "macos-aarch64/omgd", cli_dir / "omg", cli_dir / "omg-lua"):
                         subprocess.run(["/usr/bin/clang", str(source), "-o", str(exe)], check=True, capture_output=True)
                     libvt = runtime / "libghostty-vt.0.1.0.dylib"
                     subprocess.run(["/usr/bin/clang", "-dynamiclib", str(dylib_src), "-o", str(libvt)], check=True, capture_output=True)
@@ -447,6 +449,7 @@ class NativeSigningSmokeTests(unittest.TestCase):
                     self.assertNotEqual(updated_manifest["files"][0]["sha256"], "stale")
                     self.assertEqual(subprocess.check_output([str(app / "Contents/MacOS/omg")]).decode().strip(), f"probe-{index}")
                     self.assertEqual(subprocess.check_output([str(cli_dir / "omg")]).decode().strip(), f"probe-{index}")
+                    self.assertEqual(subprocess.check_output([str(cli_dir / "omg-lua")]).decode().strip(), f"probe-{index}")
                     apps.append(app)
                 self.assertEqual(drs[0], drs[1])
                 self.assertNotEqual(drs[0], drs[2])

@@ -118,6 +118,7 @@ struct NativeTerminalShell: NSViewControllerRepresentable {
     var trackedSurfaces: [Ghostty.SurfaceView] = []
     var isEditorCoveringSurface: ((UUID) -> Bool)?
     var leadingSidebar: NativeLeadingSidebarSpec?
+    var layerStack: TabLayerStack?
     let leading: AnyView
     let center: AnyView
     let trailing: AnyView
@@ -154,7 +155,8 @@ struct NativeTerminalShell: NSViewControllerRepresentable {
             fillsCenterUntilSurfaceReady: fillsCenterUntilSurfaceReady,
             trackedSurfaces: trackedSurfaces,
             isEditorCoveringSurface: isEditorCoveringSurface,
-            leadingSidebar: resolvedLeadingSidebar
+            leadingSidebar: resolvedLeadingSidebar,
+            layerStack: layerStack
         )
     }
 
@@ -204,14 +206,16 @@ final class TerminalShellController: NSViewController {
                 fillsCenterUntilSurfaceReady: Bool = false,
                 trackedSurfaces: [Ghostty.SurfaceView] = [],
                 isEditorCoveringSurface: ((UUID) -> Bool)? = nil,
-                leadingSidebar: NativeLeadingSidebarSpec? = nil) {
+                leadingSidebar: NativeLeadingSidebarSpec? = nil,
+                layerStack: TabLayerStack? = nil) {
         _ = view
         container.update(leading: leading, center: center, trailing: trailing,
                          layout: layout, background: background,
                          fillsCenterUntilSurfaceReady: fillsCenterUntilSurfaceReady,
                          trackedSurfaces: trackedSurfaces,
                          isEditorCoveringSurface: isEditorCoveringSurface,
-                         leadingSidebar: leadingSidebar)
+                         leadingSidebar: leadingSidebar,
+                         layerStack: layerStack)
     }
 }
 
@@ -241,6 +245,9 @@ final class TerminalShellNativeView: NSView {
     private(set) var leadingDividerHost: NSHostingView<AnyView>?
     private(set) var trailingHost: NSHostingView<AnyView>?
     let centerHost = NSHostingView(rootView: AnyView(EmptyView()))
+    private(set) var layerHost: TabLayerHostView?
+    private weak var observedLayerStack: TabLayerStack?
+    private var layerStackCancellable: AnyCancellable?
     private(set) var rootViewUpdateCount = 0
     private var usesNativeLeadingSidebar = false
     private var leadingWidth: CGFloat = 0
@@ -373,7 +380,8 @@ final class TerminalShellNativeView: NSView {
                 fillsCenterUntilSurfaceReady: Bool = false,
                 trackedSurfaces: [Ghostty.SurfaceView] = [],
                 isEditorCoveringSurface: ((UUID) -> Bool)? = nil,
-                leadingSidebar: NativeLeadingSidebarSpec? = nil) {
+                leadingSidebar: NativeLeadingSidebarSpec? = nil,
+                layerStack: TabLayerStack? = nil) {
         let previousLeadingVisible = self.leadingVisible
         let previousTrailingVisible = self.trailingVisible
 
@@ -456,6 +464,7 @@ final class TerminalShellNativeView: NSView {
             presentedLeadingWidth: leadingFrameWidth
         )
         updateHost(&trailingHost, content: trailing, visible: layout.trailingVisible, hideImmediately: false)
+        bindLayerStack(layerStack)
 
         if willAnimateTransition {
             startTransition(targetLeft: targetLeft, targetRight: targetRight)
@@ -885,6 +894,10 @@ final class TerminalShellNativeView: NSView {
             }
         }
         setFrame(NSRect(x: left, y: 0, width: max(0, width - left - right), height: height), on: centerHost)
+        syncLayerHostPresence()
+        if let layerHost {
+            setFrame(centerHost.frame, on: layerHost)
+        }
         if right > 0 || trailingVisible {
             let targetLeading = resolvedTargetLeadingWidth(totalWidth: width)
             let fullTrailing = min(
@@ -1045,6 +1058,45 @@ final class TerminalShellNativeView: NSView {
         if !surface.healthy || surface.error != nil { return true }
         if isEditorCoveringSurface?(surface.id) == true { return true }
         return false
+    }
+
+    private func bindLayerStack(_ stack: TabLayerStack?) {
+        if observedLayerStack !== stack {
+            layerStackCancellable = nil
+            observedLayerStack = stack
+            if let stack {
+                layerStackCancellable = stack.$layers
+                    .receive(on: DispatchQueue.main)
+                    .sink { [weak self] _ in
+                        self?.syncLayerHostPresence()
+                        self?.needsLayout = true
+                    }
+            }
+        }
+        syncLayerHostPresence()
+    }
+
+    private func syncLayerHostPresence() {
+        guard let stack = observedLayerStack, !stack.isEmpty else {
+            if let existing = layerHost {
+                existing.bind(to: nil)
+                existing.removeFromSuperview()
+                layerHost = nil
+            }
+            return
+        }
+
+        let host: TabLayerHostView
+        if let existing = layerHost {
+            host = existing
+        } else {
+            let created = TabLayerHostView(frame: centerHost.frame)
+            addSubview(created, positioned: .above, relativeTo: centerHost)
+            layerHost = created
+            host = created
+        }
+        host.bind(to: stack)
+        setFrame(centerHost.frame, on: host)
     }
 
     private func setFrame(_ frame: NSRect, on view: NSView?) {

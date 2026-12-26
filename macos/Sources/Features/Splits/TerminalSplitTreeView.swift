@@ -78,7 +78,7 @@ struct TerminalSplitLeaf: View {
                 availableWidth: geometry.size.width,
                 availableHeight: geometry.size.height
             ) {
-                EditorPaneContainer(surfaceView: surfaceView) {
+                PaneContentDeckHost(surfaceView: surfaceView) {
                     Ghostty.InspectableSurface(
                         surfaceView: surfaceView,
                         presentationLease: presentationLease,

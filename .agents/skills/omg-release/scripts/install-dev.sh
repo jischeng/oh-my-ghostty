@@ -83,6 +83,8 @@ source_bin="$source_app/Contents/MacOS/omg"
 target_bin="$target_app/Contents/MacOS/omg"
 source_cli="$source_app/Contents/Resources/bin/omg"
 target_cli="$target_app/Contents/Resources/bin/omg"
+source_lua="$source_app/Contents/Resources/bin/omg-lua"
+target_lua="$target_app/Contents/Resources/bin/omg-lua"
 # Persistent shells can retain this executable as `omg +ssh`. Only GUI
 # invocations must exit before replacing the bundle; CLI sessions keep running.
 gui_process_pattern='^/Applications/OMG Dev[.]app/Contents/MacOS/omg($| [^+])'
@@ -116,6 +118,9 @@ if [[ "$skip_build" != true ]]; then
   bash "$dev_tool" python3 dist/macos/build-session-runtime.py \
     --output "$source_app/Contents/Resources/session-runtime" \
     --cli-output "$source_cli"
+  bash "$dev_tool" python3 dist/macos/build-lua-runtime.py \
+    --output "$source_lua" \
+    --lua-resources-output "$source_app/Contents/Resources/lua"
 fi
 
 # --skip-build must validate the same complete artifact, never install a Swift
@@ -138,6 +143,10 @@ bash "$dev_tool" python3 dist/macos/check-session-runtime.py \
 }
 [[ -x "$source_cli" ]] || {
   echo "missing standalone omg CLI: $source_cli" >&2
+  exit 1
+}
+[[ -x "$source_lua" ]] || {
+  echo "missing bundled omg-lua runtime: $source_lua" >&2
   exit 1
 }
 
@@ -198,6 +207,10 @@ bash "$dev_tool" python3 dist/macos/check-session-runtime.py \
   "$target_app/Contents/Resources/session-runtime"
 [[ -x "$target_cli" ]] && cmp -s "$source_cli" "$target_cli" || {
   echo "installed standalone omg CLI mismatch" >&2
+  exit 1
+}
+[[ -x "$target_lua" ]] && cmp -s "$source_lua" "$target_lua" || {
+  echo "installed bundled omg-lua runtime mismatch" >&2
   exit 1
 }
 source_sha=$(shasum -a 256 "$source_bin" | awk '{print $1}')

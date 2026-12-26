@@ -595,6 +595,11 @@ struct AnyGhosttyTabMetadataProvider: GhosttyTabMetadataProviding {
 struct CompositeGhosttyTabMetadataProvider: GhosttyTabMetadataProviding {
     let providers: [AnyGhosttyTabMetadataProvider]
 
+    @MainActor
+    static var withExtensions: Self {
+        Self(providers: [.init(ExtensionTabDecorationProvider.shared)])
+    }
+
     func metadata(for context: GhosttyTabMetadataContext) -> GhosttyTabMetadata? {
         for provider in providers {
             if let metadata = provider.metadata(for: context) { return metadata }
@@ -654,6 +659,11 @@ struct CompositeGhosttyTabIconProvider: GhosttyTabIconProviding {
     let overrides: [AnyGhosttyTabIconProvider]
     let fallback = DefaultGhosttyTabIconProvider()
 
+    @MainActor
+    static var withExtensions: Self {
+        Self(overrides: [.init(ExtensionTabDecorationProvider.shared)])
+    }
+
     func icon(for context: GhosttyTabIconContext) -> GhosttyTabIcon? {
         for provider in overrides {
             if let icon = provider.icon(for: context) { return icon }
@@ -675,6 +685,9 @@ struct GhosttyTabPresentation {
     let icon: GhosttyTabIcon
     let activity: TabActivity?
     var toolTip: String?
+    /// Independent extension accessory decoration (never overwrites Agent logo,
+    /// working ring, or right-hand status slot).
+    var extensionDecoration: ExtensionTabDecoration?
     let selected: Bool
     let hovered: Bool
 
@@ -703,11 +716,11 @@ final class GhosttyTabOrganizationModel: ObservableObject {
     private let metadataProvider: AnyGhosttyTabMetadataProvider
 
     init(
-        metadataProvider: AnyGhosttyTabMetadataProvider = .init(
-            CompositeGhosttyTabMetadataProvider(providers: [])
-        )
+        metadataProvider: AnyGhosttyTabMetadataProvider? = nil
     ) {
-        self.metadataProvider = metadataProvider
+        self.metadataProvider = metadataProvider ?? .init(
+            CompositeGhosttyTabMetadataProvider.withExtensions
+        )
     }
 
     func groups(

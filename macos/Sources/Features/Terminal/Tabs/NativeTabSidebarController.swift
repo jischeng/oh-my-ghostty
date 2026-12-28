@@ -388,7 +388,7 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
         ) { [weak controller = config.controller] in
             controller?.workspaceSwitcherIsPresented.toggle()
         }
-        let bgCount = SessionRuntimeBackgroundStore.shared.items(for: config.controller).count
+        let bgCount = SessionRuntimeBackgroundStore.shared.items(for: config.controller).filter(\.isRunning).count
         backgroundButton.update(count: bgCount, isPresented: backgroundPopover.isShown)
         backgroundWidth?.constant = backgroundButton.preferredWidth
         // Settings changes schedule this refresh, so the tooltip and menu

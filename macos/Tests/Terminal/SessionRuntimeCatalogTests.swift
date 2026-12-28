@@ -172,6 +172,30 @@ struct SessionRuntimeCatalogTests {
     }
 
     @MainActor
+    @Test func sessionOwnersIncludeOtherWindowsAndBothInlineIdentities() throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let source = try fixture.tab()
+        let other = try fixture.tab()
+        let surface = try #require(other.surfaceTree.first)
+        let remote = try endpoint("project")
+        let remoteID = UUID()
+        surface.runtimeInlineSession = .init(
+            descriptor: remote, pane: remoteID, connectionID: "test",
+            socket: URL(fileURLWithPath: "/tmp/unused"), helperPID: 0, bootID: UUID()
+        )
+        let owners = SessionRuntimeLibrary.openPaneOwners(in: [source, other])
+        #expect(owners[surface.id] === other)
+        #expect(owners[remoteID] === other)
+        let item = try session(id: remoteID.uuidString, updatedAt: 2)
+        let opened = try SessionRuntimeLibrary.openExisting(
+            item, descriptor: remote, from: source.window, controllers: [source, other]
+        )
+        #expect(opened == nil)
+        #expect(other.focusedSurface === surface)
+    }
+
+    @MainActor
     @Test func openingAparkedUUIDSwitchesBackToItsWorkspace() async throws {
         let fixture = try TerminalWorkspaceRefactorTests.Fixture()
         defer { fixture.close() }
@@ -360,6 +384,23 @@ struct SessionRuntimeCatalogTests {
         #expect(queue.requests.count == 1)
         #expect(queue.requests.first?.pane == lost.paneID)
         #expect(queue.requests.first?.descriptor == SessionRuntimeConnections.normalizedForRestore(localDescriptor))
+    }
+
+    @Test func backgroundInventoryDistinguishesBootsBeforeCheckingProcessIDs() throws {
+        let data = Data("""
+        {"id":"\(UUID().uuidString)","generation":"one","pid":45,"boot_time":100,"created_at":100,"updated_at":900}
+        """.utf8)
+        let record = try JSONDecoder().decode(SessionRuntimeCatalogSession.self, from: data)
+        let prior = record.localBackgroundSession(currentBoot: 800) { _ in
+            Issue.record("A recycled PID must not identify a session after reboot")
+            return true
+        }
+        #expect(prior?.isPausedLocalCandidate == true)
+        #expect(prior?.pid == nil)
+        #expect(record.localBackgroundSession(currentBoot: 105, isRunning: { $0 == 45 }) == record)
+        #expect(record.localBackgroundSession(currentBoot: 105, isRunning: { _ in false }) == nil)
+        let ended = try session(id: UUID().uuidString, updatedAt: 1, ended: "explicit_close")
+        #expect(ended.localBackgroundSession(currentBoot: 800, isRunning: { _ in true }) == nil)
     }
 
     private func endpoint(_ destination: String) throws -> SessionRuntimeDescriptor {

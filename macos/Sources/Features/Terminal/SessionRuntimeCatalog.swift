@@ -38,8 +38,9 @@ struct SessionRuntimeCatalogSession: Decodable, Equatable, Identifiable, Sendabl
     let generation: String
     let createdAt: UInt64
     let updatedAt: UInt64
-    let pid: Int?
-    let ended: String?
+    private(set) var pid: Int?
+    private(set) var ended: String?
+    let bootTime: UInt64?
     let resume: Resume?
     let cwd: String?
     var ssh: SshTarget?
@@ -48,6 +49,29 @@ struct SessionRuntimeCatalogSession: Decodable, Equatable, Identifiable, Sendabl
         case id, generation, pid, ended, resume, cwd, ssh
         case createdAt = "created_at"
         case updatedAt = "updated_at"
+        case bootTime = "boot_time"
+    }
+
+    static var currentBootTime: UInt64? {
+        var time = timeval()
+        var size = MemoryLayout<timeval>.size
+        guard sysctlbyname("kern.boottime", &time, &size, nil, 0) == 0,
+              size == MemoryLayout<timeval>.size, time.tv_sec > 0 else { return nil }
+        return UInt64(time.tv_sec)
+    }
+
+    func localBackgroundSession(currentBoot: UInt64?, isRunning: (Int32) -> Bool) -> Self? {
+        guard isAttachable(isLocalEndpoint: true) else { return nil }
+        if isPausedLocalCandidate { return self }
+        let observed = bootTime ?? updatedAt
+        if let currentBoot, currentBoot > observed, currentBoot - observed > 5 {
+            var paused = self
+            paused.pid = nil
+            paused.ended = "lost"
+            return paused
+        }
+        guard let pid, let process = Int32(exactly: pid), process > 1, isRunning(process) else { return nil }
+        return self
     }
 
     var paneID: UUID? { UUID(uuidString: id) }

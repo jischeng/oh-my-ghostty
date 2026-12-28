@@ -208,32 +208,23 @@ enum SessionRuntimeLibrary {
 
     private static func controllersIncludingParked(_ controllers: [TerminalController]) -> [TerminalController] {
         var seen = Set<ObjectIdentifier>()
-        let parked = Array(TerminalWorkspaceCoordinator.shared.parked.values) +
-            controllers.flatMap { Array($0.workspaceCoordinator.parked.values) }
-        return (controllers + Array(parked))
+        var coordinators = Set<ObjectIdentifier>()
+        let parked = controllers.compactMap { controller -> TerminalWorkspaceCoordinator? in
+            let coordinator = controller.workspaceCoordinator
+            return coordinators.insert(ObjectIdentifier(coordinator)).inserted ? coordinator : nil
+        }.flatMap { Array($0.parked.values) }
+        return (controllers + parked + Array(TerminalWorkspaceCoordinator.shared.parked.values))
             .filter { seen.insert(ObjectIdentifier($0)).inserted }
     }
 
-    static func controllers(
-        forWindowOf controller: TerminalController?,
-        in controllers: [TerminalController]? = nil
-    ) -> [TerminalController] {
+    static func openPaneOwners(in controllers: [TerminalController]? = nil) -> [UUID: TerminalController] {
         let candidates = controllersIncludingParked(controllers ?? TerminalController.all)
-        guard let windowSessionID = controller?.windowSessionID else { return candidates }
-        return candidates.filter { $0.windowSessionID == windowSessionID }
-    }
-
-    static func openPaneIDs(
-        forWindowOf controller: TerminalController? = nil,
-        in controllers: [TerminalController]? = nil
-    ) -> Set<UUID> {
-        let candidates = Self.controllers(forWindowOf: controller, in: controllers)
-        var result = Set<UUID>()
+        var result: [UUID: TerminalController] = [:]
         for candidate in candidates where candidate.isAvailableForWorkspace {
             for surface in candidate.surfaceTree {
-                result.insert(surface.id)
+                result[surface.id] = candidate
                 if let inlinePane = surface.runtimeInlineSession?.pane {
-                    result.insert(inlinePane)
+                    result[inlinePane] = candidate
                 }
             }
         }
@@ -248,7 +239,6 @@ enum SessionRuntimeLibrary {
         controllers: [TerminalController]? = nil
     ) throws -> TerminalController? {
         let parentWindow = parent ?? TerminalController.preferredParent?.window
-        let parentController = parentWindow?.windowController as? TerminalController
         guard session.isAttachable(isLocalEndpoint: descriptor.isLocal), let paneID = session.paneID else {
             throw NSError(
                 domain: "OMGSessionRuntime",
@@ -256,10 +246,10 @@ enum SessionRuntimeLibrary {
                 userInfo: [NSLocalizedDescriptionKey: "This session has already ended and cannot be attached."]
             )
         }
-        let focusScope = controllers ?? (parentController.map { Self.controllers(forWindowOf: $0) })
-        if focusExisting(paneID: paneID, in: focusScope) { return nil }
+        if focusExisting(paneID: paneID, in: controllers) { return nil }
         let inlineOwner = SessionRuntimeHandoff.shared.inlineOwner(for: paneID)
         let attachedPane = inlineOwner?.localPane ?? paneID
+        if attachedPane != paneID, focusExisting(paneID: attachedPane, in: controllers) { return nil }
         var attachedDescriptor = inlineOwner?.localDescriptor ?? descriptor
         if attachedDescriptor.isLocal {
             attachedDescriptor = SessionRuntimeCatalog.resolveLocalRevisionDescriptor(
@@ -793,6 +783,11 @@ private final class SessionRuntimeLibraryViewController: NSViewController, NSTab
         let label = NSTextField(
             labelWithString: session.statusLabel(using: strings, isLocalEndpoint: isLocalEndpoint)
         )
+        if let pane = session.paneID, let owner = SessionRuntimeLibrary.openPaneOwners()[pane] {
+            let workspace = owner.workspaceCoordinator.store.workspace(owner.workspaceID).name
+            label.stringValue = strings.t("Open · \(workspace)", "已打开 · \(workspace)")
+            label.toolTip = strings.t("Go to the original pane in \(workspace)", "跳转到“\(workspace)”中的原窗格")
+        }
         label.font = .systemFont(ofSize: 12, weight: isActiveOrResumable ? .medium : .regular)
         label.textColor = isActiveOrResumable ? .labelColor : .secondaryLabelColor
         label.lineBreakMode = .byTruncatingTail
@@ -914,6 +909,8 @@ struct SessionRuntimeBackgroundItem: Equatable, Identifiable, Sendable {
     let title: String
     let workingDirectory: String?
     let isMobileCreated: Bool
+
+    var isRunning: Bool { session.ended == nil && session.pid != nil }
 }
 
 @MainActor
@@ -1268,6 +1265,7 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
         let homePath = FileManager.default.homeDirectoryForCurrentUser.path
         refreshTask?.cancel()
         refreshTask = Task.detached(priority: .utility) { [descriptors, supportURL, homePath] in
+            let currentBoot = SessionRuntimeCatalogSession.currentBootTime
             let mobileFile = supportURL.appendingPathComponent("mobile-sessions.json")
             let mobileMap: [String: MobileSessionMeta] = (try? Data(contentsOf: mobileFile))
                 .flatMap { try? JSONDecoder().decode([String: MobileSessionMeta].self, from: $0) } ?? [:]
@@ -1295,12 +1293,10 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
                     if FileManager.default.fileExists(atPath: closedMarker.path) { continue }
                     guard let data = try? Data(contentsOf: entry),
                           data.count <= 65_536,
-                          let session = try? decoder.decode(SessionRuntimeCatalogSession.self, from: data),
-                          session.isAttachable(isLocalEndpoint: true) else { continue }
-                    let isLiveLocal = session.ended == nil &&
-                        session.pid.map { $0 > 0 && kill(pid_t($0), 0) == 0 } == true
-                    let isPausedLocal = session.ended == "lost"
-                    guard isLiveLocal || isPausedLocal else { continue }
+                          let record = try? decoder.decode(SessionRuntimeCatalogSession.self, from: data),
+                          let session = record.localBackgroundSession(
+                            currentBoot: currentBoot, isRunning: { kill($0, 0) == 0 }
+                          ) else { continue }
                     let key = "\(session.id.lowercased()):\(session.generation)"
                     guard seenSessions.insert(key).inserted else { continue }
                     let meta = mobileMap[session.id].flatMap { $0.generation == session.generation ? $0 : nil }
@@ -1377,7 +1373,7 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
     }
 
     func items(for controller: TerminalController) -> [SessionRuntimeBackgroundItem] {
-        let openPanes = SessionRuntimeLibrary.openPaneIDs(forWindowOf: controller)
+        let openPanes = SessionRuntimeLibrary.openPaneOwners().keys
         let pendingClosePanes = Set(SessionRuntimeCloseQueue.shared.requests.map(\.pane))
         let knownWorkspaces = Set(controller.workspaceCoordinator.store.workspaces.map { $0.id.uuidString.lowercased() })
         let currentWorkspaceID = controller.workspaceID.uuidString.lowercased()
@@ -1780,7 +1776,7 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
             if let controller {
                 return SessionRuntimeBackgroundStore.shared.items(for: controller)
             }
-            let openPanes = SessionRuntimeLibrary.openPaneIDs()
+            let openPanes = SessionRuntimeLibrary.openPaneOwners().keys
             return SessionRuntimeBackgroundStore.shared.items.filter { item in
                 guard let paneID = item.session.paneID else { return false }
                 return !openPanes.contains(paneID)
@@ -1789,7 +1785,7 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
         guard let endpoint = libraryModel.endpoints.first(where: { $0.id == selectedTargetID }) else {
             return []
         }
-        let openPanes = SessionRuntimeLibrary.openPaneIDs(forWindowOf: controller)
+        let openPanes = SessionRuntimeLibrary.openPaneOwners().keys
         let homePath = FileManager.default.homeDirectoryForCurrentUser.path
         return libraryModel.sessions.compactMap { session in
             guard session.isAttachable(isLocalEndpoint: endpoint.descriptor.isLocal),
@@ -1842,9 +1838,10 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
             identifier: "background.sessions.refresh"
         )
 
+        let running = items.filter(\.isRunning).count
         titleLabel.stringValue = items.isEmpty
             ? strings.t("Background Sessions", "后台会话")
-            : strings.t("Background Sessions (\(items.count))", "后台会话 (\(items.count))")
+            : strings.t("Background · \(running) running", "后台会话 · \(running) 个运行中")
 
         if selectedTargetID == "local" {
             emptyLabel.stringValue = strings.t("No background sessions running", "当前没有后台运行的会话")
@@ -1858,13 +1855,13 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
                 emptyLabel.stringValue = libStrings.connecting
                 emptyHintLabel.stringValue = ""
             case .failed(let message):
-                emptyLabel.stringValue = libStrings.loadFailure
+                emptyLabel.stringValue = strings.t("Host unavailable · Status unknown", "主机不可用 · 会话状态待确认")
                 emptyHintLabel.stringValue = libStrings.localizedError(message)
             case .idle, .loaded:
                 emptyLabel.stringValue = strings.t("No background sessions running", "当前没有后台运行的会话")
                 emptyHintLabel.stringValue = strings.t(
                     "Detached background sessions on this remote machine appear here.",
-                    "此远程机器上未在当前窗口打开的后台会话会显示在此。"
+                    "此远程机器上未在任何窗口打开的后台会话会显示在此。"
                 )
             }
         }
@@ -1976,9 +1973,13 @@ private final class BackgroundSessionRowView: NSView, OMGNativeThemeApplying {
         textStack.alignment = .leading
         textStack.spacing = 1
 
-        badgeLabel.stringValue = "Mobile"
+        let strings = SessionRuntimeLibraryStrings(language: OhMyGhosttySettings.shared.language)
+        let status = item.session.statusLabel(using: strings, isLocalEndpoint: item.descriptor.isLocal)
+        badgeLabel.stringValue = (item.isMobileCreated ? "Mobile · " : "") + status
         badgeLabel.font = .systemFont(ofSize: 10, weight: .medium)
-        badgeLabel.isHidden = !item.isMobileCreated
+        toolTip = item.session.isPausedLocalCandidate
+            ? strings.t("Restore this stopped session", "恢复这个已停止的会话")
+            : strings.openExisting
 
         closeButton.configure(
             title: "",

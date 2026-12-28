@@ -80,6 +80,7 @@ final class NativeCommandRevealMonitor {
     var keyWindowProvider: () -> NSWindow? = { NSApp.keyWindow }
 
     private var liveCommandHeld = false
+    private var focusCheckScheduled = false
     private(set) var isCommandHeld = false
     private var localMonitor: Any?
     private var observers: [NSObjectProtocol] = []
@@ -102,7 +103,7 @@ final class NativeCommandRevealMonitor {
             let handle: () -> Void = { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    self.handleWindowDidBecomeKey(becomingWindow)
+                    self.reconcileWindowFocus(becomingKey: becomingWindow)
                 }
             }
             if Thread.isMainThread {
@@ -114,17 +115,12 @@ final class NativeCommandRevealMonitor {
         observers.append(center.addObserver(
             forName: NSWindow.didResignKeyNotification,
             object: nil,
-            queue: nil
+            queue: .main
         ) { [weak self] _ in
             // Defer to the next main runloop tick so native tab switches (where
             // the old tab's window resigns key right before the new tab's window
             // becomes key) preserve an already-held ⌘ without a new .flagsChanged.
-            DispatchQueue.main.async { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.handleWindowDidResignKeyDeferred()
-                }
-            }
+            MainActor.assumeIsolated { self?.scheduleFocusCheck() }
         })
         observers.append(center.addObserver(
             forName: NSApplication.didResignActiveNotification,
@@ -188,54 +184,38 @@ final class NativeCommandRevealMonitor {
     /// Synchronizes live `⌘` reveal state from current modifier flags when the
     /// sidebar activates, refreshes, or moves into a newly focused tab window.
     func syncFromCurrentModifiers() {
+        updateFocus(becomingKey: nil, allowHandoff: false)
+    }
+
+    func reconcileWindowFocus(becomingKey: NSWindow? = nil) {
+        updateFocus(becomingKey: becomingKey, allowHandoff: true)
+    }
+
+    private func updateFocus(becomingKey: NSWindow?, allowHandoff: Bool) {
         guard isAppActiveProvider() else {
             setLiveCommandHeld(false)
             return
         }
         if let hostView {
-            guard let window = hostView.window, window.isVisible, window.isKeyWindow else {
-                setLiveCommandHeld(false)
+            guard let window = hostView.window, window.isVisible, window === becomingKey || window.isKeyWindow else {
+                if allowHandoff { scheduleFocusCheck() } else { setLiveCommandHeld(false) }
                 return
             }
-        } else if keyWindowProvider() == nil {
+        } else if becomingKey == nil && keyWindowProvider() == nil {
             setLiveCommandHeld(false)
             return
         }
         setLiveCommandHeld(Self.shouldRevealShortcuts(for: currentModifiersProvider()))
     }
 
-    func reconcileWindowFocus() {
-        syncFromCurrentModifiers()
-    }
-
-    private func handleWindowDidBecomeKey(_ becomingWindow: NSWindow?) {
-        guard isAppActiveProvider() else {
-            setLiveCommandHeld(false)
-            return
+    private func scheduleFocusCheck() {
+        guard liveCommandHeld, !focusCheckScheduled else { return }
+        focusCheckScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.focusCheckScheduled = false
+            if self.liveCommandHeld { self.syncFromCurrentModifiers() }
         }
-        if let window = hostView?.window {
-            if window === becomingWindow || window.isKeyWindow {
-                setLiveCommandHeld(Self.shouldRevealShortcuts(for: currentModifiersProvider()))
-            } else {
-                setLiveCommandHeld(false)
-            }
-        } else if becomingWindow != nil || keyWindowProvider() != nil {
-            setLiveCommandHeld(Self.shouldRevealShortcuts(for: currentModifiersProvider()))
-        } else {
-            setLiveCommandHeld(false)
-        }
-    }
-
-    private func handleWindowDidResignKeyDeferred() {
-        guard isAppActiveProvider(), let activeKeyWindow = keyWindowProvider() else {
-            setLiveCommandHeld(false)
-            return
-        }
-        if let window = hostView?.window, window !== activeKeyWindow, !window.isKeyWindow {
-            setLiveCommandHeld(false)
-            return
-        }
-        setLiveCommandHeld(Self.shouldRevealShortcuts(for: currentModifiersProvider()))
     }
 
     private func setLiveCommandHeld(_ next: Bool) {

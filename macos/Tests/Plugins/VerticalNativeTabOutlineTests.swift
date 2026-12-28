@@ -1029,6 +1029,37 @@ struct VerticalNativeTabOutlineTests {
         try await Task.sleep(for: .milliseconds(30))
         #expect(monitor.isCommandHeld)
 
+        var changes: [Bool] = []
+        monitor.onChange = { changes.append($0) }
+        window2.simulatedIsKey = false
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window2)
+        activeKeyWindow = window1
+        window1.simulatedIsKey = true
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window1)
+        window2.contentView = nil
+        monitor.reconcileWindowFocus()
+        window1.contentView = hostView
+        monitor.reconcileWindowFocus()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(changes.isEmpty)
+        #expect(monitor.isCommandHeld)
+
+        window1.simulatedIsKey = false
+        window2.simulatedIsKey = true
+        activeKeyWindow = window2
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window1)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window2)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(changes == [false])
+        #expect(!monitor.isCommandHeld)
+        window1.contentView = nil
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window2)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(changes == [false])
+        window2.contentView = hostView
+        monitor.reconcileWindowFocus()
+        #expect(monitor.isCommandHeld)
+
         // Releasing ⌘ or deactivating the app clears live state.
         appActive = false
         activeKeyWindow = nil

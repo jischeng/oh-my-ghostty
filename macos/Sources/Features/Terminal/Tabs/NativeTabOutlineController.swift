@@ -371,7 +371,7 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
         let generation = selectionChangeGeneration
         // Main-queue blocks can run inside AppKit's mouse/drag tracking loop.
         // Moving the live outline to another tab there strands that loop.
-        RunLoop.main.perform(inModes: [.default]) { [weak self, weak item] in
+        NativeTabOutline.afterTracking { [weak self, weak item] in
             guard let self, self.selectionChangeGeneration == generation,
                   let item,
                   !self.outline.isDraggingTab else { return }
@@ -734,7 +734,7 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
         update(configuration)
         outline.dragEnded()
         let controller = configuration.controller
-        RunLoop.main.perform(inModes: [.default]) { [weak controller, weak outline] in
+        NativeTabOutline.afterTracking { [weak controller, weak outline] in
             guard let controller, let outline, let window = controller.window, window.isKeyWindow,
                   !outline.isDraggingTab, outline.window === window, window.firstResponder === outline,
                   let surface = controller.focusedSurface, surface.window === window else { return }
@@ -806,7 +806,7 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
             if let surface = surface(info),
                let owner = BaseTerminalController.controller(owning: surface) as? TerminalController,
                owner.workspaceID == configuration.controller.workspaceID {
-                RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                NativeTabOutline.afterTracking { [weak self] in
                     _ = self?.configuration.controller.moveSurfaceToNewTab(surface, relativeTo: target, placement: placement)
                 }
                 return true
@@ -911,7 +911,7 @@ final class NativeTabOutline: NSOutlineView {
     private(set) var isDraggingTab = false
     private weak var mouseDownResponder: NSResponder?
     private var dragDiagnosticMonitor: Any?
-    private var completedDragActions: [() -> Void] = []
+    private var completedDragActions: [@MainActor () -> Void] = []
     private var mouseGestureTimestamp: TimeInterval?
     private var earlyMouseUp: NSEvent?
     var contextMenu: ((Int) -> NSMenu?)?
@@ -992,7 +992,7 @@ final class NativeTabOutline: NSOutlineView {
         mouseDownResponder = nil
         let actions = completedDragActions
         completedDragActions.removeAll()
-        for action in actions { RunLoop.main.perform(inModes: [.default], block: action) }
+        for action in actions { Self.afterTracking(action) }
     }
 
     func observeDragRelease(_ event: NSEvent) {
@@ -1011,11 +1011,17 @@ final class NativeTabOutline: NSOutlineView {
         return earlyMouseUp
     }
 
-    func afterDragEnds(_ action: @escaping () -> Void) {
+    fileprivate static func afterTracking(_ action: @escaping @MainActor () -> Void) {
+        RunLoop.main.perform(inModes: [.default]) {
+            MainActor.assumeIsolated { action() }
+        }
+    }
+
+    func afterDragEnds(_ action: @escaping @MainActor () -> Void) {
         if isDraggingTab {
             completedDragActions.append(action)
         } else {
-            RunLoop.main.perform(inModes: [.default], block: action)
+            Self.afterTracking(action)
         }
     }
 

@@ -17,10 +17,20 @@ struct SessionRuntimeInlineSession: Codable, Equatable, Sendable {
     var phase: String?
     var message: String?
     var attachmentGeneration: UInt64?
+    var attempt: Int?
+    var retryInMilliseconds: Int?
 
     var restoredConnectionState: SessionRuntimeConnectionState? {
-        guard phase == "session_gone" else { return nil }
-        return .sessionGone(message: SessionRuntimeConnectionState.sanitizeMessage(message))
+        let count = max(0, min(attempt ?? 0, 1_000_000))
+        switch phase {
+        case "session_gone":
+            return .sessionGone(message: SessionRuntimeConnectionState.sanitizeMessage(message))
+        case "reconnecting":
+            return .reconnecting(attempt: count, retryInMilliseconds: max(0, min(retryInMilliseconds ?? 0, 86_400_000)))
+        case "connecting": return .connecting(attempt: count)
+        case "attention": return .attention(attempt: count, message: nil)
+        default: return nil
+        }
     }
 
     var isRunningInThisBoot: Bool {

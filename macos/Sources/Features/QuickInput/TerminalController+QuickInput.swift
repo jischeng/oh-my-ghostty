@@ -232,7 +232,7 @@ extension TerminalController {
         } else {
             sshConnecting = false
         }
-        guard QuickInputDraftBridge.canImportDraft(
+        guard surface.inlineRuntimeConnectionState == nil, QuickInputDraftBridge.canImportDraft(
             isReadOnly: surface.readonly,
             isRuntime: surface.runtimeDescriptor != nil,
             runtimeState: surface.runtimeConnectionState,
@@ -832,6 +832,7 @@ extension TerminalController {
             return false
         }
         guard !surface.readonly, !surface.processExited,
+              surface.inlineRuntimeConnectionState == nil,
               quickInputModel.state(for: surfaceID)?.agentDraftProcessID == nil || terminal.foregroundPID != nil,
               surface.runtimeDescriptor == nil || surface.runtimeConnectionState == .ready,
               surface.runtimeInlineSession == nil || surface.runtimeInlineSession?.isRunningInThisBoot == true else {
@@ -883,6 +884,7 @@ extension TerminalController {
                     guard !Task.isCancelled, !surface.blocksProgrammaticInput,
                           self.surfaceTree.contains(where: { $0 === surface }), !surface.processExited,
                           !surface.readonly,
+                          surface.inlineRuntimeConnectionState == nil,
                           surface.runtimeDescriptor == nil || surface.runtimeConnectionState == .ready else {
                         if surface.blocksProgrammaticInput {
                             let currentStrings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
@@ -939,6 +941,7 @@ extension TerminalController {
             guard !Task.isCancelled, !surface.blocksProgrammaticInput,
                   self.surfaceTree.contains(where: { $0 === surface }), !surface.processExited,
                   !surface.readonly,
+                  surface.inlineRuntimeConnectionState == nil,
                   surface.runtimeDescriptor == nil || surface.runtimeConnectionState == .ready else {
                 if surface.blocksProgrammaticInput {
                     let currentStrings = SettingsStrings(language: OhMyGhosttySettings.shared.language)

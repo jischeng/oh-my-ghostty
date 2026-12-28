@@ -1264,6 +1264,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             return
         }
         surface.runtimeInlineSession = validated
+        if let state = validated.restoredConnectionState, !state.isSessionGone {
+            if surface.inlineRuntimeConnectionState != state { surface.inlineRuntimeConnectionState = state }
+            return
+        }
         switch validated.phase {
         case "session_gone":
             markPaneAwaitingRuntimeRecreate(for: surface.id)

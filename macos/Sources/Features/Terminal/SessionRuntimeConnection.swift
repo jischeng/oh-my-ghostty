@@ -727,6 +727,11 @@ enum SessionRuntimeBridgeStorage {
 
 @MainActor
 protocol SessionRuntimeRetrying {
+    func retryInline(
+        socket: URL,
+        interactive: Bool,
+        onFailure: @escaping @MainActor @Sendable (String) -> Void
+    ) throws
     func retry(
         _ descriptor: SessionRuntimeDescriptor,
         onFailure: @escaping @MainActor @Sendable (String) -> Void
@@ -740,6 +745,14 @@ protocol SessionRuntimeRetrying {
 }
 
 extension SessionRuntimeRetrying {
+    func retryInline(
+        socket: URL,
+        interactive: Bool,
+        onFailure: @escaping @MainActor @Sendable (String) -> Void
+    ) throws {
+        throw CocoaError(.featureUnsupported)
+    }
+
     func recreate(
         _ descriptor: SessionRuntimeDescriptor,
         socketOverride: URL?,
@@ -1574,6 +1587,14 @@ final class SessionRuntimeConnections: SessionRuntimeRetrying {
             try launchRetryRequest(socket: relay.socket, interactive: true)
         }
         return relay.socket
+    }
+
+    func retryInline(
+        socket: URL,
+        interactive: Bool,
+        onFailure: @escaping @MainActor @Sendable (String) -> Void
+    ) throws {
+        try launchRetryRequest(socket: socket, interactive: interactive, onFailure: onFailure)
     }
 
     func retry(_ descriptor: SessionRuntimeDescriptor, onFailure: @escaping @MainActor @Sendable (String) -> Void) throws {

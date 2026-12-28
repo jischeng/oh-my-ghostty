@@ -3,6 +3,30 @@ import GhosttyKit
 import SwiftUI
 
 extension TerminalController {
+    func retryInlineConnection(
+        for surface: Ghostty.SurfaceView,
+        using retryer: SessionRuntimeRetrying? = nil
+    ) {
+        guard surfaceTree.contains(where: { $0 === surface }),
+              let inline = surface.runtimeInlineSession, inline.isRunningInThisBoot,
+              let state = surface.inlineRuntimeConnectionState, state.canRetry, !state.isSessionGone else { return }
+        let requested = SessionRuntimeConnectionState.reconnecting(attempt: state.attempt + 1, retryInMilliseconds: nil)
+        surface.inlineRuntimeConnectionState = requested
+        let interactive: Bool
+        if case .attention = state { interactive = true } else { interactive = false }
+        do {
+            try (retryer ?? SessionRuntimeConnections.shared).retryInline(
+                socket: inline.socket, interactive: interactive
+            ) { [weak surface] message in
+                guard let surface, surface.runtimeInlineSession?.connectionID == inline.connectionID,
+                      surface.inlineRuntimeConnectionState == requested else { return }
+                surface.inlineRuntimeConnectionState = .failed(message: message)
+            }
+        } catch {
+            surface.inlineRuntimeConnectionState = .failed(message: error.localizedDescription)
+        }
+    }
+
     /// Ask the host-scoped relay to retry transport and reattach this same UUID.
     func retryRuntimeConnection(
         for surface: Ghostty.SurfaceView,
@@ -198,7 +222,9 @@ struct SessionRuntimeRecoveryBanner: View {
                           controller.surfaceTree.contains(where: { $0 === surface }) else { return }
                     if state.isSessionGone {
                         controller.recreateRuntimeSession(for: surface)
-                    } else if !binding.isInline {
+                    } else if binding.isInline {
+                        controller.retryInlineConnection(for: surface)
+                    } else {
                         controller.retryRuntimeConnection(for: surface)
                     }
                 }
@@ -388,7 +414,7 @@ private extension SettingsStrings {
     func runtimeStatusTitle(_ state: SessionRuntimeConnectionState) -> String {
         switch state {
         case .connecting: t("Connecting", "正在连接")
-        case .reconnecting: t("Reconnecting", "正在重连")
+        case .reconnecting: t("Reconnecting · Input paused", "正在重连 · 输入已暂停")
         case .attention: t("Connection needs attention", "连接需要处理")
         case .sessionGone: t("Remote session no longer exists", "远端会话已不存在")
         case .ready: t("Connected", "已连接")

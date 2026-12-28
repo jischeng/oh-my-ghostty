@@ -414,6 +414,8 @@ class InlineSSHTests(unittest.TestCase):
                         (root / "agent-change").touch()
                     wait_until(lambda: active.exists() and
                                json.loads(active.read_text()).get("phase") != "ready")
+                    wait_until(lambda: b"start=omg-inline-state;" in output[before_reconnect:])
+                    self.assertNotEqual(json.loads(active.read_text())["phase"], "ready")
                     os.write(master, b"STALE\n")
                     wait_until(lambda: active.exists() and
                                json.loads(active.read_text()).get("phase") == "ready" and

@@ -756,6 +756,7 @@ fn view_loop(
     let mut writer = false;
     let mut raw = None;
     let mut first_picture = true;
+    let mut awaiting_authentication = false;
     let mut preserved_local_prefix = false;
     let mut session_gone = false;
     let mut session_gone_hint_shown = false;
@@ -870,20 +871,32 @@ fn view_loop(
                         raw_stdout.write_all(b"\r\x1b[2K")?;
                         session_gone_hint_shown = false;
                     }
+                    let attention = status["state"] == "attention";
+                    if awaiting_authentication && status["state"] == "connecting" {
+                        raw = None;
+                        awaiting_authentication = false;
+                    }
                     persist_record(
                         session,
                         &[
                             ("phase", status["state"].clone()),
+                            ("attempt", status["attempt"].clone()),
+                            ("retryInMilliseconds", status["retry_in_ms"].clone()),
                             ("message", Value::Null),
                             ("attachmentGeneration", Value::from(generation)),
                             ("passwordInput", Value::Bool(false)),
                         ],
                     )?;
-                    if was_session_gone {
+                    if was_session_gone || !first_picture {
                         raw_stdout.write_all(&inline_state_signal(session))?;
                         raw_stdout.flush()?;
                     }
-                    if status["state"] == "attention" {
+                    if attention && !first_picture && session.active_record.is_some() {
+                        if raw.is_none() {
+                            raw = Some(RawMode::enter()?);
+                        }
+                        awaiting_authentication = true;
+                    } else if attention {
                         return Err(io::Error::other(
                             status["message"]
                                 .as_str()

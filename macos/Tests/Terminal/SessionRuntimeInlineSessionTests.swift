@@ -402,6 +402,15 @@ struct SessionRuntimeInlineSessionTests {
 
         // 4) Recreate sends b'y' recreate/1 to inline.socket for inline.pane using inline's remote cwd!
         final class InlineRecreateCapture: SessionRuntimeRetrying {
+            var interactive: Bool?
+            func retryInline(
+                socket: URL,
+                interactive: Bool,
+                onFailure: @escaping @MainActor @Sendable (String) -> Void
+            ) throws {
+                self.socket = socket
+                self.interactive = interactive
+            }
             var descriptor: SessionRuntimeDescriptor?
             var socket: URL?
             var request: SessionRuntimeRecreateRequest?
@@ -424,6 +433,28 @@ struct SessionRuntimeInlineSessionTests {
         #expect(capture.request?.id == inline.pane.uuidString.lowercased())
         #expect(capture.request?.cwd == "/srv/active-work")
         #expect(surface.inlineRuntimeConnectionState == .reconnecting(attempt: 1, retryInMilliseconds: nil))
+
+        inline.phase = "reconnecting"
+        inline.attempt = 3
+        inline.retryInMilliseconds = 2_000
+        try SessionRuntimeBridgeStorage.writePrivateFile(
+            at: activeURL, data: JSONEncoder().encode(inline), permissions: 0o600
+        )
+        controller.refreshInlineRuntimeState(for: surface)
+        #expect(surface.inlineRuntimeConnectionState == .reconnecting(attempt: 3, retryInMilliseconds: 2_000))
+        let retry = InlineRecreateCapture()
+        controller.retryInlineConnection(for: surface, using: retry)
+        #expect(retry.socket == inlineSocket)
+        #expect(retry.interactive == false)
+        #expect(retry.request == nil)
+        #expect(surface.runtimeConnectionState == .ready)
+        inline.phase = "attention"
+        try SessionRuntimeBridgeStorage.writePrivateFile(
+            at: activeURL, data: JSONEncoder().encode(inline), permissions: 0o600
+        )
+        controller.refreshInlineRuntimeState(for: surface)
+        controller.retryInlineConnection(for: surface, using: retry)
+        #expect(retry.interactive == true)
 
         // 5) Transitioning active.json to phase == "ready" clears inlineRuntimeConnectionState!
         inline.phase = "ready"

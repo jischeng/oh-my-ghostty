@@ -1433,7 +1433,7 @@ struct AgentQuickInputPaneDock<Content: View>: View {
 }
 
 private struct AgentQuickInputPaneDockHost<Content: View>: View {
-    @ObservedObject var controller: TerminalController
+    let controller: TerminalController
     @ObservedObject var model: AgentQuickInputModel
     let surfaceView: Ghostty.SurfaceView
     let availableWidth: CGFloat

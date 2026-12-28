@@ -24,9 +24,14 @@ struct EditorVisibilityHostTests {
 
     @Test func retogglingVisibilityKeepsSameNativeHierarchy() throws {
         let deck = EditorContentDeckController()
+        deck.update(items: items, selectedID: .terminal)
+        let terminal = try #require(deck.hosts[.terminal])
+        #expect(deck.hosts[.workspace] == nil)
+        #expect(!terminal.isHidden)
         deck.update(items: items, selectedID: .workspace)
         let editor = try #require(deck.hosts[.workspace])
-        let terminal = try #require(deck.hosts[.terminal])
+        #expect(terminal.isHidden)
+        #expect(deck.hosts[.terminal] === terminal)
         deck.update(items: items, selectedID: .terminal)
         #expect(editor.isHidden)
         #expect(!terminal.isHidden)

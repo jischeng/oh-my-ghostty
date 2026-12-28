@@ -29,8 +29,6 @@ struct EditorPaneContainer<Terminal: View>: View {
 /// The editor occupies one existing split leaf; its terminal remains alive underneath.
 struct EditorWorkspaceHost<Terminal: View>: View {
     @ObservedObject private var settings = OhMyGhosttySettings.shared
-    @ObservedObject private var trustStore = EditorWorkspaceTrustStore.shared
-    @ObservedObject private var missionControl = MissionControlPresentationMonitor.shared
     @ObservedObject var controller: TerminalController
     @ObservedObject private var workspace: EditorWorkspace
     @ObservedObject var surfaceView: Ghostty.SurfaceView
@@ -45,14 +43,6 @@ struct EditorWorkspaceHost<Terminal: View>: View {
 
     private var isChinese: Bool {
         SettingsStrings(language: settings.language).isChinese
-    }
-
-    private var selectedMarkdownDocument: EditorDocument? {
-        guard workspace.gitDiff == nil,
-              let selectedID = workspace.selectedID,
-              let document = workspace.documents.first(where: { $0.id == selectedID }),
-              document.isMarkdown else { return nil }
-        return document
     }
 
     var body: some View {
@@ -81,7 +71,9 @@ struct EditorWorkspaceHost<Terminal: View>: View {
                     SessionRuntimeRecoveryBanner(controller: controller, surface: surfaceView)
                 }
             })),
-            .init(id: .workspace, content: AnyView(editor
+            .init(id: .workspace, content: AnyView(EditorWorkspacePanel(
+                controller: controller, workspace: workspace, surfaceView: surfaceView
+            )
                 .simultaneousGesture(TapGesture().onEnded {
                     if controller.focusedSurface !== surfaceView {
                         controller.focusedSurface = surfaceView
@@ -102,6 +94,27 @@ struct EditorWorkspaceHost<Terminal: View>: View {
             }
         }
     }
+}
+
+private struct EditorWorkspacePanel: View {
+    @ObservedObject private var settings = OhMyGhosttySettings.shared
+    @ObservedObject private var trustStore = EditorWorkspaceTrustStore.shared
+    @ObservedObject private var missionControl = MissionControlPresentationMonitor.shared
+    @ObservedObject var controller: TerminalController
+    @ObservedObject var workspace: EditorWorkspace
+    @ObservedObject var surfaceView: Ghostty.SurfaceView
+
+    private var isChinese: Bool {
+        SettingsStrings(language: settings.language).isChinese
+    }
+
+    private var selectedMarkdownDocument: EditorDocument? {
+        guard workspace.gitDiff == nil,
+              let selectedID = workspace.selectedID,
+              let document = workspace.documents.first(where: { $0.id == selectedID }),
+              document.isMarkdown else { return nil }
+        return document
+    }
 
     private var duplicateBasenames: Set<String> {
         var counts: [String: Int] = [:]
@@ -120,7 +133,7 @@ struct EditorWorkspaceHost<Terminal: View>: View {
         }
     }
 
-    private var editor: some View {
+    var body: some View {
         let duplicates = duplicateBasenames
         let docList = workspace.documents
         let diffList = workspace.gitDiffs

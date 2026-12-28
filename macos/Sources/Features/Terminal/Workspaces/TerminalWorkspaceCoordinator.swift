@@ -773,7 +773,7 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
         for group in finalGroups {
             for controller in group.members { controller.workspacePresentationIsParked = !group.visible }
         }
-        transaction.publish { native.publish(finalGroups) }
+        transaction.publish { native.publish(finalGroups, switchingFrom: succeeded ? before : nil) }
         applying = false
         updateRetention()
         revision &+= 1

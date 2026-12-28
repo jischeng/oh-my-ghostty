@@ -408,7 +408,20 @@ final class TerminalWorkspaceNativeAdapter {
                      retainingVerticalHosts: retainingVerticalHosts, restoringTopology: true)
     }
 
-    func publish(_ groups: [Group]) {
+    static func animateSwitch(on layer: CALayer, from source: Int, to destination: Int, reduceMotion: Bool) {
+        let key = "omg.workspace.switch"
+        layer.removeAnimation(forKey: key)
+        guard source != destination, !reduceMotion else { return }
+        let slide = CABasicAnimation(keyPath: "transform.translation.x")
+        slide.isAdditive = true
+        slide.fromValue = destination > source ? 6 : -6
+        slide.toValue = 0
+        slide.duration = 0.12
+        slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(slide, forKey: key)
+    }
+
+    func publish(_ groups: [Group], switchingFrom previous: TerminalWorkspaceState? = nil) {
         for group in groups {
             for member in group.members {
                 member.workspacePresentationIsParked = !group.visible
@@ -429,6 +442,15 @@ final class TerminalWorkspaceNativeAdapter {
                 window.makeFirstResponder(surface)
             }
             selected.finishWorkspacePresentation()
+            if let previous, let host = previous.windows?[selected.windowSessionID],
+               host.currentWorkspace != selected.workspaceID,
+               let source = previous.workspaces.firstIndex(where: { $0.id == host.currentWorkspace }),
+               let destination = selected.workspaceCoordinator.store.workspaces.firstIndex(where: { $0.id == selected.workspaceID }),
+               let window = selected.window, window.isVisible,
+               let layer = window.contentView?.firstDescendantTerminalShell()?.layer {
+                Self.animateSwitch(on: layer, from: source, to: destination,
+                    reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            }
         }
     }
 }

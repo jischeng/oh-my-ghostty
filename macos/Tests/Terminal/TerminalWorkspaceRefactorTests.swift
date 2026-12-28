@@ -213,6 +213,23 @@ struct TerminalWorkspaceRefactorTests {
         #expect(first.window?.isVisible == true && second.window?.isVisible == true)
     }
 
+    @Test func workspaceMotionReplacesTheLastDirectionWithoutChangingGeometry() throws {
+        let layer = CALayer()
+        let key = "omg.workspace.switch"
+        TerminalWorkspaceNativeAdapter.animateSwitch(on: layer, from: 0, to: 1, reduceMotion: false)
+        let forward = try #require(layer.animation(forKey: key) as? CABasicAnimation)
+        #expect((forward.fromValue as? NSNumber)?.intValue == 6)
+        TerminalWorkspaceNativeAdapter.animateSwitch(on: layer, from: 1, to: 0, reduceMotion: false)
+        let reverse = try #require(layer.animation(forKey: key) as? CABasicAnimation)
+        #expect((reverse.fromValue as? NSNumber)?.intValue == -6)
+        #expect(layer.animationKeys() == [key])
+        #expect(CATransform3DIsIdentity(layer.transform))
+        TerminalWorkspaceNativeAdapter.animateSwitch(on: layer, from: 0, to: 1, reduceMotion: true)
+        #expect(layer.animation(forKey: key) == nil)
+        TerminalWorkspaceNativeAdapter.animateSwitch(on: layer, from: 1, to: 1, reduceMotion: false)
+        #expect(layer.animation(forKey: key) == nil)
+    }
+
     @Test func failedSwitchRollsBackNativeOrderAndDurableGraph() throws {
         let fixture = try Fixture()
         defer { fixture.close() }

@@ -66,6 +66,7 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
     private let backgroundButton = SessionRuntimeBackgroundHeaderButton()
     private let inboxButton = TabInboxHeaderButton()
     private let optionsButton = NativeOptionsControl()
+    private lazy var header = NSStackView(views: [workspaceButton, NSView(), backgroundButton, inboxButton, optionsButton])
     private let backgroundPopover = NSPopover()
     private let organization = GhosttyTabOrganizationModel()
     private var subscriptions = Set<AnyCancellable>()
@@ -102,7 +103,6 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
         root.wantsLayer = true
         root.clipsToBounds = true
         root.setAccessibilityIdentifier("native.tab.sidebar")
-        let header = NSStackView(views: [workspaceButton, NSView(), backgroundButton, inboxButton, optionsButton])
         header.orientation = .horizontal
         header.distribution = .fill
         header.spacing = 4
@@ -126,13 +126,7 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
         addChild(list)
         addChild(inbox)
 
-        let listContent = list.view
-        let inboxContent = inbox.view
-        listContent.translatesAutoresizingMaskIntoConstraints = false
-        inboxContent.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(header)
-        root.addSubview(listContent)
-        root.addSubview(inboxContent)
 
         let width = workspaceButton.widthAnchor.constraint(equalToConstant: 160)
         width.priority = .defaultHigh
@@ -141,8 +135,6 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
         backgroundWidth = bgWidth
         let headerTrailing = header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10)
         headerTrailing.priority = NSLayoutConstraint.Priority(999)
-        let listTrailing = listContent.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6)
-        listTrailing.priority = NSLayoutConstraint.Priority(999)
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
             headerTrailing,
@@ -156,14 +148,6 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
             optionsButton.heightAnchor.constraint(equalToConstant: 24),
             workspaceButton.heightAnchor.constraint(equalToConstant: 28),
             width,
-            listContent.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
-            listTrailing,
-            listContent.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 2),
-            listContent.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -6),
-            inboxContent.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            inboxContent.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            inboxContent.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 2),
-            inboxContent.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         view = root
         themeObserver.onChange = { [weak self] _ in self?.scheduleRefresh() }
@@ -189,14 +173,16 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
             bind()
         } else {
             if changedController { bindController() }
-            if changedController, !isInbox, !list.view.isHidden, tabIDs == tabs.map(ObjectIdentifier.init),
+            let inboxMode = isInbox
+            if changedController, tabIDs == tabs.map(ObjectIdentifier.init),
                next.layoutState.tabSnapshot.selectedID == ObjectIdentifier(next.controller),
                next.layoutState.pendingSelectedTabID == nil,
-               list.selectExistingTab(next.controller) {
+               inboxMode ? inbox.view.superview != nil && inbox.selectExistingTab(next.controller)
+                   : list.view.superview != nil && list.selectExistingTab(next.controller) {
                 updateWorkspaceButton()
-                optionsButton.entries = organizationEntries(ChromeStrings.current)
+                optionsButton.entries = inboxMode ? inboxEntries(.current) : organizationEntries(.current)
                 view.layer?.backgroundColor = next.backgroundColor.withAlphaComponent(next.backgroundOpacity).cgColor
-                list.commandMonitor.syncFromCurrentModifiers()
+                (inboxMode ? inbox.commandMonitor : list.commandMonitor).syncFromCurrentModifiers()
                 scheduleRefresh()
                 return
             }
@@ -372,6 +358,9 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
                 surface.$pwd.dropFirst().sink { [weak self] _ in
                     if self?.groupsByProject == true { self?.scheduleRefresh() }
                 }.store(in: &metadataSubscriptions)
+                surface.$contextSignal.dropFirst().sink { [weak self] _ in
+                    if self?.isInbox == true { self?.scheduleRefresh() }
+                }.store(in: &metadataSubscriptions)
             }
         }
     }
@@ -437,8 +426,7 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
         let inboxMode = isInbox
         updateInboxExpiryTimer()
         optionsButton.entries = inboxMode ? inboxEntries(strings) : organizationEntries(strings)
-        list.view.isHidden = inboxMode
-        inbox.view.isHidden = !inboxMode
+        showList(inboxMode: inboxMode)
         if inboxMode {
             inbox.commandMonitor.syncFromCurrentModifiers()
             inbox.update(inboxConfiguration())
@@ -448,6 +436,50 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
             list.update(outlineConfiguration())
         }
         view.needsLayout = true
+    }
+
+    private func showList(inboxMode: Bool) {
+        let incoming: NSView = inboxMode ? inbox.view : list.view
+        guard incoming.superview == nil else { return }
+        let outgoing: NSView = inboxMode ? list.view : inbox.view
+        let switching = outgoing.superview != nil
+        let focused = (view.window?.firstResponder as? NSView)?.isDescendant(of: outgoing) == true
+        let key = "omg.sidebar.mode"
+        outgoing.layer?.removeAnimation(forKey: key)
+        outgoing.isHidden = true
+        outgoing.removeFromSuperview()
+        let padding: CGFloat = inboxMode ? 0 : 6
+        incoming.wantsLayer = true
+        incoming.translatesAutoresizingMaskIntoConstraints = false
+        incoming.isHidden = false
+        view.addSubview(incoming)
+        let trailing = incoming.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -padding)
+        trailing.priority = NSLayoutConstraint.Priority(999)
+        NSLayoutConstraint.activate([
+            incoming.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: padding),
+            trailing,
+            incoming.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 2),
+            incoming.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -padding),
+        ])
+        if focused {
+            view.window?.makeFirstResponder(inboxMode ? inbox.documentView : list.outline)
+        }
+        guard switching, view.window?.isVisible == true, !view.isHiddenOrHasHiddenAncestor,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let slide = CABasicAnimation(keyPath: "transform.translation.x")
+        slide.fromValue = inboxMode ? 6 : -6
+        slide.toValue = 0
+        slide.isAdditive = true
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.72
+        fade.toValue = 1
+        let transition = CAAnimationGroup()
+        slide.duration = TerminalChromeMotion.selectionDuration
+        fade.duration = TerminalChromeMotion.selectionDuration
+        transition.animations = [slide, fade]
+        transition.duration = TerminalChromeMotion.selectionDuration
+        transition.timingFunction = TerminalChromeMotion.timingFunction
+        incoming.layer?.add(transition, forKey: key)
     }
 
     /// The Tabs view's grouping and ordering, which also arrange the native tabs.
@@ -528,13 +560,14 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
 
     private func inboxConfiguration() -> NativeInboxConfiguration {
         let config = configuration
-        let groups = inboxGroups()
+        let groups = isInbox ? inboxGroups() : []
+        let includeHost = !groups.isEmpty && TerminalTabPresentationResolver.hasMultipleRemoteHosts(in: tabs)
         return NativeInboxConfiguration(
             groups: groups,
             selectedID: config.layoutState.pendingSelectedTabID ?? config.layoutState.tabSnapshot.selectedID,
             layoutState: config.layoutState,
             controller: config.controller,
-            presentation: { [weak self] in self?.presentation(for: $0, style: .inbox) }
+            presentation: { [weak self] in self?.presentation(for: $0, style: .inbox, includeRemoteHost: includeHost) }
         )
     }
 
@@ -609,7 +642,8 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
 
     private func presentation(
         for tab: GhosttyOrganizedTab,
-        style: TerminalTabPresentationResolver.Style
+        style: TerminalTabPresentationResolver.Style,
+        includeRemoteHost: Bool = true
     ) -> GhosttyTabPresentation? {
         TerminalTabPresentationResolver.resolve(
             tab.controller,
@@ -618,9 +652,7 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
             activities: configuration.statusStore,
             icons: configuration.iconProvider,
             style: style,
-            includeRemoteHost: style == .inbox
-                ? TerminalTabPresentationResolver.hasMultipleRemoteHosts(in: tabs)
-                : true
+            includeRemoteHost: includeRemoteHost
         )
     }
 }

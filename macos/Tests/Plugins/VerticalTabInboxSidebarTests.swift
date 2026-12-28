@@ -343,6 +343,52 @@ struct VerticalTabInboxSidebarTests {
         }
     }
 
+    @Test func switchingListsMovesKeyboardFocusWithoutReplayingMotionOnRefresh() throws {
+        final class VisibleWindow: NSWindow {
+            override var isVisible: Bool { true }
+        }
+        let settings = OhMyGhosttySettings.shared
+        let restore = inboxSettings(view: .tabs)
+        defer { restore() }
+        let sidebar = try Sidebar()
+        defer { sidebar.close() }
+        let window = VisibleWindow(contentRect: sidebar.host.bounds, styleMask: [.titled],
+                                   backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = sidebar.host
+        defer { window.contentView = nil; window.close() }
+        let list = sidebar.list
+        let inbox = sidebar.inbox
+        let key = "omg.sidebar.mode"
+        #expect(list.view.window === window)
+        #expect(inbox.view.superview == nil)
+        #expect(list.view.layer?.animation(forKey: key) == nil)
+        try #require(window.makeFirstResponder(list.outline))
+        settings.tabSidebarViewMode = .inbox
+        sidebar.refresh()
+        #expect(list.view.superview == nil)
+        #expect(inbox.view.window === window)
+        #expect(window.firstResponder === inbox.documentView)
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #expect(inbox.view.layer != nil)
+        #expect((inbox.view.layer?.animation(forKey: key) != nil) == !reduce)
+        inbox.view.layer?.removeAnimation(forKey: key)
+        sidebar.refresh()
+        #expect(inbox.view.layer?.animation(forKey: key) == nil)
+        let target = sidebar.controllers[2]
+        let row = try #require(inbox.rowView(for: target))
+        let keys = inbox.orderedItemKeys
+        #expect(inbox.selectExistingTab(target))
+        #expect(inbox.rowView(for: target) === row && row.isSelected)
+        #expect(inbox.rowView(for: sidebar.controllers[0])?.isSelected == false)
+        #expect(keys == inbox.orderedItemKeys)
+        settings.tabSidebarViewMode = .tabs
+        sidebar.refresh()
+        #expect(window.firstResponder === list.outline)
+        #expect(inbox.view.superview == nil)
+        #expect((list.view.layer?.animation(forKey: key) != nil) == !reduce)
+    }
+
     @Test func inboxIsADisplayOrderThatLeavesTheTabsViewAsItWas() throws {
         let settings = OhMyGhosttySettings.shared
         let restore = inboxSettings(view: .tabs, grouping: .date, ordering: .created)

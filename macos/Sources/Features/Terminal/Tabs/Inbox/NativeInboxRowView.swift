@@ -145,6 +145,7 @@ final class NativeInboxRowView: NSView {
     private(set) var configuredTab: GhosttyOrganizedTab?
     private var presentationProvider: ((GhosttyOrganizedTab) -> GhosttyTabPresentation?)?
     private var refreshScheduled = false
+    private var badgeSymbol: String?
     private var trackingClosePress = false
     private var selectedOnPress = false
     private var closeSlotHovered = false
@@ -249,6 +250,7 @@ final class NativeInboxRowView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        setAccessibilityRole(.row)
         iconView.customSizing = NativeInboxMetrics.iconSizing
 
         titleLabel.font = .systemFont(ofSize: 13, weight: .regular)
@@ -319,12 +321,15 @@ final class NativeInboxRowView: NSView {
         }
         configuredTab = tab
         presentationProvider = presentation
-        isSelected = selected
         self.canClose = canClose
         if changedController {
             observe(tab.controller)
         }
-        refreshPresentationNow(notifyHeightChange: false)
+        if isSelected == selected {
+            refreshPresentationNow(notifyHeightChange: false)
+        } else {
+            isSelected = selected
+        }
     }
 
     private func observe(_ controller: TerminalController) {
@@ -368,6 +373,7 @@ final class NativeInboxRowView: NSView {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.refreshScheduled = false
+            guard !self.isHiddenOrHasHiddenAncestor else { return }
             self.refreshPresentationNow(notifyHeightChange: true)
         }
     }
@@ -389,17 +395,20 @@ final class NativeInboxRowView: NSView {
 
         let displayTitle = value.remoteBreadcrumb?.title ?? value.title
         let titleWeight: NSFont.Weight = (isSelected || value.selected) ? .medium : .regular
-        titleLabel.font = .systemFont(ofSize: 13, weight: titleWeight)
-        titleLabel.lineBreakMode = showsSubtitle ? .byTruncatingTail : .byTruncatingMiddle
-        titleLabel.stringValue = displayTitle
-
-        subtitleLabel.stringValue = detail ?? ""
-        subtitleLabel.isHidden = detail == nil
-        subtitleCloudView.isHidden = !subtitleIsRemote
-        remoteCloudView.isHidden = !showsRemoteCloud
-
-        shortcutLabel.stringValue = value.shortcut ?? ""
-        iconView.customSizing = NativeInboxMetrics.iconSizing
+        let font = NSFont.systemFont(ofSize: 13, weight: titleWeight)
+        if titleLabel.font != font { titleLabel.font = font }
+        let pathTitle = displayTitle.hasPrefix("~/") || displayTitle.hasPrefix("/")
+        let truncation: NSLineBreakMode = showsSubtitle ? .byTruncatingTail
+            : pathTitle ? .byTruncatingHead : .byTruncatingMiddle
+        if titleLabel.lineBreakMode != truncation { titleLabel.lineBreakMode = truncation }
+        if titleLabel.stringValue != displayTitle { titleLabel.stringValue = displayTitle }
+        if subtitleLabel.stringValue != detail ?? "" { subtitleLabel.stringValue = detail ?? "" }
+        let subtitleMode: NSLineBreakMode = subtitleIsRemote ? .byTruncatingMiddle : .byTruncatingHead
+        if subtitleLabel.lineBreakMode != subtitleMode { subtitleLabel.lineBreakMode = subtitleMode }
+        if subtitleLabel.isHidden == showsSubtitle { subtitleLabel.isHidden = !showsSubtitle }
+        if subtitleCloudView.isHidden == subtitleIsRemote { subtitleCloudView.isHidden = !subtitleIsRemote }
+        if remoteCloudView.isHidden == showsRemoteCloud { remoteCloudView.isHidden = !showsRemoteCloud }
+        if shortcutLabel.stringValue != value.shortcut ?? "" { shortcutLabel.stringValue = value.shortcut ?? "" }
         iconView.configure(
             controller: tab.controller,
             icon: value.icon,
@@ -409,14 +418,19 @@ final class NativeInboxRowView: NSView {
 
         let badge = AgentStatusBadge.resolve(value.activity)
         hasStatusBadge = badge != nil
-        statusView.image = badge.flatMap { NSImage(systemSymbolName: $0.symbol, accessibilityDescription: nil) }
-        statusView.contentTintColor = badge?.color
-        statusView.toolTip = value.activity.map(AgentLogoStyle.localizedStatus)
+        if badgeSymbol != badge?.symbol {
+            badgeSymbol = badge?.symbol
+            statusView.image = badge.flatMap { NSImage(systemSymbolName: $0.symbol, accessibilityDescription: nil) }
+        }
+        if statusView.contentTintColor != badge?.color { statusView.contentTintColor = badge?.color }
+        let statusHelp = value.activity.map(AgentLogoStyle.localizedStatus)
+        if statusView.toolTip != statusHelp { statusView.toolTip = statusHelp }
 
         let headerTitle = detail.map { "\(displayTitle)\n\($0)" } ?? displayTitle
-        toolTip = value.toolTip ?? AgentLogoStyle.toolTip(title: headerTitle, activity: value.activity)
-        setAccessibilityRole(.row)
-        setAccessibilityLabel(detail.map { "\(displayTitle), \($0)" } ?? displayTitle)
+        let help = value.toolTip ?? AgentLogoStyle.toolTip(title: headerTitle, activity: value.activity)
+        if toolTip != help { toolTip = help }
+        let label = detail.map { "\(displayTitle), \($0)" } ?? displayTitle
+        if accessibilityLabel() != label { setAccessibilityLabel(label) }
 
         applyTheme()
         updateTrailingVisibility()
@@ -428,6 +442,7 @@ final class NativeInboxRowView: NSView {
 
     private func applyTheme() {
         let theme = OMGNativeTheme.resolve(for: self)
+        guard titleLabel.textColor != theme.foreground || subtitleLabel.textColor != theme.secondary else { return }
         titleLabel.textColor = theme.foreground
         subtitleLabel.textColor = theme.secondary
         shortcutLabel.textColor = theme.foreground.withAlphaComponent(0.45)
@@ -450,11 +465,12 @@ final class NativeInboxRowView: NSView {
             isManualRenaming: isManualRenamingTitle,
             hasStatus: hasStatusBadge
         )
-        trailingAccessory = next
-        closeButton.isHidden = next != .close
         if next == .close {
             closeButton.isHovered = closeSlotHovered
         }
+        guard trailingAccessory != next else { return }
+        trailingAccessory = next
+        closeButton.isHidden = next != .close
         shortcutLabel.isHidden = next != .shortcut
         renamingSpinner.isHidden = next != .renaming
         renamingSpinner.setAnimating(next == .renaming)

@@ -282,6 +282,7 @@ struct VerticalTabInboxInteractionTests {
         row.layoutSubtreeIfNeeded()
         let singleLineHeight = row.preferredHeight
         #expect(singleLineHeight == 36)
+        #expect(row.titleLabel.lineBreakMode == .byTruncatingHead)
         #expect(!row.showsSubtitle)
         #expect(row.shortcutLabel.isHidden)
         row.isCommandHeld = true
@@ -300,6 +301,8 @@ struct VerticalTabInboxInteractionTests {
         #expect(row.showsSubtitle)
         #expect(row.preferredHeight > singleLineHeight)
         #expect(row.titleLabel.stringValue == "Fix sidebar pills")
+        #expect(row.titleLabel.lineBreakMode == .byTruncatingTail)
+        #expect(row.subtitleLabel.lineBreakMode == .byTruncatingHead)
         #expect(row.subtitleLabel.stringValue == "~/code/project")
         #expect(controller.tabLastInteractionAt == created)
     }

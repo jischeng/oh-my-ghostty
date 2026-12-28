@@ -189,6 +189,26 @@ final class NativeInboxViewController: NSViewController {
         rebuildAndLayoutItems()
     }
 
+    func selectExistingTab(_ controller: TerminalController) -> Bool {
+        guard let target = rowView(for: controller), target.configuredTab?.controller === controller else { return false }
+        let previous = visibleTabs.first { $0.id == configuration.selectedID }
+        configuration = NativeInboxConfiguration(
+            groups: configuration.groups,
+            selectedID: ObjectIdentifier(controller),
+            layoutState: configuration.layoutState,
+            controller: controller,
+            presentation: configuration.presentation
+        )
+        if let previous, previous.controller !== controller {
+            rowView(for: previous.controller)?.isSelected = false
+        }
+        target.isSelected = true
+        observeWindowIfNeeded()
+        scrollSelectedRowToVisibleIfNeeded()
+        lastSelectedID = configuration.selectedID
+        return true
+    }
+
     private func observeWindowIfNeeded() {
         let window = view.window
         guard observedWindow !== window else { return }
@@ -487,7 +507,9 @@ final class NativeInboxViewController: NSViewController {
     private func activate(tab: GhosttyOrganizedTab) {
         let controller = tab.controller
         lastSelectedID = tab.id
-        controller.selectVerticalTab(controller)
+        if controller.window !== view.window || controller.window?.isKeyWindow != true {
+            controller.selectVerticalTab(controller)
+        }
         if let surface = controller.focusedSurface ?? controller.surfaceTree.first {
             Ghostty.moveFocus(to: surface)
         }

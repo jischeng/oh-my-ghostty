@@ -235,7 +235,9 @@ final class WorkspacePopoverPresentation: NSObject, NSPopoverDelegate {
         // Keyboard commands have no popover tracking stack to unwind. Their
         // coordinator already coalesces presentation on the next main turn.
         if !popover.isShown, !isClosing, popover.contentViewController == nil {
-            controller?.workspaceSwitcherIsPresented = false
+            if let controller, controller.workspaceSwitcherIsPresented {
+                controller.workspaceSwitcherIsPresented = false
+            }
             action?()
             return
         }

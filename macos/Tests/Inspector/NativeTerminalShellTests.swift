@@ -840,6 +840,22 @@ struct NativeTerminalShellTests {
         #expect(completed == ["close"])
     }
 
+    @Test func repeatedOrOlderDisplayTimestampsCannotRewindChrome() throws {
+        let view = NSView()
+        let animator = ShellLayoutTransitionAnimator()
+        var ticks: [CGFloat] = []
+        animator.start(in: view, duration: 0.16, onTick: { ticks.append($0) }, onComplete: {})
+        defer { animator.stop() }
+        let now = CACurrentMediaTime()
+        animator.step(now: now + 0.04)
+        animator.step(now: now + 0.04)
+        animator.step(now: now + 0.02)
+        animator.step(now: now + 0.08)
+        try #require(ticks.count == 2)
+        #expect(ticks[0] < ticks[1])
+        #expect(TerminalChromeMotion.cubicEaseOut(0.5) == 0.875)
+    }
+
     @Test func shellLayoutTransitionAnimatorCompletesWithoutDuplicateFinalTick() {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let animator = ShellLayoutTransitionAnimator()

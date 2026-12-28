@@ -10,14 +10,31 @@ struct NativeLeadingSidebarSpec {
     let divider: AnyView
 }
 
+enum TerminalChromeMotion {
+    static let selectionDuration: TimeInterval = 0.12
+    static let layoutDuration: TimeInterval = 0.165
+    static let composerDuration: TimeInterval = 0.110
+    static let timingFunction = CAMediaTimingFunction(controlPoints: 1.0 / 3.0, 1, 2.0 / 3.0, 1)
+
+    static func cubicEaseOut(_ progress: CGFloat) -> CGFloat {
+        let remaining = 1 - min(max(progress, 0), 1)
+        return 1 - remaining * remaining * remaining
+    }
+
+    static func duration(_ fullDuration: TimeInterval, travelFraction: CGFloat) -> TimeInterval {
+        max(0.001, fullDuration * sqrt(min(1, max(0, travelFraction))))
+    }
+}
+
 /// Display-synced cubic ease-out transition driver (165ms) used by
 /// `TerminalShellNativeView` and `AgentQuickInputDockContainer.Container` to
 /// smoothly animate sidebar, Inspector, and Quick Input layout changes.
 @MainActor
 final class ShellLayoutTransitionAnimator {
-    static let defaultDuration: TimeInterval = 0.165
+    static let defaultDuration = TerminalChromeMotion.layoutDuration
 
     private var startTime: CFTimeInterval = 0
+    private var lastTickTime: CFTimeInterval = 0
     private var duration: TimeInterval = defaultDuration
     private var displayLinkObj: AnyObject?
     private var fallbackTimer: Timer?
@@ -30,12 +47,6 @@ final class ShellLayoutTransitionAnimator {
         return max(0, duration - (CACurrentMediaTime() - startTime))
     }
 
-    static func cubicEaseOut(_ t: CGFloat) -> CGFloat {
-        let clamped = min(max(t, 0), 1)
-        let inv = 1 - clamped
-        return 1 - inv * inv * inv
-    }
-
     func start(
         in view: NSView,
         duration: TimeInterval = defaultDuration,
@@ -43,10 +54,11 @@ final class ShellLayoutTransitionAnimator {
         onTick: @escaping (CGFloat) -> Void,
         onComplete: @escaping () -> Void
     ) {
-        let durationScale = isRunning ? sqrt(min(1, max(0, travelFraction))) : 1
+        let fraction = isRunning ? travelFraction : 1
         stop()
-        self.duration = max(0.001, duration * durationScale)
+        self.duration = TerminalChromeMotion.duration(duration, travelFraction: fraction)
         self.startTime = CACurrentMediaTime()
+        lastTickTime = startTime
         self.onTick = onTick
         self.onComplete = onComplete
         self.isRunning = true
@@ -86,10 +98,11 @@ final class ShellLayoutTransitionAnimator {
     }
 
     func step(now: CFTimeInterval = CACurrentMediaTime()) {
-        guard isRunning else { return }
-        let elapsed = max(0, now - startTime)
+        guard isRunning, now > lastTickTime else { return }
+        lastTickTime = now
+        let elapsed = now - startTime
         let rawProgress = CGFloat(min(1, elapsed / duration))
-        let eased = Self.cubicEaseOut(rawProgress)
+        let eased = TerminalChromeMotion.cubicEaseOut(rawProgress)
         let tick = onTick
         let complete = onComplete
         if rawProgress >= 1 {
@@ -136,16 +149,10 @@ struct NativeTerminalShell: NSViewControllerRepresentable {
             return
         }
         controller.bindLiveInspectorWidth(layoutState: layoutState)
-        let resolvedLeadingSidebar = leadingSidebar.map { spec in
-            NativeLeadingSidebarSpec(
-                configuration: spec.configuration,
-                divider: AnyView(spec.divider.environment(\.self, context.environment))
-            )
-        }
         controller.update(
-            leading: AnyView(leading.environment(\.self, context.environment)),
-            center: AnyView(center.environment(\.self, context.environment)),
-            trailing: AnyView(trailing.environment(\.self, context.environment)),
+            leading: leading,
+            center: center,
+            trailing: trailing,
             layout: .init(
                 leadingWidth: leadingWidth,
                 trailingWidth: trailingWidth,
@@ -159,7 +166,7 @@ struct NativeTerminalShell: NSViewControllerRepresentable {
             fillsCenterUntilSurfaceReady: fillsCenterUntilSurfaceReady,
             trackedSurfaces: trackedSurfaces,
             isEditorCoveringSurface: isEditorCoveringSurface,
-            leadingSidebar: resolvedLeadingSidebar
+            leadingSidebar: leadingSidebar
         )
     }
 

@@ -123,6 +123,9 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
     }
     var isCommandHeld: Bool { commandMonitor.isCommandHeld }
     private var selectionChangeGeneration = 0
+    private var pendingReveal: (node: NativeTabNode, origin: NSPoint)?
+    private var revealScheduled = false
+    private(set) var revealCount = 0
     private(set) var reloadCount = 0
     private(set) var moveCount = 0
     private(set) var animatedMoveCount = 0
@@ -236,11 +239,10 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
         let totalMoves = batches.reduce(0) { $0 + $1.moves.count }
         guard totalMoves > 0 else { return }
         let animate = shouldAnimateMoves
-        let timing = CAMediaTimingFunction(controlPoints: 0.1, 0.9, 0.2, 1.0)
         NSAnimationContext.runAnimationGroup { context in
             if animate {
                 context.duration = Self.rowMoveAnimationDuration
-                context.timingFunction = timing
+                context.timingFunction = TerminalChromeMotion.timingFunction
                 context.allowsImplicitAnimation = true
             } else {
                 context.duration = 0
@@ -271,7 +273,10 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
             self?.commandMonitor.reconcileWindowFocus()
         }
         outline.activateSelectedRow = { [weak self] in self?.activateSelectedRow() }
-        outline.didBeginMouseTracking = { [weak self] in self?.selectionChangeGeneration += 1 }
+        outline.didBeginMouseTracking = { [weak self] in
+            self?.pendingReveal = nil
+            self?.selectionChangeGeneration += 1
+        }
         outline.didBeginDrag = { [weak self] in self?.selectionChangeGeneration += 1 }
     }
 
@@ -378,22 +383,47 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
         defer { updating = false }
         configuration.controller = controller
         configuration.selectedID = ObjectIdentifier(controller)
-        selectRow(row)
+        selectRow(row, coalescingRevealOf: node)
         updateHighlight(animated: true)
         lastSelectedID = configuration.selectedID
         return true
     }
 
-    private func selectRow(_ row: Int) {
+    private func selectRow(_ row: Int, coalescingRevealOf node: NativeTabNode? = nil) {
         if outline.selectedRow != row {
             outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
+        guard lastSelectedID != configuration.selectedID else { return }
+        pendingReveal = nil
         let rowRect = outline.rect(ofRow: row)
-        let outsideViewport = rowRect.minY < outline.visibleRect.minY || rowRect.maxY > outline.visibleRect.maxY
-        if lastSelectedID != configuration.selectedID, outsideViewport,
-           !configuration.layoutState.sidebarHost.restorePendingScrollPosition() {
+        let viewport = outline.visibleRect
+        guard rowRect.minY < viewport.minY || rowRect.maxY > viewport.maxY,
+              !configuration.layoutState.sidebarHost.restorePendingScrollPosition() else { return }
+        guard let node else {
             outline.scrollRowToVisible(row)
+            return
         }
+        pendingReveal = (node, scrollView.contentView.bounds.origin)
+        guard !revealScheduled else { return }
+        revealScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.revealSelectedTab()
+        }
+    }
+
+    private func revealSelectedTab() {
+        revealScheduled = false
+        guard let pending = pendingReveal else { return }
+        pendingReveal = nil
+        let row = outline.selectedRow
+        guard row >= 0, !outline.isDraggingTab, !outline.isHiddenOrHasHiddenAncestor,
+              outline.window === configuration.controller.window,
+              pending.node.tab?.id == configuration.selectedID,
+              outline.item(atRow: row) as? NativeTabNode === pending.node,
+              scrollView.contentView.bounds.origin == pending.origin,
+              !configuration.layoutState.sidebarHost.restorePendingScrollPosition() else { return }
+        revealCount += 1
+        outline.scrollRowToVisible(row)
     }
 
     func update(_ value: NativeTabOutlineConfiguration) {
@@ -441,6 +471,7 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
         outline.rowHeight = value.rowHeight
         outline.intercellSpacing = NSSize(width: 0, height: 2)
         let structureChanged = structure != nextStructure
+        if !sameLayout || structureChanged { pendingReveal = nil }
         if structureChanged {
             structure = nextStructure
             let newRoots = roots.map(\.key)
@@ -568,6 +599,7 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !updating else { return }
+        pendingReveal = nil
         updateHighlight(animated: true)
         guard let item = outline.item(atRow: outline.selectedRow) as? NativeTabNode,
               let tab = item.tab else { return }
@@ -660,6 +692,7 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
 
     func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
                      willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any]) {
+        pendingReveal = nil
         outline.dragBegan()
         configuration.controller.beginManualTabDrag()
     }
@@ -1052,8 +1085,8 @@ private enum NativeTabMotion {
         motion.fromValue = from
         motion.toValue = to
         motion.isAdditive = keyPath.hasPrefix("transform.")
-        motion.duration = 0.12
-        motion.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        motion.duration = TerminalChromeMotion.selectionDuration
+        motion.timingFunction = TerminalChromeMotion.timingFunction
         layer.add(motion, forKey: "omg.tab." + keyPath)
     }
 }

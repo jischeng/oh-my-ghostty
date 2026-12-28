@@ -62,11 +62,12 @@ final class TerminalTabChromeController {
             accessory.insertArrangedSubview(status, at: 1)
         }
         controller.objectWillChange.sink { [weak self] _ in self?.schedule() }.store(in: &subscriptions)
-        controller.workspaceCoordinator.store.objectWillChange.sink { [weak self] _ in self?.schedule() }.store(in: &subscriptions)
-        controller.workspaceCoordinator.objectWillChange.sink { [weak self] _ in self?.schedule() }.store(in: &subscriptions)
+        controller.workspaceCoordinator.store.objectWillChange
+            .merge(with: controller.workspaceCoordinator.objectWillChange)
+            .sink { [weak self] _ in self?.scheduleHorizontalChrome() }.store(in: &subscriptions)
         OhMyGhosttySettings.shared.objectWillChange.sink { [weak self] _ in self?.schedule() }.store(in: &subscriptions)
         if let activities = (NSApp.delegate as? AppDelegate)?.tabActivities {
-            activities.objectWillChange.sink { [weak self] _ in self?.schedule() }.store(in: &subscriptions)
+            activities.objectWillChange.sink { [weak self] _ in self?.scheduleHorizontalChrome() }.store(in: &subscriptions)
         }
         controller.$surfaceTree.sink { [weak self] tree in
             guard let self else { return }
@@ -102,6 +103,11 @@ final class TerminalTabChromeController {
                           style: .plain, identifier: "tabs.toggle")
         newTab.configure(title: "", symbol: "plus", help: strings.newTab, enabled: true,
                          style: .plain, identifier: "tabs.new")
+    }
+
+    private func scheduleHorizontalChrome() {
+        guard controller?.tabLayout != .vertical || layoutMode != .vertical else { return }
+        schedule()
     }
 
     func schedule() {
@@ -143,12 +149,17 @@ final class TerminalTabChromeController {
             layoutSubscription = controller.tabLayoutState.objectWillChange.sink { [weak self] _ in self?.schedule() }
         }
         let group = window.tabGroup
-        if observedGroup !== group {
+        let horizontal = controller.tabLayout == .horizontal
+        if observedGroup !== group || layoutMode != controller.tabLayout {
             groupObservations.removeAll()
             observedGroup = group
             if let group {
                 groupObservations = [
-                    group.observe(\.selectedWindow, options: [.old, .new]) { [weak self] group, change in
+                    group.observe(\.windows, options: []) { [weak self] _, _ in self?.schedule() },
+                    group.observe(\.isTabBarVisible, options: []) { [weak self] _, _ in self?.schedule() },
+                ]
+                if horizontal {
+                    groupObservations.append(group.observe(\.selectedWindow, options: [.old, .new]) { [weak self] group, change in
                         guard let self else { return }
                         let previous = change.oldValue ?? nil
                         let current = change.newValue ?? nil
@@ -157,13 +168,10 @@ final class TerminalTabChromeController {
                         }
                         // Titles, geometry and activity have their own observers;
                         // a selection notification only changes the two icons.
-                    },
-                    group.observe(\.windows, options: []) { [weak self] _, _ in self?.schedule() },
-                    group.observe(\.isTabBarVisible, options: []) { [weak self] _, _ in self?.schedule() },
-                ]
+                    })
+                }
             }
         }
-        let horizontal = controller.tabLayout == .horizontal
         let usesLeading = horizontal || !(window is VerticalTabsTerminalWindow)
         let installed = window.titlebarAccessoryViewControllers.contains(leading)
         if usesLeading && window.styleMask.contains(.titled) {

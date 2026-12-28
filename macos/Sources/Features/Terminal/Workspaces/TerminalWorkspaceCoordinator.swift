@@ -201,7 +201,8 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
         if members.count == 1, anchor.workspaceTabAttachmentIsPending { return }
         var host = anchor.windowSessionID
         var groupID = anchor.workspaceGroupID
-        let ids = Set(members.map(\.tabSessionID))
+        let orderedIDs = members.map(\.tabSessionID)
+        let ids = Set(orderedIDs)
         if let old = anchor.tabLayoutState.nativeTabGroup, old !== nativeGroup,
            old.windows.contains(where: {
                guard let other = $0.windowController as? TerminalController else { return false }
@@ -226,14 +227,16 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
         }
         let selected = (nativeGroup?.selectedWindow?.windowController as? TerminalController)?.tabSessionID
         store.transaction { state in
-            for member in members {
-                state.register(member.tabSessionID, owner: .init(window: host, workspace: anchor.workspaceID, group: groupID))
+            let existing = state.windows?[host]?.groups[anchor.workspaceID]
+            let registered = existing?.id == groupID ? Set(existing?.tabs ?? []) : []
+            for id in orderedIDs where !registered.contains(id) {
+                state.register(id, owner: .init(window: host, workspace: anchor.workspaceID, group: groupID))
             }
             var group = state.windows?[host]?.groups[anchor.workspaceID] ?? .init(id: groupID)
             // Suspended records stay restorable, but are not part of the live
             // native order. Preserve them behind live members until restored.
             let suspended = group.tabs.filter { !ids.contains($0) && registry[$0]?.value?.isAvailableForWorkspace != true }
-            group.tabs = members.map(\.tabSessionID) + suspended
+            group.tabs = orderedIDs + suspended
             group.selected = selected.flatMap { group.tabs.contains($0) ? $0 : nil } ?? group.selected ?? group.tabs.first
             group.scrollOffset = anchor.tabLayoutState.sidebarHost.scrollOffset ?? group.scrollOffset
             state.windows?[host]?.groups[anchor.workspaceID] = group

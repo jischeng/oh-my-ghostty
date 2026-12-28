@@ -410,14 +410,20 @@ final class TerminalWorkspaceNativeAdapter {
 
     static func animateSwitch(on layer: CALayer, from source: Int, to destination: Int, reduceMotion: Bool) {
         let key = "omg.workspace.switch"
+        let distance: CGFloat = 6
+        let current = layer.animation(forKey: key) == nil ? nil : layer.presentation()
+        let offset = current.map { min(distance, max(-distance, $0.transform.m41 - layer.transform.m41)) }
+            ?? (destination > source ? distance : -distance)
         layer.removeAnimation(forKey: key)
-        guard source != destination, !reduceMotion else { return }
+        guard source != destination, !reduceMotion, abs(offset) > 0.5 else { return }
         let slide = CABasicAnimation(keyPath: "transform.translation.x")
         slide.isAdditive = true
-        slide.fromValue = destination > source ? 6 : -6
+        slide.fromValue = offset
         slide.toValue = 0
-        slide.duration = 0.12
-        slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        slide.duration = TerminalChromeMotion.duration(
+            TerminalChromeMotion.selectionDuration, travelFraction: abs(offset) / distance
+        )
+        slide.timingFunction = TerminalChromeMotion.timingFunction
         layer.add(slide, forKey: key)
     }
 

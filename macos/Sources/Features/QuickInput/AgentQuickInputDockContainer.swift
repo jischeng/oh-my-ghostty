@@ -223,7 +223,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         private var floatingTransitionExpanding = false
         private let transitionAnimator = ShellLayoutTransitionAnimator()
         private weak var activeResizeTransactionWindow: NSWindow?
-        static let transitionDuration: TimeInterval = 0.110
+        static let transitionDuration = TerminalChromeMotion.composerDuration
         static let postResizeCommitFreezeDuration: TimeInterval =
             TerminalSurfaceResizeInteraction.postResizeCommitFreezeDuration
 

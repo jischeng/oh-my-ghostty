@@ -22,6 +22,20 @@ struct NativeTabCreationLatencyTests {
         #expect(first.tabControllers.count == 2)
     }
 
+    @Test func closingAnInactivePickerDoesNotInvalidateTheTerminal() throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let tab = try fixture.tab()
+        var publications = 0
+        var actions = 0
+        let observation = tab.objectWillChange.sink { publications += 1 }
+        defer { observation.cancel() }
+        tab.workspacePopover.close { actions += 1 }
+        tab.workspacePopover.close()
+        #expect(actions == 1)
+        #expect(publications == 0)
+    }
+
     @Test func backgroundMembershipChangesDoNotInvalidateTerminalContent() throws {
         let fixture = try TerminalWorkspaceRefactorTests.Fixture()
         defer { fixture.close() }

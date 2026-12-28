@@ -14,15 +14,45 @@ struct VerticalNativeTabOutlineDesktopTests {
         try await exerciseOutline(includeDrag: true)
     }
 
-    @Test func rapidTabSelectionKeepsTheLivePresentation() async throws {
-        try await withTabs(count: 8) { _, host, outline, group in
+    @Test func switchingBackToASplitTabRestoresTheLastPane() async throws {
+        try await withTabs(count: 2) { controllers, host, outline, group in
+            let split = controllers[0]
+            let other = controllers[1]
+            let window = try #require(split.window)
+            let left = try #require(split.surfaceTree.first)
+            var config = Ghostty.SurfaceConfiguration()
+            config.command = "/bin/sleep 60"
+            let right = try #require(split.newSplit(at: left, direction: .right, baseConfig: config))
+            try await Task.sleep(for: .milliseconds(180))
+            for pane in [right, left, right] {
+                Ghostty.moveFocus(to: pane)
+                try await Task.sleep(for: .milliseconds(80))
+                try #require(split.focusedSurface === pane)
+                split.selectVerticalTab(other)
+                try #require(group.selectedWindow === other.window)
+                other.selectVerticalTab(split)
+                try await Task.sleep(for: .milliseconds(100))
+                #expect(group.selectedWindow === window)
+                #expect(window.firstResponder === pane)
+                #expect(split.focusedSurface === pane)
+                #expect(left.window === window && right.window === window)
+                #expect(outline.window === window)
+                #expect(split.tabLayoutState.sidebarHost.liveView === host)
+            }
+        }
+    }
+
+    @Test(arguments: [8, 20, 40])
+    func rapidTabSelectionKeepsTheLivePresentation(count: Int) async throws {
+        try await withTabs(count: count) { _, host, outline, group in
             let controllers = group.windows.compactMap { $0.windowController as? TerminalController }
-            try #require(controllers.count == 8)
+            try #require(controllers.count == count)
             let sidebar = try #require((host as? NativeTabSidebarHostingView)?.sidebar)
             let shells = group.windows.compactMap { $0.contentView?.firstDescendantTerminalShell() }
             let liveLayer = try #require(host.layer)
             let surfaceIDs = controllers.map { $0.surfaceTree.first?.id }
-            let order = [0, 4, 1, 7, 2, 5]
+            try #require(shells.count == count)
+            let order = [0, count / 2, 1, count - 1, 2, count / 2 + 1]
             let lastIndex = try #require(order.last)
             let source = controllers[0]
             let actionSource = try #require(source.focusedSurface?.surfaceModel)
@@ -30,6 +60,7 @@ struct VerticalNativeTabOutlineDesktopTests {
             try await Task.sleep(for: .milliseconds(200))
             for useShortcut in [false, true] {
                 let before = sidebar.refreshCount
+                let initialReveals = sidebar.list.revealCount
                 let initialUpdates = shells.reduce(0) { $0 + $1.rootViewUpdateCount }
                 var samples: [Double] = []
                 for _ in 0..<10 {
@@ -49,20 +80,49 @@ struct VerticalNativeTabOutlineDesktopTests {
                         #expect(controllers.allSatisfy { $0.selectedTabID == ObjectIdentifier(target) })
                     }
                     try await Task.sleep(for: .milliseconds(20))
+                    #expect(outline.visibleRect.intersects(outline.rect(ofRow: lastIndex)))
                 }
                 let mean = samples.reduce(0, +) / Double(samples.count)
                 let percentile = samples.sorted()[samples.count * 95 / 100 - 1]
                 let mode = useShortcut ? "goto" : "direct"
                 let refreshes = sidebar.refreshCount - before
+                let reveals = sidebar.list.revealCount - initialReveals
                 let updates = shells.reduce(0) { $0 + $1.rootViewUpdateCount } - initialUpdates
-                print("Tab switch (\(mode)): mean \(mean) ms, p95 \(percentile) ms, " +
-                    "refreshes \(refreshes), shell updates \(updates)")
+                print("Tab switch (\(mode), \(count) tabs): mean \(mean) ms, p95 \(percentile) ms, " +
+                    "refreshes \(refreshes), shell updates \(updates), reveals \(reveals)")
                 #expect(refreshes < samples.count)
+                #expect(updates < samples.count)
+                #expect(reveals <= 10)
                 let last = controllers[lastIndex]
                 #expect(last.window?.firstResponder === last.focusedSurface)
                 #expect(last.tabLayoutState.sidebarHost.liveView === host)
                 #expect(controllers.map { $0.surfaceTree.first?.id } == surfaceIDs)
                 #expect(outline.selectedRow == lastIndex)
+            }
+            let lastRow = count - 1
+            let lastRect = outline.rect(ofRow: lastRow)
+            if lastRect.minY > outline.visibleRect.height {
+                outline.scrollRowToVisible(0)
+                let reveals = sidebar.list.revealCount
+                for index in [lastRow - 1, 0, lastRow] {
+                    source.selectVerticalTab(controllers[index])
+                    #expect(outline.selectedRow == index)
+                }
+                #expect(outline.visibleRect.minY == 0)
+                try await Task.sleep(for: .milliseconds(65))
+                #expect(sidebar.list.revealCount == reveals + 1)
+                #expect(outline.visibleRect.maxY >= lastRect.maxY)
+                source.selectVerticalTab(source)
+                let clip = sidebar.list.scrollView.contentView
+                let bottom = clip.bounds.minY
+                clip.scroll(to: NSPoint(x: 0, y: bottom / 2))
+                sidebar.list.scrollView.reflectScrolledClipView(clip)
+                let manualOrigin = outline.visibleRect.origin
+                try #require(manualOrigin.y > 0 && manualOrigin.y < bottom)
+                try await Task.sleep(for: .milliseconds(65))
+                #expect(outline.visibleRect.origin == manualOrigin)
+                #expect(sidebar.list.revealCount == reveals + 1)
+                outline.scrollRowToVisible(0)
             }
             for target in controllers {
                 source.selectVerticalTab(target)
@@ -71,6 +131,7 @@ struct VerticalNativeTabOutlineDesktopTests {
                 #expect(sidebar.configuration.controller === target)
                 #expect(sidebar.list.configuration.controller === target)
                 #expect(outline.window === target.window)
+                #expect(outline.visibleRect.intersects(outline.rect(ofRow: outline.selectedRow)))
                 let highlight = try #require(outline.layer?.sublayers?.first { $0.name == "omg.tab.selection" })
                 #expect(highlight.frame == outline.rect(ofRow: outline.selectedRow).insetBy(dx: 2, dy: 1))
             }
@@ -87,7 +148,7 @@ struct VerticalNativeTabOutlineDesktopTests {
         settings.tabSidebarViewMode = .tabs
         defer { settings.tabSidebarViewMode = previousMode }
         var config = Ghostty.SurfaceConfiguration()
-        config.command = "/bin/sleep 60"
+        config.command = "/bin/sleep 180"
         let first = TerminalController(delegate.ghostty, withBaseConfig: config, tabLayout: .vertical)
         var controllers = [first]
         defer {

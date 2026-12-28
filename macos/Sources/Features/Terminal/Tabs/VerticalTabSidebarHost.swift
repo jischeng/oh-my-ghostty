@@ -88,8 +88,13 @@ final class VerticalTabSidebarHost {
 
     func presentSelectedWindow(updateContent: Bool = false) {
         guard !isTerminating, !TerminalWorkspacePresentation.isChanging else { return }
+        if let current = hostingView?.superview as? VerticalTabSidebarContainer,
+           containers[ObjectIdentifier(current)]?.value === current, current.isSelectedWindow {
+            present(in: current, updateContent: updateContent)
+            return
+        }
         containers = containers.filter { $0.value.value != nil }
-        guard let destination = containers.values.compactMap(\.value).first(where: { $0.isSelectedWindow }) else { return }
+        guard let destination = containers.values.lazy.compactMap(\.value).first(where: { $0.isSelectedWindow }) else { return }
         present(in: destination, updateContent: updateContent)
     }
 

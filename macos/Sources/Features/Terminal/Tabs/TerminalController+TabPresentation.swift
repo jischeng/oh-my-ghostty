@@ -4,6 +4,18 @@ import IOSurface
 import SwiftUI
 
 extension TerminalController {
+    var isSelectedForTabLayout: Bool {
+        guard !workspacePresentationIsParked, !workspaceCoordinator.isTerminating,
+              isWindowLoaded, isAvailableForWorkspace, let window else { return false }
+        if let group = tabLayoutState.nativeTabGroup {
+            let members = group.windows
+            if members.contains(window) {
+                return members.count == 1 || group.selectedWindow === window
+            }
+        }
+        return window.isKeyWindow || selectedTabID == nil || selectedTabID == ObjectIdentifier(self)
+    }
+
     func resumeHibernatedPanesForSelection(in group: NSWindowTabGroup?) {
         guard let window, let group, window.tabGroup === group,
               let outgoing = group.selectedWindow, outgoing !== window,

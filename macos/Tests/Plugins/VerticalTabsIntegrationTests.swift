@@ -338,6 +338,8 @@ struct VerticalTabsIntegrationTests {
         first.refreshTabState()
         try await Task.sleep(for: .milliseconds(80))
         #expect(detached.tabLayoutState !== first.tabLayoutState)
+        #expect(detached.isSelectedForTabLayout)
+        #expect(controllers.filter { $0 !== detached && $0 !== last && $0.isSelectedForTabLayout }.count == 1)
         let detachedView = try #require(detached.tabLayoutState.sidebarHost.liveView)
         #expect(detachedView !== liveView)
         #expect(detachedView.window === detachedWindow)

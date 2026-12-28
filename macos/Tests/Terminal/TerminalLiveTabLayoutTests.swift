@@ -19,6 +19,8 @@ struct TerminalLiveTabLayoutTests {
         ))
         try await Task.sleep(for: .milliseconds(120))
         #expect(source.workspacePresentationIsParked)
+        #expect(!source.isSelectedForTabLayout)
+        #expect(target.isSelectedForTabLayout)
         let parkedRefreshCount = sourceChrome.refreshCount
         for _ in 0..<5 {
             fixture.store.updatePresentation(for: target.workspaceID) { $0.inspectorWidth += 1 }
@@ -28,6 +30,8 @@ struct TerminalLiveTabLayoutTests {
         _ = fixture.coordinator.switchWorkspace(to: activeID, from: target)
         try await Task.sleep(for: .milliseconds(120))
         #expect(!source.workspacePresentationIsParked)
+        #expect(source.isSelectedForTabLayout)
+        #expect(!target.isSelectedForTabLayout)
         #expect(sourceChrome.refreshCount > parkedRefreshCount)
         #expect(sourceChrome.refreshCount < parkedRefreshCount + 6)
     }

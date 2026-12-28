@@ -253,14 +253,7 @@ final class TerminalShellController: NSViewController {
 
     override func loadView() { view = container }
 
-    var isSelected: Bool {
-        guard let window = container.window else { return false }
-        if let terminal = window.windowController as? TerminalController,
-           terminal.workspacePresentationIsParked || terminal.workspaceCoordinator.isTerminating {
-            return false
-        }
-        return window.isSelectedInTabGroup
-    }
+    var isSelected: Bool { container.isSelectedInTabGroup }
 
     func bindLayout(_ state: VerticalTabWindowLayoutState, chrome: TerminalShellChrome) {
         self.chrome = chrome
@@ -299,10 +292,10 @@ final class TerminalShellController: NSViewController {
 
     fileprivate func applyCommittedWidths(from queue: TerminalShellWidthQueue) {
         guard let state = observedLayoutState, state.backgroundWidthQueue === queue,
-              let window = container.window, !window.isSelectedInTabGroup,
-              let controller = window.windowController as? TerminalController,
-              !controller.workspacePresentationIsParked, !controller.workspaceCoordinator.isTerminating,
-              controller.tabLayoutState === state else { return }
+              let controller = container.window?.windowController as? TerminalController,
+              controller.isAvailableForWorkspace, !controller.workspacePresentationIsParked,
+              !controller.workspaceCoordinator.isTerminating,
+              controller.tabLayoutState === state, !controller.isSelectedForTabLayout else { return }
         container.applyCommittedWidths(state)
     }
 
@@ -457,7 +450,7 @@ final class TerminalShellNativeView: NSView {
             cancelTransitionIfNeeded()
             return
         }
-        wasSelectedInTabGroup = window.isSelectedInTabGroup
+        wasSelectedInTabGroup = isSelectedInTabGroup
         if wasSelectedInTabGroup { didBecomeSelected?() }
         let notifications = NotificationCenter.default
         windowObservation = notifications.publisher(for: NSWindow.didUpdateNotification, object: window)
@@ -494,8 +487,12 @@ final class TerminalShellNativeView: NSView {
         chromeBackdrop.contentsScale = window?.backingScaleFactor ?? 1
     }
 
-    private var isSelectedInTabGroup: Bool {
-        window?.isSelectedInTabGroup ?? false
+    fileprivate var isSelectedInTabGroup: Bool {
+        guard let window else { return false }
+        if let controller = window.windowController as? TerminalController {
+            return controller.isSelectedForTabLayout
+        }
+        return window.isSelectedInTabGroup
     }
 
     private var shouldAnimateTransitions: Bool {
@@ -507,7 +504,7 @@ final class TerminalShellNativeView: NSView {
         // selected tab before this update. Background tabs and tabs just
         // becoming selected must snap synchronously to the shared layout state
         // so switching tabs never plays a catch-up slide/retract animation.
-        return window.isVisible && window.isSelectedInTabGroup && wasSelectedInTabGroup
+        return window.isVisible && wasSelectedInTabGroup && isSelectedInTabGroup
     }
 
     private func rememberContentResponder() {

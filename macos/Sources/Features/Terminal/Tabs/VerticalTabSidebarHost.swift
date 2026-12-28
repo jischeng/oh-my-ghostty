@@ -163,15 +163,13 @@ final class VerticalTabSidebarContainer: NSView {
 
     var isSelectedWindow: Bool {
         guard let window, let controller, controller.window === window,
-              !controller.workspaceCoordinator.isTerminating,
-              !controller.workspacePresentationIsParked,
               controller.tabLayoutState.sidebarHost === owner else { return false }
         // A newly loaded window temporarily has its own native tab group while
         // already sharing the parent's layout state. It must not steal the list
         // before it has joined the group and become its committed selection.
         let selectedID = controller.tabLayoutState.tabSnapshot.selectedID
         guard selectedID == nil || selectedID == ObjectIdentifier(controller) else { return false }
-        return window.isSelectedInTabGroup
+        return controller.isSelectedForTabLayout
     }
 
     override init(frame: NSRect) {
@@ -268,7 +266,8 @@ final class VerticalTabSidebarContainer: NSView {
         host.syncContentFrame()
         addSubview(host)
         if let configuration { host.configure(configuration) }
-        if !reusingBacking, !isHiddenOrHasHiddenAncestor, bounds.width > 0, bounds.height > 0 {
+        if configuration != nil, !reusingBacking, !isHiddenOrHasHiddenAncestor,
+           bounds.width > 0, bounds.height > 0 {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0
                 context.allowsImplicitAnimation = false

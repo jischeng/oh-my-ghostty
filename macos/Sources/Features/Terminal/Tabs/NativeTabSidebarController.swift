@@ -396,12 +396,10 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
 
     private var isActivePresentation: Bool {
         let controller = configuration.controller
-        guard !controller.workspaceCoordinator.isTerminating,
-              !TerminalWorkspacePresentation.isChanging, !controller.workspacePresentationIsParked,
-              !controller.workspaceTabAttachmentIsPending, let window = controller.window else { return false }
+        guard !TerminalWorkspacePresentation.isChanging, !controller.workspaceTabAttachmentIsPending,
+              controller.isSelectedForTabLayout, let window = controller.window else { return false }
         if controller.workspaceCoordinator.hasNonNativeFullscreen(in: controller.windowSessionID),
            !window.isVisible { return false }
-        guard window.isSelectedInTabGroup else { return false }
         let selectedID = configuration.layoutState.tabSnapshot.selectedID
         return selectedID == nil || selectedID == ObjectIdentifier(controller)
     }

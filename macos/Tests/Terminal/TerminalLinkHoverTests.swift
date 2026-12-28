@@ -426,20 +426,7 @@ struct TerminalLinkHoverTests {
         try #require(surface.cachedScreenContents.get().contains("notes/fast-click.md#fast-click"))
         window.contentView?.layoutSubtreeIfNeeded()
 
-        let rawSurface = try #require(surface.surface)
-        var clickLocalPoint: NSPoint?
-        for offset in stride(from: 6.0, through: 160.0, by: 4.0) {
-            let candidate = NSPoint(x: 40, y: surface.bounds.height - offset)
-            if ghostty_surface_omg_has_link_candidate(
-                rawSurface,
-                candidate.x,
-                surface.frame.height - candidate.y
-            ) {
-                clickLocalPoint = candidate
-                break
-            }
-        }
-        let targetLocalPoint = try #require(clickLocalPoint)
+        let targetLocalPoint = try linkPoint(in: surface)
         let windowLocation = surface.convert(targetLocalPoint, to: nil)
 
         // Ensure first Cmd+Click is NOT swallowed even when another control owns firstResponder
@@ -501,6 +488,23 @@ struct TerminalLinkHoverTests {
         }
     }
 
+    private func linkPoint(in surface: Ghostty.SurfaceView) throws -> NSPoint {
+        let rawSurface = try #require(surface.surface)
+        var clickLocalPoint: NSPoint?
+        for offset in stride(from: 6.0, through: 160.0, by: 4.0) {
+            let candidate = NSPoint(x: 40, y: surface.bounds.height - offset)
+            if ghostty_surface_omg_has_link_candidate(
+                rawSurface,
+                candidate.x,
+                surface.frame.height - candidate.y
+            ) {
+                clickLocalPoint = candidate
+                break
+            }
+        }
+        return try #require(clickLocalPoint)
+    }
+
     private func checkCommandHover(split: Bool) async throws {
         try #require(CGPreflightPostEventAccess(),
                      "Desktop hover test requires permission to post mouse and keyboard events.")
@@ -519,7 +523,7 @@ struct TerminalLinkHoverTests {
         let surface = try #require(controller.focusedSurface)
         try await waitForAppKit { surface.cachedScreenContents.get().contains("https://example.com") }
         window.contentView?.layoutSubtreeIfNeeded()
-        let point = window.convertPoint(toScreen: surface.convert(NSPoint(x: 30, y: surface.bounds.height - 10), to: nil))
+        let point = window.convertPoint(toScreen: surface.convert(try linkPoint(in: surface), to: nil))
         let screenHeight = try #require(NSScreen.screens.first).frame.height
         let original = NSEvent.mouseLocation
         defer {
@@ -527,6 +531,12 @@ struct TerminalLinkHoverTests {
                 mouseCursorPosition: CGPoint(x: original.x, y: screenHeight - original.y),
                 mouseButton: .left)?.post(tap: .cghidEventTap)
         }
+        let start = window.convertPoint(toScreen: surface.convert(NSPoint(x: surface.bounds.midX, y: surface.bounds.midY), to: nil))
+        let enter = try #require(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+            mouseCursorPosition: CGPoint(x: start.x, y: screenHeight - start.y), mouseButton: .left))
+        enter.flags = []
+        enter.post(tap: .cghidEventTap)
+        try await waitForAppKit { surface.mouseOverSurface }
         for _ in 0..<20 {
             let event = try #require(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
                 mouseCursorPosition: CGPoint(x: point.x, y: screenHeight - point.y), mouseButton: .left))

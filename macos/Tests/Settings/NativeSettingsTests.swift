@@ -168,6 +168,7 @@ struct NativeSettingsTests {
         window.title = "OMG Native Settings Test"
         window.isReleasedWhenClosed = false
         window.contentViewController = controller
+        window.setContentSize(.init(width: 900, height: 680))
         let previous = NSApp.activationPolicy()
         defer { window.close(); NSApp.setActivationPolicy(previous) }
         NSApp.setActivationPolicy(.regular)
@@ -178,13 +179,17 @@ struct NativeSettingsTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         try #require(NSApp.isActive && window.isKeyWindow, "Requires an unlocked foreground desktop")
-        let table = try #require(descendants(controller.view).compactMap { $0 as? NSTableView }.first)
+        let table = try #require(descendants(controller.view).compactMap { $0 as? NSTableView }
+            .first { $0.accessibilityIdentifier() == "settings.navigation" })
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
             for tab in [OhMyGhosttySettingsTab.ssh, .appearance] {
                 let row = try #require(OhMyGhosttySettingsTab.navigationOrder.firstIndex(of: tab))
+                window.makeKeyAndOrderFront(nil)
+                try await waitForAppKit { NSApp.isActive && window.isKeyWindow }
                 table.scrollRowToVisible(row)
                 let rect = table.rect(ofRow: row)
+                try #require(table.visibleRect.contains(NSPoint(x: rect.midX, y: rect.midY)))
                 let point = table.convert(.init(x: rect.midX, y: rect.midY), to: nil)
                 func event(_ type: NSEvent.EventType) throws -> NSEvent {
                     try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],

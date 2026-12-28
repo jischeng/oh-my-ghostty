@@ -3922,9 +3922,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 guard currentWindow !== candidate,
                       tabGroup.windows.contains(candidate),
                       tabGroup.windows.contains(currentWindow) else { continue }
-                tabGroup.removeWindow(candidate)
-                guard let physicalIndex = tabGroup.windows.firstIndex(of: currentWindow) else { continue }
-                tabGroup.insertWindowSafely(candidate, at: physicalIndex)
+                guard let physicalIndex = tabGroup.windows.firstIndex(of: currentWindow),
+                      tabGroup.insertWindowSafely(candidate, at: physicalIndex) else { break }
             }
         }
 

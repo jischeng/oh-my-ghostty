@@ -666,6 +666,26 @@ struct VerticalNativeTabOutlineTests {
         }
     }
 
+    @Test func automaticOrderingKeepsTheSameNativeGroupAndSelectedSurface() throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let first = try fixture.tab()
+        first.showWindow(nil)
+        let others = try (0..<4).map { _ in try fixture.tab(parent: first) }
+        let windows = try ([first] + others).map { try #require($0.window) }
+        let group = try #require(first.window?.tabGroup)
+        let selected = try #require(group.selectedWindow)
+        let surface = (selected.windowController as? TerminalController)?.surfaceTree.first
+        for _ in 0..<4 {
+            try #require(first.reorderTab(first, toInsertionIndex: windows.count))
+            first.reconcileTabOrganization(grouping: .none, ordering: .created)
+            #expect(group.windows == windows)
+            #expect(group.selectedWindow === selected)
+            #expect((group.selectedWindow?.windowController as? TerminalController)?.surfaceTree.first === surface)
+            #expect(windows.allSatisfy { $0.tabGroup === group })
+        }
+    }
+
     @Test func selectionUpdatesKeepNativeRowIdentityWithoutReloading() throws {
         let delegate = try #require(NSApp.delegate as? AppDelegate)
         var config = Ghostty.SurfaceConfiguration()

@@ -215,13 +215,11 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
         private var lastOverlayShadowAlpha: Float?
         private var hasAppliedInitialLayout = false
         private var presentedComposerHeight: CGFloat = 0
-        private var composerAnimStartHeight: CGFloat = 0
-        private var composerAnimTargetHeight: CGFloat = 0
         private var composerAnimFullHeight: CGFloat = 0
         private var composerAnimProgress: CGFloat = 1
         private var isFloatingComposerTransition = false
         private var floatingTransitionExpanding = false
-        private let transitionAnimator = ShellLayoutTransitionAnimator()
+        private let transitionAnimator = ShellLayoutTransitionAnimator(easing: TerminalChromeMotion.panelEaseOut)
         private weak var activeResizeTransactionWindow: NSWindow?
         static let transitionDuration = TerminalChromeMotion.composerDuration
         static let postResizeCommitFreezeDuration: TimeInterval =
@@ -373,7 +371,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             if let override = animationsEnabledOverride { return override }
             guard !OMGApplicationEnvironment.isRunningTests else { return false }
             guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return false }
-            return window != nil && bounds.width > 0 && bounds.height > 0
+            return window?.isVisible == true && !isHiddenOrHasHiddenAncestor && bounds.width > 0 && bounds.height > 0
         }
 
         func stepTransitionForTesting(now: CFTimeInterval) {
@@ -509,12 +507,11 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             let dockedFlow = canDockInFlow(safeWidth: safeWidth, safeHeight: safeHeight)
 
             if dockedFlow {
+                let startHeight = presentedComposerHeight
                 let targetHeight = expanding ? resolvedDockedComposerHeight(for: requestedComposerHeight) : 0
-                composerAnimStartHeight = presentedComposerHeight
-                composerAnimTargetHeight = targetHeight
                 composerAnimFullHeight = max(
-                    composerAnimStartHeight,
-                    composerAnimTargetHeight,
+                    startHeight,
+                    targetHeight,
                     composerHost.frame.height,
                     AgentQuickInputMetrics.minimumHeight
                 )
@@ -539,19 +536,21 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                     )
                 }
 
-                let travel = abs(composerAnimTargetHeight - composerAnimStartHeight)
+                let travel = abs(targetHeight - startHeight)
                 let scale = window?.backingScaleFactor ?? 1
-                transitionAnimator.start(
+                func alignedHeight(at progress: CGFloat) -> CGFloat {
+                    let height = startHeight + (targetHeight - startHeight) * progress
+                    return (height * scale).rounded() / scale
+                }
+                let initial = transitionAnimator.start(
                     in: self,
                     duration: Self.transitionDuration,
                     travelFraction: travel / max(1, composerAnimFullHeight),
                     onTick: { [weak self] eased in
                         guard let self else { return }
-                        let height = self.composerAnimStartHeight
-                            + (self.composerAnimTargetHeight - self.composerAnimStartHeight) * eased
-                        let alignedHeight = (height * scale).rounded() / scale
-                        guard alignedHeight != self.presentedComposerHeight else { return }
-                        self.presentedComposerHeight = alignedHeight
+                        let height = alignedHeight(at: eased)
+                        guard height != self.presentedComposerHeight else { return }
+                        self.presentedComposerHeight = height
                         self.applyAccessoryFramesSynchronously()
                     },
                     onComplete: { [weak self] in
@@ -566,6 +565,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                         self.scheduleFrameProbeReportsIfNeeded()
                     }
                 )
+                if initial > 0 { presentedComposerHeight = alignedHeight(at: initial) }
             } else {
                 let startProgress: CGFloat = (transitionAnimator.isRunning && isFloatingComposerTransition)
                     ? composerAnimProgress
@@ -573,14 +573,13 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                 let targetProgress: CGFloat = expanding ? 1 : 0
                 isFloatingComposerTransition = true
                 floatingTransitionExpanding = expanding
-                composerAnimProgress = startProgress
                 composerAnimFullHeight = max(
                     requestedComposerHeight,
                     composerHost.frame.height,
                     AgentQuickInputMetrics.minimumHeight
                 )
 
-                transitionAnimator.start(
+                let initial = transitionAnimator.start(
                     in: self,
                     duration: Self.transitionDuration,
                     travelFraction: abs(targetProgress - startProgress),
@@ -598,6 +597,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                         self.scheduleFrameProbeReportsIfNeeded()
                     }
                 )
+                composerAnimProgress = startProgress + (targetProgress - startProgress) * initial
             }
         }
 
@@ -713,7 +713,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                     if isDockedAnimating {
                         nextComposerHeight = min(max(0, presentedComposerHeight), maxDockedHeight)
                         let fullHeight = min(max(composerAnimFullHeight, nextComposerHeight), maxDockedHeight)
-                        // Decouple the 110ms slide from per-tick SurfaceView resizing:
+                        // Decouple the slide from per-tick SurfaceView resizing:
                         // keep contentHost full-height behind the sliding composer so
                         // expanding slides over it (shrinking once in onComplete behind
                         // the render freeze) and collapsing reveals full content with zero gap.

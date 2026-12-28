@@ -16,18 +16,22 @@ struct QuickInputFooterMouseTests {
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.setContentSize(host.fittingSize)
+        window.center()
+        NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         defer { window.contentView = nil; window.close() }
         // Activation is asynchronous; allow a bounded foreground handoff, but
         // never treat a background/locked session as a successful click test.
-        for _ in 0..<10 {
-            if NSApp.isActive && window.isKeyWindow { break }
-            try await Task.sleep(for: .milliseconds(100))
+        for _ in 0..<60 {
+            if NSApp.isActive && window.isKeyWindow && window.occlusionState.contains(.visible) { break }
+            if NSApp.isActive && !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+            try await Task.sleep(for: .milliseconds(50))
         }
-        try #require(NSApp.isActive && window.isKeyWindow,
+        try #require(NSApp.isActive && window.isKeyWindow && window.occlusionState.contains(.visible),
                      "Requires an unlocked foreground desktop and key test window")
         host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
         let locations: [CGFloat] = [1, 6, host.bounds.midX, host.bounds.width - 6, host.bounds.width - 1]
         for (index, x) in locations.enumerated() {
             let point = host.convert(NSPoint(x: x, y: host.bounds.midY), to: nil)

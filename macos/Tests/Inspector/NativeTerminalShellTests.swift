@@ -388,9 +388,12 @@ struct NativeTerminalShellTests {
     }
 
     @Test func sidebarToggleAnimationUsesEaseOutAndResizeTransaction() throws {
+        final class VisibleWindow: NSWindow {
+            override var isVisible: Bool { true }
+        }
         let shell = TerminalShellNativeView(frame: .init(x: 0, y: 0, width: 1_000, height: 600))
         shell.animationsEnabledOverride = true
-        let window = NSWindow(
+        let window = VisibleWindow(
             contentRect: .init(x: 0, y: 0, width: 1_000, height: 600),
             styleMask: [.titled],
             backing: .buffered,
@@ -451,6 +454,7 @@ struct NativeTerminalShellTests {
         #expect(beginCount == 1)
         #expect(endCount == 0)
         #expect(shell.leadingHost?.isHidden == false)
+        #expect(shell.centerHost.frame.minX > 180 && shell.centerHost.frame.minX < 201)
 
         shell.stepTransitionForTesting(now: startTime + TerminalChromeMotion.layoutDuration / 2)
         #expect(shell.isAnimatingTransition)
@@ -878,6 +882,29 @@ struct NativeTerminalShellTests {
         #expect(!animator.isRunning)
         animator.step(now: now + 0.20)
         #expect(completed == ["close"])
+    }
+
+    @Test func firstVisualStepDoesNotForceLayoutOrJumpOnReversal() {
+        final class VisibleWindow: NSWindow {
+            override var isVisible: Bool { true }
+        }
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let window = VisibleWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.contentView = nil; window.close() }
+        let animator = ShellLayoutTransitionAnimator(easing: TerminalChromeMotion.panelEaseOut)
+        defer { animator.stop() }
+        var ticks: [CGFloat] = []
+        let initial = animator.start(in: view, onTick: { ticks.append($0) }, onComplete: {})
+        #expect(initial > 0 && initial <= 0.1)
+        #expect(ticks.isEmpty)
+        animator.stepForDisplay(at: CACurrentMediaTime() + 0.08, interval: 1.0 / 60)
+        #expect(ticks.count == 1)
+        #expect(ticks.first.map { $0 > initial && $0 < 0.17 } == true)
+        let reversed = animator.start(in: view, travelFraction: 0.25, onTick: { ticks.append($0) }, onComplete: {})
+        #expect(reversed == 0)
+        #expect(ticks.count == 1)
     }
 
     @Test func delayedFirstDisplayFrameStillShowsMotionAndStaleTicksAreIgnored() throws {

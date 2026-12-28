@@ -13,7 +13,7 @@ struct NativeLeadingSidebarSpec {
 enum TerminalChromeMotion {
     static let selectionDuration: TimeInterval = 0.12
     static let layoutDuration: TimeInterval = 0.21
-    static let composerDuration: TimeInterval = 0.110
+    static let composerDuration: TimeInterval = 0.15
     static let timingFunction = CAMediaTimingFunction(controlPoints: 1.0 / 3.0, 1, 2.0 / 3.0, 1)
 
     static func cubicEaseOut(_ progress: CGFloat) -> CGFloat {
@@ -40,7 +40,9 @@ final class ShellLayoutTransitionAnimator {
     private var startTime: CFTimeInterval = 0
     private var latestStartTime: CFTimeInterval = 0
     private var lastTickTime: CFTimeInterval = 0
+    private var awaitingFirstTick = false
     private var duration: TimeInterval = defaultDuration
+    private weak var clockSource: NSView?
     private var displayLinkObj: AnyObject?
     private var fallbackTimer: Timer?
     private var onTick: ((CGFloat) -> Void)?
@@ -56,41 +58,51 @@ final class ShellLayoutTransitionAnimator {
         return max(0, duration - (CACurrentMediaTime() - startTime))
     }
 
+    @discardableResult
     func start(
         in view: NSView,
         duration: TimeInterval = defaultDuration,
         travelFraction: CGFloat = 1,
         onTick: @escaping (CGFloat) -> Void,
         onComplete: @escaping () -> Void
-    ) {
-        let fraction = isRunning ? travelFraction : 1
-        stop()
+    ) -> CGFloat {
+        let retargeting = isRunning && clockSource === view
+        let prime = !retargeting && view.window?.isVisible == true
+        let fraction = retargeting ? travelFraction : 1
+        if !retargeting { stop() }
         self.duration = TerminalChromeMotion.duration(duration, travelFraction: fraction)
-        self.startTime = CACurrentMediaTime()
+        let rate = max(60, view.window?.screen?.maximumFramesPerSecond ?? 60)
+        let lead = prime ? min(self.duration * 0.05, 0.5 / Double(rate)) : 0
+        startTime = CACurrentMediaTime()
+        lastTickTime = startTime + lead
+        awaitingFirstTick = true
         latestStartTime = startTime + min(self.duration, 0.16)
-        lastTickTime = startTime
         self.onTick = onTick
         self.onComplete = onComplete
         self.isRunning = true
+        if retargeting { return 0 }
 
+        clockSource = view
         if #available(macOS 14.0, *) {
             let link = view.displayLink(target: self, selector: #selector(handleDisplayLink(_:)))
-            if let rate = view.window?.screen?.maximumFramesPerSecond, rate > 60 {
+            if rate > 60 {
                 link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: Float(rate), preferred: Float(rate))
             }
             link.add(to: .main, forMode: .common)
             displayLinkObj = link
         } else {
             let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.step() }
+                MainActor.assumeIsolated { self?.stepForDisplay(at: CACurrentMediaTime(), interval: 1.0 / 120) }
             }
             RunLoop.main.add(timer, forMode: .common)
             fallbackTimer = timer
         }
+        return easing(CGFloat(lead / self.duration))
     }
 
     func stop() {
         isRunning = false
+        clockSource = nil
         if #available(macOS 14.0, *), let link = displayLinkObj as? CADisplayLink {
             link.invalidate()
         }
@@ -113,7 +125,7 @@ final class ShellLayoutTransitionAnimator {
         let elapsed = now - lastTickTime
         if elapsed < duration {
             let frame = min(1.0 / 60, max(1.0 / 240, interval))
-            let limit = lastTickTime == startTime ? frame : max(1.0 / 60, frame * 1.25)
+            let limit = awaitingFirstTick ? max(0, frame - (lastTickTime - startTime)) : max(1.0 / 60, frame * 1.25)
             startTime = min(latestStartTime, startTime + max(0, elapsed - limit))
         }
         step(now: now)
@@ -121,6 +133,7 @@ final class ShellLayoutTransitionAnimator {
 
     func step(now: CFTimeInterval = CACurrentMediaTime()) {
         guard isRunning, now > lastTickTime else { return }
+        awaitingFirstTick = false
         lastTickTime = now
         let elapsed = now - startTime
         let rawProgress = CGFloat(min(1, elapsed / duration))
@@ -769,19 +782,12 @@ final class TerminalShellNativeView: NSView {
         let leftFraction = abs(leadingAnimStart - targetLeft) / max(1, leadingWidth)
         let rightFraction = abs(trailingAnimStart - targetRight) / max(1, trailingWidth)
         let scale = window?.backingScaleFactor ?? 1
-        transitionAnimator.start(
+        let initial = transitionAnimator.start(
             in: self,
             duration: ShellLayoutTransitionAnimator.defaultDuration,
             travelFraction: max(leftFraction, rightFraction),
             onTick: { [weak self] eased in
-                guard let self else { return }
-                let left = self.leadingAnimStart + (self.leadingAnimTarget - self.leadingAnimStart) * eased
-                let right = self.trailingAnimStart + (self.trailingAnimTarget - self.trailingAnimStart) * eased
-                let alignedLeft = (left * scale).rounded() / scale
-                let alignedRight = (right * scale).rounded() / scale
-                guard alignedLeft != self.presentedLeadingWidth || alignedRight != self.presentedTrailingWidth else { return }
-                self.presentedLeadingWidth = alignedLeft
-                self.presentedTrailingWidth = alignedRight
+                guard let self, self.updatePresentedWidths(progress: eased, scale: scale) else { return }
                 self.applyLayoutSynchronously()
             },
             onComplete: { [weak self] in
@@ -797,6 +803,18 @@ final class TerminalShellNativeView: NSView {
                 self.endResizeTransactionIfNeeded()
             }
         )
+        if initial > 0 { _ = updatePresentedWidths(progress: initial, scale: scale) }
+    }
+
+    private func updatePresentedWidths(progress: CGFloat, scale: CGFloat) -> Bool {
+        let left = leadingAnimStart + (leadingAnimTarget - leadingAnimStart) * progress
+        let right = trailingAnimStart + (trailingAnimTarget - trailingAnimStart) * progress
+        let alignedLeft = (left * scale).rounded() / scale
+        let alignedRight = (right * scale).rounded() / scale
+        guard alignedLeft != presentedLeadingWidth || alignedRight != presentedTrailingWidth else { return false }
+        presentedLeadingWidth = alignedLeft
+        presentedTrailingWidth = alignedRight
+        return true
     }
 
     private func cancelTransitionIfNeeded() {

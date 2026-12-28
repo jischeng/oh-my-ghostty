@@ -549,11 +549,14 @@ struct AgentQuickInputDockContainerTests {
     }
 
     @Test func dockedQuickInputToggleAnimatesEaseOutWithResizeTransaction() {
+        final class VisibleWindow: NSWindow {
+            override var isVisible: Bool { true }
+        }
         let container = AgentQuickInputDockContainer.Container(
             frame: NSRect(x: 0, y: 0, width: 800, height: 600)
         )
         container.animationsEnabledOverride = true
-        let window = NSWindow(
+        let window = VisibleWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
             styleMask: [.borderless],
             backing: .buffered,
@@ -607,6 +610,7 @@ struct AgentQuickInputDockContainerTests {
         #expect(container.isAnimatingTransition)
         #expect(beginCount == 1)
         #expect(endCount == 0)
+        #expect(container.composerHost.frame.maxY > 0 && container.composerHost.frame.maxY <= 17)
         #expect(container.contentHost.frame == NSRect(x: 0, y: 0, width: 800, height: 600))
         #expect(terminal.frameChangeCount == 0)
 

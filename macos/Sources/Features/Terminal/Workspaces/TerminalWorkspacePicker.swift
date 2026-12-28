@@ -199,6 +199,7 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
         stack.alignment = .leading
         stack.spacing = 0
         stack.translatesAutoresizingMaskIntoConstraints = false
+        content.wantsLayer = true
         content.translatesAutoresizingMaskIntoConstraints = false
         header.translatesAutoresizingMaskIntoConstraints = false
         [header, content, errorLabel, noticeLabel].forEach(stack.addArrangedSubview)
@@ -262,7 +263,8 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
     private func render() {
         guard isViewLoaded else { return }
         renderPending = false
-        let pageChanged = lastPage != model.page
+        let previousPage = lastPage
+        let pageChanged = previousPage != model.page
         if pageChanged {
             lastPage = model.page
             rebuildPage()
@@ -336,6 +338,13 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
         if preferredContentSize != size {
             preferredContentSize = size
             onPreferredSizeChange?(size)
+        }
+        if pageChanged, let previousPage {
+            let key = "omg.workspace.page"
+            content.layer?.removeAnimation(forKey: key)
+            if previousPage != .move, model.page != .move {
+                TerminalChromeMotion.reveal(content, forward: model.page != .switcher, key: key)
+            }
         }
     }
 

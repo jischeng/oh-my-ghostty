@@ -95,6 +95,61 @@ struct TerminalWorkspaceAppearanceTests {
         #expect(scroll.contentSize.height >= table.rowHeight * 6)
     }
 
+    @Test func pickerMovesOnlyThePageWhenNavigatingToAndFromDetails() throws {
+        final class Window: NSWindow {
+            var exposed = true
+            override var isVisible: Bool { exposed }
+        }
+        let fixture = try TerminalWorkspaceManagementTests.Fixture()
+        defer { fixture.close() }
+        let model = fixture.model
+        let picker = TerminalWorkspacePickerController(model: model)
+        let window = Window(contentRect: .init(origin: .zero, size: picker.fittingSize(proposedWidth: nil)),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = picker
+        defer { window.contentViewController = nil; window.close() }
+        let stack = try #require(find(NSStackView.self, in: picker.view).first)
+        let page = try #require(stack.arrangedSubviews.first { $0.accessibilityIdentifier() == "workspace.page.switcher" })
+        let key = "omg.workspace.page"
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        func checkTransition(forward: Bool) throws {
+            let transition = page.layer?.animation(forKey: key) as? CAAnimationGroup
+            #expect((transition != nil) == !reduce)
+            #expect(stack.layer?.animation(forKey: key) == nil)
+            guard let transition else { return }
+            let slide = try #require(transition.animations?.compactMap { $0 as? CABasicAnimation }
+                .first { $0.keyPath == "transform.translation.x" })
+            let offset = try #require(slide.fromValue as? NSNumber)
+            #expect(forward ? offset.doubleValue > 0 : offset.doubleValue < 0)
+            #expect(transition.duration == TerminalChromeMotion.selectionDuration)
+        }
+        #expect(page.layer?.animation(forKey: key) == nil)
+        model.beginCreate()
+        picker.update(model: model)
+        #expect(page.accessibilityIdentifier() == "workspace.page.create")
+        try checkTransition(forward: true)
+        page.layer?.removeAnimation(forKey: key)
+        model.name = "Work"
+        picker.update(model: model)
+        #expect(page.layer?.animation(forKey: key) == nil)
+        model.back()
+        picker.update(model: model)
+        try checkTransition(forward: false)
+        model.beginMove()
+        picker.update(model: model)
+        #expect(page.layer?.animation(forKey: key) == nil)
+        model.back()
+        picker.update(model: model)
+        model.query = "Personal"
+        picker.update(model: model)
+        #expect(page.layer?.animation(forKey: key) == nil)
+        window.exposed = false
+        model.beginEdit(fixture.controller.workspaceID)
+        picker.update(model: model)
+        #expect(page.layer?.animation(forKey: key) == nil)
+    }
+
     @Test func movePageKeepsSearchAtTheSamePosition() async throws {
         let fixture = try TerminalWorkspaceManagementTests.Fixture()
         defer { fixture.close() }

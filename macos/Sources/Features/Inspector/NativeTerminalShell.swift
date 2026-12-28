@@ -16,6 +16,26 @@ enum TerminalChromeMotion {
     static let composerDuration: TimeInterval = 0.15
     static let timingFunction = CAMediaTimingFunction(controlPoints: 1.0 / 3.0, 1, 2.0 / 3.0, 1)
 
+    @MainActor
+    static func reveal(_ view: NSView, forward: Bool, key: String) {
+        guard let layer = view.layer, view.window?.isVisible == true, !view.isHiddenOrHasHiddenAncestor,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let slide = CABasicAnimation(keyPath: "transform.translation.x")
+        slide.fromValue = forward ? 6 : -6
+        slide.toValue = 0
+        slide.isAdditive = true
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.72
+        fade.toValue = 1
+        let transition = CAAnimationGroup()
+        slide.duration = selectionDuration
+        fade.duration = selectionDuration
+        transition.animations = [slide, fade]
+        transition.duration = selectionDuration
+        transition.timingFunction = timingFunction
+        layer.add(transition, forKey: key)
+    }
+
     static func cubicEaseOut(_ progress: CGFloat) -> CGFloat {
         let remaining = 1 - min(max(progress, 0), 1)
         return 1 - remaining * remaining * remaining

@@ -479,22 +479,7 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
         if focused {
             view.window?.makeFirstResponder(inboxMode ? inbox.documentView : list.outline)
         }
-        guard switching, view.window?.isVisible == true, !view.isHiddenOrHasHiddenAncestor,
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        let slide = CABasicAnimation(keyPath: "transform.translation.x")
-        slide.fromValue = inboxMode ? 6 : -6
-        slide.toValue = 0
-        slide.isAdditive = true
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0.72
-        fade.toValue = 1
-        let transition = CAAnimationGroup()
-        slide.duration = TerminalChromeMotion.selectionDuration
-        fade.duration = TerminalChromeMotion.selectionDuration
-        transition.animations = [slide, fade]
-        transition.duration = TerminalChromeMotion.selectionDuration
-        transition.timingFunction = TerminalChromeMotion.timingFunction
-        incoming.layer?.add(transition, forKey: key)
+        if switching { TerminalChromeMotion.reveal(incoming, forward: inboxMode, key: key) }
     }
 
     /// The Tabs view's grouping and ordering, which also arrange the native tabs.

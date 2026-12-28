@@ -916,6 +916,31 @@ struct SessionRuntimeBackgroundItem: Equatable, Identifiable, Sendable {
     let isMobileCreated: Bool
 
     var isRunning: Bool { session.ended == nil && session.pid != nil }
+    var isPaused: Bool { descriptor.isLocal && session.isPausedLocalCandidate }
+
+    @MainActor
+    func closeConfirmation(using strings: SessionRuntimeLibraryStrings) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = isPaused
+            ? strings.t("Remove this paused session?", "移除此暂停的会话？")
+            : strings.endConfirmationTitle
+        let endpoint = descriptor.isLocal ? strings.thisMac : descriptor.displayEndpoint
+        let effect = isPaused
+            ? strings.t("Its saved history will be removed. You won't be able to restore this session.",
+                        "这会删除保存的历史记录，此会话将无法恢复。")
+            : strings.t("This stops the session and its running processes. It cannot be undone.",
+                        "这会结束会话和其中正在运行的进程，此操作无法撤销。")
+        let delay = descriptor.isLocal ? "" : strings.t(
+            " If disconnected, the request will be sent on reconnection.",
+            "如果连接断开，请求会在连接恢复后发送。"
+        )
+        alert.informativeText = "\(endpoint) · \(workingDirectory ?? title) · \(session.id.prefix(8))\n\n\(effect)\(delay)"
+        alert.addButton(withTitle: strings.cancelAction)
+        let action = isPaused ? strings.t("Remove Session", "移除会话") : strings.endConfirmationAction
+        alert.addButton(withTitle: action).hasDestructiveAction = true
+        return alert
+    }
 }
 
 @MainActor
@@ -1079,15 +1104,18 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
         items = newItems
     }
 
-    func close(_ item: SessionRuntimeBackgroundItem) {
-        let raw = item.session.id.lowercased()
-        suppressedSessionIDs.insert(raw)
-        items.removeAll { $0.id == item.id || $0.session.id.lowercased() == raw }
-        if let paneID = item.session.paneID {
-            try? SessionRuntimeCloseQueue.shared.enqueue([
-                SessionRuntimeCloseRequest(pane: paneID, descriptor: item.descriptor)
-            ])
-        }
+    func close(_ item: SessionRuntimeBackgroundItem, queue: SessionRuntimeCloseQueue = .shared) throws -> Bool {
+        guard let paneID = item.session.paneID,
+              item.session.isClosable(isLocalEndpoint: item.descriptor.isLocal),
+              !SessionRuntimeLibrary.occupiedPaneIDs().contains(paneID),
+              !queue.requests.contains(where: { $0.pane == paneID }),
+              !item.descriptor.isLocal || items.contains(where: {
+                  $0.id == item.id && $0.isPaused == item.isPaused
+              }) else { return false }
+        try queue.enqueue([SessionRuntimeCloseRequest(pane: paneID, descriptor: item.descriptor)])
+        suppressClosing(paneIDs: [paneID])
+        queue.retry()
+        return true
     }
 
     nonisolated private static func processArgv(_ pid: Int32) -> [String]? {
@@ -1828,6 +1856,48 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
         preferredContentSize.width > 0 ? preferredContentSize : NSSize(width: Self.popoverWidth, height: 148)
     }
 
+    private func open(_ item: SessionRuntimeBackgroundItem) {
+        guard let window = controller?.window, let paneID = item.session.paneID else { return }
+        onDismiss()
+        do {
+            try SessionRuntimeLibrary.openExisting(item.session, descriptor: item.descriptor, from: window)
+            SessionRuntimeBackgroundStore.shared.markOpened(paneID: paneID)
+        } catch {
+            let strings = SessionRuntimeLibraryStrings(language: OhMyGhosttySettings.shared.language)
+            Self.showFailure(strings.openErrorTitle, message: strings.localizedError(error.localizedDescription), in: window)
+        }
+        SessionRuntimeBackgroundStore.shared.refresh()
+    }
+
+    private func confirmClose(_ item: SessionRuntimeBackgroundItem) {
+        guard let window = controller?.window, window.attachedSheet == nil else { return }
+        let strings = SessionRuntimeLibraryStrings(language: OhMyGhosttySettings.shared.language)
+        let alert = item.closeConfirmation(using: strings)
+        onDismiss()
+        alert.beginSheetModal(for: window) { [weak window] response in
+            guard response == .alertSecondButtonReturn, let window else { return }
+            do {
+                guard try SessionRuntimeBackgroundStore.shared.close(item) else {
+                    Self.showFailure(strings.endErrorTitle, message: strings.t(
+                        "The session changed or is already open. Check the session list and try again.",
+                        "会话状态已变化或已打开，请重新查看会话列表。"
+                    ), in: window)
+                    return
+                }
+            } catch {
+                Self.showFailure(strings.endErrorTitle,
+                                 message: "\(strings.enqueueCloseError) \(error.localizedDescription)", in: window)
+            }
+        }
+    }
+
+    private static func showFailure(_ title: String, message: String, in window: NSWindow) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.beginSheetModal(for: window)
+    }
+
     private func render() {
         let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
         let libStrings = SessionRuntimeLibraryStrings(language: OhMyGhosttySettings.shared.language)
@@ -1889,27 +1959,8 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
             for item in items {
                 let row = BackgroundSessionRowView(
                     item: item,
-                    onOpen: { [weak self] in
-                        guard let self else { return }
-                        let window = self.controller?.window
-                        self.onDismiss()
-                        if let paneID = item.session.paneID {
-                            SessionRuntimeBackgroundStore.shared.markOpened(paneID: paneID)
-                        }
-                        _ = try? SessionRuntimeLibrary.openExisting(
-                            item.session,
-                            descriptor: item.descriptor,
-                            from: window
-                        )
-                        SessionRuntimeBackgroundStore.shared.refresh()
-                    },
-                    onClose: { [weak self] in
-                        guard let self else { return }
-                        SessionRuntimeBackgroundStore.shared.close(item)
-                        if self.selectedTargetID != "local" {
-                            self.libraryModel.refresh()
-                        }
-                    }
+                    onOpen: { [weak self] in self?.open(item) },
+                    onClose: { [weak self] in self?.confirmClose(item) }
                 )
                 row.translatesAutoresizingMaskIntoConstraints = false
                 listStack.addArrangedSubview(row)

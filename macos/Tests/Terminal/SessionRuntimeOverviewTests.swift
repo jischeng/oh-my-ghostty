@@ -211,29 +211,86 @@ struct SessionRuntimeOverviewTests {
         #expect(openedCalls.count == 2)
     }
 
+    private func makeItem(
+        paneID: UUID = UUID(), cwd: String = "/tmp", paused: Bool = false,
+        generation: String = "gen1", title: String = "tmp", mobile: Bool = false
+    ) throws -> SessionRuntimeBackgroundItem {
+        let descriptor = SessionRuntimeDescriptor(connection: nil, revision: "rev-test", policy: .init())
+        let session = try JSONDecoder().decode(SessionRuntimeCatalogSession.self, from: Data("""
+        {"id":"\(paneID.uuidString.lowercased())","generation":"\(generation)",
+        "created_at":1,"updated_at":2,"pid":\(paused ? "null" : "42"),
+        "ended":\(paused ? "\"lost\"" : "null"),"resume":null,"cwd":"\(cwd)"}
+        """.utf8))
+        return SessionRuntimeBackgroundItem(
+            id: "\(descriptor.identity)/\(session.id)/\(session.generation)",
+            session: session,
+            descriptor: descriptor,
+            workspaceID: nil,
+            agent: nil,
+            title: title,
+            workingDirectory: cwd,
+            isMobileCreated: mobile
+        )
+    }
+
+    @Test func endingBackgroundSessionRequiresConfirmationAndUsesTheCurrentGeneration() throws {
+        let strings = SessionRuntimeLibraryStrings(language: .simplifiedChinese)
+        let store = SessionRuntimeBackgroundStore()
+        let queue = SessionRuntimeCloseQueue(url: nil)
+        let paneID = UUID()
+        let initial = try makeItem(paneID: paneID)
+        let alert = initial.closeConfirmation(using: strings)
+        #expect(alert.buttons.map(\.title) == [strings.cancelAction, strings.endConfirmationAction])
+        #expect(alert.buttons[1].hasDestructiveAction)
+        #expect(alert.informativeText.contains(initial.session.id.prefix(8)))
+        let replacement = try makeItem(paneID: paneID, paused: true, generation: "gen2")
+        #expect(replacement.closeConfirmation(using: strings).messageText.contains("暂停"))
+        store.replaceItemsForTesting([replacement])
+        #expect(try !store.close(initial, queue: queue))
+        #expect(queue.requests.isEmpty)
+        #expect(try store.close(replacement, queue: queue))
+        #expect(queue.requests.map(\.pane) == [paneID])
+        #expect(store.items.isEmpty)
+    }
+
+    @Test func failedBackgroundClosePreservesTheRowAndItsHistory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let queue = SessionRuntimeCloseQueue(url: root.appendingPathComponent("closes.json"))
+        let store = SessionRuntimeBackgroundStore()
+        let paneID = UUID()
+        let item = try makeItem(paneID: paneID)
+        let descriptor = item.descriptor
+        defer { SessionRuntimeHistoryStore.remove(for: descriptor, paneID: paneID) }
+        try #require(SessionRuntimeHistoryStore.save(
+            commands: [], workingDirectory: "/tmp", for: descriptor, paneID: paneID
+        ))
+        store.replaceItemsForTesting([item])
+        #expect(throws: (any Error).self) { try store.close(item, queue: queue) }
+        #expect(store.items == [item])
+        #expect(queue.requests.isEmpty)
+        #expect(SessionRuntimeHistoryStore.load(for: descriptor, paneID: paneID) != nil)
+    }
+
+    @Test func aBackgroundRowCannotEndAPaneReopenedDuringConfirmation() throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let controller = try fixture.tab()
+        let pane = try #require(controller.surfaceTree.first)
+        let item = try makeItem(paneID: pane.id)
+        let queue = SessionRuntimeCloseQueue(url: nil)
+        let store = SessionRuntimeBackgroundStore()
+        store.replaceItemsForTesting([item])
+        #expect(try !store.close(item, queue: queue))
+        #expect(queue.requests.isEmpty)
+    }
+
     @Test func backgroundStoreSuppressesExplicitlyClosingSessionsImmediately() throws {
         let store = SessionRuntimeBackgroundStore(enabledInTests: false)
         let closingPaneID = UUID()
         let survivingPaneID = UUID()
         let descriptor = SessionRuntimeDescriptor(connection: nil, revision: "rev-test", policy: .init())
-
-        func makeItem(paneID: UUID) throws -> SessionRuntimeBackgroundItem {
-            let session = try JSONDecoder().decode(SessionRuntimeCatalogSession.self, from: Data("""
-            {"id":"\(paneID.uuidString.lowercased())","generation":"gen1",
-            "created_at":1,"updated_at":2,"pid":42,"ended":null,"resume":null,"cwd":"/tmp"}
-            """.utf8))
-            return SessionRuntimeBackgroundItem(
-                id: "\(descriptor.identity)/\(session.id)/\(session.generation)",
-                session: session,
-                descriptor: descriptor,
-                workspaceID: nil,
-                agent: nil,
-                title: "tmp",
-                workingDirectory: "/tmp",
-                isMobileCreated: false
-            )
-        }
-
         store.replaceItemsForTesting([
             try makeItem(paneID: closingPaneID),
             try makeItem(paneID: survivingPaneID),

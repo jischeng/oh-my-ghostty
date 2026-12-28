@@ -3754,8 +3754,14 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
         guard let targetWindow = controller.window,
               NSApp.windows.contains(where: { $0 === targetWindow }),
-              controller.workspaceID == workspaceID,
-              workspaceTabWindows.contains(targetWindow) else { return }
+              controller.workspaceID == workspaceID else { return }
+        guard workspaceTabWindows.contains(targetWindow) else {
+            guard controller !== self, controller.workspaceCoordinator === workspaceCoordinator,
+                  controller.isAvailableForWorkspace, !controller.workspacePresentationIsParked,
+                  targetWindow.isVisible, controller.workspaceTabWindows.contains(targetWindow) else { return }
+            controller.selectVerticalTab(controller)
+            return
+        }
         // Native selection can expose the destination before refreshTabs moves
         // the shared sidebar into it. Commit both within one screen update.
         NSDisableScreenUpdates()

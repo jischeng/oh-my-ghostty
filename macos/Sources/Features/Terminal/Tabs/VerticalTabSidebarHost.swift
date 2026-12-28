@@ -10,6 +10,7 @@ final class VerticalTabSidebarHost {
     private var containers: [ObjectIdentifier: Weak<VerticalTabSidebarContainer>] = [:]
     private weak var outgoingContainer: VerticalTabSidebarContainer?
     private weak var workspaceCoordinator: TerminalWorkspaceCoordinator?
+    private var isPresenting = false
     private(set) var mountCount = 0
 
     var liveView: NSView? { hostingView }
@@ -100,7 +101,9 @@ final class VerticalTabSidebarHost {
     }
 
     private func present(in destination: VerticalTabSidebarContainer, updateContent: Bool = false) {
-        guard let content = destination.content else { return }
+        guard !isPresenting, let content = destination.content else { return }
+        isPresenting = true
+        defer { isPresenting = false }
         if let hostingView {
             let moved = hostingView.superview !== destination
             if moved {
@@ -117,8 +120,7 @@ final class VerticalTabSidebarHost {
                     outgoingContainer?.retainLastFrame(of: hostingView)
                 }
                 hostingView.removeFromSuperview()
-                hostingView.configure(content)
-                destination.install(hostingView)
+                destination.install(hostingView, configuration: content)
             }
             // Reconfigure the existing controller without replacing row/scroll
             // identity. Background containers never update this root.
@@ -237,11 +239,12 @@ final class VerticalTabSidebarContainer: NSView {
         owner.register(self, updateContent: isSelectedWindow)
     }
 
-    func install(_ host: NativeTabSidebarHostingView) {
+    func install(_ host: NativeTabSidebarHostingView, configuration: NativeTabSidebarConfiguration? = nil) {
         host.frame = bounds
         host.autoresizingMask = [.width, .height]
         host.syncContentFrame()
         addSubview(host)
+        if let configuration { host.configure(configuration) }
         if !isHiddenOrHasHiddenAncestor, bounds.width > 0, bounds.height > 0 {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0

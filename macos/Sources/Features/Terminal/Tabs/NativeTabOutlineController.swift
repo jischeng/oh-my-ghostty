@@ -118,6 +118,7 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
     }
     var isCommandHeld: Bool { commandMonitor.isCommandHeld }
     private var selectionChangeGeneration = 0
+    private var highlightedRow = -1
     private(set) var reloadCount = 0
     private(set) var moveCount = 0
     private(set) var animatedMoveCount = 0
@@ -133,12 +134,37 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
         let removed = IndexSet(old.indices.filter { !newSet.contains(old[$0]) })
         let inserted = IndexSet(new.indices.filter { !oldSet.contains(new[$0]) })
         guard !removed.isEmpty || !inserted.isEmpty else { return false }
+        let animate = !old.isEmpty && !new.isEmpty && removed.count + inserted.count == 1 &&
+            shouldAnimateMoves && !outline.isDraggingTab
+        var positions: [String: CGFloat] = [:]
+        if animate {
+            outline.enumerateAvailableRowViews { _, index in
+                guard let node = self.outline.item(atRow: index) as? NativeTabNode else { return }
+                positions[node.key] = self.outline.rect(ofRow: index).minY
+            }
+        }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
             outline.beginUpdates()
             if !removed.isEmpty { outline.removeItems(at: removed, inParent: parent, withAnimation: []) }
             if !inserted.isEmpty { outline.insertItems(at: inserted, inParent: parent, withAnimation: []) }
             outline.endUpdates()
+        }
+        if animate {
+            outline.layoutSubtreeIfNeeded()
+            let addedKey = inserted.first.map { new[$0] }
+            outline.enumerateAvailableRowViews { row, index in
+                guard let node = self.outline.item(atRow: index) as? NativeTabNode,
+                      let layer = row.layer else { return }
+                if node.key == addedKey {
+                    NativeTabRowView.animate(layer, keyPath: "opacity", from: 0, to: 1)
+                } else if let previous = positions[node.key] {
+                    let delta = previous - self.outline.rect(ofRow: index).minY
+                    if abs(delta) > 0.5 {
+                        NativeTabRowView.animate(layer, keyPath: "transform.translation.y", from: delta, to: 0)
+                    }
+                }
+            }
         }
         membershipUpdateCount += 1
         return true
@@ -323,6 +349,7 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
 
     func update(_ value: NativeTabOutlineConfiguration) {
         let rowHeightChanged = configuration.rowHeight != value.rowHeight
+        let sameLayout = configuration.layoutState === value.layoutState
         configuration = value
         outline.setAccessibilityLabel(ChromeStrings.current.tabs)
         updating = true
@@ -364,7 +391,8 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
         outline.reservesDisclosureSpace = roots.contains { $0.tab == nil }
         outline.rowHeight = value.rowHeight
         outline.intercellSpacing = NSSize(width: 0, height: 2)
-        if structure != nextStructure {
+        let structureChanged = structure != nextStructure
+        if structureChanged {
             structure = nextStructure
             let newRoots = roots.map(\.key)
             let changedGroups = roots.filter {
@@ -422,6 +450,7 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
                 }
             }
         }
+        updateHighlight(animated: !structureChanged && !rowHeightChanged && sameLayout)
         lastSelectedID = value.selectedID
         outline.enumerateAvailableRowViews { row, _ in row.needsDisplay = true }
         // Update only instantiated cells; offscreen rows are configured on demand.
@@ -495,9 +524,19 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
         return NativeTabContextMenu.make(for: tab, host: configuration.controller, style: .chrome)
     }
 
+    private func updateHighlight(animated: Bool) {
+        let index = outline.selectedRow
+        defer { highlightedRow = index }
+        guard animated, highlightedRow >= 0, index >= 0, highlightedRow != index,
+              !outline.isDraggingTab, shouldAnimateMoves,
+              let row = outline.rowView(atRow: index, makeIfNecessary: false) as? NativeTabRowView else { return }
+        row.animateSelection(fromAbove: highlightedRow < index)
+    }
+
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !updating, let item = outline.item(atRow: outline.selectedRow) as? NativeTabNode,
               let tab = item.tab else { return }
+        updateHighlight(animated: true)
         // AppKit sends selection notifications inside mouseDown tracking.
         // The completed click path activates after super.mouseDown returns;
         // drag selection must never reparent the host during its preview.
@@ -597,6 +636,13 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
         // success, restore the row corresponding to the actual selected tab.
         update(configuration)
         outline.dragEnded()
+        let controller = configuration.controller
+        RunLoop.main.perform(inModes: [.default]) { [weak controller, weak outline] in
+            guard let controller, let outline, let window = controller.window, window.isKeyWindow,
+                  !outline.isDraggingTab, outline.window === window, window.firstResponder === outline,
+                  let surface = controller.focusedSurface, surface.window === window else { return }
+            window.makeFirstResponder(surface)
+        }
     }
 
     func resolveDrop(sourceID id: UUID, item: Any?, index: Int) -> (TerminalController, Int)? {
@@ -730,9 +776,15 @@ final class NativeTabOutline: NSOutlineView {
         super.viewDidMoveToWindow()
         hover.update()
         onWindowDidChange?()
-        guard dragDiagnosticMonitor == nil else { return }
+        if window == nil, let dragDiagnosticMonitor {
+            NSEvent.removeMonitor(dragDiagnosticMonitor)
+            self.dragDiagnosticMonitor = nil
+        }
+        guard window != nil, dragDiagnosticMonitor == nil else { return }
+        let events: NSEvent.EventTypeMask = NativeTabDragDiagnostics.enabled
+            ? [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown] : [.leftMouseUp]
         dragDiagnosticMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown],
+            matching: events,
             handler: WeakLocalEventMonitor.handler(for: self) { outline, event in
                 outline.observeDragRelease(event)
                 if outline.isDraggingTab || (event.type != .keyDown && event.window === outline.window) {
@@ -886,6 +938,22 @@ final class NativeTabRowView: NativeHoverRowView {
     static let pillCornerRadius: CGFloat = NativeInboxMetrics.rowCornerRadius
     override var cornerRadius: CGFloat { Self.pillCornerRadius }
     var selectionRect: NSRect { highlightRect }
+    private let selectionFill = CALayer()
+
+    static func animate(_ layer: CALayer, keyPath: String, from: CGFloat, to: CGFloat) {
+        let motion = CABasicAnimation(keyPath: keyPath)
+        motion.fromValue = from
+        motion.toValue = to
+        motion.isAdditive = keyPath.hasPrefix("transform.")
+        motion.duration = 0.12
+        motion.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(motion, forKey: "omg.tab." + keyPath)
+    }
+
+    func animateSelection(fromAbove: Bool) {
+        Self.animate(selectionFill, keyPath: "transform.translation.y", from: fromAbove ? -8 : 8, to: 0)
+        Self.animate(selectionFill, keyPath: "opacity", from: 0.5, to: 1)
+    }
 
     override func hoverStateDidChange(_ hovered: Bool) {
         guard numberOfColumns > 0 else { return }
@@ -894,23 +962,38 @@ final class NativeTabRowView: NativeHoverRowView {
 
     override var isSelected: Bool {
         didSet {
-            guard oldValue != isSelected, numberOfColumns > 0 else { return }
+            guard oldValue != isSelected else { return }
+            updateSelectionFill()
+            guard numberOfColumns > 0 else { return }
             (view(atColumn: 0) as? NativeTabCell)?.updateSelection(isSelected)
         }
     }
 
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
 
-    override func drawSelection(in dirtyRect: NSRect) {
-        let rect = selectionRect
-        guard !rect.isEmpty else { return }
-        let radius = cornerRadius
-        OMGNativeTheme.resolve(for: self).selectedFill.setFill()
-        NSBezierPath(
-            roundedRect: rect,
-            xRadius: radius,
-            yRadius: radius
-        ).fill()
+    override func drawSelection(in dirtyRect: NSRect) { updateSelectionFill() }
+
+    override func layout() {
+        super.layout()
+        if isSelected { updateSelectionFill() }
+    }
+
+    private func updateSelectionFill() {
+        guard isSelected, !selectionRect.isEmpty else {
+            selectionFill.removeAllAnimations()
+            selectionFill.removeFromSuperlayer()
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if selectionFill.superlayer == nil {
+            selectionFill.name = "omg.tab.selection"
+            layer?.insertSublayer(selectionFill, at: 0)
+        }
+        selectionFill.frame = selectionRect
+        selectionFill.cornerRadius = cornerRadius
+        selectionFill.backgroundColor = OMGNativeTheme.resolve(for: self).selectedFill.cgColor
+        CATransaction.commit()
     }
 }
 

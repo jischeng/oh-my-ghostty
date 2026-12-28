@@ -1378,6 +1378,7 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
     }
 
     func items(for controller: TerminalController) -> [SessionRuntimeBackgroundItem] {
+        guard !items.isEmpty else { return [] }
         let openPanes = SessionRuntimeLibrary.occupiedPaneIDs()
         let pendingClosePanes = Set(SessionRuntimeCloseQueue.shared.requests.map(\.pane))
         let knownWorkspaces = Set(controller.workspaceCoordinator.store.workspaces.map { $0.id.uuidString.lowercased() })

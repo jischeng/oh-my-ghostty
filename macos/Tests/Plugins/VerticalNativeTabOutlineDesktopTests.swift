@@ -137,7 +137,11 @@ struct VerticalNativeTabOutlineDesktopTests {
             try post(.leftMouseDragged, at: finish)
             try await Task.sleep(for: .milliseconds(150))
             try post(.leftMouseUp, at: finish)
-            try await Task.sleep(for: .milliseconds(400))
+            try await waitForAppKit {
+                pasteboard.changeCount > previousChangeCount &&
+                    (outline as? NativeTabOutline)?.isDraggingTab == false &&
+                    selectedController.window?.firstResponder === selectedController.focusedSurface
+            }
             #expect(pasteboard.changeCount > previousChangeCount, "Exercise a real native drag session")
             #expect((outline as? NativeTabOutline)?.isDraggingTab == false)
             #expect(group.selectedWindow === selectedController.window)

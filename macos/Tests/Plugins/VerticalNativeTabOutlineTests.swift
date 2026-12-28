@@ -733,6 +733,50 @@ struct VerticalNativeTabOutlineTests {
         #expect(coordinator.membershipUpdateCount == 24)
     }
 
+    @Test func visibleRowMotionLeavesSelectionAndScrollAtTheirCommittedPositions() throws {
+        final class VisibleWindow: NSWindow {
+            override var isVisible: Bool { true }
+        }
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let controllers = try (0..<3).map { _ in try fixture.tab() }
+        let state = VerticalTabWindowLayoutState(isSidebarVisible: true)
+        func configuration(_ indices: [Int], selected: Int) -> NativeTabOutlineConfiguration {
+            let tabs = indices.map { GhosttyOrganizedTab(controller: controllers[$0], actualIndex: $0 + 1) }
+            return .init(groups: [.init(id: "flat", title: nil, icon: nil, tabs: tabs)],
+                selectedID: ObjectIdentifier(controllers[selected]), layoutState: state,
+                controller: controllers[0], rowHeight: 32, presentation: { _ in nil })
+        }
+        let initial = configuration([0, 1, 2], selected: 0)
+        let coordinator = NativeTabOutlineController(initial)
+        let window = VisibleWindow(contentRect: .init(x: 0, y: 0, width: 260, height: 220),
+                                   styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = coordinator.view
+        defer { window.contentView = nil; window.close() }
+        coordinator.update(initial)
+        coordinator.view.layoutSubtreeIfNeeded()
+        let outline = coordinator.outline
+        let scroll = outline.visibleRect.origin
+        let row = try #require(outline.rowView(atRow: 2, makeIfNecessary: true))
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let motionKey = "omg.tab.transform.translation.y"
+        coordinator.update(configuration([0, 1, 2], selected: 2))
+        let fill = try #require(row.layer?.sublayers?.first { $0.name == "omg.tab.selection" })
+        #expect((fill.animation(forKey: motionKey) != nil) == !reduce)
+        coordinator.update(configuration([0, 2], selected: 2))
+        #expect(outline.selectedRow == 1)
+        #expect(outline.visibleRect.origin == scroll)
+        #expect((row.layer?.animation(forKey: motionKey) != nil) == !reduce)
+        coordinator.update(configuration([0, 1, 2], selected: 2))
+        #expect(outline.selectedRow == 2)
+        #expect(coordinator.reloadCount == 0)
+        coordinator.animationsEnabled = false
+        coordinator.update(initial)
+        #expect(fill.superlayer == nil)
+        #expect(outline.selectedRow == 0)
+    }
+
     @Test func withinParentTabReordersAnimateViaMoveItemWithoutReloadingData() throws {
         final class VisibleOutlineWindow: NSWindow {
             override var isVisible: Bool { true }

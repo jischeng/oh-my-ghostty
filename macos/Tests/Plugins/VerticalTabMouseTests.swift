@@ -137,7 +137,8 @@ struct VerticalTabMouseTests {
         var latencies: [Double] = []
         for index in 0..<24 {
             let row = zigzagRows[index % zigzagRows.count]
-            let rect = outline.rect(ofRow: row)
+            let rect = outline.rect(ofRow: row).intersection(outline.visibleRect)
+            try #require(!rect.isEmpty)
             let point = outline.convert(NSPoint(x: min(80, rect.midX), y: rect.midY), to: nil)
             let expectedRow = try nativeRow(row)
             let expectedCloseButton = try closeButton(row)

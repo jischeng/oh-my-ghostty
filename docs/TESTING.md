@@ -79,6 +79,9 @@ Run `VerticalNativeTabOutlineDesktopTests` with `--include-desktop-tests`
 in the foreground guest. The 8/20/40-tab checks time synchronous selection
 and `goto_tab` dispatch, not the first displayed frame. They also check the
 selected row, shared sidebar layer, terminal focus and root update counts.
+For mouse input, cover both an already queued release and a held press.
+The destination must accept typing as soon as tracking returns, without
+a second click or waiting for another turn of the main run loop.
 
 For a visible handoff check, use disposable tabs in distinct directories.
 Put a different marker in each viewport and verify the markers after resizing.

@@ -735,10 +735,8 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
         outline.dragEnded()
         let controller = configuration.controller
         NativeTabOutline.afterTracking { [weak controller, weak outline] in
-            guard let controller, let outline, let window = controller.window, window.isKeyWindow,
-                  !outline.isDraggingTab, outline.window === window, window.firstResponder === outline,
-                  let surface = controller.focusedSurface, surface.window === window else { return }
-            window.makeFirstResponder(surface)
+            guard let window = controller?.window else { return }
+            outline?.returnFocusToTerminal(in: window)
         }
     }
 
@@ -961,10 +959,22 @@ final class NativeTabOutline: NSOutlineView {
     override func mouseDown(with event: NSEvent) {
         NativeTabDragDiagnostics.record("mouseDown-enter", outline: self, event: event)
         beginMouseGesture(event)
-        mouseDownResponder = window?.firstResponder
+        let source = window
+        mouseDownResponder = source?.firstResponder
         didBeginMouseTracking?(event)
+        let destination = window
         super.mouseDown(with: event)
+        if let destination, destination !== source {
+            returnFocusToTerminal(in: destination)
+        }
         NativeTabDragDiagnostics.record("mouseDown-return", outline: self, event: event)
+    }
+
+    fileprivate func returnFocusToTerminal(in destination: NSWindow) {
+        guard !isDraggingTab, window === destination, destination.isKeyWindow, destination.firstResponder === self,
+              let controller = destination.windowController as? TerminalController,
+              let surface = controller.focusedSurface, surface.window === destination else { return }
+        destination.makeFirstResponder(surface)
     }
 
     func dragBegan() {

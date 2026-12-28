@@ -393,9 +393,21 @@ struct VerticalNativeTabOutlineDesktopTests {
                     context: nil, eventNumber: index, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
                 ))
             }
-            NSApp.postEvent(try event(.leftMouseUp), atStart: false)
+            let release = try event(.leftMouseUp)
+            let postRelease: @MainActor () -> Void = { NSApp.postEvent(release, atStart: false) }
+            if index.isMultiple(of: 4) {
+                let timer = Timer(timeInterval: 0.075, repeats: false) { _ in
+                    MainActor.assumeIsolated { postRelease() }
+                }
+                RunLoop.main.add(timer, forMode: .common)
+            } else {
+                postRelease()
+            }
             NSApp.sendEvent(try event(.leftMouseDown))
             #expect(group.selectedWindow === target.window, "Selection must not wait for a deferred click action")
+            if source !== target.window {
+                #expect(target.window?.firstResponder === target.focusedSurface, "Click \(index) must accept the first keystroke on release")
+            }
             try await Task.sleep(for: .milliseconds(60))
             #expect(group.selectedWindow === target.window, "Click \(index) selects its target")
             #expect(outline.window === target.window, "Click \(index) transfers the live outline")

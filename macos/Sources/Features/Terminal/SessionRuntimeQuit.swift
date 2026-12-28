@@ -11,16 +11,20 @@ struct SessionRuntimeQuitPolicy: Equatable {
 
     func message(sessions: [SessionRuntimeQuitSession], ordinary: Bool, strings: SettingsStrings) -> String {
         var lines: [String] = []
-        if sessions.contains(where: { $0.descriptor?.isLocal == true }) {
-            lines.append(keepLocal
+        let local = Set(sessions.filter { $0.descriptor?.isLocal == true }.map(\.pane))
+        let remote = Set(sessions.compactMap { session in
+            session.inline?.pane ?? (session.descriptor?.isLocal == false ? session.pane : nil)
+        })
+        if !local.isEmpty {
+            lines.append("\(local.count) × " + (keepLocal
                 ? strings.t("Local sessions will continue in the background.", "本地会话会在后台继续运行。")
-                : strings.t("Local sessions will be ended.", "本地会话会被结束。"))
+                : strings.t("Local sessions will be ended.", "本地会话会被结束。")))
         }
-        if sessions.contains(where: { $0.descriptor?.isLocal == false || $0.inline != nil }) {
-            lines.append(keepSSH
+        if !remote.isEmpty {
+            lines.append("\(remote.count) × " + (keepSSH
                 ? strings.t("SSH sessions will continue on their hosts.", "SSH 会话会在远端继续运行。")
                 : strings.t("SSH session termination will be requested; unconfirmed closes are retained for retry.",
-                            "退出时请求结束 SSH 会话；未确认的关闭请求会保留并重试。"))
+                            "退出时请求结束 SSH 会话；未确认的关闭请求会保留并重试。")))
         }
         if ordinary {
             lines.append(strings.t("Ordinary terminal processes will be terminated.", "普通终端进程将被终止。"))
@@ -106,10 +110,12 @@ final class SessionRuntimeQuit {
         return Array(records.values)
     }
 
-    private func surfaces() -> [Ghostty.SurfaceView] {
+    func surfaces() -> [Ghostty.SurfaceView] {
         let controllers = NSApp.windows.compactMap { $0.windowController as? BaseTerminalController }
+        var seen = Set<UUID>()
         return (controllers.flatMap { Array($0.surfaceTree) } +
             TerminalWorkspaceCoordinator.shared.liveControllers.flatMap { Array($0.surfaceTree) })
+            .filter { seen.insert($0.id).inserted }
     }
 
     func terminationReply(_ reply: NSApplication.TerminateReply) -> NSApplication.TerminateReply {

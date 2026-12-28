@@ -150,6 +150,7 @@ final class OverviewController: NSViewController, NSTableViewDataSource, NSTable
     private let status = NSTextField(wrappingLabelWithString: "")
     private let refresh = SettingsActionButton("") {}
     private let close = SettingsActionButton("") {}
+    private let endSelected = SettingsActionButton("") {}
     private let open = SettingsActionButton("") {}
     private var token: AnyCancellable?
     private var strings: SettingsStrings { .init(language: OhMyGhosttySettings.shared.language) }
@@ -197,7 +198,9 @@ final class OverviewController: NSViewController, NSTableViewDataSource, NSTable
         close.invoke = { [weak self] in self?.confirmClose() }
         open.title = strings.t("Open session", "打开会话")
         open.invoke = { [weak self] in self?.openSelected() }
-        let footer = NSStackView(views: [status, NSView(), refresh, close, open])
+        endSelected.title = strings.t("End selected…", "结束所选会话…")
+        endSelected.invoke = { [weak self] in self?.confirmEndSelected() }
+        let footer = NSStackView(views: [status, NSView(), refresh, endSelected, close, open])
         for child in [scroll, footer] { child.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(child) }
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
@@ -214,6 +217,7 @@ final class OverviewController: NSViewController, NSTableViewDataSource, NSTable
     private func update() {
         table.reloadData()
         close.isEnabled = model.canCloseAll
+        endSelected.isEnabled = selectedCloseRequest != nil
         refresh.isEnabled = !model.busy
         open.isEnabled = !model.busy && model.report.sessions.indices.contains(table.selectedRow) &&
             model.report.sessions[table.selectedRow].isAttachable
@@ -242,6 +246,7 @@ final class OverviewController: NSViewController, NSTableViewDataSource, NSTable
         }
     }
     func tableViewSelectionDidChange(_ notification: Notification) {
+        endSelected.isEnabled = selectedCloseRequest != nil
         open.isEnabled = !model.busy && model.report.sessions.indices.contains(table.selectedRow) &&
             model.report.sessions[table.selectedRow].isAttachable
     }
@@ -263,6 +268,39 @@ final class OverviewController: NSViewController, NSTableViewDataSource, NSTable
             if let window = view.window { NSAlert(error: error).beginSheetModal(for: window) }
         }
     }
+    var selectedCloseRequest: SessionRuntimeCloseRequest? {
+        guard !model.busy, model.report.sessions.indices.contains(table.selectedRow) else { return nil }
+        let entry = model.report.sessions[table.selectedRow]
+        guard entry.isClosable, let pane = entry.session.paneID,
+              let descriptor = entry.resolvedDescriptor(in: catalog.endpoints, policy: policyProvider()),
+              !SessionRuntimeCloseQueue.shared.requests.contains(where: { $0.pane == pane }) else { return nil }
+        return .init(pane: pane, descriptor: descriptor)
+    }
+
+    private func confirmEndSelected() {
+        guard let request = selectedCloseRequest, let window = view.window else { return }
+        let entry = model.report.sessions[table.selectedRow]
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = strings.t("End this session?", "结束这个会话？")
+        alert.informativeText = [entry.host, entry.session.workingDirectory, String(entry.session.id.prefix(8)),
+            strings.t("This ends its programs and cannot be undone. Offline requests will be retried.",
+                      "将终止该会话中的程序，无法撤销。离线时会稍后重试。")].compactMap { $0 }.joined(separator: "\n")
+        alert.addButton(withTitle: strings.t("Cancel", "取消"))
+        alert.addButton(withTitle: strings.t("End session", "结束会话"))
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .alertSecondButtonReturn, self.selectedCloseRequest == request,
+                  self.model.report.sessions[self.table.selectedRow].session.generation == entry.session.generation else { return }
+            do {
+                try SessionRuntimeCloseQueue.shared.enqueue([request])
+                self.endSelected.isEnabled = false
+                self.model.refresh()
+            } catch {
+                NSAlert(error: error).beginSheetModal(for: window)
+            }
+        }
+    }
+
     private func confirmClose() {
         guard model.canCloseAll, let window = view.window else { return }
         let alert = NSAlert()

@@ -34,6 +34,20 @@ struct SessionRuntimeOverviewTests {
         try await waitForAppKit { !model.busy }
         #expect(closes == 1)
     }
+    @Test func endingOneSessionRequiresASelectionAndKeepsTheExactPane() async throws {
+        let model = SessionRuntimeOverviewModel { _ in try report() }
+        let controller = OverviewController(model: model, catalog: SessionRuntimeCatalog(url: nil))
+        _ = controller.view
+        model.refresh()
+        try await waitForAppKit { !model.busy }
+        #expect(controller.selectedCloseRequest == nil)
+        controller.selectRow(0)
+        #expect(controller.selectedCloseRequest?.pane == model.report.sessions.first?.session.paneID)
+        #expect(controller.selectedCloseRequest?.descriptor.isLocal == true)
+        controller.selectRow(-1)
+        #expect(controller.selectedCloseRequest == nil)
+    }
+
     @Test func cancelledRefreshDoesNotPublishLateInventory() async throws {
         let model = SessionRuntimeOverviewModel { _ in
             try? await Task.sleep(for: .milliseconds(50))

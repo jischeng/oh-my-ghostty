@@ -1760,7 +1760,7 @@ extension AppDelegate {
 
         if controllersNeedConfirmation.count == 1 {
             let controller = controllersNeedConfirmation[0]
-            let closeCopy = SessionRuntimeCloseCopy(surfaces: Array(controller.surfaceTree),
+            let closeCopy = SessionRuntimeCloseCopy(surfaces: SessionRuntimeQuit.shared.surfaces(),
                 quitPolicy: OhMyGhosttySettings.shared.runtimeQuitPolicy)
             let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
             Task {
@@ -1782,7 +1782,7 @@ extension AppDelegate {
             return .terminateLater
         } else {
             let closeCopy = SessionRuntimeCloseCopy(
-                surfaces: controllersNeedConfirmation.flatMap { Array($0.surfaceTree) },
+                surfaces: SessionRuntimeQuit.shared.surfaces(),
                 quitPolicy: OhMyGhosttySettings.shared.runtimeQuitPolicy
             )
             let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)

@@ -236,6 +236,10 @@ struct SessionRuntimeQuitTests {
         let copy = SessionRuntimeCloseCopy(surfaces: [surface], quitPolicy: .init(keepLocal: false, keepSSH: true))
         #expect(copy.quitMessage(multipleWindows: false, strings: strings).contains("本地会话会被结束"))
         #expect(copy.quitMessage(multipleWindows: false, strings: strings).contains("SSH 会话会在远端继续"))
+        let repeated = SessionRuntimeCloseCopy(surfaces: [surface, surface], quitPolicy: .init())
+        let message = repeated.quitMessage(multipleWindows: true, strings: strings)
+        #expect(message.contains("1 × 本地会话"))
+        #expect(message.contains("1 × SSH 会话"))
         #expect(copy.windowMessage(allWindows: false, strings: strings).contains("持久会话会在后台继续"))
     }
 

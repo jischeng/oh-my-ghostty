@@ -14,6 +14,7 @@ extension TerminalController {
               !workspaceCoordinator.native.transitioningWindows.contains(windowSessionID),
               isAvailableForWorkspace, !workspacePresentationIsParked,
               let window, window.isSelectedInTabGroup else { return }
+        if attempt == 0 { (window as? TerminalWindow)?.omgTabChrome?.schedule() }
         window.contentView?.superview?.layoutSubtreeIfNeeded()
         refreshWorkspaceTabs()
         tabLayoutState.sidebarHost.presentSelectedWindow(updateContent: true)

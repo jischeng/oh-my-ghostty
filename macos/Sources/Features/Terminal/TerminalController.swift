@@ -3780,7 +3780,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let previousPresentation = controller.presentingVerticalTab
         controller.presentingVerticalTab = tabLayout == .vertical && tabGroup != nil
         defer { controller.presentingVerticalTab = previousPresentation }
-        controller.syncTabPresentationAppearance()
+        let syncOnceVisible = !targetWindow.isVisible
+        if !syncOnceVisible { controller.syncTabPresentationAppearance() }
         if let outgoingWindow = tabGroup?.selectedWindow {
             controller.prepareTabPresentation(from: outgoingWindow)
         } else {
@@ -3797,6 +3798,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
         // Key status alone does not guarantee native tab/front ordering.
         targetWindow.makeKeyAndOrderFront(nil)
+        if syncOnceVisible { controller.syncTabPresentationAppearance() }
         controller.markTabActivated()
         Self.refreshTabs(in: tabGroup)
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }

@@ -261,6 +261,51 @@ struct TerminalWorkspaceIntegrationTests {
         #expect(fresh?.window?.contentView != nil)
     }
 
+    @Test func splitDragCheckpointsOnlyTheSettledGeometry() throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let controller = try fixture.tab()
+        let firstPane = try #require(controller.surfaceTree.first)
+        var config = Ghostty.SurfaceConfiguration()
+        config.command = "/bin/sleep 60"
+        let secondPane = Ghostty.SurfaceView(try #require(fixture.app.app), baseConfig: config)
+        controller.surfaceTree = try controller.surfaceTree.inserting(view: secondPane, at: firstPane, direction: .right)
+        controller.focusedSurface = secondPane
+        let lease = controller.surfacePresentationLease
+        let sessions = fixture.sessions
+        sessions.start(fixture.app)
+        sessions.flushPendingCaptureSynchronously()
+
+        func checkpoint() throws -> TerminalWorkspaceSessionStore.Snapshot {
+            let data = try Data(contentsOf: fixture.directory.appendingPathComponent("state.json"))
+            return try JSONDecoder().decode(TerminalWorkspaceSessionStore.Snapshot.self, from: data)
+        }
+        let initial = try checkpoint()
+        controller.performSplitAction(.resizeBegan)
+        for step in 1...48 {
+            let node = try #require(controller.surfaceTree.root)
+            controller.performSplitAction(.resize(.init(node: node, ratio: 0.5 + Double(step) / 240)))
+        }
+        controller.performSplitAction(.resizeEnded)
+        #expect(controller.surfacePresentationLease === lease)
+        #expect(controller.focusedSurface === secondPane)
+        #expect(sessions.hasPendingDebouncedCapture)
+        #expect(try checkpoint().generation == initial.generation)
+
+        sessions.flushPendingCaptureSynchronously()
+        let final = try checkpoint()
+        #expect(final.generation == (initial.generation ?? 0) + 1)
+        let record = try #require(final.tabs.first { $0.id == controller.tabSessionID })
+        let saved = try JSONDecoder().decode(TerminalWorkspaceSessionState.self, from: record.state)
+        #expect(saved.paneIDs == [firstPane.id, secondPane.id])
+        #expect(saved.focusedSurface == secondPane.id.uuidString)
+        guard case .split(let branch) = saved.surfaceTree.root else {
+            Issue.record("Expected a split in the saved workspace")
+            return
+        }
+        #expect(branch.ratio == 0.7)
+    }
+
     @Test func sessionSnapshotPreservesEveryTabAndSplitIdentity() throws {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         let nativeApp = try #require(app.app)

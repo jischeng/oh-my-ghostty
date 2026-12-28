@@ -3692,6 +3692,11 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
 
     override func surfaceTreeDidChange(from: SplitTree<Ghostty.SurfaceView>, to: SplitTree<Ghostty.SurfaceView>) {
+        if to.isSplit, from.structuralIdentity == to.structuralIdentity {
+            invalidateRestorableState()
+            sessionCheckpointStateDidChange()
+            return
+        }
         super.surfaceTreeDidChange(from: from, to: to)
 
         // Whenever our surface tree changes in any way (new split, close split, etc.)

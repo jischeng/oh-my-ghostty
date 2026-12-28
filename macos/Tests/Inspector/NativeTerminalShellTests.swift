@@ -452,13 +452,11 @@ struct NativeTerminalShellTests {
         #expect(endCount == 0)
         #expect(shell.leadingHost?.isHidden == false)
 
-        // Halfway through 165ms, cubic ease-out has progressed ~87.5%.
-        shell.stepTransitionForTesting(now: startTime + 0.0825)
+        shell.stepTransitionForTesting(now: startTime + TerminalChromeMotion.layoutDuration / 2)
         #expect(shell.isAnimatingTransition)
         #expect(shell.centerHost.frame.minX > 0 && shell.centerHost.frame.minX < 60)
         #expect(shell.centerHost.frame.width == 1_000)
 
-        // Past 165ms, transition completes, hides sidebar, and commits resize transaction once.
         shell.stepTransitionForTesting(now: startTime + 0.25)
         #expect(!shell.isAnimatingTransition)
         #expect(shell.centerHost.frame == NSRect(x: 0, y: 0, width: 1_000, height: 600))
@@ -900,6 +898,28 @@ struct NativeTerminalShellTests {
         animator.stepForDisplay(at: first + 0.2, interval: frame)
         #expect(completions == 1)
         #expect(!animator.isRunning)
+    }
+
+    @Test func panelMotionHandlesAStalledSecondFrameWithoutJumpingOrDraggingOn() throws {
+        let animator = ShellLayoutTransitionAnimator(easing: TerminalChromeMotion.panelEaseOut)
+        var ticks: [CGFloat] = []
+        var completions = 0
+        let view = NSView()
+        animator.start(in: view, onTick: { ticks.append($0) }, onComplete: { completions += 1 })
+        defer { animator.stop() }
+        let start = CACurrentMediaTime()
+        let frame = 1.0 / 60
+        for offset in [frame, 0.10, 0.10, 0.18, 0.26, 0.34, 0.42] {
+            animator.stepForDisplay(at: start + offset, interval: frame)
+        }
+        try #require(ticks.count >= 3)
+        #expect(ticks[0] > 0 && ticks[0] < 0.2)
+        #expect(ticks[1] - ticks[0] < 0.21)
+        #expect(zip(ticks, ticks.dropFirst()).allSatisfy { $0 < $1 })
+        #expect(completions == 1)
+        #expect(!animator.isRunning)
+        #expect(TerminalChromeMotion.panelEaseOut(0) == 0)
+        #expect(TerminalChromeMotion.panelEaseOut(1) == 1)
     }
 
     @Test func repeatedOrOlderDisplayTimestampsCannotRewindChrome() throws {

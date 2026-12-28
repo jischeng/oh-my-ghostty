@@ -881,12 +881,12 @@ final class NativeTabOutline: NSOutlineView {
         let delta = start - target.midY
         let step = rowHeight + intercellSpacing.height
         let adjacent = abs(row - highlightedRow) == 1
-        let distance = min(abs(delta), adjacent ? 2 * step : step / 3)
+        let distance = min(abs(delta), step * (adjacent ? 0.35 : 0.18))
         guard distance > 0.5 else { return }
         NativeTabMotion.animate(selectionFill, keyPath: "transform.translation.y",
-                                from: delta < 0 ? -distance : distance, to: 0)
+                                from: delta < 0 ? -distance : distance, to: 0, duration: 0.10)
         if !adjacent {
-            NativeTabMotion.animate(selectionFill, keyPath: "opacity", from: 0.55, to: 1)
+            NativeTabMotion.animate(selectionFill, keyPath: "opacity", from: 0.76, to: 1, duration: 0.10)
         }
     }
 
@@ -1110,12 +1110,13 @@ private enum NativeTabMotion {
         layer?.removeAnimation(forKey: "omg.tab.opacity")
     }
 
-    static func animate(_ layer: CALayer, keyPath: String, from: CGFloat, to: CGFloat) {
+    static func animate(_ layer: CALayer, keyPath: String, from: CGFloat, to: CGFloat,
+                        duration: TimeInterval = TerminalChromeMotion.selectionDuration) {
         let motion = CABasicAnimation(keyPath: keyPath)
         motion.fromValue = from
         motion.toValue = to
         motion.isAdditive = keyPath.hasPrefix("transform.")
-        motion.duration = TerminalChromeMotion.selectionDuration
+        motion.duration = duration
         motion.timingFunction = TerminalChromeMotion.timingFunction
         layer.add(motion, forKey: "omg.tab." + keyPath)
     }

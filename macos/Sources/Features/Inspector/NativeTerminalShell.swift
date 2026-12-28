@@ -12,7 +12,7 @@ struct NativeLeadingSidebarSpec {
 
 enum TerminalChromeMotion {
     static let selectionDuration: TimeInterval = 0.12
-    static let layoutDuration: TimeInterval = 0.165
+    static let layoutDuration: TimeInterval = 0.21
     static let composerDuration: TimeInterval = 0.110
     static let timingFunction = CAMediaTimingFunction(controlPoints: 1.0 / 3.0, 1, 2.0 / 3.0, 1)
 
@@ -21,19 +21,24 @@ enum TerminalChromeMotion {
         return 1 - remaining * remaining * remaining
     }
 
+    static func panelEaseOut(_ progress: CGFloat) -> CGFloat {
+        let fraction = min(max(progress, 0), 1)
+        let remaining = 1 - fraction
+        return 1 - remaining * remaining * remaining * (1 + fraction)
+    }
+
     static func duration(_ fullDuration: TimeInterval, travelFraction: CGFloat) -> TimeInterval {
         max(0.001, fullDuration * sqrt(min(1, max(0, travelFraction))))
     }
 }
 
-/// Display-synced cubic ease-out transition driver (165ms) used by
-/// `TerminalShellNativeView` and `AgentQuickInputDockContainer.Container` to
-/// smoothly animate sidebar, Inspector, and Quick Input layout changes.
 @MainActor
 final class ShellLayoutTransitionAnimator {
     static let defaultDuration = TerminalChromeMotion.layoutDuration
 
+    private let easing: (CGFloat) -> CGFloat
     private var startTime: CFTimeInterval = 0
+    private var latestStartTime: CFTimeInterval = 0
     private var lastTickTime: CFTimeInterval = 0
     private var duration: TimeInterval = defaultDuration
     private var displayLinkObj: AnyObject?
@@ -41,6 +46,10 @@ final class ShellLayoutTransitionAnimator {
     private var onTick: ((CGFloat) -> Void)?
     private var onComplete: (() -> Void)?
     private(set) var isRunning = false
+
+    init(easing: @escaping (CGFloat) -> CGFloat = TerminalChromeMotion.cubicEaseOut) {
+        self.easing = easing
+    }
 
     var remainingDuration: TimeInterval {
         guard isRunning else { return 0 }
@@ -58,6 +67,7 @@ final class ShellLayoutTransitionAnimator {
         stop()
         self.duration = TerminalChromeMotion.duration(duration, travelFraction: fraction)
         self.startTime = CACurrentMediaTime()
+        latestStartTime = startTime + min(self.duration, 0.16)
         lastTickTime = startTime
         self.onTick = onTick
         self.onComplete = onComplete
@@ -99,9 +109,12 @@ final class ShellLayoutTransitionAnimator {
     }
 
     func stepForDisplay(at now: CFTimeInterval, interval: CFTimeInterval) {
-        if isRunning, lastTickTime == startTime, now - startTime < duration {
+        guard isRunning, now > lastTickTime else { return }
+        let elapsed = now - lastTickTime
+        if elapsed < duration {
             let frame = min(1.0 / 60, max(1.0 / 240, interval))
-            startTime = max(startTime, now - frame)
+            let limit = lastTickTime == startTime ? frame : max(1.0 / 60, frame * 1.25)
+            startTime = min(latestStartTime, startTime + max(0, elapsed - limit))
         }
         step(now: now)
     }
@@ -111,7 +124,7 @@ final class ShellLayoutTransitionAnimator {
         lastTickTime = now
         let elapsed = now - startTime
         let rawProgress = CGFloat(min(1, elapsed / duration))
-        let eased = TerminalChromeMotion.cubicEaseOut(rawProgress)
+        let eased = easing(rawProgress)
         let tick = onTick
         let complete = onComplete
         if rawProgress >= 1 {
@@ -342,7 +355,7 @@ final class TerminalShellNativeView: NSView {
     private var lastObservedTrailingToggleGeneration: UInt64 = 0
     private var wasSelectedInTabGroup = false
     var didBecomeSelected: (() -> Void)?
-    private let transitionAnimator = ShellLayoutTransitionAnimator()
+    private let transitionAnimator = ShellLayoutTransitionAnimator(easing: TerminalChromeMotion.panelEaseOut)
     private weak var activeResizeTransactionWindow: NSWindow?
     private var resizeTransactionStartLeadingWidth: CGFloat?
     private var resizeTransactionStartTrailingWidth: CGFloat?

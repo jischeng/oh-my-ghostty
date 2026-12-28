@@ -826,9 +826,19 @@ struct VerticalNativeTabOutlineTests {
         let fill = try #require(outline.layer?.sublayers?.first { $0.name == "omg.tab.selection" })
         #expect(fill.frame == outline.rect(ofRow: 2).insetBy(dx: 2, dy: 1))
         #expect((fill.animation(forKey: motionKey) != nil) == !reduce)
+        if !reduce {
+            let jump = try #require(fill.animation(forKey: motionKey) as? CABasicAnimation)
+            let offset = try #require(jump.fromValue as? CGFloat)
+            #expect(abs(offset) <= outline.rowHeight / 4)
+        }
         coordinator.update(configuration([0, 1, 2], selected: 1))
         #expect(fill.frame == outline.rect(ofRow: 1).insetBy(dx: 2, dy: 1))
         #expect(fill.animation(forKey: "omg.tab.opacity") == nil)
+        if !reduce {
+            let slide = try #require(fill.animation(forKey: motionKey) as? CABasicAnimation)
+            let offset = try #require(slide.fromValue as? CGFloat)
+            #expect(abs(offset) < outline.rowHeight / 2)
+        }
         #expect(outline.selectedRow == 1)
         #expect(outline.visibleRect.origin == scroll)
         coordinator.update(configuration([0, 1, 2], selected: 2))

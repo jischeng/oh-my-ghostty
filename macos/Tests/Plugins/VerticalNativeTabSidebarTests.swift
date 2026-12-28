@@ -7,6 +7,35 @@ import Testing
 struct VerticalNativeTabSidebarTests {
     private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
 
+    @Test func reusedIconPreservesItsImageAndUpdatesTintAcrossWindows() throws {
+        let windows = (0..<2).map { _ in
+            NSWindow(contentRect: NSRect(x: 0, y: 0, width: 180, height: 100),
+                     styleMask: .borderless, backing: .buffered, defer: false)
+        }
+        windows.forEach { $0.isReleasedWhenClosed = false }
+        defer { windows.forEach { $0.close() } }
+        let icon = NativeTabIconView(frame: NSRect(x: 10, y: 10, width: 18, height: 18))
+        windows[0].contentView?.addSubview(icon)
+        icon.configure(controller: nil, icon: .systemSymbol("terminal"), selected: false, activity: nil)
+        let mark = try #require(icon.subviews.compactMap { $0 as? NSImageView }.first)
+        let original = try #require(mark.image)
+        let tint = mark.contentTintColor
+        var replacements = 0
+        let observation = mark.observe(\.image, options: [.new]) { _, _ in replacements += 1 }
+        defer { observation.invalidate() }
+        windows[1].contentView?.addSubview(icon)
+        icon.configure(controller: nil, icon: .systemSymbol("terminal"), selected: true, activity: nil)
+        #expect(mark.contentTintColor == AgentLogoStyle.selectedColor)
+        icon.configure(controller: nil, icon: .systemSymbol("terminal"), selected: false, activity: nil)
+        #expect(mark.image === original)
+        #expect(mark.contentTintColor == tint)
+        #expect(replacements == 0)
+        #expect(!icon.isBreathingAnimationRunning)
+        icon.configure(controller: nil, icon: .systemSymbol("folder"), selected: false, activity: nil)
+        #expect(mark.image !== original)
+        #expect(replacements == 1)
+    }
+
     @Test func singleAndSplitIconsFillTheSameNativeFootprint() throws {
         let fixture = try TerminalWorkspaceRefactorTests.Fixture()
         defer { fixture.close() }

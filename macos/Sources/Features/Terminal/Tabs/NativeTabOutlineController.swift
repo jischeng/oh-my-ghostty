@@ -1137,11 +1137,18 @@ final class NativeTabCell: NSTableCellView {
     let label = NSTextField(labelWithString: "")
     let shortcut = NSTextField(labelWithString: "")
     let status = NSImageView()
-    let renamingSpinner = NativeProgressIndicator()
+    private(set) lazy var renamingSpinner: NativeProgressIndicator = {
+        let spinner = NativeProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        spinner.isHidden = true
+        return spinner
+    }()
     let closeButton = NativeInboxCloseButton()
     let trailingSlot = NSView()
-    private(set) var rowStack: NSStackView!
-    private var trailingWidthConstraint: NSLayoutConstraint!
+    let rowStack = NSView()
+    private var badgeSymbol: String?
     private var closeAction: (() -> Void)?
     private var observations = Set<AnyCancellable>()
     private var surfaceObservations = Set<AnyCancellable>()
@@ -1152,7 +1159,6 @@ final class NativeTabCell: NSTableCellView {
     private var refreshScheduled = false
     private var canClose = false
     private(set) var hasStatusBadge = false
-    private(set) var isRenamingTitle = false
     private(set) var trailingAccessory: NativeTabTrailingAccessory = .none
 
     var isCommandHeld = false {
@@ -1177,6 +1183,7 @@ final class NativeTabCell: NSTableCellView {
         self.selected = selected
         if configuredTab != nil {
             label.font = .systemFont(ofSize: 13, weight: selected ? .medium : .regular)
+            needsLayout = true
         }
         guard let tab = configuredTab, let presentation, let value = presentation(tab) else { return }
         icon.configure(controller: tab.controller, icon: value.icon, selected: selected, activity: value.activity)
@@ -1187,56 +1194,52 @@ final class NativeTabCell: NSTableCellView {
     }
 
     func updateTrailingVisibility() {
-        guard configuredTab != nil else {
-            isRenamingTitle = false
-            trailingAccessory = .none
-            closeButton.isHidden = true
-            shortcut.isHidden = true
-            renamingSpinner.setAnimating(false)
-            renamingSpinner.isHidden = true
-            status.isHidden = true
-            trailingSlot.isHidden = true
-            return
-        }
         // `.chrome` Tabs list never displays `agentConversationTitle`, so never spin a phantom
         // AI-renaming indicator over the row's live status badge.
-        isRenamingTitle = false
-        renamingSpinner.toolTip = ChromeStrings.current.renamingTab
         let hovered = (superview as? NativeHoverRowView)?.isHovered == true
-        let next = NativeTabTrailingAccessory.resolve(
+        let next: NativeTabTrailingAccessory = configuredTab == nil ? .none : .resolve(
             isHovered: hovered,
             canClose: canClose,
             isCommandHeld: isCommandHeld,
             hasShortcut: !shortcut.stringValue.isEmpty,
-            isRenaming: isRenamingTitle,
+            isRenaming: false,
             hasStatus: hasStatusBadge
         )
+        guard next != trailingAccessory else { return }
+        if trailingAccessory == .renaming { renamingSpinner.setAnimating(false) }
+        if let previous = trailingSlot.subviews.first {
+            previous.isHidden = true
+            previous.removeFromSuperview()
+        }
         trailingAccessory = next
-        closeButton.isHidden = next != .close
-        shortcut.isHidden = next != .shortcut
-        renamingSpinner.isHidden = next != .renaming
-        renamingSpinner.setAnimating(next == .renaming)
-        status.isHidden = next != .status
-        switch next {
-        case .close:
-            trailingWidthConstraint.constant = NativeInboxMetrics.closeButtonSize
+        let accessory: NSView? = switch next {
+        case .close: closeButton
+        case .shortcut: shortcut
+        case .renaming: renamingSpinner
+        case .status: status
+        case .none: nil
+        }
+        if let accessory {
+            if trailingSlot.superview == nil { rowStack.addSubview(trailingSlot) }
             trailingSlot.isHidden = false
-        case .shortcut:
-            trailingWidthConstraint.constant = max(
-                NativeInboxMetrics.closeButtonSize,
-                ceil(shortcut.fittingSize.width)
-            )
-            trailingSlot.isHidden = false
-        case .renaming:
-            trailingWidthConstraint.constant =
-                (NativeInboxMetrics.closeButtonSize + NativeTabTrailingAccessory.renamingSpinnerSize) / 2
-            trailingSlot.isHidden = false
-        case .status:
-            trailingWidthConstraint.constant =
-                (NativeInboxMetrics.closeButtonSize + NativeInboxMetrics.statusBadgeSize) / 2
-            trailingSlot.isHidden = false
-        case .none:
+            trailingSlot.addSubview(accessory)
+            accessory.isHidden = false
+            if next == .renaming { renamingSpinner.setAnimating(true) }
+        } else {
             trailingSlot.isHidden = true
+            trailingSlot.removeFromSuperview()
+        }
+        needsLayout = true
+    }
+
+    private var trailingWidth: CGFloat {
+        let buttonSize = NativeInboxMetrics.closeButtonSize
+        switch trailingAccessory {
+        case .close: return buttonSize
+        case .shortcut: return max(buttonSize, ceil(shortcut.intrinsicContentSize.width))
+        case .renaming: return (buttonSize + NativeTabTrailingAccessory.renamingSpinnerSize) / 2
+        case .status: return (buttonSize + NativeInboxMetrics.statusBadgeSize) / 2
+        case .none: return 0
         }
     }
 
@@ -1248,87 +1251,62 @@ final class NativeTabCell: NSTableCellView {
         shortcut.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         shortcut.alignment = .right
         status.imageScaling = .scaleProportionallyDown
-        renamingSpinner.style = .spinning
-        renamingSpinner.controlSize = .small
-        renamingSpinner.isDisplayedWhenStopped = false
-        renamingSpinner.setContentHuggingPriority(.required, for: .horizontal)
-        renamingSpinner.setContentHuggingPriority(.required, for: .vertical)
-        renamingSpinner.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        renamingSpinner.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         closeButton.onPress = { [weak self] in self?.closeTab() }
         closeButton.setAccessibilityLabel(ChromeStrings.current.closeTab)
         closeButton.isHidden = true
         shortcut.isHidden = true
-        renamingSpinner.isHidden = true
         status.isHidden = true
         trailingSlot.isHidden = true
-
-        trailingSlot.translatesAutoresizingMaskIntoConstraints = false
-        for view in [shortcut, status, renamingSpinner, closeButton] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            trailingSlot.addSubview(view)
-            view.centerYAnchor.constraint(equalTo: trailingSlot.centerYAnchor).isActive = true
-        }
-        let statusTrailingOffset = -(NativeInboxMetrics.closeButtonSize - NativeInboxMetrics.statusBadgeSize) / 2
-        let spinnerSize = NativeTabTrailingAccessory.renamingSpinnerSize
-        let spinnerTrailingOffset = -(NativeInboxMetrics.closeButtonSize - spinnerSize) / 2
-        let widthConstraint = trailingSlot.widthAnchor.constraint(
-            equalToConstant: NativeInboxMetrics.closeButtonSize
-        )
-        trailingWidthConstraint = widthConstraint
-        NSLayoutConstraint.activate([
-            widthConstraint,
-            trailingSlot.heightAnchor.constraint(equalToConstant: NativeInboxMetrics.closeButtonSize),
-            shortcut.trailingAnchor.constraint(equalTo: trailingSlot.trailingAnchor),
-            closeButton.trailingAnchor.constraint(equalTo: trailingSlot.trailingAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: NativeInboxMetrics.closeButtonSize),
-            closeButton.heightAnchor.constraint(equalToConstant: NativeInboxMetrics.closeButtonSize),
-            renamingSpinner.trailingAnchor.constraint(
-                equalTo: trailingSlot.trailingAnchor,
-                constant: spinnerTrailingOffset
-            ),
-            renamingSpinner.widthAnchor.constraint(equalToConstant: spinnerSize),
-            renamingSpinner.heightAnchor.constraint(equalToConstant: spinnerSize),
-            status.trailingAnchor.constraint(equalTo: trailingSlot.trailingAnchor, constant: statusTrailingOffset),
-            status.widthAnchor.constraint(equalToConstant: NativeInboxMetrics.statusBadgeSize),
-            status.heightAnchor.constraint(equalToConstant: NativeInboxMetrics.statusBadgeSize),
-        ])
-
-        let stack = NSStackView(views: [icon, label, trailingSlot])
-        stack.orientation = .horizontal
-        stack.distribution = .fill
-        stack.spacing = 6
-        stack.setCustomSpacing(Self.iconToTitleSpacing, after: icon)
-        stack.alignment = .centerY
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        label.setContentHuggingPriority(.init(1), for: .horizontal)
-        addSubview(stack)
-        rowStack = stack
-        let trailingConstraint = stack.trailingAnchor.constraint(
-            equalTo: trailingAnchor,
-            constant: -Self.trailingInsetFromCellEdge
-        )
-        trailingConstraint.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-            trailingConstraint,
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: Self.iconSize),
-            icon.heightAnchor.constraint(equalToConstant: Self.iconSize),
-        ])
-
+        rowStack.addSubview(icon)
+        rowStack.addSubview(label)
+        addSubview(rowStack)
         applyTheme()
-        // Do not register these as NSTableCellView's standard outlets: source
-        // list cell layout can reposition them around our stack constraints.
+    }
+
+    override func layout() {
+        super.layout()
+        let textHeight = ceil(label.intrinsicContentSize.height)
+        let height = max(Self.iconSize, NativeInboxMetrics.closeButtonSize, textHeight)
+        let width = max(0, bounds.width - 2 - Self.trailingInsetFromCellEdge)
+        rowStack.frame = NSRect(x: 2, y: bounds.midY - height / 2, width: width, height: height)
+        let size = Self.iconSize
+        icon.frame = NSRect(x: 0, y: (height - size) / 2, width: size, height: size)
+        let slotWidth = trailingWidth
+        let textStart = size + Self.iconToTitleSpacing
+        let textWidth = max(0, width - textStart - slotWidth - (slotWidth > 0 ? 6 : 0))
+        label.frame = label.frame(forAlignmentRect: NSRect(
+            x: textStart, y: ((height - textHeight) / 2).rounded(), width: textWidth, height: textHeight
+        ))
+        guard slotWidth > 0 else { return }
+        let button = NativeInboxMetrics.closeButtonSize
+        trailingSlot.frame = NSRect(x: width - slotWidth, y: (height - button) / 2, width: slotWidth, height: button)
+        let target = NSRect(x: slotWidth - button, y: 0, width: button, height: button)
+        switch trailingAccessory {
+        case .close:
+            closeButton.frame = target
+        case .status:
+            let inset = (button - NativeInboxMetrics.statusBadgeSize) / 2
+            status.frame = target.insetBy(dx: inset, dy: inset)
+        case .renaming:
+            let inset = (button - NativeTabTrailingAccessory.renamingSpinnerSize) / 2
+            renamingSpinner.frame = target.insetBy(dx: inset, dy: inset)
+        case .shortcut:
+            let shortcutHeight = ceil(shortcut.intrinsicContentSize.height)
+            shortcut.frame = shortcut.frame(forAlignmentRect: NSRect(
+                x: 0, y: ((button - shortcutHeight) / 2).rounded(), width: slotWidth, height: shortcutHeight
+            ))
+        case .none: break
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func applyTheme() {
         let theme = OMGNativeTheme.resolve(for: self)
-        label.textColor = theme.foreground
-        shortcut.textColor = theme.foreground.withAlphaComponent(0.45)
+        if label.textColor != theme.foreground {
+            label.textColor = theme.foreground
+            shortcut.textColor = theme.foreground.withAlphaComponent(0.45)
+        }
     }
 
     // Row configuration keeps the native interaction callbacks explicit.
@@ -1362,11 +1340,13 @@ final class NativeTabCell: NSTableCellView {
             hasStatusBadge = false
             label.stringValue = title ?? ""
             label.font = .systemFont(ofSize: 11, weight: .semibold)
+            needsLayout = true
             applyTheme()
             icon.customSizing = Self.iconSizing()
             icon.isHidden = false
             icon.configure(controller: nil, icon: groupIcon ?? .systemSymbol("folder"), selected: false, activity: nil)
             shortcut.stringValue = ""
+            badgeSymbol = nil
             status.image = nil
             status.toolTip = nil
             updateTrailingVisibility()
@@ -1429,24 +1409,36 @@ final class NativeTabCell: NSTableCellView {
         guard let tab = configuredTab, let presentation,
               let value = presentation(tab) else { return }
         let selected = self.selected
-        shortcut.stringValue = value.shortcut ?? ""
+        let shortcutTitle = value.shortcut ?? ""
+        if shortcut.stringValue != shortcutTitle {
+            shortcut.stringValue = shortcutTitle
+            if trailingAccessory == .shortcut { needsLayout = true }
+        }
         let title = value.remoteBreadcrumb?.title ?? value.title
         let titleWeight: NSFont.Weight = (selected || value.selected) ? .medium : .regular
-        label.font = .systemFont(ofSize: 13, weight: titleWeight)
-        label.lineBreakMode = .byTruncatingMiddle
+        let font = NSFont.systemFont(ofSize: 13, weight: titleWeight)
+        if label.font != font {
+            label.font = font
+            needsLayout = true
+        }
         icon.customSizing = Self.iconSizing()
         if icon.isHidden { icon.isHidden = false }
-        toolTip = value.toolTip ?? AgentLogoStyle.toolTip(title: title, activity: value.activity)
+        let help = value.toolTip ?? AgentLogoStyle.toolTip(title: title, activity: value.activity)
+        if toolTip != help { toolTip = help }
         icon.configure(controller: tab.controller, icon: value.icon, selected: selected, activity: value.activity)
-        label.stringValue = title
+        if label.stringValue != title { label.stringValue = title }
         applyTheme()
         let badge = AgentStatusBadge.resolve(value.activity)
         hasStatusBadge = badge != nil
-        status.image = badge.flatMap { NSImage(systemSymbolName: $0.symbol, accessibilityDescription: nil) }
-        status.contentTintColor = badge?.color
-        status.toolTip = value.activity.map(AgentLogoStyle.localizedStatus)
+        if badgeSymbol != badge?.symbol {
+            badgeSymbol = badge?.symbol
+            status.image = badgeSymbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+            status.contentTintColor = badge?.color
+        }
+        let statusHelp = value.activity.map(AgentLogoStyle.localizedStatus)
+        if status.toolTip != statusHelp { status.toolTip = statusHelp }
         updateTrailingVisibility()
-        setAccessibilityLabel(value.title)
+        if accessibilityLabel() != value.title { setAccessibilityLabel(value.title) }
     }
 
     @objc private func closeTab() { closeAction?() }

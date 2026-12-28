@@ -354,6 +354,8 @@ struct VerticalNativeTabOutlineTests {
         #expect(!controller.isCommandHeld)
         #expect(cells[0].trailingAccessory == .none)
         #expect(cells[0].trailingSlot.isHidden)
+        #expect(cells[0].trailingSlot.superview == nil)
+        #expect(cells[1].trailingSlot.subviews == [cells[1].status])
         #expect(cells[0].shortcut.isHidden && cells[0].status.isHidden && cells[0].closeButton.isHidden)
         #expect(cells[1].trailingAccessory == .status)
         #expect(!cells[1].status.isHidden && cells[1].shortcut.isHidden && cells[1].closeButton.isHidden)
@@ -367,6 +369,8 @@ struct VerticalNativeTabOutlineTests {
         for cell in cells {
             cell.layoutSubtreeIfNeeded()
             #expect(cell.trailingAccessory == .shortcut)
+            #expect(cell.trailingSlot.subviews == [cell.shortcut])
+            #expect(cell.shortcut.frame.width >= ceil(cell.shortcut.intrinsicContentSize.width))
             #expect(!cell.shortcut.isHidden)
             #expect(cell.status.isHidden)
             #expect(cell.closeButton.isHidden)
@@ -380,6 +384,8 @@ struct VerticalNativeTabOutlineTests {
         rows[1].isHovered = true
         cells[1].layoutSubtreeIfNeeded()
         #expect(cells[1].trailingAccessory == .close)
+        #expect(cells[1].trailingSlot.subviews == [cells[1].closeButton])
+        #expect(cells[1].closeButton.frame == cells[1].trailingSlot.bounds)
         #expect(!cells[1].closeButton.isHidden)
         #expect(!cells[1].closeButton.showsHoverDisc)
         #expect(cells[1].shortcut.isHidden)

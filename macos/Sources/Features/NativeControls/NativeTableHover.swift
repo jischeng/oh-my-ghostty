@@ -139,7 +139,7 @@ class NativeHoverRowView: NSTableRowView {
 
     override var wantsUpdateLayer: Bool { false }
     private let hoverBackground = CAShapeLayer()
-    private let themeObserver = OMGNativeThemeObserver()
+    private var themeObserver: OMGNativeThemeObserver?
     private var hoverBounds: NSRect?
     var cornerRadius: CGFloat { Self.highlightCornerRadius }
     var highlightRect: NSRect {
@@ -158,17 +158,17 @@ class NativeHoverRowView: NSTableRowView {
         wantsLayer = true
         hoverBackground.name = "omg.row.hover"
         layer?.insertSublayer(hoverBackground, at: 0)
-        themeObserver.onChange = { [weak self] _ in self?.updateHoverColor() }
         updateHoverGeometry()
-        updateHoverColor()
         updateHoverVisibility()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); isHovered = false }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        themeObserver.sourceWindow = window
-        updateHoverColor()
+        if let themeObserver {
+            themeObserver.sourceWindow = window
+            updateHoverColor()
+        }
     }
     override func layout() {
         super.layout()
@@ -209,6 +209,15 @@ class NativeHoverRowView: NSTableRowView {
     private func updateHoverVisibility() {
         let hidden = !isHovered || isSelected
         guard hoverBackground.isHidden != hidden else { return }
+        if hidden {
+            themeObserver = nil
+        } else {
+            let observer = OMGNativeThemeObserver()
+            observer.onChange = { [weak self] _ in self?.updateHoverColor() }
+            observer.sourceWindow = window
+            themeObserver = observer
+            updateHoverColor()
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         hoverBackground.isHidden = hidden

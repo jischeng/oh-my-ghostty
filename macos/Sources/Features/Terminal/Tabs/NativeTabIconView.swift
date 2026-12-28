@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 /// Native split composition. Source images are never resized in the shared catalog.
 final class NativeTabIconView: NSView {
@@ -22,28 +23,20 @@ final class NativeTabIconView: NSView {
     private var tracking: NSTrackingArea?
     private var previewTask: Task<Void, Never>?
     private var dismissTask: Task<Void, Never>?
-    private let preview = NSPopover()
+    private lazy var preview: NSPopover = {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = false
+        return popover
+    }()
     private var presentation = TerminalTabIconPresentation(
         parts: [.init(rect: .init(x: 0, y: 0, width: 1, height: 1),
                       icon: .systemSymbol("terminal"), activity: nil, focused: false)], paneCount: 1
     )
-    private var windowObservers: [NSObjectProtocol] = []
+    private var animationObservers: [AnyCancellable] = []
+    private weak var animationWindow: NSWindow?
+    private var hasWorkingParts = false
     override var isFlipped: Bool { true }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        preview.behavior = .transient
-        preview.animates = false
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refreshPresentation),
-            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refreshPresentation),
-            name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    deinit {
-        windowObservers.forEach(NotificationCenter.default.removeObserver)
-        NSWorkspace.shared.notificationCenter.removeObserver(self)
-    }
 
     static func image(_ icon: GhosttyTabIcon) -> NSImage? {
         switch icon {
@@ -56,18 +49,15 @@ final class NativeTabIconView: NSView {
     func configure(controller: TerminalController?, icon: GhosttyTabIcon, selected: Bool, activity: TabActivity?) {
         if self.controller !== controller { closePreview() }
         self.controller = controller
+        let previous = presentation
         presentation = TerminalTabPresentationResolver.iconPresentation(
             controller: controller, icon: icon, selected: selected, activity: activity
         )
-        refreshPresentation()
-    }
-
-    @objc private func refreshPresentation() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let theme = OMGNativeTheme.resolve(for: self)
         let parts = presentation.parts
+        let countChanged = marks.count != parts.count
         while marks.count > parts.count { marks.removeLast().removeFromSuperview() }
         while marks.count < parts.count {
             let image = NSImageView()
@@ -77,19 +67,66 @@ final class NativeTabIconView: NSView {
             addSubview(image)
             marks.append(image)
         }
-        let visible = window.map { $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) } ?? false
+        var geometryChanged = countChanged || customSizing == nil
+        for (index, part) in parts.enumerated() {
+            if countChanged || part.icon != previous.parts[index].icon {
+                marks[index].image = Self.image(part.icon)
+                geometryChanged = true
+            } else if part.rect != previous.parts[index].rect {
+                geometryChanged = true
+            }
+        }
+        if countChanged || previous.paneCount != presentation.paneCount {
+            setAccessibilityLabel(presentation.paneCount > 1 ? "\(presentation.paneCount) Panes" : "Terminal")
+        }
+        updateTints()
+        let wasWorking = hasWorkingParts
+        hasWorkingParts = parts.contains(where: \.isWorking)
+        if hasWorkingParts || wasWorking { syncAnimationWindow() }
+        if geometryChanged { needsLayout = true }
+    }
+
+    private func updateTints() {
+        guard !marks.isEmpty else { return }
+        let theme = OMGNativeTheme.resolve(for: self)
+        for (mark, part) in zip(marks, presentation.parts) {
+            let color = part.color(theme: theme)
+            if mark.contentTintColor != color { mark.contentTintColor = color }
+        }
+    }
+
+    private func syncAnimationWindow() {
+        let target = hasWorkingParts ? window : nil
+        if animationWindow !== target || (target == nil && !animationObservers.isEmpty) {
+            animationWindow = target
+            animationObservers.removeAll()
+            if let target {
+                let center = NotificationCenter.default
+                let workspace = NSWorkspace.shared.notificationCenter
+                animationObservers = [
+                    center.publisher(for: NSWindow.didChangeOcclusionStateNotification, object: target),
+                    center.publisher(for: NSWindow.didMiniaturizeNotification, object: target),
+                    center.publisher(for: NSWindow.didDeminiaturizeNotification, object: target),
+                    center.publisher(for: MissionControlPresentationMonitor.didChangeNotification),
+                    center.publisher(for: MissionControlPresentationMonitor.windowSpaceOrStateDidSettleNotification),
+                    workspace.publisher(for: NSWorkspace.activeSpaceDidChangeNotification),
+                    workspace.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+                ].map { publisher in
+                    publisher.receive(on: RunLoop.main).sink { [weak self] _ in self?.updateBreathing() }
+                }
+            }
+        }
+        updateBreathing()
+    }
+
+    private func updateBreathing() {
+        let visible = animationWindow.map { $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) } ?? false
         let animates = visible && !isHiddenOrHasHiddenAncestor &&
             !MissionControlPresentationMonitor.shared.shouldSuppressBehindWindowBlur(for: window) &&
             !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        for (mark, part) in zip(marks, parts) {
-            mark.image = Self.image(part.icon)
-            mark.contentTintColor = part.color(theme: theme)
-            mark.layer?.borderWidth = 0
+        for (mark, part) in zip(marks, presentation.parts) {
             if let layer = mark.layer { AgentLogoLayerBreath.setRunning(part.isWorking && animates, on: layer) }
         }
-        toolTip = nil
-        setAccessibilityLabel(presentation.paneCount > 1 ? "\(presentation.paneCount) Panes" : "Terminal")
-        needsLayout = true
     }
 
     var isBreathingAnimationRunning: Bool {
@@ -138,7 +175,8 @@ final class NativeTabIconView: NSView {
             } else {
                 markY = area.midY - size / 2
             }
-            mark.frame = CGRect(x: markX, y: markY, width: size, height: size)
+            let frame = CGRect(x: markX, y: markY, width: size, height: size)
+            if mark.frame != frame { mark.frame = frame }
         }
     }
 
@@ -209,7 +247,7 @@ final class NativeTabIconView: NSView {
     }
     override func mouseExited(with event: NSEvent) {
         previewTask?.cancel()
-        scheduleDismiss()
+        if Self.previewOwner === self { scheduleDismiss() }
     }
     private func scheduleDismiss() {
         dismissTask?.cancel()
@@ -223,44 +261,36 @@ final class NativeTabIconView: NSView {
     private func closePreview() {
         previewTask?.cancel()
         dismissTask?.cancel()
+        guard Self.previewOwner === self else { return }
         preview.close()
         preview.contentViewController = nil
-        if Self.previewOwner === self { Self.previewOwner = nil }
+        Self.previewOwner = nil
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        windowObservers.forEach(NotificationCenter.default.removeObserver)
-        windowObservers = []
         if window == nil {
             closePreview()
-            marks.forEach { $0.layer?.removeAllAnimations() }
         } else {
-            for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
-                windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.refreshPresentation() }
-                })
-            }
-            for name in [
-                MissionControlPresentationMonitor.didChangeNotification,
-                MissionControlPresentationMonitor.windowSpaceOrStateDidSettleNotification,
-            ] {
-                windowObservers.append(NotificationCenter.default.addObserver(
-                    forName: name,
-                    object: nil,
-                    queue: .main
-                ) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.refreshPresentation() }
-                })
-            }
-            refreshPresentation()
+            updateTints()
         }
+        if hasWorkingParts { syncAnimationWindow() }
     }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateTints()
+    }
+
     override func viewDidHide() {
         super.viewDidHide()
         closePreview()
-        refreshPresentation()
+        if hasWorkingParts { updateBreathing() }
     }
-    override func viewDidUnhide() { super.viewDidUnhide(); refreshPresentation() }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        if hasWorkingParts { updateBreathing() }
+    }
 }
 
 final class NativeTabPanePreviewController: NSViewController {

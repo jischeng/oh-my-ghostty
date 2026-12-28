@@ -134,7 +134,6 @@ final class VerticalTabSidebarHost {
                     handoffPending = true
                     DispatchQueue.main.async { [weak self] in self?.handoffPending = false }
                 }
-                hostingView.removeFromSuperview()
                 destination.install(hostingView, configuration: content, reusingBacking: canReuseBacking)
             }
             // Reconfigure the existing controller without replacing row/scroll

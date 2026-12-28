@@ -3747,6 +3747,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     // MARK: Vertical Tabs
 
+    private var presentingVerticalTab = false
+
     func selectVerticalTab(_ controller: TerminalController) {
         if workspaceCoordinator.hasNonNativeFullscreen(in: controller.windowSessionID) {
             _ = workspaceCoordinator.selectNonNativeTab(controller)
@@ -3774,6 +3776,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 .map(ObjectIdentifier.init)
             tabLayoutState.anticipateTabSelection(ObjectIdentifier(controller), from: sourceID)
         }
+        let previousPresentation = controller.presentingVerticalTab
+        controller.presentingVerticalTab = tabLayout == .vertical && tabGroup != nil
+        defer { controller.presentingVerticalTab = previousPresentation }
         controller.syncTabPresentationAppearance()
         if let outgoingWindow = tabGroup?.selectedWindow {
             controller.prepareTabPresentation(from: outgoingWindow)
@@ -6520,7 +6525,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         super.windowDidBecomeKey(notification)
         guard !TerminalWorkspacePresentation.isChanging else { return }
         markTabActivated()
-        setupTabObservation()
+        if !presentingVerticalTab { setupTabObservation() }
         self.relabelTabs()
     }
 

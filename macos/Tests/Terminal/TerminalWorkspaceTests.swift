@@ -114,6 +114,32 @@ struct TerminalWorkspaceTests {
         #expect(restored.quickInputPresentation(for: store.defaultID).isPinned)
     }
 
+    @Test func applyingSidebarDefaultsDoesNotCreateAWorkspaceOverride() {
+        let store = TerminalWorkspaceStore(fileURL: nil)
+        let workspace = store.defaultID
+        let inherited = store.presentation(for: workspace)
+        let layout = VerticalTabWindowLayoutState(isSidebarVisible: inherited.sidebarVisible)
+        layout.bindWorkspace(workspace, store: store)
+        var updated = inherited
+        updated.sidebarVisible.toggle()
+        updated.sidebarWidth = 285
+        layout.applySidebarPreferences(updated, availableWidth: 1000)
+        #expect(layout.isSidebarVisible == updated.sidebarVisible)
+        #expect(layout.committedSidebarWidth == 285)
+        #expect(store.snapshot.presentations?[workspace] == nil)
+        store.updatePresentation(for: workspace) { $0 = inherited }
+        #expect(layout.isSidebarVisible == inherited.sidebarVisible)
+        #expect(layout.sidebarWidth == CGFloat(inherited.sidebarWidth))
+        layout.toggleSidebar()
+        layout.updateSidebarWidth(315, availableWidth: 1000, persist: true)
+        let saved = store.presentation(for: workspace)
+        #expect(saved.sidebarVisible == updated.sidebarVisible)
+        #expect(saved.sidebarWidth == 315)
+        layout.applySidebarPreferences(saved, availableWidth: 500)
+        #expect(layout.sidebarWidth == 250)
+        #expect(store.presentation(for: workspace).sidebarWidth == 315)
+    }
+
     @Test func nativeGroupHandoffRestoresWorkspaceLayout() {
         let first = UUID()
         let second = UUID()

@@ -302,17 +302,19 @@ final class VerticalTabWindowLayoutState: ObservableObject {
     }
 
     func applySidebarPreferences(
-        visible: Bool,
-        width proposedWidth: CGFloat,
+        _ presentation: TerminalWorkspaceStore.Presentation,
         availableWidth: CGFloat
     ) {
-        setSidebarVisible(visible)
+        appliedWorkspaceChrome = WorkspaceChrome(presentation)
+        if isSidebarVisible != presentation.sidebarVisible {
+            isSidebarVisible = presentation.sidebarVisible
+        }
         let maximumWidth = min(
             VerticalTabSidebarMetrics.maximumWidth,
             max(VerticalTabSidebarMetrics.minimumWidth, availableWidth * 0.5)
         )
         let width = min(
-            max(proposedWidth, VerticalTabSidebarMetrics.minimumWidth),
+            max(CGFloat(presentation.sidebarWidth), VerticalTabSidebarMetrics.minimumWidth),
             maximumWidth
         )
         resizeWorkItem?.cancel()
@@ -321,7 +323,7 @@ final class VerticalTabWindowLayoutState: ObservableObject {
         sidebarPersistenceWorkItem = nil
         pendingSidebarWidth = nil
         applySidebarWidth(width)
-        committedSidebarWidth = width
+        if committedSidebarWidth != width { committedSidebarWidth = width }
     }
 
     func toggleSidebar() {

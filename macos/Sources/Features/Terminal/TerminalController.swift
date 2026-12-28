@@ -6904,8 +6904,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             changedKey == "tabs.sidebarWidth" {
             let presentation = workspaceCoordinator.store.presentation(for: workspaceID)
             tabLayoutState.applySidebarPreferences(
-                visible: presentation.sidebarVisible,
-                width: CGFloat(presentation.sidebarWidth),
+                presentation,
                 availableWidth: window?.contentLayoutRect.width ?? 960
             )
         }

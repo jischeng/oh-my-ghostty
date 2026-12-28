@@ -909,6 +909,10 @@ struct VerticalTabInboxSidebarTests {
         #expect(abs(row1.titleLabel.frame.maxX - (expectedWidth - 10)) <= 0.5)
         #expect(row1.subtitleLabel.isHidden)
         #expect(row1.remoteCloudView.isHidden)
+        #expect(row1.subtitleLabel.superview == nil)
+        #expect(row1.remoteCloudView.superview == nil)
+        #expect(row1.renamingSpinner.superview == nil)
+        #expect(row1.shortcutLabel.superview == nil)
 
         // Row 2: 2-line 52pt local named session row (Line-1 anchored on midY = 18pt, Line-2 flush-left at x = 10pt on midY = 38pt).
         // In resting state, the single trailing slot shows the 14×14pt status badge centered on the trailing column (midX = width - 19pt).
@@ -930,6 +934,9 @@ struct VerticalTabInboxSidebarTests {
         #expect(abs(row2.titleLabel.frame.midY - 18) <= 0.5)
         #expect(row2.trailingAccessory == .status)
         #expect(!row2.statusView.isHidden)
+        let badge = row2.statusView
+        #expect(badge.superview === row2)
+        #expect(row2.subtitleLabel.superview === row2)
         #expect(row2.shortcutLabel.isHidden)
         #expect(row2.closeButton.isHidden)
         #expect(row2.statusView.frame == NSRect(x: expectedWidth - 26, y: 11, width: 14, height: 14))
@@ -954,6 +961,8 @@ struct VerticalTabInboxSidebarTests {
         #expect(abs(row1.shortcutLabel.frame.midY - 18) <= 0.5)
         #expect(row2.trailingAccessory == .shortcut)
         #expect(!row2.shortcutLabel.isHidden)
+        #expect(row2.shortcutLabel.superview === row2)
+        #expect(badge.superview == nil)
         #expect(row2.statusView.isHidden)
         #expect(abs(row2.shortcutLabel.frame.maxX - (expectedWidth - 10)) <= 0.5)
         #expect(abs(row2.shortcutLabel.frame.midY - 18) <= 0.5)
@@ -988,6 +997,8 @@ struct VerticalTabInboxSidebarTests {
         row2.layoutSubtreeIfNeeded()
         #expect(row1.trailingAccessory == .none)
         #expect(row2.trailingAccessory == .status)
+        #expect(row2.shortcutLabel.superview == nil)
+        #expect(badge.superview === row2)
 
         // Row 3: 2-line 52pt remote SSH named session row (unselected uses .regular, flush-left cloud at x = 10pt before subtitle)
         let row3 = try #require(inbox.rowView(for: controllers[2]))
@@ -1491,6 +1502,7 @@ struct VerticalTabInboxSidebarTests {
         #expect(row.trailingAccessory == .renaming)
         #expect(!row.renamingSpinner.isHidden)
         #expect(row.renamingSpinner.animationRequested)
+        #expect(row.renamingSpinner.superview === row)
         #expect(row.renamingSpinner.style == .spinning)
         #expect(row.renamingSpinner.controlSize == .small)
         #expect(row.renamingSpinner.frame.size == NSSize(width: 12, height: 12))
@@ -1523,6 +1535,7 @@ struct VerticalTabInboxSidebarTests {
         #expect(row.trailingAccessory == .shortcut)
         #expect(row.renamingSpinner.isHidden)
         #expect(!row.renamingSpinner.animationRequested)
+        #expect(row.renamingSpinner.superview == nil)
         #expect(!row.shortcutLabel.isHidden)
 
         // Release `⌘` and hover the row body during manual rename: spinner stays visible!

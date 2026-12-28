@@ -116,6 +116,8 @@ final class NativeInboxSectionHeaderView: NSView {
     }
 
     func configure(id: String, title: String, count: Int?, collapsed: Bool, animated: Bool = false) {
+        guard groupID != id || titleLabel.stringValue != title || isCollapsed != collapsed ||
+              countLabel.isHidden != (count == nil) || countLabel.stringValue != (count.map(String.init) ?? "") else { return }
         groupID = id
         titleLabel.stringValue = title
         if let count {
@@ -163,8 +165,11 @@ final class NativeInboxSectionHeaderView: NSView {
     private func applyTheme() {
         let theme = OMGNativeTheme.resolve(for: self)
         let primaryTint = isHovered ? theme.foreground : theme.secondary
+        let countTint = theme.foreground.withAlphaComponent(0.45)
+        guard titleLabel.textColor != primaryTint || countLabel.textColor != countTint ||
+              chevronLayer.contents == nil else { return }
         titleLabel.textColor = primaryTint
-        countLabel.textColor = theme.foreground.withAlphaComponent(0.45)
+        countLabel.textColor = countTint
         if let base = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 9.5, weight: .semibold)) {
             let tinted = NSImage(size: base.size, flipped: false) { rect in

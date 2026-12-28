@@ -418,13 +418,11 @@ final class NativeInboxViewController: NSViewController {
         guard shouldAnimate else {
             layoutGeneration &+= 1
             for item in planned {
-                item.view.alphaValue = 1
-                if item.view.frame != item.frame {
-                    item.view.frame = item.frame
-                }
-                item.view.layoutSubtreeIfNeeded()
+                if item.view.alphaValue != 1 { item.view.alphaValue = 1 }
+                if item.view.frame != item.frame { item.view.frame = item.frame }
+                if item.view.needsLayout { item.view.layoutSubtreeIfNeeded() }
             }
-            documentView.frame = NSRect(x: 0, y: 0, width: panelWidth, height: targetDocHeight)
+            setDocumentSize(width: panelWidth, height: targetDocHeight)
             if panelWidth > 0 {
                 hasCompletedInitialLayout = true
                 lastLayoutWidth = panelWidth
@@ -449,24 +447,20 @@ final class NativeInboxViewController: NSViewController {
                 if abs(item.view.frame.width - item.frame.width) >= 0.5 {
                     item.view.frame = item.frame
                 }
-                item.view.layoutSubtreeIfNeeded()
+                if item.view.needsLayout { item.view.layoutSubtreeIfNeeded() }
             }
         }
 
-        if !shifting.isEmpty && targetDocHeight < documentView.frame.height {
-            documentView.frame = NSRect(x: 0, y: 0, width: panelWidth, height: documentView.frame.height)
-        } else {
-            documentView.frame = NSRect(x: 0, y: 0, width: panelWidth, height: targetDocHeight)
-        }
+        let height = shifting.isEmpty ? targetDocHeight : max(targetDocHeight, documentView.frame.height)
+        setDocumentSize(width: panelWidth, height: height)
 
         if !shifting.isEmpty {
             layoutGeneration &+= 1
             let generation = layoutGeneration
             animatedLayoutCount += 1
-            let timing = CAMediaTimingFunction(controlPoints: 0.1, 0.9, 0.2, 1.0)
             NSAnimationContext.runAnimationGroup({ context in
                 context.duration = Self.rowMoveAnimationDuration
-                context.timingFunction = timing
+                context.timingFunction = TerminalChromeMotion.timingFunction
                 context.allowsImplicitAnimation = true
                 for item in shifting {
                     item.view.animator().frame = item.frame
@@ -477,12 +471,7 @@ final class NativeInboxViewController: NSViewController {
                     guard let self, self.layoutGeneration == generation else { return }
                     let clipH = self.scrollView.contentView.bounds.height
                     let width = max(self.scrollView.contentView.bounds.width, self.view.bounds.width)
-                    self.documentView.frame = NSRect(
-                        x: 0,
-                        y: 0,
-                        width: width,
-                        height: max(clipH, targetDocHeight)
-                    )
+                    self.setDocumentSize(width: width, height: max(clipH, targetDocHeight))
                     self.refreshPointerHover()
                 }
             })
@@ -498,6 +487,11 @@ final class NativeInboxViewController: NSViewController {
                 }
             }
         }
+    }
+
+    private func setDocumentSize(width: CGFloat, height: CGFloat) {
+        let frame = NSRect(x: 0, y: 0, width: width, height: height)
+        if documentView.frame != frame { documentView.frame = frame }
     }
 
     private func toggleSection(_ groupID: String) {

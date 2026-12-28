@@ -283,12 +283,9 @@ final class NativeInboxRowView: NSView {
             self?.closeAction?()
         }
 
-        for child in [
-            iconView, remoteCloudView, titleLabel, statusView, renamingSpinner,
-            shortcutLabel, closeButton, subtitleCloudView, subtitleLabel,
-        ] {
-            addSubview(child)
-        }
+        addSubview(iconView)
+        addSubview(titleLabel)
+        addSubview(closeButton)
 
         themeObserver.onChange = { [weak self] _ in
             guard let self else { return }
@@ -396,7 +393,10 @@ final class NativeInboxRowView: NSView {
         let displayTitle = value.remoteBreadcrumb?.title ?? value.title
         let titleWeight: NSFont.Weight = (isSelected || value.selected) ? .medium : .regular
         let font = NSFont.systemFont(ofSize: 13, weight: titleWeight)
-        if titleLabel.font != font { titleLabel.font = font }
+        if titleLabel.font != font {
+            titleLabel.font = font
+            needsLayout = true
+        }
         let pathTitle = displayTitle.hasPrefix("~/") || displayTitle.hasPrefix("/")
         let truncation: NSLineBreakMode = showsSubtitle ? .byTruncatingTail
             : pathTitle ? .byTruncatingHead : .byTruncatingMiddle
@@ -405,10 +405,13 @@ final class NativeInboxRowView: NSView {
         if subtitleLabel.stringValue != detail ?? "" { subtitleLabel.stringValue = detail ?? "" }
         let subtitleMode: NSLineBreakMode = subtitleIsRemote ? .byTruncatingMiddle : .byTruncatingHead
         if subtitleLabel.lineBreakMode != subtitleMode { subtitleLabel.lineBreakMode = subtitleMode }
-        if subtitleLabel.isHidden == showsSubtitle { subtitleLabel.isHidden = !showsSubtitle }
-        if subtitleCloudView.isHidden == subtitleIsRemote { subtitleCloudView.isHidden = !subtitleIsRemote }
-        if remoteCloudView.isHidden == showsRemoteCloud { remoteCloudView.isHidden = !showsRemoteCloud }
-        if shortcutLabel.stringValue != value.shortcut ?? "" { shortcutLabel.stringValue = value.shortcut ?? "" }
+        setVisible(showsSubtitle, for: subtitleLabel)
+        setVisible(subtitleIsRemote, for: subtitleCloudView)
+        setVisible(showsRemoteCloud, for: remoteCloudView)
+        if shortcutLabel.stringValue != value.shortcut ?? "" {
+            shortcutLabel.stringValue = value.shortcut ?? ""
+            if trailingAccessory == .shortcut { needsLayout = true }
+        }
         iconView.configure(
             controller: tab.controller,
             icon: value.icon,
@@ -434,7 +437,6 @@ final class NativeInboxRowView: NSView {
 
         applyTheme()
         updateTrailingVisibility()
-        needsLayout = true
         if notifyHeightChange && previousShowsSubtitle != showsSubtitle {
             onHeightPreferenceChange?()
         }
@@ -450,11 +452,22 @@ final class NativeInboxRowView: NSView {
         subtitleCloudView.contentTintColor = theme.secondary
     }
 
+    private func setVisible(_ visible: Bool, for child: NSView) {
+        guard visible != (child.superview != nil) else { return }
+        child.isHidden = !visible
+        if visible {
+            addSubview(child)
+        } else {
+            child.removeFromSuperview()
+        }
+        needsLayout = true
+    }
+
     func updateTrailingVisibility() {
         let controller = configuredTab?.controller
         isRenamingTitle = controller?.isGeneratingTabTitle == true
         isManualRenamingTitle = controller?.isManualRenamingTab == true
-        renamingSpinner.toolTip = ChromeStrings.current.renamingTab
+        if isRenamingTitle { renamingSpinner.toolTip = ChromeStrings.current.renamingTab }
         let next = NativeTabTrailingAccessory.resolve(
             isHovered: isHovered,
             isCloseHovered: closeSlotHovered,
@@ -471,10 +484,10 @@ final class NativeInboxRowView: NSView {
         guard trailingAccessory != next else { return }
         trailingAccessory = next
         closeButton.isHidden = next != .close
-        shortcutLabel.isHidden = next != .shortcut
-        renamingSpinner.isHidden = next != .renaming
+        setVisible(next == .shortcut, for: shortcutLabel)
+        setVisible(next == .renaming, for: renamingSpinner)
         renamingSpinner.setAnimating(next == .renaming)
-        statusView.isHidden = next != .status
+        setVisible(next == .status, for: statusView)
         needsLayout = true
     }
 

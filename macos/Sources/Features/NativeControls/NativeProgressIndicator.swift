@@ -22,19 +22,28 @@ final class NativeProgressIndicator: NSProgressIndicator {
     }
 
     func setAnimating(_ requested: Bool) {
-        animationRequested = requested
+        if animationRequested != requested {
+            animationRequested = requested
+            updateWindowObservations()
+        }
         reconcileAnimation()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        guard animationRequested else { return }
+        updateWindowObservations()
+        reconcileAnimation()
+    }
+
+    private func updateWindowObservations() {
         observations.forEach(NotificationCenter.default.removeObserver)
         observations.removeAll()
         if let workspaceObservation {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceObservation)
             self.workspaceObservation = nil
         }
-        if let window {
+        if animationRequested, let window {
             observations.append(NotificationCenter.default.addObserver(
                 forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
             ) { [weak self] _ in
@@ -61,7 +70,6 @@ final class NativeProgressIndicator: NSProgressIndicator {
                 MainActor.assumeIsolated { self?.reconcileAnimation() }
             }
         }
-        reconcileAnimation()
     }
 
     override func viewDidMoveToSuperview() {
@@ -80,9 +88,12 @@ final class NativeProgressIndicator: NSProgressIndicator {
     }
 
     private func reconcileAnimation() {
-        let visible = window.map { $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) } ?? false
-        let suppress = MissionControlPresentationMonitor.shared.shouldSuppressBehindWindowBlur(for: window)
-        setRunning(animationRequested && visible && !suppress && !isHiddenOrHasHiddenAncestor)
+        guard animationRequested, !isHiddenOrHasHiddenAncestor, let window,
+              window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible) else {
+            setRunning(false)
+            return
+        }
+        setRunning(!MissionControlPresentationMonitor.shared.shouldSuppressBehindWindowBlur(for: window))
     }
 
     private func setRunning(_ running: Bool) {

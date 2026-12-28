@@ -20,7 +20,11 @@ struct NativeProgressIndicatorTests {
         final class Window: NSWindow {
             var exposed = true
             override var isVisible: Bool { true }
-            override var occlusionState: NSWindow.OcclusionState { exposed ? [.visible] : [] }
+            var visibilityChecks = 0
+            override var occlusionState: NSWindow.OcclusionState {
+                visibilityChecks += 1
+                return exposed ? [.visible] : []
+            }
         }
         let window = Window(contentRect: .init(x: 0, y: 0, width: 200, height: 100),
                             styleMask: [.titled], backing: .buffered, defer: false)
@@ -31,11 +35,21 @@ struct NativeProgressIndicatorTests {
         root.addSubview(indicator)
         window.contentView = root
         defer { indicator.setAnimating(false); window.contentView = nil; window.close() }
+        window.visibilityChecks = 0
+        indicator.setAnimating(false)
+        #expect(window.visibilityChecks == 0)
         indicator.setAnimating(true)
         #expect(indicator.animationIsRunning)
         root.isHidden = true
         #expect(indicator.animationRequested && !indicator.animationIsRunning)
+        window.visibilityChecks = 0
+        indicator.setAnimating(true)
+        #expect(window.visibilityChecks == 0)
         root.isHidden = false
+        #expect(indicator.animationIsRunning)
+        indicator.setAnimating(false)
+        #expect(!indicator.animationIsRunning)
+        indicator.setAnimating(true)
         #expect(indicator.animationIsRunning)
         window.exposed = false
         NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)

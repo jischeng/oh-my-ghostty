@@ -334,6 +334,7 @@ struct SessionRuntimeCloseCopy: Equatable {
     let hasOrdinaryOnlyProcess: Bool
     private var quitPolicy: SessionRuntimeQuitPolicy?
     private var quitSessions: [SessionRuntimeQuitSession]?
+    private var deferredPaneIDs = Set<UUID>()
 
     init(
         hasPersistentRuntime: Bool,
@@ -347,7 +348,8 @@ struct SessionRuntimeCloseCopy: Equatable {
         self.hasOrdinaryOnlyProcess = hasOrdinaryProcess
     }
 
-    init(surfaces: [Ghostty.SurfaceView], quitPolicy: SessionRuntimeQuitPolicy? = nil) {
+    init(surfaces: [Ghostty.SurfaceView], quitPolicy: SessionRuntimeQuitPolicy? = nil,
+         records: [SessionRuntimeQuitSession]? = nil, deferred: Set<UUID> = []) {
         hasPersistentRuntime = surfaces.contains { $0.runtimeDescriptor != nil }
         hasOrdinaryProcess = surfaces.contains { $0.runtimeDescriptor == nil }
         hasRuntimeSession = surfaces.contains {
@@ -360,7 +362,8 @@ struct SessionRuntimeCloseCopy: Equatable {
             $0.runtimeDescriptor == nil && $0.runtimeInlineSession == nil
         }
         self.quitPolicy = quitPolicy
-        quitSessions = quitPolicy.map { _ in surfaces.map(SessionRuntimeQuitSession.init) }
+        quitSessions = quitPolicy.map { _ in records ?? surfaces.map(SessionRuntimeQuitSession.init) }
+        deferredPaneIDs = deferred
     }
 
     func tabMessage(retentionMinutes: Double, strings: SettingsStrings) -> String {
@@ -485,7 +488,8 @@ struct SessionRuntimeCloseCopy: Equatable {
 
     func quitMessage(multipleWindows: Bool, strings: SettingsStrings) -> String {
         if let quitPolicy, let quitSessions {
-            return quitPolicy.message(sessions: quitSessions, ordinary: hasOrdinaryProcess, strings: strings)
+            return quitPolicy.message(sessions: quitSessions, ordinary: hasOrdinaryProcess, strings: strings,
+                                      deferred: deferredPaneIDs)
         }
         switch (hasPersistentRuntime, hasOrdinaryProcess) {
         case (true, true):
@@ -807,10 +811,10 @@ final class SessionRuntimeConnections: SessionRuntimeRetrying {
         monitor.start(queue: DispatchQueue(label: "com.oh-my-ghostty.session-network"))
     }
 
-    static func recoverySockets(
+    static func recoveryTargets(
         surfaces: [Ghostty.SurfaceView], foreground: Ghostty.SurfaceView?,
         directSocket: (SessionRuntimeDescriptor) -> URL?
-    ) -> [URL] {
+    ) -> [(surface: Ghostty.SurfaceView, socket: URL)] {
         var seen = Set<URL>()
         let ordered = [foreground].compactMap { $0 } + surfaces.filter { $0 !== foreground }
         return ordered.compactMap { surface in
@@ -825,7 +829,7 @@ final class SessionRuntimeConnections: SessionRuntimeRetrying {
                 socket = directSocket(descriptor)
             }
             guard let socket, seen.insert(socket).inserted else { return nil }
-            return socket
+            return (surface, socket)
         }
     }
 
@@ -834,22 +838,24 @@ final class SessionRuntimeConnections: SessionRuntimeRetrying {
         recoveryTask?.cancel()
         recoveryTask = Task { @MainActor [weak self] in
             do {
-                try await Task.sleep(for: .milliseconds(350))
-                guard let self, self.lastPath?.status != .unsatisfied else { return }
-                let controllers = TerminalWorkspaceCoordinator.shared.liveControllers
-                let foreground = (NSApp.keyWindow?.windowController as? TerminalController)?.focusedSurface
-                let surfaces = controllers.flatMap { Array($0.surfaceTree) }
-                let sockets = Self.recoverySockets(surfaces: surfaces, foreground: foreground) {
-                    self.relays[$0.identity]?.socket
-                }
-                for socket in sockets {
-                    try Task.checkCancellation()
-                    let stillDisconnected = Self.recoverySockets(surfaces: surfaces, foreground: nil) {
-                        self.relays[$0.identity]?.socket
-                    }.contains(socket)
-                    guard stillDisconnected else { continue }
-                    try? self.launchRetryRequest(socket: socket, interactive: false)
-                    try await Task.sleep(for: .milliseconds(150))
+                var attempted = Set<URL>()
+                for delay in [350, 2500] {
+                    try await Task.sleep(for: .milliseconds(delay))
+                    guard let self, self.lastPath?.status == .satisfied else { return }
+                    let controllers = TerminalWorkspaceCoordinator.shared.liveControllers
+                    let foreground = (NSApp.keyWindow?.windowController as? TerminalController)?.focusedSurface
+                    let surfaces = controllers.flatMap { Array($0.surfaceTree) }
+                    let lookup: (SessionRuntimeDescriptor) -> URL? = { self.relays[$0.identity]?.socket }
+                    let targets = Self.recoveryTargets(surfaces: surfaces, foreground: foreground, directSocket: lookup)
+                    for (surface, socket) in targets where !attempted.contains(socket) {
+                        try Task.checkCancellation()
+                        guard surface.window != nil, Self.recoveryTargets(
+                            surfaces: [surface], foreground: nil, directSocket: lookup
+                        ).first?.socket == socket else { continue }
+                        attempted.insert(socket)
+                        try? self.launchRetryRequest(socket: socket, interactive: false)
+                        try await Task.sleep(for: .milliseconds(150))
+                    }
                 }
             } catch {}
         }

@@ -110,6 +110,14 @@ is retained, the checkpoint targets the original remote UUID and descriptor.
 The saved tab and split layout stay intact. These settings add no plugin
 permission, executable loading, or new daemon protocol capability.
 
+Managed inline SSH panes may also carry an optional checkpoint-only
+`inlineTarget` (boot ID, remote pane UUID and descriptor). On a different
+local boot, Restore Sessions maps focus and Quick Input to the original
+remote pane with `attachOnlyOnRestore` set. Same-boot recovery still checks
+the live viewer, and Restore Tabs discards the target. The private viewer
+record and its `omg-inline-state` notification now cover reconnect and
+authentication waits as well as session loss; neither is a plugin API.
+
 On macOS the local relay starts `omgd host-local` through a `gui/<uid>` launchd
 job (`AbandonProcessGroup`, no `KeepAlive`, `AssociatedBundleIdentifiers` set to
 the enclosing OMG bundle). When running inside an OMG `.app` bundle, the job

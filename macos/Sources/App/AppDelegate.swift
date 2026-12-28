@@ -1760,8 +1760,7 @@ extension AppDelegate {
 
         if controllersNeedConfirmation.count == 1 {
             let controller = controllersNeedConfirmation[0]
-            let closeCopy = SessionRuntimeCloseCopy(surfaces: SessionRuntimeQuit.shared.surfaces(),
-                quitPolicy: OhMyGhosttySettings.shared.runtimeQuitPolicy)
+            let closeCopy = SessionRuntimeQuit.shared.confirmation()
             let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
             Task {
                 let response = await controller.confirmCloseAsync(
@@ -1781,10 +1780,7 @@ extension AppDelegate {
 
             return .terminateLater
         } else {
-            let closeCopy = SessionRuntimeCloseCopy(
-                surfaces: SessionRuntimeQuit.shared.surfaces(),
-                quitPolicy: OhMyGhosttySettings.shared.runtimeQuitPolicy
-            )
+            let closeCopy = SessionRuntimeQuit.shared.confirmation()
             let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
             let alert = NSAlert.reviewWindowsAlert(
                 messageText: "You have \(controllersNeedConfirmation.count) windows with running processes. Do you want to review these windows before quitting?",

@@ -215,6 +215,9 @@ final class SessionRuntimeDeferredCloseRegistry {
     private var pending: [UUID: Pending] = [:]
 
     var pendingCount: Int { pending.count }
+    var pendingPaneIDs: Set<UUID> {
+        Set(pending.values.flatMap { $0.requests.map(\.pane) })
+    }
 
     func register(
         requests: [SessionRuntimeCloseRequest],

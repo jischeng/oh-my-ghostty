@@ -460,9 +460,10 @@ struct SessionRuntimeConnectionTests {
             helperPID: getpid(), bootID: try #require(SessionRuntimeInlineSession.currentBootID)
         )
         views[4].inlineRuntimeConnectionState = .reconnecting(attempt: 3, retryInMilliseconds: 1000)
-        let sockets = SessionRuntimeConnections.recoverySockets(surfaces: views, foreground: views[4]) { _ in direct }
-        #expect(sockets == [inline, direct])
-        #expect(SessionRuntimeConnections.recoverySockets(
+        let targets = SessionRuntimeConnections.recoveryTargets(surfaces: views, foreground: views[4]) { _ in direct }
+        #expect(targets.map(\.socket) == [inline, direct])
+        #expect(targets.first?.surface === views[4])
+        #expect(SessionRuntimeConnections.recoveryTargets(
             surfaces: [views[2], views[3]], foreground: nil, directSocket: { _ in direct }
         ).isEmpty)
     }

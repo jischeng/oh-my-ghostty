@@ -139,6 +139,38 @@ struct SessionRuntimeQuitTests {
         #expect(exited.paneIDs == [surface.id])
     }
 
+    @Test func inlineSplitWithSharedLocalDirectoryRestoresEachRemoteIndependently() throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let app = try #require(fixture.app.app)
+        var config = Ghostty.SurfaceConfiguration()
+        config.command = "/bin/sleep 60"
+        config.workingDirectory = "/tmp"
+        let surfaces = (0..<2).map { _ in Ghostty.SurfaceView(app, baseConfig: config) }
+        let tree = SplitTree<Ghostty.SurfaceView>(root: .split(.init(
+            direction: .horizontal, ratio: 0.5, left: .leaf(view: surfaces[0]), right: .leaf(view: surfaces[1])
+        )), zoomed: nil)
+        let tab = TerminalController(fixture.app, withSurfaceTree: tree, workspaceCoordinator: fixture.coordinator)
+        fixture.controllers.append(tab)
+        let remote = try descriptor(local: false)
+        let local = try descriptor(local: true)
+        var remoteIDs: [UUID] = []
+        for (index, surface) in surfaces.enumerated() {
+            surface.runtimeDescriptor = local
+            var viewer = inline(surface.id, descriptor: remote)
+            viewer.workingDirectory = "/srv/work-\(index)"
+            surface.runtimeInlineSession = viewer
+            remoteIDs.append(viewer.pane)
+        }
+        tab.focusedSurface = surfaces[1]
+        let data = try JSONEncoder().encode(TerminalWorkspaceSessionState(tab))
+        var checkpoint = try JSONDecoder().decode(TerminalWorkspaceSessionState.self, from: data)
+        checkpoint.restoreInlineTargets(currentBoot: UUID())
+        #expect(checkpoint.paneIDs == remoteIDs)
+        #expect(checkpoint.focusedSurface == remoteIDs[1].uuidString)
+        #expect(checkpoint.surfaceTree.root?.panes.compactMap(\.pwd) == ["/srv/work-0", "/srv/work-1"])
+    }
+
     @Test func checkpointReplacesClosedIdentityAndUpdatesFocus() throws {
         let fixture = try TerminalWorkspaceRefactorTests.Fixture()
         defer { fixture.close() }
@@ -240,6 +272,11 @@ struct SessionRuntimeQuitTests {
         let message = repeated.quitMessage(multipleWindows: true, strings: strings)
         #expect(message.contains("1 × 本地会话"))
         #expect(message.contains("1 × SSH 会话"))
+        let held = SessionRuntimeCloseCopy(surfaces: [surface], quitPolicy: .init(), deferred: [surface.id])
+        let pending = held.quitMessage(multipleWindows: true, strings: strings)
+        #expect(!pending.contains("本地会话会在后台继续"))
+        #expect(pending.contains("1 × 仅为撤销暂留"))
+        #expect(pending.contains("1 × SSH 会话"))
         #expect(copy.windowMessage(allWindows: false, strings: strings).contains("持久会话会在后台继续"))
     }
 

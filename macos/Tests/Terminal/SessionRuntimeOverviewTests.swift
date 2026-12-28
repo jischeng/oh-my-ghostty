@@ -161,6 +161,19 @@ struct SessionRuntimeOverviewTests {
         controller.openSelected()
         #expect(openedCalls.count == 1)
         #expect(openedCalls.first?.0.id == "44444444-4444-4444-8444-444444444444")
+        let entry = decoded.sessions[0]
+        let held = SessionRuntimeCloseRequest(pane: try #require(entry.session.paneID), descriptor: newerLocal)
+        let registry = SessionRuntimeDeferredCloseRegistry.shared
+        let token = registry.register(requests: [held, held], surfaces: [])
+        defer { _ = registry.take(token) }
+        #expect(controller.pendingStatus(for: entry) != nil)
+        controller.selectRow(0)
+        #expect(!controller.isOpenButtonEnabled)
+        #expect(controller.selectedCloseRequest == nil)
+        controller.openSelected()
+        #expect(openedCalls.count == 1)
+        _ = registry.take(token)
+        #expect(controller.pendingStatus(for: entry) == nil)
         #expect(openedCalls.first?.1 == SessionRuntimeDescriptor(
             connection: nil,
             revision: "rev-2026-old",

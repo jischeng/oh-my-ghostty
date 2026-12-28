@@ -116,7 +116,10 @@ previous workspace. Legacy checkpoints migrate each saved native group to an
 independent window identity; unrelated parked groups are not guessed to share
 one window. The oldest records without any group field fall back to one group
 per workspace. Startup validates pure session data and all ownership references
-before creating surfaces, then assembles groups before showing selected tabs.
+before creating surfaces. With Restore Sessions, a single window with more
+than eight tabs restores its current workspace first. Parked tabs remain in
+the checkpoint and are mounted in pairs after presentation. Switching to
+another workspace loads its remaining tabs on demand.
 Quit freezes workspace metadata before window teardown begins. A damaged latest
 generation falls back to `state.json.previous`; an empty or unusable legacy
 checkpoint does not suppress AppKit restoration. Unknown legacy workspace IDs
@@ -139,6 +142,13 @@ Without a named-workspace checkpoint, legacy recovery follows **Settings > Sessi
 Restarting the application does not preserve arbitrary running processes. Agent
 resume requires a supported exact conversation descriptor. SSH reconnect and
 remote process persistence retain their existing limitations.
+
+For managed inline SSH, new checkpoints record a separate remote target for
+each pane. After a Mac reboot, Restore Sessions attaches to that exact remote
+session instead of starting a shell in the local carrier's directory. A lost
+remote session requires explicit recovery. A same-boot relaunch still checks
+the live viewer. Older checkpoints without a target cannot recover a remote
+identity from a directory name.
 
 The checkpoint lives inside the channel-specific Application Support directory
 (`OMG` or `OMG Dev`). The directory uses mode 0700 and checkpoint files use mode

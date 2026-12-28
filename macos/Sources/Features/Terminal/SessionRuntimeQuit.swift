@@ -9,12 +9,13 @@ struct SessionRuntimeQuitPolicy: Equatable {
         descriptor.isLocal ? keepLocal : keepSSH
     }
 
-    func message(sessions: [SessionRuntimeQuitSession], ordinary: Bool, strings: SettingsStrings) -> String {
+    func message(sessions: [SessionRuntimeQuitSession], ordinary: Bool, strings: SettingsStrings,
+                 deferred: Set<UUID> = []) -> String {
         var lines: [String] = []
-        let local = Set(sessions.filter { $0.descriptor?.isLocal == true }.map(\.pane))
+        let local = Set(sessions.filter { $0.descriptor?.isLocal == true }.map(\.pane)).subtracting(deferred)
         let remote = Set(sessions.compactMap { session in
             session.inline?.pane ?? (session.descriptor?.isLocal == false ? session.pane : nil)
-        })
+        }).subtracting(deferred)
         if !local.isEmpty {
             lines.append("\(local.count) × " + (keepLocal
                 ? strings.t("Local sessions will continue in the background.", "本地会话会在后台继续运行。")
@@ -25,6 +26,11 @@ struct SessionRuntimeQuitPolicy: Equatable {
                 ? strings.t("SSH sessions will continue on their hosts.", "SSH 会话会在远端继续运行。")
                 : strings.t("SSH session termination will be requested; unconfirmed closes are retained for retry.",
                             "退出时请求结束 SSH 会话；未确认的关闭请求会保留并重试。")))
+        }
+        if !deferred.isEmpty {
+            lines.append("\(deferred.count) × " + strings.t(
+                "Sessions kept for Undo will be marked for closure on quit.",
+                "仅为撤销暂留的会话，退出时会请求结束。"))
         }
         if ordinary {
             lines.append(strings.t("Ordinary terminal processes will be terminated.", "普通终端进程将被终止。"))
@@ -103,10 +109,16 @@ final class SessionRuntimeQuit {
     static let shared = SessionRuntimeQuit()
     private var operation: Task<Bool, Never>?
 
-    private func sessions() -> [SessionRuntimeQuitSession] {
+    func confirmation() -> SessionRuntimeCloseCopy {
+        let live = surfaces()
+        return SessionRuntimeCloseCopy(surfaces: live, quitPolicy: OhMyGhosttySettings.shared.runtimeQuitPolicy,
+            records: sessions(live), deferred: SessionRuntimeDeferredCloseRegistry.shared.pendingPaneIDs)
+    }
+
+    private func sessions(_ live: [Ghostty.SurfaceView]? = nil) -> [SessionRuntimeQuitSession] {
         var records = Dictionary(uniqueKeysWithValues:
             TerminalWorkspaceSessionStore.shared.runtimeQuitSessions.map { ($0.pane, $0) })
-        for surface in surfaces() { records[surface.id] = SessionRuntimeQuitSession(surface) }
+        for surface in live ?? surfaces() { records[surface.id] = SessionRuntimeQuitSession(surface) }
         return Array(records.values)
     }
 

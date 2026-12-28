@@ -219,8 +219,7 @@ final class OverviewController: NSViewController, NSTableViewDataSource, NSTable
         close.isEnabled = model.canCloseAll
         endSelected.isEnabled = selectedCloseRequest != nil
         refresh.isEnabled = !model.busy
-        open.isEnabled = !model.busy && model.report.sessions.indices.contains(table.selectedRow) &&
-            model.report.sessions[table.selectedRow].isAttachable
+        open.isEnabled = canOpenSelected
         let failures = model.report.errors.map { "\($0.host): \($0.message)" }
         status.stringValue = model.busy ? strings.t("Loading…", "正在查询…") :
             model.error ?? (!failures.isEmpty ? strings.t("Some hosts are unavailable. No bulk close is available.", "部分主机无法查询，暂不能全部关闭。") :
@@ -235,6 +234,7 @@ final class OverviewController: NSViewController, NSTableViewDataSource, NSTable
         case "host": return entry.host == "This Mac" ? strings.t("This Mac", "本机") : entry.host
         case "id": return String(session.id.prefix(8))
         case "state":
+            if let pending = pendingStatus(for: entry) { return pending }
             return session.statusLabel(
                 using: .init(language: OhMyGhosttySettings.shared.language),
                 isLocalEndpoint: entry.isLocalEndpoint
@@ -245,10 +245,24 @@ final class OverviewController: NSViewController, NSTableViewDataSource, NSTable
         default: return nil
         }
     }
+    func pendingStatus(for entry: SessionRuntimeOverviewEntry) -> String? {
+        guard let pane = entry.session.paneID else { return nil }
+        if SessionRuntimeCloseQueue.shared.requests.contains(where: { $0.pane == pane }) {
+            return strings.t("Ending…", "正在结束…")
+        }
+        if SessionRuntimeDeferredCloseRegistry.shared.pendingPaneIDs.contains(pane) {
+            return strings.t("Held for Undo", "撤销暂留")
+        }
+        return nil
+    }
+    private var canOpenSelected: Bool {
+        guard !model.busy, model.report.sessions.indices.contains(table.selectedRow) else { return false }
+        let entry = model.report.sessions[table.selectedRow]
+        return entry.isAttachable && pendingStatus(for: entry) == nil
+    }
     func tableViewSelectionDidChange(_ notification: Notification) {
         endSelected.isEnabled = selectedCloseRequest != nil
-        open.isEnabled = !model.busy && model.report.sessions.indices.contains(table.selectedRow) &&
-            model.report.sessions[table.selectedRow].isAttachable
+        open.isEnabled = canOpenSelected
     }
     var isOpenButtonEnabled: Bool { open.isEnabled }
     func selectRow(_ row: Int) {
@@ -257,11 +271,10 @@ final class OverviewController: NSViewController, NSTableViewDataSource, NSTable
         } else {
             table.deselectAll(nil)
         }
-        open.isEnabled = !model.busy && model.report.sessions.indices.contains(table.selectedRow) &&
-            model.report.sessions[table.selectedRow].isAttachable
+        open.isEnabled = canOpenSelected
     }
     func openSelected() {
-        guard model.report.sessions.indices.contains(table.selectedRow) else { return }
+        guard canOpenSelected else { return }
         let entry = model.report.sessions[table.selectedRow]
         guard let descriptor = entry.resolvedDescriptor(in: catalog.endpoints, policy: policyProvider()) else { return }
         do { try openHandler(entry.session, descriptor) } catch {
@@ -273,7 +286,7 @@ final class OverviewController: NSViewController, NSTableViewDataSource, NSTable
         let entry = model.report.sessions[table.selectedRow]
         guard entry.isClosable, let pane = entry.session.paneID,
               let descriptor = entry.resolvedDescriptor(in: catalog.endpoints, policy: policyProvider()),
-              !SessionRuntimeCloseQueue.shared.requests.contains(where: { $0.pane == pane }) else { return nil }
+              pendingStatus(for: entry) == nil else { return nil }
         return .init(pane: pane, descriptor: descriptor)
     }
 
@@ -293,6 +306,7 @@ final class OverviewController: NSViewController, NSTableViewDataSource, NSTable
                   self.model.report.sessions[self.table.selectedRow].session.generation == entry.session.generation else { return }
             do {
                 try SessionRuntimeCloseQueue.shared.enqueue([request])
+                SessionRuntimeCloseQueue.shared.retry()
                 self.endSelected.isEnabled = false
                 self.model.refresh()
             } catch {

@@ -1,4 +1,5 @@
 import AppKit
+import IOSurface
 import Testing
 @testable import Ghostty
 
@@ -12,6 +13,41 @@ struct VerticalNativeTabOutlineDesktopTests {
     @Test func nativeDragCommitsAndCancelsWithoutChangingSelection() async throws {
         try #require(CGPreflightPostEventAccess(), "Real drag tests require permission to post system mouse events")
         try await exerciseOutline(includeDrag: true)
+    }
+
+    @Test func coldSelectionWakesOnlyThePresentedPaneWithoutAnOcclusionBounce() async throws {
+        try await withTabs(count: 3) { controllers, _, _, group in
+            let first = controllers[0]
+            let incoming = controllers[1]
+            let hidden = try #require(controllers[2].surfaceTree.first)
+            let pane = try #require(incoming.surfaceTree.first)
+            let layer = try #require(pane.layer)
+            try await waitForAppKit { first.isControllerPresentingSurfaces && !pane.isWindowVisible }
+            let placeholder = try #require(IOSurface(properties: [
+                .width: 1, .height: 1, .bytesPerElement: 4, .bytesPerRow: 4, .allocSize: 4
+            ]))
+            layer.contents = placeholder
+            let updates = pane.occlusionUpdateCount
+            let monitor = MissionControlPresentationMonitor.shared
+            let previous = monitor.overrideForTesting
+            defer { monitor.overrideForTesting = previous }
+            monitor.overrideForTesting = true
+            incoming.resumeHibernatedPanesForSelection(in: group)
+            #expect(pane.occlusionUpdateCount == updates)
+            monitor.overrideForTesting = false
+            first.selectVerticalTab(incoming)
+            #expect(group.selectedWindow === incoming.window)
+            #expect(pane.lastSentCoreOcclusionState == true)
+            #expect(pane.lastSentCoreHibernationEligible == false)
+            #expect((layer.contents as? IOSurface)?.width ?? 0 > 1)
+            #expect(hidden.lastSentCoreOcclusionState == false)
+            try await waitForAppKit { incoming.isControllerPresentingSurfaces }
+            #expect(pane.occlusionUpdateCount == updates + 1)
+            incoming.selectVerticalTab(first)
+            #expect(pane.lastSentCoreOcclusionState == false)
+            #expect(pane.lastSentCoreHibernationEligible == true)
+            #expect(hidden.lastSentCoreOcclusionState == false)
+        }
     }
 
     @Test func switchingBackToASplitTabRestoresTheLastPane() async throws {

@@ -4,6 +4,39 @@ import IOSurface
 import SwiftUI
 
 extension TerminalController {
+    func resumeHibernatedPanesForSelection(in group: NSWindowTabGroup?) {
+        guard let window, let group, window.tabGroup === group,
+              let outgoing = group.selectedWindow, outgoing !== window,
+              let source = outgoing.windowController as? TerminalController,
+              source.isControllerPresentingSurfaces,
+              isAvailableForWorkspace, !workspacePresentationIsParked,
+              !window.isMiniaturized, !NSApp.isHidden else { return }
+        for pane in surfaceTree where pane.window === window && !pane.isHiddenOrHasHiddenAncestor {
+            if let image = pane.layer?.contents as? IOSurface, image.width > 1, image.height > 1 { continue }
+            guard Self.evaluateSurfaceVisibility(
+                viewID: pane.id,
+                isControllerPresenting: true,
+                zoomedNode: surfaceTree.zoomed,
+                editorWorkspaceStore: editorWorkspaceStore
+            ) else { continue }
+            pane.updateSurfaceOcclusion(visible: true, hibernationEligible: false)
+        }
+    }
+
+    func reconcileTabSelectionOcclusion(inheritingVisibility: Bool) {
+        guard inheritingVisibility, surfaceTree.contains(where: \.isWindowVisible),
+              let window, window.isKeyWindow, window.isOnActiveSpace,
+              window.tabGroup?.isOverviewVisible != true, !MissionControlPresentationMonitor.shared.isMissionControlActive,
+              isControllerRetainingPresentedSurfaces, !window.occlusionState.contains(.visible) else {
+            syncSurfaceTreeOcclusionState()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, !isControllerPresentingSurfaces else { return }
+            syncSurfaceTreeOcclusionState()
+        }
+    }
+
     /// Native fullscreen attachment and SwiftUI container registration finish
     /// on subsequent run-loop turns. Repair only the still-selected live pane;
     /// a rapid second switch or a user tab selection supersedes this work.

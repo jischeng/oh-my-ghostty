@@ -417,7 +417,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             let wasSelected = oldValue == nil || oldValue == ownID
             let isSelected = selectedTabID == nil || selectedTabID == ownID
             if wasSelected != isSelected {
-                syncSurfaceTreeOcclusionState()
+                reconcileTabSelectionOcclusion(inheritingVisibility: isSelected && presentingVerticalTab)
             }
         }
     }
@@ -3780,6 +3780,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let previousPresentation = controller.presentingVerticalTab
         controller.presentingVerticalTab = tabLayout == .vertical && tabGroup != nil
         defer { controller.presentingVerticalTab = previousPresentation }
+        if controller.presentingVerticalTab { controller.resumeHibernatedPanesForSelection(in: tabGroup) }
         let syncOnceVisible = !targetWindow.isVisible
         if !syncOnceVisible { controller.syncTabPresentationAppearance() }
         if let outgoingWindow = tabGroup?.selectedWindow {
@@ -3788,6 +3789,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             controller.prepareLeadingSidebarForPresentation(in: tabGroup)
         }
         if let tabGroup, !tabGroup.selectWindowSafely(targetWindow) {
+            controller.syncSurfaceTreeOcclusionState()
             tabLayoutState.cancelPendingTabSelection(ObjectIdentifier(controller))
             Self.refreshTabs(in: tabGroup)
             return

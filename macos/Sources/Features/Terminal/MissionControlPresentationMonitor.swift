@@ -353,7 +353,13 @@ final class MissionControlPresentationMonitor: ObservableObject {
         guard window.isVisible else {
             return false
         }
-        if window.tabGroup?.isOverviewVisible == true {
+        let group: NSWindowTabGroup?
+        if let terminal = window as? TerminalWindow {
+            group = terminal.terminalController?.tabLayoutState.nativeTabGroup
+        } else {
+            group = window.tabGroup
+        }
+        if group?.isOverviewVisible == true {
             return true
         }
         return !window.isOnActiveSpace

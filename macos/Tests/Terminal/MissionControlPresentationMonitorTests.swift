@@ -6,6 +6,29 @@ import Testing
 
 @MainActor
 struct MissionControlPresentationMonitorTests {
+    @Test func terminalPresentationCheckDoesNotCreateAnAppKitTabGroup() {
+        final class Window: TerminalWindow {
+            var groupReads = 0
+            var activeSpace = true
+            override var isVisible: Bool { true }
+            override var isOnActiveSpace: Bool { activeSpace }
+            override var tabGroup: NSWindowTabGroup? {
+                groupReads += 1
+                return nil
+            }
+        }
+        let monitor = MissionControlPresentationMonitor(enableEventMonitors: false)
+        let window = Window(contentRect: NSRect(x: 0, y: 0, width: 220, height: 140),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.groupReads = 0
+        #expect(!monitor.shouldSuppressBehindWindowBlur(for: window))
+        window.activeSpace = false
+        #expect(monitor.shouldSuppressBehindWindowBlur(for: window))
+        #expect(window.groupReads == 0)
+    }
+
     @Test
     func classifierMatchesLocalizedDockExposeAndStackedDualMonitorSpacesStripWhileIgnoringControlCenter() {
         // Primary 1920x1080 at AppKit (0, 0) -> Quartz (0, 0, 1920, 1080);

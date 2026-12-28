@@ -481,7 +481,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
     var quickInputSubmissionTasks: [UUID: Task<Void, Never>] = [:]
     var quickInputAutomaticTasks: [UUID: Task<Void, Never>] = [:]
-    private var quickInputEventMonitor: Any?
+    private static let quickInputEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        let owner = (event.window ?? NSApp.keyWindow)?.windowController as? TerminalController
+        return TerminalController.routeMonitoredKeyEvent(event, handler: owner?.handleQuickInputKeyEvent)
+    }
     private var quickInputSecureInputCancellable: AnyCancellable?
     var quickInputLastTerminalSurfaceID: UUID?
     var agentResumeContextIDs: [UUID: String] = [:]
@@ -511,6 +514,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
 
     private var agentProcessPollCancellable: AnyCancellable?
+    private var lastParkedProcessPoll: TimeInterval = 0
     private var observedForegroundProcessIDs: [UUID: Int] = [:]
     private var observedSSHReconnectProcessIDs: [UUID: Int] = [:]
     private var detectedSSHReconnectProcessIDs: [UUID: Int] = [:]
@@ -812,11 +816,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             name: .ghosttyCloseWindow,
             object: nil
         )
-        quickInputEventMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.keyDown]
-        ) { [weak self] event in
-            Self.routeMonitoredKeyEvent(event, handler: self?.handleQuickInputKeyEvent)
-        }
+        _ = Self.quickInputEventMonitor
         quickInputSecureInputCancellable = SecureInput.shared.$enabled
             .dropFirst()
             .filter { !$0 }
@@ -828,7 +828,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         startAgentProcessPolling()
         startAgentConversationTitleTracking()
         workspaceCoordinator.register(self)
-        DispatchQueue.main.async { [weak self] in self?.workspaceCoordinator.sessions.capture() }
+        workspaceCoordinator.sessions.scheduleCapture()
     }
 
     required init?(coder: NSCoder) {
@@ -849,9 +849,6 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         for task in quickInputSubmissionTasks.values { task.cancel() }
         for task in quickInputAutomaticTasks.values { task.cancel() }
         for task in remoteConversationDiscoveryTasks.values { task.cancel() }
-        if let quickInputEventMonitor {
-            NSEvent.removeMonitor(quickInputEventMonitor)
-        }
 
         // Remove all of our notificationcenter subscriptions
         let center = NotificationCenter.default
@@ -1383,15 +1380,17 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
     }
 
+    private static let processPoll = Timer.publish(every: 1, on: .main, in: .common).autoconnect().share()
+
     private func startAgentProcessPolling() {
-        agentProcessPollCancellable = Timer.publish(
-            every: 1,
-            on: .main,
-            in: .common
-        ).autoconnect().sink { [weak self] _ in
-            self?.pollSSHReconnectProcesses()
-            self?.pollLocalAgentProcesses()
-            self?.pollHermesPanes()
+        agentProcessPollCancellable = Self.processPoll.sink { [weak self] _ in
+            guard let self, !self.tabPresentationIsClosing, !self.workspaceCoordinator.isTerminating else { return }
+            self.pollSSHReconnectProcesses()
+            let now = ProcessInfo.processInfo.systemUptime
+            if self.workspacePresentationIsParked, now - self.lastParkedProcessPoll < 4 { return }
+            self.lastParkedProcessPoll = now
+            self.pollLocalAgentProcesses()
+            self.pollHermesPanes()
         }
     }
 

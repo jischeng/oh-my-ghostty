@@ -50,6 +50,39 @@ struct VerticalNativeTabOutlineDesktopTests {
         }
     }
 
+    @Test func rapidSwitchesLeaveKeyboardNavigationInTheSelectedWindow() async throws {
+        try await withTabs(count: 3) { controllers, host, outline, group in
+            let first = controllers[0]
+            for index in [1, 2, 0, 2, 1, 0] {
+                first.selectVerticalTab(controllers[index])
+                #expect(host.window === controllers[index].window)
+            }
+            let window = try #require(first.window)
+            try await waitForAppKit { window.isKeyWindow && window.firstResponder === first.focusedSurface }
+            #expect(window.makeFirstResponder(outline))
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(window.firstResponder === outline)
+            let arrow = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}",
+                isARepeat: false, keyCode: 125
+            ))
+            let row = outline.selectedRow + 1
+            let next = try #require((outline.item(atRow: row) as? NativeTabNode)?.tab?.controller)
+            let destination = try #require(next.window)
+            #expect(destination !== window)
+            outline.keyDown(with: arrow)
+            try await waitForAppKit { group.selectedWindow === destination && destination.firstResponder === outline }
+            #expect(outline.window === destination)
+            #expect(outline.nextValidKeyView?.window === destination)
+            next.selectVerticalTab(first)
+            try await waitForAppKit { window.firstResponder === first.focusedSurface }
+            #expect(window.isKeyWindow)
+            #expect(host.window === window)
+        }
+    }
+
     @Test func switchingBackToASplitTabRestoresTheLastPane() async throws {
         try await withTabs(count: 2) { controllers, host, outline, group in
             let split = controllers[0]

@@ -3733,7 +3733,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     // MARK: Vertical Tabs
 
-    private var presentingVerticalTab = false
+    private(set) var presentingVerticalTab = false
 
     func selectVerticalTab(_ controller: TerminalController) {
         if workspaceCoordinator.hasNonNativeFullscreen(in: controller.windowSessionID) {

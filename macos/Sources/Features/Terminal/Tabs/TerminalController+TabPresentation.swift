@@ -191,6 +191,22 @@ extension TerminalController {
         )
     }
 
+    private func canReuseTabGeometry(in target: NSWindow, replacing outgoing: NSWindow) -> Bool {
+        guard presentingVerticalTab, !target.styleMask.contains(.fullScreen),
+              !target.inLiveResize, !outgoing.inLiveResize,
+              target.frame == outgoing.frame, target.backingScaleFactor == outgoing.backingScaleFactor,
+              let content = target.contentView, !content.bounds.isEmpty,
+              content.bounds.size == outgoing.contentView?.bounds.size,
+              target.contentLayoutRect.size == outgoing.contentLayoutRect.size,
+              surfaceTree.first != nil else { return false }
+        return surfaceTree.allSatisfy { pane in
+            guard pane.window === target, let layer = pane.layer,
+                  let image = layer.contents as? IOSurface, image.width > 1, image.height > 1 else { return false }
+            return image.width == Int((layer.bounds.width * layer.contentsScale).rounded(.down)) &&
+                image.height == Int((layer.bounds.height * layer.contentsScale).rounded(.down))
+        }
+    }
+
     /// Prepare only the tab about to replace the closing/selected window. Hidden
     /// tabs retain their last IOSurface, which may predate a window enlargement.
     /// Its top-left gravity leaves the newly exposed area transparent until a
@@ -202,10 +218,13 @@ extension TerminalController {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
             context.allowsImplicitAnimation = false
+            let reuseGeometry = canReuseTabGeometry(in: targetWindow, replacing: outgoingWindow)
             if !targetWindow.styleMask.contains(.fullScreen), targetWindow.frame != outgoingWindow.frame {
                 targetWindow.setFrame(outgoingWindow.frame, display: false)
             }
-            targetWindow.contentView?.superview?.layoutSubtreeIfNeeded()
+            if !reuseGeometry {
+                targetWindow.contentView?.superview?.layoutSubtreeIfNeeded()
+            }
             prepareLeadingSidebarForPresentation(in: outgoingWindow.tabGroup ?? targetWindow.tabGroup)
 
             drawMissingFrames(in: targetWindow)

@@ -257,7 +257,6 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
             backgroundButton.setPresentationActive(false)
             return
         }
-        SessionRuntimeBackgroundStore.shared.refresh()
         let content = SessionRuntimeBackgroundPopover(controller: configuration.controller) { [weak self] in
             self?.backgroundPopover.close()
         }
@@ -273,6 +272,7 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         backgroundButton.setPresentationActive(false)
+        backgroundPopover.contentViewController = nil
     }
 
     private var tabs: [TerminalController] {
@@ -408,7 +408,7 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
         let config = configuration
         view.layer?.backgroundColor = config.backgroundColor.withAlphaComponent(config.backgroundOpacity).cgColor
         updateWorkspaceButton()
-        let bgCount = SessionRuntimeBackgroundStore.shared.items(for: config.controller).filter(\.isRunning).count
+        let bgCount = SessionRuntimeBackgroundStore.shared.items(for: config.controller).count
         backgroundButton.update(count: bgCount, isPresented: backgroundPopover.isShown)
         backgroundWidth?.constant = backgroundButton.preferredWidth
         // Settings changes schedule this refresh, so the tooltip and menu

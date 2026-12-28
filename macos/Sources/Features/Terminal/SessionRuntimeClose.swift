@@ -204,7 +204,7 @@ final class SessionRuntimeCloseQueue: ObservableObject {
 }
 
 @MainActor
-final class SessionRuntimeDeferredCloseRegistry {
+final class SessionRuntimeDeferredCloseRegistry: ObservableObject {
     static let shared = SessionRuntimeDeferredCloseRegistry()
 
     struct Pending {
@@ -212,11 +212,12 @@ final class SessionRuntimeDeferredCloseRegistry {
         let surfaces: [Weak<Ghostty.SurfaceView>]
     }
 
-    private var pending: [UUID: Pending] = [:]
+    @Published private var pending: [UUID: Pending] = [:]
 
     var pendingCount: Int { pending.count }
+    var pendingRequests: [SessionRuntimeCloseRequest] { pending.values.flatMap(\.requests) }
     var pendingPaneIDs: Set<UUID> {
-        Set(pending.values.flatMap { $0.requests.map(\.pane) })
+        Set(pendingRequests.map(\.pane))
     }
 
     func register(
@@ -301,16 +302,22 @@ enum SessionRuntimeClose {
     static func commitDeferredClose(_ token: UUID?) {
         guard let token,
               let pending = SessionRuntimeDeferredCloseRegistry.shared.take(token) else { return }
-        let surfaces = pending.surfaces.compactMap(\.value)
-        try? commitRequests(pending.requests, surfaces: surfaces)
+        commit(pending)
     }
 
     @MainActor
     static func flushDeferredCloses() {
-        let all = SessionRuntimeDeferredCloseRegistry.shared.takeAll()
-        for pending in all {
-            let surfaces = pending.surfaces.compactMap(\.value)
-            try? commitRequests(pending.requests, surfaces: surfaces)
+        for pending in SessionRuntimeDeferredCloseRegistry.shared.takeAll() { commit(pending) }
+    }
+
+    @MainActor
+    private static func commit(_ pending: SessionRuntimeDeferredCloseRegistry.Pending) {
+        do {
+            try commitRequests(pending.requests, surfaces: pending.surfaces.compactMap(\.value))
+        } catch {
+            SessionRuntimeBackgroundStore.shared.unsuppressClosing(paneIDs: pending.requests.map(\.pane))
+            SessionRuntimeBackgroundStore.shared.refresh()
+            Ghostty.logger.error("Failed to queue deferred session close: \(error.localizedDescription, privacy: .private)")
         }
     }
 

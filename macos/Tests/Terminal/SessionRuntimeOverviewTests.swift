@@ -213,7 +213,7 @@ struct SessionRuntimeOverviewTests {
 
     private func makeItem(
         paneID: UUID = UUID(), cwd: String = "/tmp", paused: Bool = false,
-        generation: String = "gen1", title: String = "tmp", mobile: Bool = false
+        generation: String = "gen1", mobile: Bool = false
     ) throws -> SessionRuntimeBackgroundItem {
         let descriptor = SessionRuntimeDescriptor(connection: nil, revision: "rev-test", policy: .init())
         let session = try JSONDecoder().decode(SessionRuntimeCatalogSession.self, from: Data("""
@@ -227,10 +227,104 @@ struct SessionRuntimeOverviewTests {
             descriptor: descriptor,
             workspaceID: nil,
             agent: nil,
-            title: title,
+            sshDestination: nil,
             workingDirectory: cwd,
             isMobileCreated: mobile
         )
+    }
+
+    @Test func backgroundLabelsDistinguishIdenticalDirectoriesAndPausedSessions() throws {
+        let english = SessionRuntimeLibraryStrings(language: .english)
+        let chinese = SessionRuntimeLibraryStrings(language: .simplifiedChinese)
+        let first = try makeItem(cwd: "/Users/test")
+        let paused = try makeItem(cwd: "/Users/test", paused: true, mobile: true)
+        let nested = try makeItem(cwd: "/Users/test/code/omg")
+        let sibling = try makeItem(cwd: "/Users/test2/code/rex")
+        let items = [first, paused, nested, sibling]
+        let rows = SessionRuntimeBackgroundRow.rows(for: items, strings: chinese, home: "/Users/test")
+        #expect(rows.map(\.title) == ["终端", "终端", "omg", "rex"])
+        #expect(rows.map(\.directory) == ["~", "~", "~/code/omg", "/Users/test2/code/rex"])
+        #expect(rows[0].shortID == String(first.session.id.prefix(8)))
+        #expect(rows[1].shortID == String(paused.session.id.prefix(8)))
+        #expect(rows[2].shortID.isEmpty)
+        #expect(rows[1].status == "移动端 · 已暂停")
+        #expect(SessionRuntimeBackgroundRow.header(items, strings: english) == "Background · 3 running · 1 paused")
+        #expect(SessionRuntimeBackgroundRow.header([paused], strings: chinese) == "后台会话 · 1 个已暂停")
+        #expect(SessionRuntimeBackgroundRow.header([], strings: chinese) == "后台会话")
+    }
+
+    @Test func backgroundSummarySeparatesUndoAndEndingByEndpoint() throws {
+        let local = SessionRuntimeDescriptor(connection: nil, revision: "test", policy: .init())
+        let remote = SessionRuntimeDescriptor(
+            connection: try GitSSHConnection(destination: "remote"),
+            revision: "test", policy: .init()
+        )
+        let held = SessionRuntimeCloseRequest(pane: UUID(), descriptor: local)
+        let ending = SessionRuntimeCloseRequest(pane: UUID(), descriptor: local)
+        let ssh = SessionRuntimeCloseRequest(pane: UUID(), descriptor: remote)
+        let strings = SessionRuntimeLibraryStrings(language: .english)
+        let deferred = [held, held, ending, ssh]
+        #expect(SessionRuntimeBackgroundRow.pendingSummary(
+            deferred: deferred, closing: [ending], endpoint: nil, strings: strings
+        ) == "Held for Undo: 1  ·  Ending: 1")
+        #expect(SessionRuntimeBackgroundRow.pendingSummary(
+            deferred: deferred, closing: [ending], endpoint: remote, strings: strings
+        ) == "Held for Undo: 1")
+        #expect(SessionRuntimeBackgroundRow.pendingSummary(
+            deferred: [ssh], closing: [], endpoint: nil, strings: strings
+        ).isEmpty)
+    }
+
+    @Test func backgroundListPreservesSelectionAndScrollAcrossPolling() throws {
+        let strings = SessionRuntimeLibraryStrings(language: .english)
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 328, height: 288))
+        let table = SessionRuntimeBackgroundList(frame: scroll.bounds)
+        scroll.documentView = table
+        let items = try (0..<80).map { _ in try makeItem() }
+        table.update(items, strings: strings)
+        scroll.layoutSubtreeIfNeeded()
+        table.selectRowIndexes([42], byExtendingSelection: false)
+        table.scroll(NSPoint(x: 0, y: table.rect(ofRow: 40).minY + 7))
+        let anchor = table.visibleRect.origin.y
+        let cell = try #require(table.view(atColumn: 0, row: 42, makeIfNecessary: true))
+        table.update(items, strings: strings)
+        #expect(table.view(atColumn: 0, row: 42, makeIfNecessary: true) === cell)
+        #expect(table.visibleRect.origin.y == anchor)
+        #expect(table.selectedRow == 42)
+        let inserted = try makeItem()
+        table.update([inserted] + items, strings: strings)
+        #expect(table.selectedRow == 43)
+        #expect(table.visibleRect.origin.y == anchor + table.rowHeight)
+        table.update([inserted], strings: strings)
+        #expect(table.selectedRow == -1)
+        #expect(table.visibleRect.origin.y == 0)
+    }
+
+    @Test func returningToTheSameSSHTargetReloadsItsBackgroundSessions() async throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let catalog = SessionRuntimeCatalog(url: nil)
+        let remote = SessionRuntimeDescriptor(
+            connection: try GitSSHConnection(destination: "fixture"),
+            revision: "test", policy: .init()
+        )
+        catalog.remember(remote)
+        var loads = 0
+        let session = try makeItem(cwd: "/Users/test").session
+        let model = SessionRuntimeLibraryModel(catalog: catalog) { _ in
+            loads += 1
+            return [session]
+        }
+        let popover = SessionRuntimeBackgroundPopover(controller: try fixture.tab(), libraryModel: model) {}
+        _ = popover.view
+        for count in 1...2 {
+            popover.selectTarget(remote.identity)
+            try await waitForAppKit { model.loadState == .loaded }
+            #expect(loads == count)
+            #expect(model.sessions == [session])
+            popover.selectTarget("local")
+            #expect(model.sessions.isEmpty)
+        }
     }
 
     @Test func endingBackgroundSessionRequiresConfirmationAndUsesTheCurrentGeneration() throws {

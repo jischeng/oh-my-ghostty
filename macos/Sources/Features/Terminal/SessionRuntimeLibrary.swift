@@ -881,7 +881,7 @@ private final class SessionRuntimeLibraryViewController: NSViewController, NSTab
     }()
 }
 
-private final class SessionLibrarySelectionRowView: NSTableRowView {
+final class SessionLibrarySelectionRowView: NativeHoverRowView {
     private let isEndpointList: Bool
 
     init(isEndpointList: Bool) {
@@ -911,7 +911,7 @@ struct SessionRuntimeBackgroundItem: Equatable, Identifiable, Sendable {
     let descriptor: SessionRuntimeDescriptor
     let workspaceID: String?
     let agent: String?
-    let title: String
+    let sshDestination: String?
     let workingDirectory: String?
     let isMobileCreated: Bool
 
@@ -935,7 +935,9 @@ struct SessionRuntimeBackgroundItem: Equatable, Identifiable, Sendable {
             " If disconnected, the request will be sent on reconnection.",
             "如果连接断开，请求会在连接恢复后发送。"
         )
-        alert.informativeText = "\(endpoint) · \(workingDirectory ?? title) · \(session.id.prefix(8))\n\n\(effect)\(delay)"
+        let identity = [endpoint, sshDestination, workingDirectory, String(session.id.prefix(8))]
+            .compactMap { $0 }.joined(separator: " · ")
+        alert.informativeText = "\(identity)\n\n\(effect)\(delay)"
         alert.addButton(withTitle: strings.cancelAction)
         let action = isPaused ? strings.t("Remove Session", "移除会话") : strings.endConfirmationAction
         alert.addButton(withTitle: action).hasDestructiveAction = true
@@ -954,6 +956,7 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
     private var activeUIObservers: Set<UUID> = []
     private var directoryWatchers: [String: (fd: Int32, source: DispatchSourceFileSystemObject)] = [:]
     private var directoryRefreshWork: DispatchWorkItem?
+    private var refreshScheduled = false
     private var refreshTask: Task<Void, Never>?
     private var suppressedSessionIDs: Set<String> = []
     private var observers: Set<AnyCancellable> = []
@@ -1067,7 +1070,8 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &observers)
         NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)
-            .sink { [weak self] _ in
+            .sink { [weak self] notification in
+                guard (notification.object as? NSWindow)?.windowController is TerminalController else { return }
                 self?.refresh()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
                     self?.refresh()
@@ -1104,10 +1108,12 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
         items = newItems
     }
 
-    func close(_ item: SessionRuntimeBackgroundItem, queue: SessionRuntimeCloseQueue = .shared) throws -> Bool {
+    func close(_ item: SessionRuntimeBackgroundItem, queue: SessionRuntimeCloseQueue? = nil) throws -> Bool {
+        let queue = queue ?? .shared
         guard let paneID = item.session.paneID,
               item.session.isClosable(isLocalEndpoint: item.descriptor.isLocal),
               !SessionRuntimeLibrary.occupiedPaneIDs().contains(paneID),
+              !SessionRuntimeDeferredCloseRegistry.shared.pendingPaneIDs.contains(paneID),
               !queue.requests.contains(where: { $0.pane == paneID }),
               !item.descriptor.isLocal || items.contains(where: {
                   $0.id == item.id && $0.isPaused == item.isPaused
@@ -1257,152 +1263,90 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
 
     func refresh() {
         guard !OMGApplicationEnvironment.isRunningTests || isEnabledInTests else { return }
-        var descriptors: [SessionRuntimeDescriptor] = []
-        var seenIdentities = Set<String>()
-        if let local = try? SessionRuntimeConnections.localDescriptor(policy: SessionRuntimePolicy()) {
-            seenIdentities.insert(local.identity)
-            descriptors.append(local)
-        }
-        for endpoint in SessionRuntimeCatalog.shared.endpoints where endpoint.descriptor.isLocal {
-            let normalized = SessionRuntimeConnections.normalizedForRestore(endpoint.descriptor)
-            if seenIdentities.insert(normalized.identity).inserted {
-                descriptors.append(normalized)
-            }
-        }
-        for candidate in SessionRuntimeCatalog.compatibleLocalDescriptors(policy: SessionRuntimePolicy())
-        where seenIdentities.insert(candidate.identity).inserted {
-            descriptors.append(candidate)
-        }
-        guard !descriptors.isEmpty else {
-            let runRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".omg/run", isDirectory: true)
-            updateWatchedDirectories(FileManager.default.fileExists(atPath: runRoot.path) ? [runRoot.path] : [])
-            if !items.isEmpty { items = [] }
-            return
-        }
-        let supportURL = OMGApplicationEnvironment.applicationSupportURL()
-        var watchPaths = Set<String>()
-        let runRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".omg/run", isDirectory: true)
-        if FileManager.default.fileExists(atPath: runRoot.path) {
-            watchPaths.insert(runRoot.path)
-        }
-        for descriptor in descriptors {
-            let sessionsDir = SessionRuntimeConnections.localStateDirectory(
-                for: descriptor,
-                applicationSupportRoot: supportURL
-            ).appendingPathComponent("sessions", isDirectory: true)
-            if FileManager.default.fileExists(atPath: sessionsDir.path) {
-                watchPaths.insert(sessionsDir.path)
-            }
-        }
-        updateWatchedDirectories(watchPaths)
-        let homePath = FileManager.default.homeDirectoryForCurrentUser.path
+        guard !refreshScheduled else { return }
+        refreshScheduled = true
         refreshTask?.cancel()
-        refreshTask = Task.detached(priority: .utility) { [descriptors, supportURL, homePath] in
-            let currentBoot = SessionRuntimeCatalogSession.currentBootTime
-            let mobileFile = supportURL.appendingPathComponent("mobile-sessions.json")
-            let mobileMap: [String: MobileSessionMeta] = (try? Data(contentsOf: mobileFile))
-                .flatMap { try? JSONDecoder().decode([String: MobileSessionMeta].self, from: $0) } ?? [:]
-            var discovered: [(SessionRuntimeCatalogSession, SessionRuntimeDescriptor, MobileSessionMeta?)] = []
-            var seenSessions = Set<String>()
-            var seenRoots = Set<URL>()
-            let decoder = JSONDecoder()
+        DispatchQueue.main.async { [weak self] in self?.scanBackgroundSessions() }
+    }
 
-            for descriptor in descriptors {
-                if Task.isCancelled { return }
-                let root = SessionRuntimeConnections.localStateDirectory(
-                    for: descriptor,
-                    applicationSupportRoot: supportURL
-                )
-                guard seenRoots.insert(root).inserted else { continue }
-                let sessionsDir = root.appendingPathComponent("sessions", isDirectory: true)
-                guard let entries = try? FileManager.default.contentsOfDirectory(
-                    at: sessionsDir,
-                    includingPropertiesForKeys: nil,
-                    options: [.skipsHiddenFiles]
-                ) else { continue }
-                for entry in entries where entry.pathExtension == "json" {
-                    let stem = entry.deletingPathExtension().lastPathComponent
-                    let closedMarker = sessionsDir.appendingPathComponent("\(stem).closed")
-                    if FileManager.default.fileExists(atPath: closedMarker.path) { continue }
-                    guard let data = try? Data(contentsOf: entry),
-                          data.count <= 65_536,
-                          let record = try? decoder.decode(SessionRuntimeCatalogSession.self, from: data),
-                          let session = record.localBackgroundSession(
-                            currentBoot: currentBoot, isRunning: { kill($0, 0) == 0 }
-                          ) else { continue }
-                    let key = "\(session.id.lowercased()):\(session.generation)"
-                    guard seenSessions.insert(key).inserted else { continue }
-                    let meta = mobileMap[session.id].flatMap { $0.generation == session.generation ? $0 : nil }
-                    discovered.append((session, descriptor, meta))
-                }
-            }
-
+    private func scanBackgroundSessions() {
+        refreshScheduled = false
+        let fallback = SessionRuntimeCatalog.shared.endpoints.first(where: { $0.descriptor.isLocal })?.descriptor
+        let supportURL = OMGApplicationEnvironment.applicationSupportURL()
+        refreshTask = Task.detached(priority: .utility) { [weak self] in
+            let root = SessionRuntimeConnections.localChannelStateDirectory(applicationSupportRoot: supportURL)
+            let sessions = root.appendingPathComponent("sessions", isDirectory: true)
+            let watchPaths = Set([root.deletingLastPathComponent(), root, sessions]
+                .filter { FileManager.default.fileExists(atPath: $0.path) }.map(\.path))
+            let descriptor = SessionRuntimeCatalog.compatibleLocalDescriptors(
+                policy: SessionRuntimePolicy(), applicationSupportRoot: supportURL
+            ).first ?? fallback
+            let items = descriptor.map {
+                Self.readSessions(in: sessions, descriptor: $0, supportURL: supportURL)
+            } ?? []
             guard !Task.isCancelled else { return }
-            let leaderPIDs = Set(discovered.compactMap { $0.0.ssh == nil ? $0.0.pid : nil })
-            let sshByLeader = Self.activeSSHDestinations(forLeaderPIDs: leaderPIDs)
-            let snapshot = discovered
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                let pendingCloseRawIDs = Set(SessionRuntimeCloseQueue.shared.requests.map { $0.pane.uuidString.lowercased() })
-                let liveRawIDs = Set(snapshot.map { $0.0.id.lowercased() })
-                self.suppressedSessionIDs.formIntersection(liveRawIDs.union(pendingCloseRawIDs))
-                var next: [SessionRuntimeBackgroundItem] = []
-                for (session, descriptor, meta) in snapshot {
-                    guard session.paneID != nil else { continue }
-                    let raw = session.id.lowercased()
-                    if self.suppressedSessionIDs.contains(raw) || pendingCloseRawIDs.contains(raw) {
-                        continue
-                    }
-                    let agent = meta?.agent ?? session.resume?.agent
-                    let sshDestination = session.ssh?.destination
-                        ?? session.pid.flatMap { sshByLeader[$0] }
-                    let cwd = session.ssh?.remoteCwd ?? session.workingDirectory
-                    let dirLabel: String = {
-                        guard let cwd, !cwd.isEmpty else { return String(session.id.prefix(8)) }
-                        if cwd == homePath { return "~" }
-                        let last = URL(fileURLWithPath: cwd).lastPathComponent
-                        return last.isEmpty ? cwd : last
-                    }()
-                    let agentPrefix: String? = switch agent {
-                    case "claude": "Claude Code"
-                    case "codex": "Codex"
-                    case "pi": "Pi"
-                    default: nil
-                    }
-                    var parts: [String] = []
-                    if let agentPrefix {
-                        parts.append(agentPrefix)
-                    }
-                    if let sshDestination, !sshDestination.isEmpty {
-                        parts.append("SSH (\(sshDestination))")
-                    }
-                    parts.append(dirLabel)
-                    let title = parts.joined(separator: " · ")
-                    next.append(SessionRuntimeBackgroundItem(
-                        id: "\(descriptor.identity)/\(session.id)/\(session.generation)",
-                        session: session,
-                        descriptor: descriptor,
-                        workspaceID: meta?.workspace,
-                        agent: agent,
-                        title: title,
-                        workingDirectory: cwd,
-                        isMobileCreated: meta != nil
-                    ))
-                }
-                next.sort { lhs, rhs in
-                    if lhs.isMobileCreated != rhs.isMobileCreated {
-                        return lhs.isMobileCreated && !rhs.isMobileCreated
-                    }
-                    if lhs.session.updatedAt != rhs.session.updatedAt {
-                        return lhs.session.updatedAt > rhs.session.updatedAt
-                    }
-                    return lhs.session.id < rhs.session.id
-                }
-                if self.items != next {
-                    self.items = next
-                }
-            }
+            await self?.publish(items, watchPaths: watchPaths)
         }
+    }
+
+    nonisolated private static func readSessions(
+        in directory: URL, descriptor: SessionRuntimeDescriptor, supportURL: URL
+    ) -> [SessionRuntimeBackgroundItem] {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        ) else { return [] }
+        let currentBoot = SessionRuntimeCatalogSession.currentBootTime
+        let decoder = JSONDecoder()
+        let mobileFile = supportURL.appendingPathComponent("mobile-sessions.json")
+        let mobileMap = (try? Data(contentsOf: mobileFile))
+            .flatMap { try? decoder.decode([String: MobileSessionMeta].self, from: $0) } ?? [:]
+        var sessions: [SessionRuntimeCatalogSession] = []
+        var seen = Set<String>()
+        for entry in entries where entry.pathExtension == "json" {
+            guard !Task.isCancelled else { return [] }
+            let closed = entry.deletingPathExtension().appendingPathExtension("closed")
+            guard !FileManager.default.fileExists(atPath: closed.path),
+                  let data = try? Data(contentsOf: entry), data.count <= 65_536,
+                  let record = try? decoder.decode(SessionRuntimeCatalogSession.self, from: data),
+                  let session = record.localBackgroundSession(
+                      currentBoot: currentBoot, isRunning: { kill($0, 0) == 0 }
+                  ), seen.insert("\(session.id.lowercased()):\(session.generation)").inserted else { continue }
+            sessions.append(session)
+        }
+        guard !Task.isCancelled else { return [] }
+        let leaders = Set(sessions.compactMap { $0.ssh == nil ? $0.pid : nil })
+        let destinations = activeSSHDestinations(forLeaderPIDs: leaders)
+        let endpointID = descriptor.identity
+        return sessions.map { session in
+            let meta = mobileMap[session.id].flatMap { $0.generation == session.generation ? $0 : nil }
+            return SessionRuntimeBackgroundItem(
+                id: "\(endpointID)/\(session.id)/\(session.generation)",
+                session: session,
+                descriptor: descriptor,
+                workspaceID: meta?.workspace,
+                agent: meta?.agent ?? session.resume?.agent,
+                sshDestination: session.ssh?.destination ?? session.pid.flatMap { destinations[$0] },
+                workingDirectory: session.ssh?.remoteCwd ?? session.workingDirectory,
+                isMobileCreated: meta != nil
+            )
+        }.sorted { lhs, rhs in
+            if lhs.isMobileCreated != rhs.isMobileCreated { return lhs.isMobileCreated }
+            if lhs.session.updatedAt != rhs.session.updatedAt { return lhs.session.updatedAt > rhs.session.updatedAt }
+            return lhs.session.id < rhs.session.id
+        }
+    }
+
+    private func publish(_ snapshot: [SessionRuntimeBackgroundItem], watchPaths: Set<String>) {
+        guard !Task.isCancelled else { return }
+        updateWatchedDirectories(watchPaths)
+        let pending = Set(SessionRuntimeCloseQueue.shared.requests.map { $0.pane.uuidString.lowercased() })
+        let live = Set(snapshot.map { $0.session.id.lowercased() })
+        suppressedSessionIDs.formIntersection(live.union(pending))
+        let next = snapshot.filter { item in
+            let raw = item.session.id.lowercased()
+            return !suppressedSessionIDs.contains(raw) && !pending.contains(raw)
+        }
+        if items != next { items = next }
     }
 
     func items(for controller: TerminalController) -> [SessionRuntimeBackgroundItem] {
@@ -1431,6 +1375,7 @@ final class SessionRuntimeBackgroundHeaderButton: NativeActionControl {
     private let symbolView = NSImageView()
     private let countLabel = NSTextField(labelWithString: "")
     private var currentCount = -1
+    private var currentLanguage: OhMyGhosttyLanguage?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1469,7 +1414,9 @@ final class SessionRuntimeBackgroundHeaderButton: NativeActionControl {
 
     func update(count: Int, isPresented: Bool) {
         setPresentationActive(isPresented)
-        guard count != currentCount else { return }
+        let language = OhMyGhosttySettings.shared.language
+        guard count != currentCount || language != currentLanguage else { return }
+        currentLanguage = language
         currentCount = count
         let symbol = count > 0 ? "rectangle.stack.fill" : "rectangle.stack"
         symbolView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -1503,31 +1450,37 @@ final class SessionRuntimeBackgroundHeaderButton: NativeActionControl {
 
 @MainActor
 final class SessionRuntimeBackgroundPopover: NSViewController {
-    private static let popoverWidth: CGFloat = 324
+    private static let popoverWidth: CGFloat = 356
 
     private weak var controller: TerminalController?
     private let onDismiss: () -> Void
-    private let libraryModel = SessionRuntimeLibraryModel()
+    private let libraryModel: SessionRuntimeLibraryModel
     private let root = OMGNativeSurfaceView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let refreshButton = NativeActionControl()
     private let targetStack = NSStackView()
-    private var targetButtons: [String: NativeActionControl] = [:]
-    private let listStack = NSStackView()
+    private let localButton = NativeActionControl()
+    private let remoteButton = NativeActionControl()
+    private let list = SessionRuntimeBackgroundList()
     private let scroll = NSScrollView()
     private let emptyContainer = NSView()
     private let emptyIconView = NSImageView()
     private let emptyLabel = NSTextField(labelWithString: "")
     private let emptyHintLabel = NSTextField(wrappingLabelWithString: "")
+    private let pendingLabel = NSTextField(labelWithString: "")
     private var scrollHeightConstraint: NSLayoutConstraint?
     private var subscriptions = Set<AnyCancellable>()
     private var selectedTargetID = "local"
-    private var renderedTargetIDs: [String] = []
+    private var renderScheduled = false
     private var backgroundObservationToken: UUID?
     var onPreferredSizeChange: ((NSSize) -> Void)?
 
-    init(controller: TerminalController, onDismiss: @escaping () -> Void) {
+    init(
+        controller: TerminalController, libraryModel: SessionRuntimeLibraryModel? = nil,
+        onDismiss: @escaping () -> Void
+    ) {
         self.controller = controller
+        self.libraryModel = libraryModel ?? SessionRuntimeLibraryModel()
         self.onDismiss = onDismiss
         super.init(nibName: nil, bundle: nil)
     }
@@ -1547,8 +1500,14 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
         }
     }
 
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        if !scroll.isHidden { view.window?.makeFirstResponder(list) }
+    }
+
     override func viewDidDisappear() {
         super.viewDidDisappear()
+        libraryModel.cancelRefresh()
         if let token = backgroundObservationToken {
             backgroundObservationToken = nil
             SessionRuntimeBackgroundStore.shared.endUIObservation(token)
@@ -1601,21 +1560,13 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
         targetStack.translatesAutoresizingMaskIntoConstraints = false
         targetStack.heightAnchor.constraint(equalToConstant: 26).isActive = true
 
-        listStack.orientation = .vertical
-        listStack.alignment = .leading
-        listStack.spacing = 4
-        listStack.translatesAutoresizingMaskIntoConstraints = false
-
-        let document = FlippedDocumentView()
-        document.translatesAutoresizingMaskIntoConstraints = false
-        document.addSubview(listStack)
-        NSLayoutConstraint.activate([
-            listStack.topAnchor.constraint(equalTo: document.topAnchor),
-            listStack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-            listStack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
-            listStack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
-            listStack.widthAnchor.constraint(equalTo: document.widthAnchor),
-        ])
+        targetStack.addArrangedSubview(localButton)
+        targetStack.addArrangedSubview(remoteButton)
+        targetStack.addArrangedSubview(NSView())
+        localButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        list.onOpen = { [weak self] in self?.open($0) }
+        list.onClose = { [weak self] in self?.confirmClose($0) }
+        list.onDismiss = onDismiss
 
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
@@ -1623,13 +1574,8 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
-        scroll.documentView = document
+        scroll.documentView = list
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-        ])
         let heightConstraint = scroll.heightAnchor.constraint(equalToConstant: 120)
         scrollHeightConstraint = heightConstraint
         heightConstraint.isActive = true
@@ -1665,7 +1611,11 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
             emptyStack.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -8),
         ])
 
-        let mainStack = NSStackView(views: [header, targetStack, scroll, emptyContainer])
+        pendingLabel.font = .systemFont(ofSize: 11)
+        pendingLabel.lineBreakMode = .byTruncatingTail
+        pendingLabel.setAccessibilityIdentifier("background.sessions.pending")
+        pendingLabel.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        let mainStack = NSStackView(views: [header, targetStack, scroll, emptyContainer, pendingLabel])
         mainStack.orientation = .vertical
         mainStack.distribution = .fill
         mainStack.alignment = .leading
@@ -1681,6 +1631,7 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
             targetStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             scroll.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             emptyContainer.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            pendingLabel.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
         ])
 
         root.onThemeChange = { [weak self] theme in
@@ -1688,22 +1639,24 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
         }
         view = root
 
-        SessionRuntimeBackgroundStore.shared.$items
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.render() }
-            .store(in: &subscriptions)
-        libraryModel.objectWillChange
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { self?.render() }
-            }
-            .store(in: &subscriptions)
-        OhMyGhosttySettings.shared.objectWillChange
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.render() }
-            .store(in: &subscriptions)
-        SessionRuntimeBackgroundStore.shared.refresh()
+        Publishers.MergeMany([
+            SessionRuntimeBackgroundStore.shared.objectWillChange.eraseToAnyPublisher(),
+            SessionRuntimeDeferredCloseRegistry.shared.objectWillChange.eraseToAnyPublisher(),
+            SessionRuntimeCloseQueue.shared.objectWillChange.eraseToAnyPublisher(),
+            libraryModel.objectWillChange.eraseToAnyPublisher(),
+            OhMyGhosttySettings.shared.objectWillChange.eraseToAnyPublisher()
+        ]).sink { [weak self] _ in self?.scheduleRender() }.store(in: &subscriptions)
         render()
+    }
+
+    private func scheduleRender() {
+        guard !renderScheduled else { return }
+        renderScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.renderScheduled = false
+            self.render()
+        }
     }
 
     private func applyThemeColors(_ theme: OMGNativeTheme) {
@@ -1712,11 +1665,11 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
         emptyIconView.contentTintColor = theme.secondary
         emptyLabel.textColor = theme.foreground
         emptyHintLabel.textColor = theme.secondary
-        for button in targetButtons.values {
-            button.applyTheme(theme)
-        }
-        for case let row as BackgroundSessionRowView in listStack.arrangedSubviews {
-            row.applyTheme(theme)
+        pendingLabel.textColor = theme.secondary
+        localButton.applyTheme(theme)
+        remoteButton.applyTheme(theme)
+        list.enumerateAvailableRowViews { row, _ in
+            (row.view(atColumn: 0) as? OMGNativeThemeApplying)?.applyTheme(theme)
         }
     }
 
@@ -1730,79 +1683,52 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
         }
     }
 
-    @objc private func selectTarget(_ sender: NativeActionControl) {
-        guard let raw = sender.identifier?.rawValue,
-              raw.hasPrefix("background.target.") else { return }
-        let targetID = String(raw.dropFirst("background.target.".count))
+    func selectTarget(_ targetID: String) {
         guard targetID != selectedTargetID else { return }
         selectedTargetID = targetID
         if targetID == "local" {
-            libraryModel.cancelRefresh()
+            libraryModel.selectedEndpointID = nil
             SessionRuntimeBackgroundStore.shared.refresh()
         } else {
             libraryModel.selectedEndpointID = targetID
         }
-        render()
+        scheduleRender()
     }
 
-    private func rebuildTargetBarIfNeeded(strings: SessionRuntimeLibraryStrings) {
-        let remoteEndpoints = libraryModel.endpoints.filter { !$0.descriptor.isLocal }
-        if remoteEndpoints.isEmpty {
-            if selectedTargetID != "local" {
-                selectedTargetID = "local"
-                libraryModel.cancelRefresh()
+    private func updateTargets(strings: SessionRuntimeLibraryStrings) {
+        let remote = libraryModel.endpoints.filter { !$0.descriptor.isLocal }
+        let selected = remote.first { $0.id == selectedTargetID }
+        if selected == nil, selectedTargetID != "local" { selectTarget("local") }
+        targetStack.isHidden = remote.isEmpty
+        guard let first = remote.first else { return }
+        localButton.configure(
+            title: strings.thisMac, symbol: "laptopcomputer", help: strings.thisMac,
+            enabled: true, style: .bordered, identifier: "background.target.local"
+        )
+        localButton.setPresentationActive(selectedTargetID == "local")
+        localButton.onPress = { [weak self] in self?.selectTarget("local") }
+        let single = remote.count == 1
+        let name = (selected ?? (single ? first : nil)).map { strings.endpointName($0) }
+            ?? strings.t("SSH Hosts", "SSH 主机")
+        remoteButton.configure(
+            title: name, symbol: "server.rack", help: name, enabled: true,
+            style: .bordered, identifier: "background.target.remote"
+        )
+        remoteButton.trailingSymbol = single ? nil : "chevron.down"
+        remoteButton.setPresentationActive(selected != nil)
+        remoteButton.onPress = { [weak self] in
+            guard let self else { return }
+            if single {
+                self.selectTarget(first.id)
+                return
             }
-            targetStack.isHidden = true
-            return
-        }
-        targetStack.isHidden = false
-        let ids = ["local"] + remoteEndpoints.map { "\($0.id):\(strings.endpointName($0))" }
-        if ids != renderedTargetIDs {
-            renderedTargetIDs = ids
-            targetButtons.removeAll()
-            for subview in targetStack.arrangedSubviews {
-                targetStack.removeArrangedSubview(subview)
-                subview.removeFromSuperview()
+            let entries: [NativeMenuEntry] = remote.map { endpoint in
+                .action(strings.endpointName(endpoint), checked: endpoint.id == self.selectedTargetID) { [weak self] in
+                    self?.selectTarget(endpoint.id)
+                }
             }
-            let localBtn = makeTargetPill(
-                id: "local",
-                title: strings.thisMac,
-                symbol: "laptopcomputer"
-            )
-            targetStack.addArrangedSubview(localBtn)
-            targetButtons["local"] = localBtn
-
-            for endpoint in remoteEndpoints {
-                let btn = makeTargetPill(
-                    id: endpoint.id,
-                    title: strings.endpointName(endpoint),
-                    symbol: "server.rack"
-                )
-                targetStack.addArrangedSubview(btn)
-                targetButtons[endpoint.id] = btn
-            }
-            targetStack.addArrangedSubview(NSView())
+            self.remoteButton.showMenu(NativeActionMenu.make(entries))
         }
-        if selectedTargetID != "local", !remoteEndpoints.contains(where: { $0.id == selectedTargetID }) {
-            selectedTargetID = "local"
-        }
-        for (id, button) in targetButtons {
-            button.setPresentationActive(id == selectedTargetID)
-        }
-    }
-
-    private func makeTargetPill(id: String, title: String, symbol: String) -> NativeActionControl {
-        let button = NativeActionControl()
-        button.title = title
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            .flatMap { $0.withSymbolConfiguration(.init(pointSize: 11, weight: .medium)) }
-        button.imagePosition = .imageLeading
-        button.controlStyle = .bordered
-        button.controlSize = .small
-        button.identifier = NSUserInterfaceItemIdentifier("background.target.\(id)")
-        button.target = self
-        button.action = #selector(selectTarget(_:))
-        return button
     }
 
     private func activeItems() -> [SessionRuntimeBackgroundItem] {
@@ -1820,33 +1746,23 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
             return []
         }
         let openPanes = SessionRuntimeLibrary.occupiedPaneIDs()
-        let homePath = FileManager.default.homeDirectoryForCurrentUser.path
+        let closing = Set(SessionRuntimeCloseQueue.shared.requests.map(\.pane))
+            .union(SessionRuntimeDeferredCloseRegistry.shared.pendingPaneIDs)
+        let endpointID = endpoint.id
         return libraryModel.sessions.compactMap { session in
             guard session.isAttachable(isLocalEndpoint: endpoint.descriptor.isLocal),
                   let paneID = session.paneID,
-                  !openPanes.contains(paneID) else {
+                  !openPanes.contains(paneID), !closing.contains(paneID) else {
                 return nil
             }
-            let cwd = session.workingDirectory
-            let dirLabel: String = {
-                guard let cwd, !cwd.isEmpty else { return String(session.id.prefix(8)) }
-                if cwd == homePath { return "~" }
-                let last = URL(fileURLWithPath: cwd).lastPathComponent
-                return last.isEmpty ? cwd : last
-            }()
-            let title = if let agentLabel = session.agentLabel {
-                "\(agentLabel) · \(dirLabel)"
-            } else {
-                dirLabel
-            }
             return SessionRuntimeBackgroundItem(
-                id: "\(endpoint.id)/\(session.id)/\(session.generation)",
+                id: "\(endpointID)/\(session.id)/\(session.generation)",
                 session: session,
                 descriptor: endpoint.descriptor,
                 workspaceID: nil,
                 agent: session.resume?.agent,
-                title: title,
-                workingDirectory: cwd,
+                sshDestination: session.ssh?.destination,
+                workingDirectory: session.ssh?.remoteCwd ?? session.workingDirectory,
                 isMobileCreated: false
             )
         }
@@ -1901,7 +1817,7 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
     private func render() {
         let strings = SettingsStrings(language: OhMyGhosttySettings.shared.language)
         let libStrings = SessionRuntimeLibraryStrings(language: OhMyGhosttySettings.shared.language)
-        rebuildTargetBarIfNeeded(strings: libStrings)
+        updateTargets(strings: libStrings)
 
         let items = activeItems()
         let isRemoteLoading = selectedTargetID != "local" && libraryModel.isLoading
@@ -1914,16 +1830,26 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
             identifier: "background.sessions.refresh"
         )
 
-        let running = items.filter(\.isRunning).count
-        titleLabel.stringValue = items.isEmpty
-            ? strings.t("Background Sessions", "后台会话")
-            : strings.t("Background · \(running) running", "后台会话 · \(running) 个运行中")
+        titleLabel.stringValue = SessionRuntimeBackgroundRow.header(items, strings: libStrings)
+        pendingLabel.stringValue = SessionRuntimeBackgroundRow.pendingSummary(
+            deferred: SessionRuntimeDeferredCloseRegistry.shared.pendingRequests,
+            closing: SessionRuntimeCloseQueue.shared.requests,
+            endpoint: selectedTargetID == "local" ? nil : libraryModel.selectedEndpoint?.descriptor,
+            strings: libStrings
+        )
+        pendingLabel.isHidden = pendingLabel.stringValue.isEmpty
+        pendingLabel.toolTip = strings.t(
+            "Recently closed sessions are kept briefly for Undo, then ended automatically. Offline requests are retried.",
+            "刚关闭的会话会短暂保留以便撤销，到期后自动结束。离线的结束请求将在重连后重试。"
+        )
 
         if selectedTargetID == "local" {
-            emptyLabel.stringValue = strings.t("No background sessions running", "当前没有后台运行的会话")
+            emptyLabel.stringValue = pendingLabel.isHidden
+                ? strings.t("No background sessions", "暂无后台会话")
+                : strings.t("No sessions to open", "暂无可打开的会话")
             emptyHintLabel.stringValue = strings.t(
-                "Sessions kept after closing a tab or created on Mobile appear here.",
-                "关闭标签页后保留的会话或手机端新建的会话会显示在此。"
+                "Detached sessions and sessions created on Mobile appear here.",
+                "暂时离开的会话和移动端创建的会话会显示在这里。"
             )
         } else {
             switch libraryModel.loadState {
@@ -1942,184 +1868,25 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
             }
         }
 
-        for subview in listStack.arrangedSubviews {
-            listStack.removeArrangedSubview(subview)
-            subview.removeFromSuperview()
-        }
+        list.update(items, strings: libStrings)
 
-        let targetBarHeight: CGFloat = targetStack.isHidden ? 0 : (26 + 8)
+        let extraHeight: CGFloat = (targetStack.isHidden ? 0 : 34) + (pendingLabel.isHidden ? 0 : 24)
         let targetSize: NSSize
         if items.isEmpty {
             scroll.isHidden = true
             emptyContainer.isHidden = false
-            targetSize = NSSize(width: Self.popoverWidth, height: 12 + 26 + targetBarHeight + 8 + 96 + 12)
+            targetSize = NSSize(width: Self.popoverWidth, height: 12 + 26 + extraHeight + 8 + 96 + 12)
         } else {
             emptyContainer.isHidden = true
             scroll.isHidden = false
-            for item in items {
-                let row = BackgroundSessionRowView(
-                    item: item,
-                    onOpen: { [weak self] in self?.open(item) },
-                    onClose: { [weak self] in self?.confirmClose(item) }
-                )
-                row.translatesAutoresizingMaskIntoConstraints = false
-                listStack.addArrangedSubview(row)
-                row.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
-            }
-            let rowHeight: CGFloat = 44
-            let totalHeight = CGFloat(items.count) * rowHeight + CGFloat(max(0, items.count - 1)) * 4
-            let clampedScrollHeight = min(280, max(rowHeight, totalHeight))
+            let clampedScrollHeight = CGFloat(min(6, items.count)) * list.rowHeight
             scrollHeightConstraint?.constant = clampedScrollHeight
-            targetSize = NSSize(width: Self.popoverWidth, height: 12 + 26 + targetBarHeight + 8 + clampedScrollHeight + 12)
+            targetSize = NSSize(width: Self.popoverWidth, height: 12 + 26 + extraHeight + 8 + clampedScrollHeight + 12)
         }
         applyThemeColors(root.theme)
         if preferredContentSize != targetSize {
             preferredContentSize = targetSize
             onPreferredSizeChange?(targetSize)
         }
-    }
-}
-
-private final class FlippedDocumentView: NSView {
-    override var isFlipped: Bool { true }
-}
-
-@MainActor
-private final class BackgroundSessionRowView: NSView, OMGNativeThemeApplying {
-    private let item: SessionRuntimeBackgroundItem
-    private let onOpen: () -> Void
-    private let onClose: () -> Void
-    private let iconView = NSImageView()
-    private let titleLabel = NSTextField(labelWithString: "")
-    private let subtitleLabel = NSTextField(labelWithString: "")
-    private let badgeLabel = NSTextField(labelWithString: "")
-    private let closeButton = NativeActionControl()
-    private var trackingArea: NSTrackingArea?
-    private var hovered = false {
-        didSet {
-            guard oldValue != hovered else { return }
-            updateAppearance()
-        }
-    }
-
-    init(item: SessionRuntimeBackgroundItem, onOpen: @escaping () -> Void, onClose: @escaping () -> Void) {
-        self.item = item
-        self.onOpen = onOpen
-        self.onClose = onClose
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 6
-
-        let symbol = (item.agent != nil && item.agent != "terminal") ? "sparkles" : "terminal"
-        iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            .flatMap { $0.withSymbolConfiguration(.init(pointSize: 13, weight: .medium)) }
-        iconView.imageScaling = .scaleProportionallyDown
-
-        titleLabel.stringValue = item.title
-        titleLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
-        titleLabel.lineBreakMode = .byTruncatingMiddle
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        subtitleLabel.stringValue = item.workingDirectory ?? String(item.session.id.prefix(8))
-        subtitleLabel.font = .systemFont(ofSize: 10.5)
-        subtitleLabel.lineBreakMode = .byTruncatingMiddle
-        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let textStack = NSStackView(views: [titleLabel, subtitleLabel])
-        textStack.orientation = .vertical
-        textStack.alignment = .leading
-        textStack.spacing = 1
-
-        let strings = SessionRuntimeLibraryStrings(language: OhMyGhosttySettings.shared.language)
-        let status = item.session.statusLabel(using: strings, isLocalEndpoint: item.descriptor.isLocal)
-        badgeLabel.stringValue = (item.isMobileCreated ? "Mobile · " : "") + status
-        badgeLabel.font = .systemFont(ofSize: 10, weight: .medium)
-        toolTip = item.session.isPausedLocalCandidate
-            ? strings.t("Restore this stopped session", "恢复这个已停止的会话")
-            : strings.openExisting
-
-        closeButton.configure(
-            title: "",
-            symbol: "xmark",
-            help: SettingsStrings(language: OhMyGhosttySettings.shared.language).t("End Session", "结束会话"),
-            enabled: true,
-            style: .plain,
-            identifier: "background.session.close.\(item.session.id)"
-        )
-        closeButton.target = self
-        closeButton.action = #selector(closeTapped)
-
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-
-        let row = NSStackView(views: [iconView, textStack, spacer, badgeLabel, closeButton])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 44),
-            iconView.widthAnchor.constraint(equalToConstant: 18),
-            iconView.heightAnchor.constraint(equalToConstant: 18),
-            closeButton.widthAnchor.constraint(equalToConstant: 24),
-            closeButton.heightAnchor.constraint(equalToConstant: 24),
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            row.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-        updateAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-
-    override func mouseDown(with event: NSEvent) {
-        let point = closeButton.convert(event.locationInWindow, from: nil)
-        if closeButton.bounds.contains(point) {
-            super.mouseDown(with: event)
-            return
-        }
-        onOpen()
-    }
-
-    @objc private func closeTapped() {
-        onClose()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        updateAppearance()
-    }
-
-    func applyTheme(_ theme: OMGNativeTheme) {
-        layer?.backgroundColor = (hovered ? theme.hoverFill : .clear).cgColor
-        iconView.contentTintColor = theme.foreground
-        titleLabel.textColor = theme.foreground
-        subtitleLabel.textColor = theme.secondary
-        badgeLabel.textColor = theme.secondary
-        closeButton.applyTheme(theme)
-    }
-
-    private func updateAppearance() {
-        applyTheme(OMGNativeTheme.resolve(for: self))
     }
 }

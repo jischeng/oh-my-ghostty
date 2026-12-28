@@ -14,8 +14,78 @@ struct VerticalNativeTabOutlineDesktopTests {
         try await exerciseOutline(includeDrag: true)
     }
 
-    private func exerciseOutline(includeDrag: Bool) async throws {
+    @Test func rapidTabSelectionKeepsTheLivePresentation() async throws {
+        try await withTabs(count: 8) { _, host, outline, group in
+            let controllers = group.windows.compactMap { $0.windowController as? TerminalController }
+            try #require(controllers.count == 8)
+            let sidebar = try #require((host as? NativeTabSidebarHostingView)?.sidebar)
+            let shells = group.windows.compactMap { $0.contentView?.firstDescendantTerminalShell() }
+            let liveLayer = try #require(host.layer)
+            let surfaceIDs = controllers.map { $0.surfaceTree.first?.id }
+            let order = [0, 4, 1, 7, 2, 5]
+            let lastIndex = try #require(order.last)
+            let source = controllers[0]
+            let actionSource = try #require(source.focusedSurface?.surfaceModel)
+            source.selectVerticalTab(controllers[lastIndex])
+            try await Task.sleep(for: .milliseconds(200))
+            for useShortcut in [false, true] {
+                let before = sidebar.refreshCount
+                let initialUpdates = shells.reduce(0) { $0 + $1.rootViewUpdateCount }
+                var samples: [Double] = []
+                for _ in 0..<10 {
+                    for index in order {
+                        let target = controllers[index]
+                        let start = CACurrentMediaTime()
+                        if useShortcut {
+                            try #require(actionSource.perform(action: "goto_tab:\(index + 1)"))
+                        } else {
+                            source.selectVerticalTab(target)
+                        }
+                        samples.append((CACurrentMediaTime() - start) * 1000)
+                        #expect(group.selectedWindow === target.window)
+                        #expect(outline.window === target.window)
+                        #expect(host.layer === liveLayer)
+                        #expect(outline.selectedRow == index)
+                        #expect(controllers.allSatisfy { $0.selectedTabID == ObjectIdentifier(target) })
+                    }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                let mean = samples.reduce(0, +) / Double(samples.count)
+                let percentile = samples.sorted()[samples.count * 95 / 100 - 1]
+                let mode = useShortcut ? "goto" : "direct"
+                let refreshes = sidebar.refreshCount - before
+                let updates = shells.reduce(0) { $0 + $1.rootViewUpdateCount } - initialUpdates
+                print("Tab switch (\(mode)): mean \(mean) ms, p95 \(percentile) ms, " +
+                    "refreshes \(refreshes), shell updates \(updates)")
+                #expect(refreshes < samples.count)
+                let last = controllers[lastIndex]
+                #expect(last.window?.firstResponder === last.focusedSurface)
+                #expect(last.tabLayoutState.sidebarHost.liveView === host)
+                #expect(controllers.map { $0.surfaceTree.first?.id } == surfaceIDs)
+                #expect(outline.selectedRow == lastIndex)
+            }
+            for target in controllers {
+                source.selectVerticalTab(target)
+                try await Task.sleep(for: .milliseconds(65))
+                #expect(target.window?.firstResponder === target.focusedSurface)
+                #expect(sidebar.configuration.controller === target)
+                #expect(sidebar.list.configuration.controller === target)
+                #expect(outline.window === target.window)
+                let highlight = try #require(outline.layer?.sublayers?.first { $0.name == "omg.tab.selection" })
+                #expect(highlight.frame == outline.rect(ofRow: outline.selectedRow).insetBy(dx: 2, dy: 1))
+            }
+        }
+    }
+
+    private func withTabs(
+        count: Int,
+        run: ([TerminalController], NSView, NSOutlineView, NSWindowTabGroup) async throws -> Void
+    ) async throws {
         let delegate = try #require(NSApp.delegate as? AppDelegate)
+        let settings = OhMyGhosttySettings.shared
+        let previousMode = settings.tabSidebarViewMode
+        settings.tabSidebarViewMode = .tabs
+        defer { settings.tabSidebarViewMode = previousMode }
         var config = Ghostty.SurfaceConfiguration()
         config.command = "/bin/sleep 60"
         let first = TerminalController(delegate.ghostty, withBaseConfig: config, tabLayout: .vertical)
@@ -28,7 +98,7 @@ struct VerticalNativeTabOutlineDesktopTests {
         }
         first.showWindow(nil)
         let window = try #require(first.window)
-        for _ in 0..<3 {
+        for _ in 1..<count {
             controllers.append(try #require(TerminalController.newTab(
                 delegate.ghostty, from: window, withBaseConfig: config
             )))
@@ -55,13 +125,30 @@ struct VerticalNativeTabOutlineDesktopTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         try #require(NSApp.isActive && window.isKeyWindow, "Requires an unlocked foreground desktop")
-        func findOutline(_ view: NSView) -> NSOutlineView? {
-            if let outline = view as? NSOutlineView { return outline }
-            return view.subviews.lazy.compactMap(findOutline).first
-        }
         let host = try #require(first.tabLayoutState.sidebarHost.liveView)
         let outline = try #require(findOutline(host))
         let group = try #require(window.tabGroup)
+        try await run(controllers, host, outline, group)
+    }
+
+    private func findOutline(_ view: NSView) -> NSOutlineView? {
+        if let outline = view as? NSOutlineView { return outline }
+        return view.subviews.lazy.compactMap(findOutline).first
+    }
+
+    private func exerciseOutline(includeDrag: Bool) async throws {
+        try await withTabs(count: 4) { controllers, host, outline, group in
+            try await exerciseOutline(controllers, host, outline, group, includeDrag: includeDrag)
+        }
+    }
+
+    private func exerciseOutline(
+        _ controllers: [TerminalController],
+        _ host: NSView,
+        _ outline: NSOutlineView,
+        _ group: NSWindowTabGroup,
+        includeDrag: Bool
+    ) async throws {
         for index in 0..<16 {
             // Repeat each target to cover clicking an already-selected row.
             let target = controllers[(index / 2 + 1) % controllers.count]

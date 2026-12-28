@@ -36,6 +36,10 @@ extension TerminalController {
     func prepareWorkspaceFrame() {
         guard let targetWindow = window else { return }
         targetWindow.contentView?.superview?.layoutSubtreeIfNeeded()
+        drawMissingFrames(in: targetWindow)
+    }
+
+    private func drawMissingFrames(in targetWindow: NSWindow) {
         for view in surfaceTree {
             guard view.window === targetWindow, !view.isHiddenOrHasHiddenAncestor,
                   let layer = view.layer, let surface = view.surface else { continue }
@@ -139,7 +143,7 @@ extension TerminalController {
         let appDelegate = NSApp.delegate as? AppDelegate
         let trailingVisible = sharedState.isInspectorVisible
             && (appDelegate?.inspectorRegistry.isEmpty == false)
-        let trailingWidth = sharedState.effectiveInspectorWidth + TerminalShellStyle.dividerWidth
+        let trailingWidth = sharedState.effectiveInspectorWidth
         shell.prepareLeadingSidebarForPresentation(
             leadingWidth: sharedState.sidebarWidth + TerminalShellStyle.dividerWidth,
             leadingVisible: sharedState.isSidebarVisible,
@@ -170,25 +174,7 @@ extension TerminalController {
             targetWindow.contentView?.superview?.layoutSubtreeIfNeeded()
             prepareLeadingSidebarForPresentation(in: outgoingWindow.tabGroup ?? targetWindow.tabGroup)
 
-            for surfaceView in surfaceTree {
-                // A zoomed split can leave other panes detached/hidden. They
-                // are not part of the incoming picture and must remain idle.
-                guard surfaceView.window === targetWindow,
-                      !surfaceView.isHiddenOrHasHiddenAncestor,
-                      let layer = surfaceView.layer,
-                      let surface = surfaceView.surface else { continue }
-                let width = Int((layer.bounds.width * layer.contentsScale).rounded(.down))
-                let height = Int((layer.bounds.height * layer.contentsScale).rounded(.down))
-                guard width > 0, height > 0 else { continue }
-                if let image = layer.contents as? IOSurface,
-                   image.width == width, image.height == height { continue }
-
-                // Unlike an automatic hidden-layer display callback, this
-                // explicit request is allowed to draw while still occluded.
-                // Draw once at the final size, without forcing opacity or
-                // stretching the old terminal image.
-                ghostty_surface_draw(surface)
-            }
+            drawMissingFrames(in: targetWindow)
         }
     }
 }

@@ -36,7 +36,18 @@ struct NativeTabCreationLatencyTests {
         #expect(background.tabControllers.count == 3)
         #expect(background.selectedTabID == ObjectIdentifier(second))
         #expect(publications == 0)
+        var selections: [ObjectIdentifier?] = []
+        let selection = background.tabLayoutState.tabPresentation.$tabSnapshot.dropFirst().sink {
+            selections.append($0.selectedID)
+        }
+        defer { selection.cancel() }
         background.applyWorkspaceTabProjection([background, first, second], selected: background)
+        background.markTabActivated()
+        #expect(selections == [ObjectIdentifier(background)])
+        #expect(background.selectedTabID == ObjectIdentifier(background))
+        #expect(publications == 0)
+        background.tabLayoutState.updateInspectorWidth(250, availableWidth: 1_000, persist: false)
+        background.applyWorkspaceTabProjection([background, first, second], selected: first)
         #expect(publications == 1)
     }
 

@@ -112,6 +112,10 @@ struct NativeTerminalShellTests {
         #expect(!presentedPath.contains(.init(x: 500, y: 300)),
                 "Once IOSurface is presented, center must not be double-painted")
 
+        let nextFrame = try makeTestIOSurface()
+        backingLayer.contents = nextFrame
+        #expect(shell.chromeBackdrop.path === presentedPath)
+
         // With sidebars hidden and IOSurface presented, chromeBackdrop hides completely.
         update(false, false)
         #expect(shell.chromeBackdrop.isHidden)
@@ -506,7 +510,7 @@ struct NativeTerminalShellTests {
 
         let shellController = TerminalShellController()
         shellController.container.frame = .init(x: 0, y: 0, width: 1_000, height: 600)
-        shellController.bindLiveInspectorWidth(layoutState: state, enabled: true)
+        shellController.bindLiveInspectorWidth(layoutState: state)
         let inspectorHost = InspectorHostController(controller: terminal, layoutState: state, registry: registry)
 
         let window = NSWindow(

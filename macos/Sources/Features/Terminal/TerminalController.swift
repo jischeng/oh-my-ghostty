@@ -337,7 +337,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
     lazy var workspacePopover = WorkspacePopoverPresentation(controller: self)
     let tabCreatedAt: Date
-    @Published private(set) var tabLastActivatedAt: Date
+    private(set) var tabLastActivatedAt: Date
     /// When an Agent in this tab last entered active work or a completion/attention state. Not persisted.
     /// Backed by a subject rather than `@Published` so recency updates do not
     /// fire `objectWillChange` and invalidate the SwiftUI terminal shell.
@@ -407,8 +407,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     /// The selected tab controller identity.
     private(set) var selectedTabID: ObjectIdentifier? {
         willSet {
-            // Lists observe tabLayoutState.tabPresentation. Only the outgoing
-            // and incoming terminal shells need their selected geometry updated.
+            guard tabLayoutState.sidebarWidth != tabLayoutState.committedSidebarWidth ||
+                tabLayoutState.effectiveInspectorWidth != tabLayoutState.committedInspectorWidth else { return }
             let ownID = ObjectIdentifier(self)
             if (selectedTabID == ownID) != (newValue == ownID) { objectWillChange.send() }
         }
@@ -3780,14 +3780,18 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         } else {
             controller.prepareLeadingSidebarForPresentation(in: tabGroup)
         }
-        tabGroup?.selectWindowSafely(targetWindow)
+        if let tabGroup, !tabGroup.selectWindowSafely(targetWindow) {
+            tabLayoutState.cancelPendingTabSelection(ObjectIdentifier(controller))
+            Self.refreshTabs(in: tabGroup)
+            return
+        }
         if targetWindow.styleMask.contains(.fullScreen) {
             targetWindow.contentView?.superview?.layoutSubtreeIfNeeded()
             controller.prepareLeadingSidebarForPresentation(in: tabGroup)
         }
-        controller.markTabActivated()
         // Key status alone does not guarantee native tab/front ordering.
         targetWindow.makeKeyAndOrderFront(nil)
+        controller.markTabActivated()
         Self.refreshTabs(in: tabGroup)
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
     }
@@ -6517,7 +6521,6 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         guard !TerminalWorkspacePresentation.isChanging else { return }
         markTabActivated()
         setupTabObservation()
-        Self.refreshTabs(in: window?.tabGroup)
         self.relabelTabs()
     }
 

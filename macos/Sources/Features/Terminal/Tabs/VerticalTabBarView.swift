@@ -78,14 +78,13 @@ final class VerticalTabPresentationState: ObservableObject {
     }
 
     func updateTabs(_ controllers: [TerminalController], selectedID: ObjectIdentifier?) {
-        let current = tabSnapshot.controllers
-        guard current.map(ObjectIdentifier.init) != controllers.map(ObjectIdentifier.init) ||
-                tabSnapshot.selectedID != selectedID else { return }
+        if tabSnapshot.tabs.elementsEqual(controllers, by: { $0.controller === $1 }) {
+            if tabSnapshot.selectedID != selectedID { tabSnapshot.selectedID = selectedID }
+            return
+        }
         // Tracking rectangles will re-evaluate the pointer after layout. Never
         // carry a hover from the old row geometry into a different native window.
-        if current.map(ObjectIdentifier.init) != controllers.map(ObjectIdentifier.init) {
-            hoveredTabID = nil
-        }
+        hoveredTabID = nil
         tabSnapshot = VerticalTabSnapshot(
             tabs: controllers.map { VerticalTabSnapshot.Tab(controller: $0) },
             selectedID: selectedID

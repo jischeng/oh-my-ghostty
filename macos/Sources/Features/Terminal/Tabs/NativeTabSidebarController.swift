@@ -21,6 +21,7 @@ final class NativeTabSidebarHostingView: NSView {
     init(configuration: NativeTabSidebarConfiguration) {
         sidebar = NativeTabSidebarController(configuration: configuration)
         super.init(frame: .zero)
+        wantsLayer = true
         let content = sidebar.view
         content.frame = bounds
         content.autoresizingMask = [.width, .height]
@@ -68,6 +69,7 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
     private let backgroundPopover = NSPopover()
     private let organization = GhosttyTabOrganizationModel()
     private var subscriptions = Set<AnyCancellable>()
+    private var controllerSubscription: AnyCancellable?
     private var metadataSubscriptions = Set<AnyCancellable>()
     private var inboxExpiryTimerSubscription: AnyCancellable?
     private var tabIDs: [ObjectIdentifier] = []
@@ -171,10 +173,11 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
 
     func configure(_ next: NativeTabSidebarConfiguration) {
         guard !next.controller.workspaceCoordinator.isTerminating else { return }
-        let rebind = configuration.controller !== next.controller ||
+        let changedController = configuration.controller !== next.controller
+        let rebind = configuration.controller.workspaceCoordinator !== next.controller.workspaceCoordinator ||
             configuration.layoutState !== next.layoutState ||
             configuration.statusStore !== next.statusStore
-        if configuration.controller !== next.controller {
+        if changedController {
             optionsButton.dismiss()
             backgroundPopover.close()
             configuration.controller.workspacePopover.close()
@@ -182,7 +185,22 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
         if configuration.layoutState !== next.layoutState { forgetInboxOrder() }
         configuration = next
         guard isViewLoaded else { return }
-        if rebind { bind() }
+        if rebind {
+            bind()
+        } else {
+            if changedController { bindController() }
+            if changedController, !isInbox, !list.view.isHidden, tabIDs == tabs.map(ObjectIdentifier.init),
+               next.layoutState.tabSnapshot.selectedID == ObjectIdentifier(next.controller),
+               next.layoutState.pendingSelectedTabID == nil,
+               list.selectExistingTab(next.controller) {
+                updateWorkspaceButton()
+                optionsButton.entries = organizationEntries(ChromeStrings.current)
+                view.layer?.backgroundColor = next.backgroundColor.withAlphaComponent(next.backgroundOpacity).cgColor
+                list.commandMonitor.syncFromCurrentModifiers()
+                scheduleRefresh()
+                return
+            }
+        }
         refresh(force: true)
     }
 
@@ -285,7 +303,6 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
             config.layoutState.objectWillChange.eraseToAnyPublisher(),
             config.layoutState.tabPresentation.objectWillChange.eraseToAnyPublisher(),
             config.statusStore.objectWillChange.eraseToAnyPublisher(),
-            config.controller.objectWillChange.eraseToAnyPublisher(),
             config.controller.workspaceCoordinator.store.objectWillChange.eraseToAnyPublisher(),
             config.controller.workspaceCoordinator.objectWillChange.eraseToAnyPublisher(),
             OhMyGhosttySettings.shared.objectWillChange.eraseToAnyPublisher(),
@@ -305,7 +322,13 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
             .sink { [weak self] _ in if self?.isInbox == true { self?.scheduleRefresh() } }
             .store(in: &subscriptions)
         SessionRuntimeBackgroundStore.shared.startMonitoringIfNeeded()
-        themeObserver.sourceWindow = config.controller.window
+        bindController()
+    }
+
+    private func bindController() {
+        let controller = configuration.controller
+        controllerSubscription = controller.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }
+        themeObserver.sourceWindow = controller.window
     }
 
     private func observeMetadata() {
@@ -374,6 +397,16 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
         return selectedID == nil || selectedID == ObjectIdentifier(controller)
     }
 
+    private func updateWorkspaceButton() {
+        let config = configuration
+        workspaceButton.configure(
+            .resolve(controller: config.controller, activities: config.statusStore),
+            controller: config.controller
+        ) { [weak controller = config.controller] in
+            controller?.workspaceSwitcherIsPresented.toggle()
+        }
+    }
+
     private func refresh(force: Bool = false) {
         guard isViewLoaded else { return }
         guard !configuration.controller.workspaceCoordinator.isTerminating else { return }
@@ -382,12 +415,7 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
         observeMetadata()
         let config = configuration
         view.layer?.backgroundColor = config.backgroundColor.withAlphaComponent(config.backgroundOpacity).cgColor
-        workspaceButton.configure(
-            .resolve(controller: config.controller, activities: config.statusStore),
-            controller: config.controller
-        ) { [weak controller = config.controller] in
-            controller?.workspaceSwitcherIsPresented.toggle()
-        }
+        updateWorkspaceButton()
         let bgCount = SessionRuntimeBackgroundStore.shared.items(for: config.controller).filter(\.isRunning).count
         backgroundButton.update(count: bgCount, isPresented: backgroundPopover.isShown)
         backgroundWidth?.constant = backgroundButton.preferredWidth

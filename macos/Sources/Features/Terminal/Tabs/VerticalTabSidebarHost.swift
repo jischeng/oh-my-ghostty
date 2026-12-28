@@ -9,6 +9,7 @@ final class VerticalTabSidebarHost {
     private weak var hostingView: NativeTabSidebarHostingView?
     private var containers: [ObjectIdentifier: Weak<VerticalTabSidebarContainer>] = [:]
     private weak var outgoingContainer: VerticalTabSidebarContainer?
+    private var handoffPending = false
     private weak var workspaceCoordinator: TerminalWorkspaceCoordinator?
     private var isPresenting = false
     private(set) var mountCount = 0
@@ -114,13 +115,22 @@ final class VerticalTabSidebarHost {
                 let visibleHandoff = !destination.isHiddenOrHasHiddenAncestor
                 if visibleHandoff { NSDisableScreenUpdates() }
                 defer { if visibleHandoff { NSEnableScreenUpdates() } }
-                outgoingContainer?.discardLastFrame()
-                outgoingContainer = hostingView.superview as? VerticalTabSidebarContainer
-                if visibleHandoff {
-                    outgoingContainer?.retainLastFrame(of: hostingView)
+                let canReuseBacking = visibleHandoff && !hostingView.isHiddenOrHasHiddenAncestor &&
+                    hostingView.window != nil && hostingView.frame.size == destination.bounds.size &&
+                    hostingView.window?.backingScaleFactor == destination.window?.backingScaleFactor
+                if !handoffPending || !canReuseBacking || outgoingContainer === hostingView.superview {
+                    outgoingContainer?.discardLastFrame()
+                    outgoingContainer = hostingView.superview as? VerticalTabSidebarContainer
+                    if visibleHandoff {
+                        outgoingContainer?.retainLastFrame(of: hostingView)
+                    }
+                }
+                if !handoffPending {
+                    handoffPending = true
+                    DispatchQueue.main.async { [weak self] in self?.handoffPending = false }
                 }
                 hostingView.removeFromSuperview()
-                destination.install(hostingView, configuration: content)
+                destination.install(hostingView, configuration: content, reusingBacking: canReuseBacking)
             }
             // Reconfigure the existing controller without replacing row/scroll
             // identity. Background containers never update this root.
@@ -232,20 +242,28 @@ final class VerticalTabSidebarContainer: NSView {
             self.content = content
             return
         }
+        let needsUpdate = self.owner !== owner || self.controller !== controller ||
+            self.content?.statusStore !== content.statusStore ||
+            self.content?.backgroundColor != content.backgroundColor ||
+            self.content?.backgroundOpacity != content.backgroundOpacity
         if self.owner !== owner { self.owner?.unregister(self) }
         self.controller = controller
         self.owner = owner
         self.content = content
-        owner.register(self, updateContent: isSelectedWindow)
+        owner.register(self, updateContent: needsUpdate && isSelectedWindow)
     }
 
-    func install(_ host: NativeTabSidebarHostingView, configuration: NativeTabSidebarConfiguration? = nil) {
-        host.frame = bounds
+    func install(
+        _ host: NativeTabSidebarHostingView,
+        configuration: NativeTabSidebarConfiguration? = nil,
+        reusingBacking: Bool = false
+    ) {
+        if host.frame != bounds { host.frame = bounds }
         host.autoresizingMask = [.width, .height]
         host.syncContentFrame()
         addSubview(host)
         if let configuration { host.configure(configuration) }
-        if !isHiddenOrHasHiddenAncestor, bounds.width > 0, bounds.height > 0 {
+        if !reusingBacking, !isHiddenOrHasHiddenAncestor, bounds.width > 0, bounds.height > 0 {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0
                 context.allowsImplicitAnimation = false
@@ -254,10 +272,7 @@ final class VerticalTabSidebarContainer: NSView {
                 host.displayIfNeeded()
             }
         }
-        // Keep the fallback until the incoming host has actually displayed,
-        // rather than exposing an empty backing store during layout.
-        lastFrame.isHidden = true
-        lastFrame.image = nil
+        discardLastFrame()
     }
 
     func discardLastFrame() {

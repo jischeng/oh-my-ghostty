@@ -753,6 +753,40 @@ struct VerticalNativeTabOutlineTests {
         #expect(coordinator.membershipUpdateCount == 24)
     }
 
+    @Test func shrinkingViewportKeepsVisibleSelectionWithoutOverridingManualScroll() throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let controllers = try (0..<6).map { _ in try fixture.tab() }
+        let tabs = controllers.enumerated().map {
+            GhosttyOrganizedTab(controller: $0.element, actualIndex: $0.offset + 1)
+        }
+        let state = VerticalTabWindowLayoutState(isSidebarVisible: true)
+        let configuration = NativeTabOutlineConfiguration(
+            groups: [.init(id: "flat", title: nil, icon: nil, tabs: tabs)],
+            selectedID: tabs.last?.id, layoutState: state,
+            controller: controllers[0], rowHeight: 32, presentation: { _ in nil }
+        )
+        let list = NativeTabOutlineController(configuration)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 260, height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = list.view
+        defer { window.contentView = nil; window.close() }
+        list.update(configuration)
+        list.view.layoutSubtreeIfNeeded()
+        let outline = list.outline
+        let selected = outline.rect(ofRow: 5)
+        #expect(outline.visibleRect.intersects(selected))
+        window.setContentSize(.init(width: 260, height: 120))
+        list.view.layoutSubtreeIfNeeded()
+        #expect(outline.visibleRect.maxY >= selected.maxY)
+        outline.scrollRowToVisible(0)
+        window.setContentSize(.init(width: 260, height: 90))
+        list.view.layoutSubtreeIfNeeded()
+        #expect(outline.visibleRect.minY == 0)
+        #expect(outline.selectedRow == 5)
+    }
+
     @Test func visibleRowMotionLeavesSelectionAndScrollAtTheirCommittedPositions() throws {
         final class VisibleWindow: NSWindow {
             override var isVisible: Bool { true }
@@ -782,8 +816,17 @@ struct VerticalNativeTabOutlineTests {
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let motionKey = "omg.tab.transform.translation.y"
         coordinator.update(configuration([0, 1, 2], selected: 2))
-        let fill = try #require(row.layer?.sublayers?.first { $0.name == "omg.tab.selection" })
+        let fill = try #require(outline.layer?.sublayers?.first { $0.name == "omg.tab.selection" })
+        #expect(fill.frame == outline.rect(ofRow: 2).insetBy(dx: 2, dy: 1))
         #expect((fill.animation(forKey: motionKey) != nil) == !reduce)
+        coordinator.update(configuration([0, 1, 2], selected: 1))
+        #expect(fill.frame == outline.rect(ofRow: 1).insetBy(dx: 2, dy: 1))
+        #expect(fill.animation(forKey: "omg.tab.opacity") == nil)
+        #expect(outline.selectedRow == 1)
+        #expect(outline.visibleRect.origin == scroll)
+        coordinator.update(configuration([0, 1, 2], selected: 2))
+        #expect(outline.layer?.sublayers?.filter { $0.name == "omg.tab.selection" }.count == 1)
+        #expect(fill.frame == outline.rect(ofRow: 2).insetBy(dx: 2, dy: 1))
         coordinator.update(configuration([0, 2], selected: 2))
         #expect(outline.selectedRow == 1)
         #expect(outline.visibleRect.origin == scroll)
@@ -793,7 +836,9 @@ struct VerticalNativeTabOutlineTests {
         #expect(coordinator.reloadCount == 0)
         coordinator.animationsEnabled = false
         coordinator.update(initial)
-        #expect(fill.superlayer == nil)
+        #expect(fill.frame == outline.rect(ofRow: 0).insetBy(dx: 2, dy: 1))
+        #expect(fill.animationKeys()?.isEmpty != false)
+        #expect(row.layer?.animation(forKey: motionKey) == nil)
         #expect(outline.selectedRow == 0)
     }
 

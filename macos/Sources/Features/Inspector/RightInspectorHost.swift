@@ -470,7 +470,6 @@ struct TerminalShellLayoutContainer<Content: View>: View {
             leadingWidth: presentedSidebarWidth + TerminalShellStyle.dividerWidth,
             trailingWidth: preferredInspectorWidth,
             layoutState: layoutState,
-            tracksLiveInspectorWidth: isSelectedTab,
             leadingVisible: leftVisible,
             trailingVisible: rightVisible,
             leadingToggleGeneration: layoutState.sidebarToggleGeneration,

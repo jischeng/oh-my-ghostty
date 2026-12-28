@@ -114,7 +114,6 @@ struct NativeTerminalShell: NSViewControllerRepresentable {
     let leadingWidth: CGFloat
     let trailingWidth: CGFloat
     var layoutState: VerticalTabWindowLayoutState?
-    var tracksLiveInspectorWidth = false
     let leadingVisible: Bool
     let trailingVisible: Bool
     var leadingToggleGeneration: UInt64 = 0
@@ -133,10 +132,10 @@ struct NativeTerminalShell: NSViewControllerRepresentable {
     }
 
     func updateNSViewController(_ controller: TerminalShellController, context: Context) {
-        controller.bindLiveInspectorWidth(
-            layoutState: layoutState,
-            enabled: tracksLiveInspectorWidth
-        )
+        if let config = leadingSidebar?.configuration, config.layoutState !== config.controller.tabLayoutState {
+            return
+        }
+        controller.bindLiveInspectorWidth(layoutState: layoutState)
         let resolvedLeadingSidebar = leadingSidebar.map { spec in
             NativeLeadingSidebarSpec(
                 configuration: spec.configuration,
@@ -183,25 +182,21 @@ struct TerminalShellGeometry {
 final class TerminalShellController: NSViewController {
     let container = TerminalShellNativeView()
     private weak var observedLayoutState: VerticalTabWindowLayoutState?
-    private var tracksLiveInspectorWidth = false
     private var liveInspectorWidthCancellable: AnyCancellable?
 
     override func loadView() { view = container }
 
     @MainActor
-    func bindLiveInspectorWidth(
-        layoutState: VerticalTabWindowLayoutState?,
-        enabled: Bool
-    ) {
-        guard observedLayoutState !== layoutState || tracksLiveInspectorWidth != enabled else { return }
+    func bindLiveInspectorWidth(layoutState: VerticalTabWindowLayoutState?) {
+        guard observedLayoutState !== layoutState else { return }
         observedLayoutState = layoutState
-        tracksLiveInspectorWidth = enabled
-        guard enabled, let layoutState else {
-            liveInspectorWidthCancellable = nil
-            return
-        }
-        liveInspectorWidthCancellable = layoutState.inspectorWidthChanges.sink { [weak self] width in
-            self?.container.setTrailingWidth(width)
+        liveInspectorWidthCancellable = layoutState?.inspectorWidthChanges.sink { [weak self] width in
+            guard let self, let window = self.container.window else { return }
+            if let controller = window.windowController as? TerminalController {
+                guard controller.selectedTabID == ObjectIdentifier(controller),
+                      !controller.workspacePresentationIsParked else { return }
+            }
+            self.container.setTrailingWidth(width)
         }
     }
 
@@ -805,7 +800,9 @@ final class TerminalShellNativeView: NSView {
             return
         }
         entry.observedLayer = layer
-        entry.contentsObservation = layer.observe(\.contents, options: [.new]) { [weak self] _, _ in
+        entry.contentsObservation = layer.observe(\.contents, options: [.old, .new]) { [weak self] _, change in
+            if let previous = change.oldValue ?? nil, !(previous is NSNull),
+               let current = change.newValue ?? nil, !(current is NSNull) { return }
             if Thread.isMainThread {
                 MainActor.assumeIsolated { self?.updateChromeBackdropPath() }
             } else {
@@ -984,13 +981,14 @@ final class TerminalShellNativeView: NSView {
         for surface in mounted where isSurfaceCovered(surface) {
             let rect = surface.convert(surface.bounds, to: self).intersection(centerRect)
             if !rect.isNull && !rect.isEmpty {
+                if rect == centerRect { return [] }
                 coveredRects.append(rect)
             }
         }
-        for rect in visibleDockedComposerRects(in: centerRect) {
-            coveredRects.append(rect)
-        }
-        return Self.subtractRects(coveredRects, from: centerRect)
+        let uncovered = Self.subtractRects(coveredRects, from: centerRect)
+        guard !uncovered.isEmpty else { return [] }
+        let composers = visibleDockedComposerRects(in: centerRect)
+        return composers.isEmpty ? uncovered : uncovered.flatMap { Self.subtractRects(composers, from: $0) }
     }
 
     private func visibleDockedComposerRects(in centerRect: CGRect) -> [CGRect] {

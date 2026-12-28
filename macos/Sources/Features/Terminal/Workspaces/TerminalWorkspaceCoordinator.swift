@@ -194,6 +194,7 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
         guard !(restoring && sessions.ownsRestoration), !quitting, !applying,
               !TerminalWorkspacePresentation.isChanging, let first = members.first,
               members.allSatisfy({ $0.workspaceCoordinator === self && !$0.workspacePresentationIsParked }),
+              !native.nonNativeProjectionWindows.contains(first.windowSessionID),
               !hasNonNativeFullscreen(in: first.windowSessionID) else { return }
         let nativeGroup = first.window?.tabGroup
         let anchor = members.first { $0.tabLayoutState.nativeTabGroup === nativeGroup } ?? first

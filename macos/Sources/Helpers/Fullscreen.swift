@@ -307,7 +307,11 @@ class NonNativeFullscreen: FullscreenBase, FullscreenStyle {
         // If the window was previously in a tab group that isn't empty now,
         // we re-add it. We have to do this because our process of doing non-native
         // fullscreen removes the window from the tab group.
-        if let tabGroup = savedState.tabGroup,
+        let workspaceRestoresTabs = MainActor.assumeIsolated {
+            guard let controller = window.windowController as? TerminalController else { return false }
+            return controller.workspaceCoordinator.native.nonNativeProjectionWindows.contains(controller.windowSessionID)
+        }
+        if !workspaceRestoresTabs, let tabGroup = savedState.tabGroup,
            let tabIndex = savedState.tabGroupIndex,
             !tabGroup.windows.isEmpty {
             if tabIndex == 0 {

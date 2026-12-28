@@ -230,6 +230,24 @@ struct TerminalWorkspaceRefactorTests {
         #expect(layer.animation(forKey: key) == nil)
     }
 
+    @Test func borderlessProjectionIgnoresTemporarySingleWindowMembership() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let first = try fixture.tab()
+        first.showWindow(nil)
+        let sibling = try fixture.tab(parent: first)
+        let host = first.windowSessionID
+        let group = try #require(first.window?.tabGroup)
+        let saved = try #require(fixture.store.group(window: host, workspace: first.workspaceID))
+        #expect(saved.tabs.count == 2)
+        fixture.coordinator.native.beginNonNativeProjection(in: host)
+        defer { fixture.coordinator.native.finishNonNativeProjection(in: host) }
+        group.removeWindow(try #require(sibling.window))
+        fixture.coordinator.reconcileNativeGroup([sibling])
+        #expect(sibling.windowSessionID == host)
+        #expect(fixture.store.group(window: host, workspace: first.workspaceID)?.tabs == saved.tabs)
+    }
+
     @Test func failedSwitchRollsBackNativeOrderAndDurableGraph() throws {
         let fixture = try Fixture()
         defer { fixture.close() }

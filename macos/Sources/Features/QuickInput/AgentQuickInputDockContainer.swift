@@ -537,14 +537,19 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                     )
                 }
 
+                let travel = abs(composerAnimTargetHeight - composerAnimStartHeight)
+                let scale = window?.backingScaleFactor ?? 1
                 transitionAnimator.start(
                     in: self,
                     duration: Self.transitionDuration,
+                    travelFraction: travel / max(1, composerAnimFullHeight),
                     onTick: { [weak self] eased in
                         guard let self else { return }
-                        self.presentedComposerHeight =
-                            self.composerAnimStartHeight
+                        let height = self.composerAnimStartHeight
                             + (self.composerAnimTargetHeight - self.composerAnimStartHeight) * eased
+                        let alignedHeight = (height * scale).rounded() / scale
+                        guard alignedHeight != self.presentedComposerHeight else { return }
+                        self.presentedComposerHeight = alignedHeight
                         self.applyAccessoryFramesSynchronously()
                     },
                     onComplete: { [weak self] in
@@ -576,6 +581,7 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
                 transitionAnimator.start(
                     in: self,
                     duration: Self.transitionDuration,
+                    travelFraction: abs(targetProgress - startProgress),
                     onTick: { [weak self] eased in
                         guard let self else { return }
                         self.composerAnimProgress = startProgress + (targetProgress - startProgress) * eased

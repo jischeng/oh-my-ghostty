@@ -820,6 +820,22 @@ struct NativeTerminalShellTests {
         #expect(shell.centerHost.frame == NSRect(x: 0, y: 0, width: 1_000, height: 600))
     }
 
+    @Test func reversingAShortDistanceFinishesEarlyWithoutCommittingThePreviousTarget() {
+        let view = NSView()
+        let animator = ShellLayoutTransitionAnimator()
+        var completed: [String] = []
+        animator.start(in: view, duration: 0.16, onTick: { _ in }, onComplete: { completed.append("open") })
+        animator.start(in: view, duration: 0.16, travelFraction: 0.25,
+                       onTick: { _ in }, onComplete: { completed.append("close") })
+        let now = CACurrentMediaTime()
+        animator.step(now: now + 0.04)
+        #expect(animator.isRunning)
+        animator.step(now: now + 0.10)
+        #expect(!animator.isRunning)
+        animator.step(now: now + 0.20)
+        #expect(completed == ["close"])
+    }
+
     @Test func shellLayoutTransitionAnimatorCompletesWithoutDuplicateFinalTick() {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let animator = ShellLayoutTransitionAnimator()

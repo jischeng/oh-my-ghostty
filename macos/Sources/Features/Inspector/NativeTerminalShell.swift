@@ -39,11 +39,13 @@ final class ShellLayoutTransitionAnimator {
     func start(
         in view: NSView,
         duration: TimeInterval = defaultDuration,
+        travelFraction: CGFloat = 1,
         onTick: @escaping (CGFloat) -> Void,
         onComplete: @escaping () -> Void
     ) {
+        let durationScale = isRunning ? sqrt(min(1, max(0, travelFraction))) : 1
         stop()
-        self.duration = max(0.001, duration)
+        self.duration = max(0.001, duration * durationScale)
         self.startTime = CACurrentMediaTime()
         self.onTick = onTick
         self.onComplete = onComplete
@@ -51,6 +53,9 @@ final class ShellLayoutTransitionAnimator {
 
         if #available(macOS 14.0, *) {
             let link = view.displayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+            if let rate = view.window?.screen?.maximumFramesPerSecond, rate > 60 {
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: Float(rate), preferred: Float(rate))
+            }
             link.add(to: .main, forMode: .common)
             displayLinkObj = link
         } else {
@@ -76,7 +81,8 @@ final class ShellLayoutTransitionAnimator {
 
     @available(macOS 14.0, *)
     @objc private func handleDisplayLink(_ link: CADisplayLink) {
-        step()
+        guard link === displayLinkObj else { return }
+        step(now: max(link.targetTimestamp, CACurrentMediaTime()))
     }
 
     func step(now: CFTimeInterval = CACurrentMediaTime()) {
@@ -591,15 +597,22 @@ final class TerminalShellNativeView: NSView {
             }
         }
 
+        let leftFraction = abs(leadingAnimStart - targetLeft) / max(1, leadingWidth)
+        let rightFraction = abs(trailingAnimStart - targetRight) / max(1, trailingWidth)
+        let scale = window?.backingScaleFactor ?? 1
         transitionAnimator.start(
             in: self,
             duration: ShellLayoutTransitionAnimator.defaultDuration,
+            travelFraction: max(leftFraction, rightFraction),
             onTick: { [weak self] eased in
                 guard let self else { return }
-                self.presentedLeadingWidth =
-                    self.leadingAnimStart + (self.leadingAnimTarget - self.leadingAnimStart) * eased
-                self.presentedTrailingWidth =
-                    self.trailingAnimStart + (self.trailingAnimTarget - self.trailingAnimStart) * eased
+                let left = self.leadingAnimStart + (self.leadingAnimTarget - self.leadingAnimStart) * eased
+                let right = self.trailingAnimStart + (self.trailingAnimTarget - self.trailingAnimStart) * eased
+                let alignedLeft = (left * scale).rounded() / scale
+                let alignedRight = (right * scale).rounded() / scale
+                guard alignedLeft != self.presentedLeadingWidth || alignedRight != self.presentedTrailingWidth else { return }
+                self.presentedLeadingWidth = alignedLeft
+                self.presentedTrailingWidth = alignedRight
                 self.applyLayoutSynchronously()
             },
             onComplete: { [weak self] in

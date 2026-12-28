@@ -6017,21 +6017,12 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         var config = Ghostty.SurfaceConfiguration()
         if let validDirectory = SessionRuntimeDescriptor.validWorkingDirectory(entry.workingDirectory) {
             config.workingDirectory = validDirectory
-            if OhMyGhosttySettings.shared.localRuntimeEnabled,
-               var descriptor = try? SessionRuntimeConnections.localDescriptor(
-                   workingDirectory: validDirectory,
-                   policy: OhMyGhosttySettings.shared.runtimePolicy
-               ) {
-                descriptor.initialWorkingDirectory = validDirectory
-                try? descriptor.configure(&config)
-                config.environmentVariables.removeValue(forKey: "OMG_RUNTIME_SOCKET")
-                config.environmentVariables.removeValue(forKey: "OMG_RUNTIME_PANE_ID")
-            }
         } else {
             config.environmentVariables[Ghostty.SurfaceConfiguration.suppressInheritCwdEnvironmentKey] = "1"
         }
 
-        return coordinator.restoreUndoneTabs(
+        var freshRoot: SplitTree<Ghostty.SurfaceView>.Node?
+        let reopened = coordinator.restoreUndoneTabs(
             host: entry.windowSessionID,
             targetWorkspaceID: entry.workspaceID,
             tabIndices: [entry.tabIndex],
@@ -6047,6 +6038,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 workspaceGroupID: entry.workspaceGroupID,
                 workspaceCoordinator: coordinator
             )
+            freshRoot = controller.surfaceTree.root
             if let loadedWindow = controller.window {
                 (loadedWindow as? TerminalWindow)?.tabColor = entry.tabColor
                 loadedWindow.setFrame(entry.frame, display: false)
@@ -6054,6 +6046,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             }
             return [controller]
         }?.first
+        if reopened == nil, let freshRoot {
+            _ = SessionRuntimeClose.close(freshRoot)
+        }
+        return reopened
     }
 
     @discardableResult

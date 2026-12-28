@@ -356,6 +356,8 @@ struct TerminalWorkspaceTabActionsTests {
         fixture.controllers.append(reopened)
         #expect(reopened.workspaceID == tabs.workID)
         #expect(reopened.surfaceTree.first?.runtimeDescriptor == nil)
+        let directory = try #require(reopened.surfaceTree.first?.pwd)
+        #expect(URL(fileURLWithPath: directory).resolvingSymlinksInPath().path == workDir.resolvingSymlinksInPath().path)
     }
 
     @Test func closeSplitSupportsUndoAndRestoresBothPanes() async throws {
@@ -423,6 +425,9 @@ struct TerminalWorkspaceTabActionsTests {
         fixture.controllers.append(reopened)
         #expect(reopened !== workTab)
         #expect(reopened.focusedSurface !== originalSurface)
+        #expect(reopened.surfaceTree.first?.runtimeDescriptor == nil)
+        let directory = try #require(reopened.surfaceTree.first?.pwd)
+        #expect(URL(fileURLWithPath: directory).resolvingSymlinksInPath().path == tempDir.resolvingSymlinksInPath().path)
         #expect(!reopened.workspacePresentationIsParked)
     }
 
@@ -453,15 +458,32 @@ struct TerminalWorkspaceTabActionsTests {
         let native = fixture.coordinator.native
         let originalInsert = native.insert
         var failedInserts = 0
-        native.insert = { _, _, _ in
+        var failedRequest: SessionRuntimeCloseRequest?
+        native.insert = { _, window, _ in
             failedInserts += 1
+            if failedRequest == nil, let controller = window.windowController as? TerminalController,
+               controller.workspaceID == tabs.workID, !workBefore.contains(controller.tabSessionID),
+               let surface = controller.surfaceTree.first {
+                #expect(surface.runtimeDescriptor == nil)
+                let descriptor = SessionRuntimeDescriptor(connection: nil, revision: "reopen-fixture", policy: .init())
+                surface.runtimeDescriptor = descriptor
+                failedRequest = .init(pane: surface.id, descriptor: descriptor)
+            }
             return false
         }
-        defer { native.insert = originalInsert }
+        defer {
+            native.insert = originalInsert
+            if let failedRequest {
+                try? SessionRuntimeCloseQueue.shared.acknowledge(failedRequest)
+                SessionRuntimeBackgroundStore.shared.unsuppressClosing(paneIDs: [failedRequest.pane])
+            }
+        }
 
         #expect(!ClosedTabReopenHistory.shared.reopenLast(ghostty: survivor.ghostty))
         try await Task.sleep(for: .milliseconds(100))
         #expect(failedInserts > 0, "Reopening at index 0 must exercise the native reorder")
+        let orphan = try #require(failedRequest)
+        #expect(SessionRuntimeCloseQueue.shared.requests.contains(orphan))
         #expect(ClosedTabReopenHistory.shared.canReopen, "A failed reopen must keep its entry")
         #expect(fixture.coordinator.controllers(in: tabs.workID).map(\.tabSessionID) == workBefore)
         #expect(fixture.store.snapshot.windows?[host]?.currentWorkspace == tabs.workID)

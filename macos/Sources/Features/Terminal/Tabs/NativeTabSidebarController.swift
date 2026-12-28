@@ -300,7 +300,10 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
         tabIDs = []
         let config = configuration
         let changes: [AnyPublisher<Void, Never>] = [
-            config.layoutState.objectWillChange.eraseToAnyPublisher(),
+            config.layoutState.$groupingMode.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            config.layoutState.$orderingMode.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            config.layoutState.$collapsedGroupIDs.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            config.layoutState.$isSidebarVisible.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             config.layoutState.tabPresentation.objectWillChange.eraseToAnyPublisher(),
             config.statusStore.objectWillChange.eraseToAnyPublisher(),
             config.controller.workspaceCoordinator.store.objectWillChange.eraseToAnyPublisher(),

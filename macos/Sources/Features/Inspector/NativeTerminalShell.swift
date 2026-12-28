@@ -94,7 +94,16 @@ final class ShellLayoutTransitionAnimator {
     @available(macOS 14.0, *)
     @objc private func handleDisplayLink(_ link: CADisplayLink) {
         guard link === displayLinkObj else { return }
-        step(now: max(link.targetTimestamp, CACurrentMediaTime()))
+        stepForDisplay(at: max(link.targetTimestamp, CACurrentMediaTime()),
+                       interval: link.targetTimestamp - link.timestamp)
+    }
+
+    func stepForDisplay(at now: CFTimeInterval, interval: CFTimeInterval) {
+        if isRunning, lastTickTime == startTime, now - startTime < duration {
+            let frame = min(1.0 / 60, max(1.0 / 240, interval))
+            startTime = max(startTime, now - frame)
+        }
+        step(now: now)
     }
 
     func step(now: CFTimeInterval = CACurrentMediaTime()) {
@@ -124,19 +133,13 @@ final class ShellLayoutTransitionAnimator {
 /// Only this native container assigns the three shell frames. Hosted leaves
 /// cannot feed their fitting sizes back into the terminal's available geometry.
 struct NativeTerminalShell: NSViewControllerRepresentable {
-    let leadingWidth: CGFloat
-    let trailingWidth: CGFloat
-    var layoutState: VerticalTabWindowLayoutState?
-    let leadingVisible: Bool
-    let trailingVisible: Bool
-    var leadingToggleGeneration: UInt64 = 0
-    var trailingToggleGeneration: UInt64 = 0
+    let layoutState: VerticalTabWindowLayoutState
+    let inspectorAvailable: Bool
     let chromeBackground: Color
     var fillsCenterUntilSurfaceReady = false
     var trackedSurfaces: [Ghostty.SurfaceView] = []
     var isEditorCoveringSurface: ((UUID) -> Bool)?
     var leadingSidebar: NativeLeadingSidebarSpec?
-    let leading: AnyView
     let center: AnyView
     let trailing: AnyView
 
@@ -148,20 +151,13 @@ struct NativeTerminalShell: NSViewControllerRepresentable {
         if let config = leadingSidebar?.configuration, config.layoutState !== config.controller.tabLayoutState {
             return
         }
-        controller.bindLiveInspectorWidth(layoutState: layoutState)
+        let chrome = TerminalShellChrome(leading: leadingSidebar, inspectorAvailable: inspectorAvailable)
+        controller.bindLayout(layoutState, chrome: chrome)
         controller.update(
-            leading: leading,
+            leading: AnyView(EmptyView()),
             center: center,
             trailing: trailing,
-            layout: .init(
-                leadingWidth: leadingWidth,
-                trailingWidth: trailingWidth,
-                leadingVisible: leadingVisible,
-                trailingVisible: trailingVisible,
-                layoutStateID: layoutState.map(ObjectIdentifier.init),
-                leadingToggleGeneration: layoutState?.sidebarToggleGeneration ?? leadingToggleGeneration,
-                trailingToggleGeneration: layoutState?.inspectorToggleGeneration ?? trailingToggleGeneration
-            ),
+            layout: chrome.geometry(for: layoutState, selected: controller.isSelected),
             background: NSColor(chromeBackground),
             fillsCenterUntilSurfaceReady: fillsCenterUntilSurfaceReady,
             trackedSurfaces: trackedSurfaces,
@@ -173,6 +169,25 @@ struct NativeTerminalShell: NSViewControllerRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsViewController: TerminalShellController,
                       context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
+}
+
+struct TerminalShellChrome {
+    let leading: NativeLeadingSidebarSpec?
+    let inspectorAvailable: Bool
+
+    @MainActor
+    func geometry(for state: VerticalTabWindowLayoutState, selected: Bool) -> TerminalShellGeometry {
+        let sidebar = selected ? state.sidebarWidth : state.committedSidebarWidth
+        return .init(
+            leadingWidth: sidebar + TerminalShellStyle.dividerWidth,
+            trailingWidth: selected ? state.effectiveInspectorWidth : state.committedInspectorWidth,
+            leadingVisible: leading != nil && state.isSidebarVisible,
+            trailingVisible: inspectorAvailable && state.isInspectorVisible,
+            layoutStateID: ObjectIdentifier(state),
+            leadingToggleGeneration: state.sidebarToggleGeneration,
+            trailingToggleGeneration: state.inspectorToggleGeneration
+        )
     }
 }
 
@@ -190,8 +205,65 @@ final class TerminalShellController: NSViewController {
     let container = TerminalShellNativeView()
     private weak var observedLayoutState: VerticalTabWindowLayoutState?
     private var liveInspectorWidthCancellable: AnyCancellable?
+    private var layoutChanges: AnyCancellable?
+    private var committedWidthChanges: AnyCancellable?
+    private var chrome: TerminalShellChrome?
+    private var layoutScheduled = false
+    private var pendingLayout = false
 
     override func loadView() { view = container }
+
+    var isSelected: Bool {
+        guard let window = container.window else { return false }
+        if let terminal = window.windowController as? TerminalController,
+           terminal.workspacePresentationIsParked || terminal.workspaceCoordinator.isTerminating {
+            return false
+        }
+        return window.isSelectedInTabGroup
+    }
+
+    func bindLayout(_ state: VerticalTabWindowLayoutState, chrome: TerminalShellChrome) {
+        self.chrome = chrome
+        guard observedLayoutState !== state else { return }
+        bindLiveInspectorWidth(layoutState: state)
+        pendingLayout = false
+        layoutChanges = Publishers.CombineLatest4(
+            state.$isSidebarVisible, state.$isInspectorVisible, state.$sidebarWidth, state.$inspectorWidth
+        ).dropFirst().sink { [weak self] _ in
+            self?.scheduleLayout()
+        }
+        committedWidthChanges = state.$committedSidebarWidth.combineLatest(state.$committedInspectorWidth)
+            .dropFirst()
+            .sink { [weak self] _ in self?.scheduleLayout(includingBackground: true) }
+        container.didBecomeSelected = { [weak self] in
+            guard let self, self.pendingLayout, self.isSelected else { return }
+            self.applyLayout(selected: true, animated: false)
+        }
+    }
+
+    private func scheduleLayout(includingBackground: Bool = false) {
+        pendingLayout = true
+        guard !layoutScheduled, includingBackground || isSelected else { return }
+        layoutScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.layoutScheduled = false
+            let selected = self.isSelected
+            guard self.pendingLayout, selected || includingBackground else { return }
+            self.applyLayout(selected: selected, animated: selected)
+        }
+    }
+
+    private func applyLayout(selected: Bool, animated: Bool) {
+        guard let state = observedLayoutState, let chrome else { return }
+        if let configuration = chrome.leading?.configuration,
+           configuration.controller.tabLayoutState !== state { return }
+        pendingLayout = false
+        container.updateGeometry(
+            chrome.geometry(for: state, selected: selected),
+            leadingSidebar: chrome.leading, animate: animated
+        )
+    }
 
     @MainActor
     func bindLiveInspectorWidth(layoutState: VerticalTabWindowLayoutState?) {
@@ -248,7 +320,10 @@ final class TerminalShellNativeView: NSView {
     private(set) var leadingSidebarContainer: VerticalTabSidebarContainer?
     private(set) var leadingDividerHost: NSHostingView<AnyView>?
     private(set) var trailingHost: NSHostingView<AnyView>?
+    private var trailingContent = AnyView(EmptyView())
     let centerHost = NSHostingView(rootView: AnyView(EmptyView()))
+    private let centerViewport = NSView()
+    private var transitionContentWidth: CGFloat = 0
     private(set) var rootViewUpdateCount = 0
     private var usesNativeLeadingSidebar = false
     private var leadingWidth: CGFloat = 0
@@ -266,6 +341,7 @@ final class TerminalShellNativeView: NSView {
     private var lastObservedLeadingToggleGeneration: UInt64 = 0
     private var lastObservedTrailingToggleGeneration: UInt64 = 0
     private var wasSelectedInTabGroup = false
+    var didBecomeSelected: (() -> Void)?
     private let transitionAnimator = ShellLayoutTransitionAnimator()
     private weak var activeResizeTransactionWindow: NSWindow?
     private var resizeTransactionStartLeadingWidth: CGFloat?
@@ -277,7 +353,7 @@ final class TerminalShellNativeView: NSView {
     private var isEditorCoveringSurface: ((UUID) -> Bool)?
     private var surfaceObservations: [ObjectIdentifier: SurfaceObservation] = [:]
     private weak var lastContentResponder: NSView?
-    private var windowObservation: NSObjectProtocol?
+    private var windowObservation: AnyCancellable?
     private var editorCoverageObservation: NSObjectProtocol?
     private var activeTransitionFreezeTokens: [(surface: Ghostty.SurfaceView, token: UUID)] = []
 
@@ -290,7 +366,11 @@ final class TerminalShellNativeView: NSView {
         chromeBackdrop.fillColor = NSColor.clear.cgColor
         layer?.insertSublayer(chromeBackdrop, at: 0)
         centerHost.sizingOptions = []
-        addSubview(centerHost)
+        centerViewport.wantsLayer = true
+        centerViewport.clipsToBounds = true
+        centerViewport.autoresizesSubviews = false
+        addSubview(centerViewport)
+        centerViewport.addSubview(centerHost)
     }
 
     convenience init() { self.init(frame: .zero) }
@@ -299,7 +379,6 @@ final class TerminalShellNativeView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         chromeBackdrop.contentsScale = window?.backingScaleFactor ?? 1
-        if let windowObservation { NotificationCenter.default.removeObserver(windowObservation) }
         windowObservation = nil
         lastContentResponder = nil
         guard let window else {
@@ -308,18 +387,21 @@ final class TerminalShellNativeView: NSView {
             return
         }
         wasSelectedInTabGroup = window.isSelectedInTabGroup
-        windowObservation = NotificationCenter.default.addObserver(
-            forName: NSWindow.didUpdateNotification, object: window, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
+        if wasSelectedInTabGroup { didBecomeSelected?() }
+        let notifications = NotificationCenter.default
+        windowObservation = notifications.publisher(for: NSWindow.didUpdateNotification, object: window)
+            .merge(with: notifications.publisher(for: NSWindow.didBecomeKeyNotification, object: window))
+            .sink { [weak self] notification in
                 guard let self else { return }
-                if let window = self.window, !window.isSelectedInTabGroup {
-                    self.wasSelectedInTabGroup = false
+                let selected = self.isSelectedInTabGroup
+                if selected && (!self.wasSelectedInTabGroup || notification.name == NSWindow.didBecomeKeyNotification) {
+                    self.didBecomeSelected?()
+                } else if !selected {
                     self.cancelTransitionIfNeeded()
                 }
+                self.wasSelectedInTabGroup = selected
                 self.rememberContentResponder()
             }
-        }
     }
 
     deinit {
@@ -332,7 +414,6 @@ final class TerminalShellNativeView: NSView {
                 TerminalSurfaceResizeInteraction.releasePostResizeRenderFreezeTokens(leftoverTokens)
             }
         }
-        if let windowObservation { NotificationCenter.default.removeObserver(windowObservation) }
         if let editorCoverageObservation { NotificationCenter.default.removeObserver(editorCoverageObservation) }
         surfaceObservations.values.forEach { $0.invalidate() }
     }
@@ -382,13 +463,6 @@ final class TerminalShellNativeView: NSView {
                 trackedSurfaces: [Ghostty.SurfaceView] = [],
                 isEditorCoveringSurface: ((UUID) -> Bool)? = nil,
                 leadingSidebar: NativeLeadingSidebarSpec? = nil) {
-        let previousLeadingVisible = self.leadingVisible
-        let previousTrailingVisible = self.trailingVisible
-
-        self.leadingWidth = layout.leadingWidth
-        self.trailingWidth = layout.trailingWidth
-        self.leadingVisible = layout.leadingVisible
-        self.trailingVisible = layout.trailingVisible
         self.fillsCenterUntilSurfaceReady = fillsCenterUntilSurfaceReady
         self.isEditorCoveringSurface = isEditorCoveringSurface
         syncTrackedSurfaces(fillsCenterUntilSurfaceReady ? trackedSurfaces : [])
@@ -400,6 +474,23 @@ final class TerminalShellNativeView: NSView {
         rememberContentResponder()
         rootViewUpdateCount += 1
         centerHost.rootView = center
+        trailingContent = trailing
+        updateGeometry(layout, leadingSidebar: leadingSidebar, leading: leading, refreshContent: true)
+    }
+
+    func updateGeometry(
+        _ layout: TerminalShellGeometry,
+        leadingSidebar: NativeLeadingSidebarSpec?,
+        leading: AnyView = AnyView(EmptyView()),
+        refreshContent: Bool = false,
+        animate: Bool = true
+    ) {
+        let previousLeadingVisible = leadingVisible
+        let previousTrailingVisible = trailingVisible
+        leadingWidth = layout.leadingWidth
+        trailingWidth = layout.trailingWidth
+        leadingVisible = layout.leadingVisible
+        trailingVisible = layout.trailingVisible
 
         let sameLayoutState = hasAppliedInitialLayout && (layout.layoutStateID == lastObservedLayoutStateID)
         let leadingToggled = hasAppliedInitialLayout && (previousLeadingVisible != layout.leadingVisible)
@@ -413,7 +504,7 @@ final class TerminalShellNativeView: NSView {
         let width = max(0, bounds.width)
         let targetLeft = resolvedTargetLeadingWidth(totalWidth: width)
         let targetRight = resolvedTargetTrailingWidth(totalWidth: width, leading: targetLeft)
-        let canAnimate = shouldAnimateTransitions
+        let canAnimate = animate && shouldAnimateTransitions
         let animateLeading = leadingToggled && leadingHasExplicitToggle && canAnimate
         let animateTrailing = trailingToggled && trailingHasExplicitToggle && canAnimate
         let willAnimateTransition = animateLeading || animateTrailing
@@ -457,13 +548,18 @@ final class TerminalShellNativeView: NSView {
             ? min(max(0, presentedLeadingWidth), width)
             : targetLeft
 
-        updateLeadingViews(
-            nativeSpec: leadingSidebar,
-            fallbackContent: leading,
-            visible: layout.leadingVisible,
-            presentedLeadingWidth: leadingFrameWidth
-        )
-        updateHost(&trailingHost, content: trailing, visible: layout.trailingVisible, hideImmediately: false)
+        if refreshContent || (leadingVisible && leadingSidebarContainer == nil) {
+            updateLeadingViews(
+                nativeSpec: leadingSidebar,
+                fallbackContent: leading,
+                visible: leadingVisible,
+                presentedLeadingWidth: leadingFrameWidth
+            )
+        } else if !leadingVisible {
+            restoreContentResponderIfInside(leadingSidebarContainer)
+            restoreContentResponderIfInside(leadingDividerHost)
+        }
+        syncTrailingHost(refreshContent: refreshContent)
 
         if willAnimateTransition {
             startTransition(targetLeft: targetLeft, targetRight: targetRight)
@@ -516,8 +612,10 @@ final class TerminalShellNativeView: NSView {
             nativeSpec: spec,
             fallbackContent: AnyView(EmptyView()),
             visible: leadingVisible,
-            presentedLeadingWidth: targetLeft
+            presentedLeadingWidth: targetLeft,
+            refreshDivider: lastObservedLayoutStateID != ObjectIdentifier(spec.configuration.layoutState)
         )
+        syncTrailingHost()
         syncSidebarHiddenStates()
         let resolvedLayoutState = spec.configuration.layoutState
         hasAppliedInitialLayout = true
@@ -557,6 +655,7 @@ final class TerminalShellNativeView: NSView {
     }
 
     private func startTransition(targetLeft: CGFloat, targetRight: CGFloat) {
+        transitionContentWidth = max(centerHost.frame.width, bounds.width - targetLeft - targetRight)
         leadingAnimStart = presentedLeadingWidth
         leadingAnimTarget = targetLeft
         trailingAnimStart = presentedTrailingWidth
@@ -694,7 +793,8 @@ final class TerminalShellNativeView: NSView {
         nativeSpec: NativeLeadingSidebarSpec?,
         fallbackContent: AnyView,
         visible: Bool,
-        presentedLeadingWidth: CGFloat
+        presentedLeadingWidth: CGFloat,
+        refreshDivider: Bool = true
     ) {
         if let spec = nativeSpec {
             usesNativeLeadingSidebar = true
@@ -714,6 +814,8 @@ final class TerminalShellNativeView: NSView {
                 divider.frame = frames.divider
                 addSubview(divider)
                 leadingDividerHost = divider
+            } else if refreshDivider {
+                leadingDividerHost?.rootView = spec.divider
             }
             if let container = leadingSidebarContainer {
                 if visible {
@@ -727,7 +829,6 @@ final class TerminalShellNativeView: NSView {
                     owner: spec.configuration.layoutState.sidebarHost,
                     content: spec.configuration
                 )
-                leadingDividerHost?.rootView = spec.divider
             }
             if !visible {
                 restoreContentResponderIfInside(leadingSidebarContainer)
@@ -820,6 +921,14 @@ final class TerminalShellNativeView: NSView {
         }
     }
 
+    private func syncTrailingHost(refreshContent: Bool = false) {
+        if refreshContent || (trailingVisible && trailingHost == nil) {
+            updateHost(&trailingHost, content: trailingContent, visible: trailingVisible, hideImmediately: false)
+        } else if !trailingVisible {
+            restoreContentResponderIfInside(trailingHost)
+        }
+    }
+
     private func updateHost(
         _ host: inout NSHostingView<AnyView>?,
         content: AnyView,
@@ -901,7 +1010,10 @@ final class TerminalShellNativeView: NSView {
                 setFrame(NSRect(x: left - hostWidth, y: 0, width: hostWidth, height: height), on: leadingHost)
             }
         }
-        setFrame(NSRect(x: left, y: 0, width: max(0, width - left - right), height: height), on: centerHost)
+        let viewportWidth = max(0, width - right)
+        let contentWidth = transitionAnimator.isRunning ? min(width, transitionContentWidth) : max(0, viewportWidth - left)
+        setFrame(NSRect(x: 0, y: 0, width: viewportWidth, height: height), on: centerViewport)
+        setFrame(NSRect(x: left, y: 0, width: contentWidth, height: height), on: centerHost)
         if right > 0 || trailingVisible {
             let targetLeading = resolvedTargetLeadingWidth(totalWidth: width)
             let fullTrailing = min(

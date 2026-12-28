@@ -42,6 +42,55 @@ struct VerticalNativeTabOutlineDesktopTests {
         }
     }
 
+    @Test func sidebarAndInspectorChangesKeepTerminalRootsAndFollowSelection() async throws {
+        try await withTabs(count: 3) { controllers, host, outline, group in
+            let first = controllers[0]
+            let next = controllers[1]
+            let state = first.tabLayoutState
+            let originalWidth = state.committedSidebarWidth
+            let originalInspector = state.isInspectorVisible
+            defer {
+                state.setSidebarVisible(true)
+                state.setInspectorVisible(originalInspector)
+                first.updateSidebarWidth(originalWidth, persist: true)
+            }
+            state.setInspectorVisible(false)
+            try await Task.sleep(for: .milliseconds(250))
+            let shells = try controllers.map { try #require($0.window?.contentView?.firstDescendantTerminalShell()) }
+            let roots = shells.map(\.rootViewUpdateCount)
+            let surfaceIDs = controllers.map { $0.surfaceTree.first?.id }
+            let backgroundFrames = shells.dropFirst().map { $0.centerHost.frame }
+            for width in [205, 212, 225] {
+                first.updateSidebarWidth(CGFloat(width), persist: false)
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            #expect(shells[0].centerHost.frame.minX == state.sidebarWidth + TerminalShellStyle.dividerWidth)
+            #expect(shells.dropFirst().map { $0.centerHost.frame } == backgroundFrames)
+            first.toggleSidebar(nil)
+            first.toggleInspectorPane()
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(shells[0].centerHost.frame.minX == 0)
+            #expect(shells[0].trailingHost?.isHidden == false)
+            #expect(shells.map(\.rootViewUpdateCount) == roots)
+            first.selectVerticalTab(next)
+            #expect(group.selectedWindow === next.window)
+            #expect(shells[1].centerHost.frame == shells[0].centerHost.frame)
+            #expect(shells[1].trailingHost?.isHidden == false)
+            #expect(!shells[1].isAnimatingTransition)
+            next.toggleSidebar(nil)
+            next.toggleInspectorPane()
+            next.updateSidebarWidth(225, persist: true)
+            try await Task.sleep(for: .milliseconds(150))
+            next.selectVerticalTab(first)
+            #expect(shells[0].trailingHost?.isHidden == true)
+            #expect(shells.allSatisfy { $0.centerHost.frame.minX == state.sidebarWidth + TerminalShellStyle.dividerWidth })
+            #expect(state.sidebarHost.liveView === host)
+            #expect(outline.window === first.window)
+            #expect(first.window?.firstResponder === first.focusedSurface)
+            #expect(controllers.map { $0.surfaceTree.first?.id } == surfaceIDs)
+        }
+    }
+
     @Test(arguments: [8, 20, 40])
     func rapidTabSelectionKeepsTheLivePresentation(count: Int) async throws {
         try await withTabs(count: count) { _, host, outline, group in

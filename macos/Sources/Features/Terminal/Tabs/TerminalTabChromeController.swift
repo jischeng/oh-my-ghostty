@@ -18,8 +18,6 @@ final class TerminalTabChromeController {
     private var surfaceSubscriptions = Set<AnyCancellable>()
     private var scheduled = false
     private var stopped = false
-    private weak var observedLayout: VerticalTabWindowLayoutState?
-    private var layoutSubscription: AnyCancellable?
     private var layoutMode: Ghostty.Config.MacOSTabLayout?
     private var tabAccessoryLayout: Ghostty.Config.MacOSTabLayout?
     private weak var observedGroup: NSWindowTabGroup?
@@ -144,10 +142,6 @@ final class TerminalTabChromeController {
         guard !controller.workspaceTabAttachmentIsPending,
               !controller.workspacePresentationIsParked else { return }
         refreshCount += 1
-        if observedLayout !== controller.tabLayoutState {
-            observedLayout = controller.tabLayoutState
-            layoutSubscription = controller.tabLayoutState.objectWillChange.sink { [weak self] _ in self?.schedule() }
-        }
         let group = window.tabGroup
         let horizontal = controller.tabLayout == .horizontal
         if observedGroup !== group || layoutMode != controller.tabLayout {
@@ -281,7 +275,6 @@ final class TerminalTabChromeController {
         stopped = true
         subscriptions.removeAll()
         surfaceSubscriptions.removeAll()
-        layoutSubscription = nil
         groupObservations.removeAll()
     }
 }

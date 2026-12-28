@@ -447,7 +447,9 @@ struct AgentQuickInputDockContainer: NSViewRepresentable {
             // Preserve the Surface and ComposerTextView instances, including
             // first responder, selection, marked text and scrollback state.
             contentHost.rootView = content
-            composerHost.rootView = composer
+            if nextRequestedComposerHeight > 0 || !wasComposerHidden || !composerHost.isHidden {
+                composerHost.rootView = composer
+            }
             queueHost.rootView = queue
             if backdropChanged {
                 if contentHost.frame.size != previousContentSize {

@@ -103,7 +103,8 @@ final class VerticalTabsTerminalWindow: TransparentTitlebarTerminalWindow {
 }
 
 private struct VerticalTabsTitlebarControls: View {
-    @ObservedObject var layoutState: VerticalTabWindowLayoutState
+    let layoutState: VerticalTabWindowLayoutState
+    @State private var sidebarVisible: Bool?
     // Tooltips follow the live language and shortcut settings.
     @ObservedObject private var settings = OhMyGhosttySettings.shared
     let toggleSidebar: () -> Void
@@ -113,7 +114,7 @@ private struct VerticalTabsTitlebarControls: View {
         HStack(spacing: TerminalTitlebarControlStyle.itemSpacing) {
             TerminalTitlebarIconButton(
                 systemName: "sidebar.left",
-                help: ChromeStrings.current.toggleSidebar(visible: layoutState.isSidebarVisible),
+                help: ChromeStrings.current.toggleSidebar(visible: sidebarVisible ?? layoutState.isSidebarVisible),
                 action: toggleSidebar
             )
             TerminalTitlebarIconButton(
@@ -123,5 +124,6 @@ private struct VerticalTabsTitlebarControls: View {
             )
             Spacer(minLength: 0)
         }
+        .onReceive(layoutState.$isSidebarVisible.removeDuplicates()) { sidebarVisible = $0 }
     }
 }

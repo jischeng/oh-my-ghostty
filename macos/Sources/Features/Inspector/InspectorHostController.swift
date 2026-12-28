@@ -44,8 +44,9 @@ final class InspectorHostController: NSViewController {
             layoutState.$isInspectorVisible.removeDuplicates(),
             layoutState.$selectedInspectorPaneID.removeDuplicates()
         ).dropFirst()
+        let tabID = ObjectIdentifier(controller)
         let selectedTabChanges = layoutState.tabPresentation.$tabSnapshot
-            .map(\.selectedID)
+            .map { $0.selectedID == nil || $0.selectedID == tabID }
             .removeDuplicates()
             .dropFirst()
         observations = [controller.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() },

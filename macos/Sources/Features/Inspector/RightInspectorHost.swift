@@ -118,6 +118,11 @@ final class InspectorTitlebarPresentation: ObservableObject {
     @Published private(set) var width = TerminalTitlebarMetrics.inspectorCollapsedWidth
     @Published private(set) var isVisible = false
     @Published var navigationInPane = false
+    @Published private(set) var selectedPaneID: String?
+
+    func select(_ paneID: String?) {
+        if selectedPaneID != paneID { selectedPaneID = paneID }
+    }
 
     func setWidth(_ width: CGFloat) {
         guard self.width != width else { return }
@@ -226,7 +231,9 @@ extension TerminalWindow {
             state.$isInspectorVisible,
             state.$inspectorWidth,
             state.inspectorWidthChanges.map { _ in () }.prepend(()),
-            state.$sidebarWidth
+            state.$isSidebarVisible.combineLatest(state.$sidebarWidth)
+                .map { visible, width in visible ? width + TerminalShellStyle.dividerWidth : 0 }
+                .removeDuplicates()
         )
         let resizeChanges = NotificationCenter.default.publisher(
             for: NSWindow.didResizeNotification,
@@ -234,29 +241,36 @@ extension TerminalWindow {
         )
         .map { _ in () }
         .prepend(())
-        inspectorToggleCancellable = Publishers.CombineLatest(
+        let tabID = ObjectIdentifier(controller)
+        let activePane = state.tabPresentation.$tabSnapshot
+            .map { $0.selectedID == nil || $0.selectedID == tabID }
+            .removeDuplicates()
+            .combineLatest(state.$selectedInspectorPaneID)
+        inspectorToggleCancellable = Publishers.CombineLatest3(
             layoutChanges,
-            resizeChanges
+            resizeChanges,
+            activePane
         )
-        .sink { [weak self, weak controller, weak state] layout, _ in
+        .sink { [weak self, weak controller, weak state] layout, _, pane in
             guard let self, let controller else { return }
-            let (isVisible, committedWidth, _, sidebarWidth) = layout
+            guard pane.0 else { return }
+            let (isVisible, committedWidth, _, leadingWidth) = layout
+            self.inspectorTitlebarPresentation.select(pane.1)
+            guard isVisible && controller.supportsSidebar else {
+                self.applyInspectorAccessoryWidth(TerminalTitlebarMetrics.inspectorCollapsedWidth, controller: controller)
+                self.inspectorTitlebarPresentation.setVisible(isVisible)
+                return
+            }
             // Reading the committed width back from the state here returned
             // the previous value, which left a restored pane's titlebar too
             // narrow and pushed the selected pane into the overflow menu.
             let inspectorWidth = state?.liveInspectorWidth ?? committedWidth
             let totalWidth = self.contentLayoutRect.width
-            let leadingWidth = controller.supportsSidebar
-                ? sidebarWidth + TerminalShellStyle.dividerWidth
-                : 0
-            let presentedWidth = TerminalShellStyle.presentedInspectorWidth(
+            let targetWidth = TerminalShellStyle.presentedInspectorWidth(
                 preferred: inspectorWidth,
                 totalWidth: totalWidth,
                 leadingWidth: leadingWidth
             )
-            let targetWidth = isVisible && controller.supportsSidebar
-                ? presentedWidth
-                : TerminalTitlebarMetrics.inspectorCollapsedWidth
             // Resize the native accessory and its controls in the same turn
             // as the pane. No delayed collapse or separate titlebar animation.
             self.applyInspectorAccessoryWidth(targetWidth, controller: controller)
@@ -318,7 +332,7 @@ extension TerminalWindow {
 }
 
 private struct InspectorTitlebarControls: View {
-    @ObservedObject var layoutState: VerticalTabWindowLayoutState
+    let layoutState: VerticalTabWindowLayoutState
     @ObservedObject var presentation: InspectorTitlebarPresentation
     @ObservedObject var registry: InspectorRegistry
     // Tooltips follow the live language and shortcut settings.
@@ -326,7 +340,7 @@ private struct InspectorTitlebarControls: View {
     let toggleInspector: () -> Void
 
     private var selectedPaneID: String? {
-        if let selected = layoutState.selectedInspectorPaneID,
+        if let selected = presentation.selectedPaneID,
            registry.descriptor(id: selected) != nil {
             return selected
         }
@@ -417,7 +431,7 @@ private struct InspectorTitlebarPaneButton: View {
 
 struct TerminalShellLayoutContainer<Content: View>: View {
     @ObservedObject var controller: TerminalController
-    @ObservedObject var layoutState: VerticalTabWindowLayoutState
+    let layoutState: VerticalTabWindowLayoutState
     let statusStore: TabActivityStore
     @ObservedObject var inspectorRegistry: InspectorRegistry
     let showsTabSidebar: Bool
@@ -447,8 +461,6 @@ struct TerminalShellLayoutContainer<Content: View>: View {
     }
 
     var body: some View {
-        let leftVisible = showsTabSidebar && layoutState.isSidebarVisible
-        let rightVisible = layoutState.isInspectorVisible && !inspectorRegistry.isEmpty
         let leadingSidebarSpec: NativeLeadingSidebarSpec? = showsTabSidebar
             ? NativeLeadingSidebarSpec(
                 configuration: NativeTabSidebarConfiguration(
@@ -467,13 +479,8 @@ struct TerminalShellLayoutContainer<Content: View>: View {
             )
             : nil
         NativeTerminalShell(
-            leadingWidth: presentedSidebarWidth + TerminalShellStyle.dividerWidth,
-            trailingWidth: preferredInspectorWidth,
             layoutState: layoutState,
-            leadingVisible: leftVisible,
-            trailingVisible: rightVisible,
-            leadingToggleGeneration: layoutState.sidebarToggleGeneration,
-            trailingToggleGeneration: layoutState.inspectorToggleGeneration,
+            inspectorAvailable: !inspectorRegistry.isEmpty,
             chromeBackground: chromeBackground,
             fillsCenterUntilSurfaceReady: true,
             trackedSurfaces: Array(controller.surfaceTree),
@@ -481,7 +488,6 @@ struct TerminalShellLayoutContainer<Content: View>: View {
                 controller?.editorWorkspaceStore.isEditorCovering(surfaceID: surfaceID) ?? false
             },
             leadingSidebar: leadingSidebarSpec,
-            leading: AnyView(EmptyView()),
             center: AnyView(AgentQuickInputDock(
                 controller: controller, model: controller.quickInputModel
             ) {
@@ -508,27 +514,11 @@ struct TerminalShellLayoutContainer<Content: View>: View {
                 .zIndex(10)
                 RightInspectorHost(
                     controller: controller, layoutState: layoutState,
-                    registry: inspectorRegistry, isPresented: rightVisible,
+                    registry: inspectorRegistry,
                     backgroundColor: backgroundColor
                 )
             })
         )
-    }
-
-    private var isSelectedTab: Bool {
-        controller.selectedTabID == ObjectIdentifier(controller)
-    }
-
-    private var presentedSidebarWidth: CGFloat {
-        isSelectedTab
-            ? layoutState.sidebarWidth
-            : layoutState.committedSidebarWidth
-    }
-
-    private var preferredInspectorWidth: CGFloat {
-        isSelectedTab
-            ? layoutState.effectiveInspectorWidth
-            : layoutState.committedInspectorWidth
     }
 }
 

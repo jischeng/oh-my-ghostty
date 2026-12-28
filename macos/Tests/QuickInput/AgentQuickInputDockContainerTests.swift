@@ -50,6 +50,7 @@ struct AgentQuickInputDockContainerTests {
         #expect(container.composerHost.layer?.shadowOpacity == 0)
         #expect(container.composerShadowLayer.shadowOpacity == 0)
         #expect(container.composerShadowLayer.isHidden)
+        #expect(composerMounts == 0)
         terminal.frameChangeCount = 0
 
         let insetX = AgentQuickInputMetrics.floatingHorizontalInset

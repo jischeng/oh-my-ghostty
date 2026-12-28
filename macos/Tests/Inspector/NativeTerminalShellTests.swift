@@ -456,6 +456,7 @@ struct NativeTerminalShellTests {
         shell.stepTransitionForTesting(now: startTime + 0.0825)
         #expect(shell.isAnimatingTransition)
         #expect(shell.centerHost.frame.minX > 0 && shell.centerHost.frame.minX < 60)
+        #expect(shell.centerHost.frame.width == 1_000)
 
         // Past 165ms, transition completes, hides sidebar, and commits resize transaction once.
         shell.stepTransitionForTesting(now: startTime + 0.25)
@@ -464,6 +465,47 @@ struct NativeTerminalShellTests {
         #expect(shell.leadingHost?.isHidden == true)
         #expect(beginCount == 1)
         #expect(endCount == 1)
+    }
+
+    @Test func inspectorSlideClipsAStableTerminalAndCanReverseInPlace() throws {
+        let shell = TerminalShellNativeView(frame: NSRect(x: 0, y: 0, width: 1_000, height: 600))
+        shell.animationsEnabledOverride = true
+        let state = VerticalTabWindowLayoutState(isSidebarVisible: false, isInspectorVisible: false)
+        let chrome = TerminalShellChrome(leading: nil, inspectorAvailable: true)
+        shell.update(
+            leading: AnyView(EmptyView()), center: AnyView(Color.clear), trailing: AnyView(Color.blue),
+            layout: chrome.geometry(for: state, selected: true)
+        )
+        shell.layoutSubtreeIfNeeded()
+        let viewport = try #require(shell.centerHost.superview)
+        let updates = shell.rootViewUpdateCount
+        let original = shell.centerHost.frame
+        func toggle() {
+            state.toggleInspector()
+            shell.updateGeometry(chrome.geometry(for: state, selected: true), leadingSidebar: nil)
+            shell.layoutSubtreeIfNeeded()
+        }
+        toggle()
+        let inspector = try #require(shell.trailingHost)
+        let start = CACurrentMediaTime()
+        for elapsed in [0.02, 0.04, 0.08] {
+            shell.stepTransitionForTesting(now: start + elapsed)
+            #expect(shell.centerHost.frame == original)
+            #expect(viewport.frame.maxX == inspector.frame.minX)
+            #expect(viewport.frame.width < original.width)
+        }
+        let partial = viewport.frame
+        toggle()
+        #expect(viewport.frame == partial)
+        shell.stepTransitionForTesting(now: start + 0.25)
+        #expect(inspector.isHidden)
+        #expect(viewport.frame == shell.bounds)
+        #expect(shell.centerHost.frame == original)
+        toggle()
+        shell.stepTransitionForTesting(now: CACurrentMediaTime() + 0.25)
+        #expect(!inspector.isHidden)
+        #expect(shell.centerHost.frame.maxX == inspector.frame.minX)
+        #expect(shell.rootViewUpdateCount == updates)
     }
 
     @Test func removedProviderEvictsCachedNativeContentWhileHidden() {
@@ -838,6 +880,26 @@ struct NativeTerminalShellTests {
         #expect(!animator.isRunning)
         animator.step(now: now + 0.20)
         #expect(completed == ["close"])
+    }
+
+    @Test func delayedFirstDisplayFrameStillShowsMotionAndStaleTicksAreIgnored() throws {
+        let animator = ShellLayoutTransitionAnimator()
+        var ticks: [CGFloat] = []
+        var completions = 0
+        let view = NSView()
+        animator.start(in: view, duration: 0.16, onTick: { ticks.append($0) }, onComplete: { completions += 1 })
+        defer { animator.stop() }
+        let first = CACurrentMediaTime() + 0.1
+        let frame = 1.0 / 60
+        for timestamp in [first, first, first - frame, first + frame] {
+            animator.stepForDisplay(at: timestamp, interval: frame)
+        }
+        try #require(ticks.count == 2)
+        #expect(ticks[0] > 0 && ticks[0] < 0.3)
+        #expect(ticks[0] < ticks[1])
+        animator.stepForDisplay(at: first + 0.2, interval: frame)
+        #expect(completions == 1)
+        #expect(!animator.isRunning)
     }
 
     @Test func repeatedOrOlderDisplayTimestampsCannotRewindChrome() throws {

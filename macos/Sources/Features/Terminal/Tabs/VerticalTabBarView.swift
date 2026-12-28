@@ -931,8 +931,8 @@ struct VerticalTabMoveTransactionPlan: Equatable {
 }
 
 struct VerticalTabSidebarDivider: View {
-    @ObservedObject var controller: TerminalController
-    @ObservedObject var layoutState: VerticalTabWindowLayoutState
+    let controller: TerminalController
+    let layoutState: VerticalTabWindowLayoutState
     let color: Color
     var background: Color = .clear
 

@@ -104,6 +104,39 @@ struct TerminalLiveTabLayoutTests {
         #expect(other.titlebarSeparatorStyle == .none)
     }
 
+    @Test func nativeShortcutLabelsFollowReorderingWithoutListeningToEveryView() async throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let first = try fixture.tab(tabLayout: .horizontal)
+        first.showWindow(nil)
+        let second = try fixture.tab(parent: first, tabLayout: .horizontal)
+        let third = try fixture.tab(parent: second, tabLayout: .horizontal)
+        let window = try #require(first.window as? TerminalWindow)
+        let group = try #require(window.tabGroup)
+        func shortcutsMatchOrder() -> Bool {
+            group.windows.enumerated().allSatisfy { index, member in
+                (member as? TerminalWindow)?.keyEquivalent == (first.tabShortcutLabel(for: index + 1) ?? "")
+            }
+        }
+        try await waitForAppKit { group.windows.count == 3 && shortcutsMatchOrder() }
+        let unrelated = NSView()
+        window.keyEquivalent = "sentinel"
+        NotificationCenter.default.post(name: NSView.frameDidChangeNotification, object: unrelated)
+        #expect(window.keyEquivalent == "sentinel")
+        let accessory = try #require(window.tab.accessoryView)
+        NotificationCenter.default.post(name: NSView.frameDidChangeNotification, object: accessory)
+        try await waitForAppKit { shortcutsMatchOrder() }
+        try #require(first.reorderTab(third, toInsertionIndex: 0))
+        try await waitForAppKit { group.windows.first === third.window && shortcutsMatchOrder() }
+        fixture.coordinator.requestTabLayout(.vertical, from: first)
+        try await waitForAppKit { first.tabLayout == .vertical && window.tab.accessoryView == nil }
+        window.keyEquivalent = "detached"
+        first.relabelTabs()
+        #expect(window.keyEquivalent == "detached")
+        fixture.coordinator.requestTabLayout(.horizontal, from: first)
+        try await waitForAppKit { window.tab.accessoryView === accessory && shortcutsMatchOrder() }
+    }
+
     @Test func nativeTabAccessoriesAreDetachedAndRestoredAcrossLayoutChanges() async throws {
         let fixture = try TerminalWorkspaceRefactorTests.Fixture()
         defer { fixture.close() }

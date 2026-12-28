@@ -20,6 +20,7 @@ final class TerminalTabChromeController {
     private var stopped = false
     private var layoutMode: Ghostty.Config.MacOSTabLayout?
     private var tabAccessoryLayout: Ghostty.Config.MacOSTabLayout?
+    private var nativeAccessoryChanges: AnyCancellable?
     private weak var observedGroup: NSWindowTabGroup?
     private var groupObservations: [NSKeyValueObservation] = []
     private(set) var refreshCount = 0
@@ -218,6 +219,8 @@ final class TerminalTabChromeController {
         guard horizontal else { return }
         let selected = (group?.selectedWindow ?? window) === window
         let index = (group?.windows.firstIndex(of: window) ?? 0) + 1
+        let shortcut = controller.tabShortcutLabel(for: index) ?? ""
+        if window.keyEquivalent != shortcut { window.keyEquivalent = shortcut }
         guard let value = TerminalTabPresentationResolver.resolve(controller, index: index, selected: selected,
             activities: (NSApp.delegate as? AppDelegate)?.tabActivities) else { return }
         icon.previewEdge = horizontal ? .maxY : .maxX
@@ -265,14 +268,19 @@ final class TerminalTabChromeController {
             if window.tab.accessoryView !== originalTabAccessoryView {
                 window.tab.accessoryView = originalTabAccessoryView
             }
-        } else if window.tab.accessoryView != nil {
-            window.tab.accessoryView = nil
+            nativeAccessoryChanges = NotificationCenter.default.publisher(
+                for: NSView.frameDidChangeNotification, object: originalTabAccessoryView
+            ).sink { [weak self] _ in self?.schedule() }
+        } else {
+            nativeAccessoryChanges = nil
+            if window.tab.accessoryView != nil { window.tab.accessoryView = nil }
         }
         tabAccessoryLayout = layout
     }
 
     private func stop() {
         stopped = true
+        nativeAccessoryChanges = nil
         subscriptions.removeAll()
         surfaceSubscriptions.removeAll()
         groupObservations.removeAll()

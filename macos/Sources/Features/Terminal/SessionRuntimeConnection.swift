@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import Darwin
 import Foundation
+import Network
 import os
 
 struct SessionRuntimePolicy: Codable, Equatable, Sendable {
@@ -774,8 +775,85 @@ final class SessionRuntimeConnections: SessionRuntimeRetrying {
         let process: Process
         let socket: URL
         let allowsInteractiveFirstAttempt: Bool
+        let revision: String
     }
     private var relays: [String: Relay] = [:]
+    private var pathMonitor: NWPathMonitor?
+    private var lastPath: NWPath?
+    private var wakeObserver: NSObjectProtocol?
+    private var recoveryTask: Task<Void, Never>?
+
+    private init() {
+        guard !OMGApplicationEnvironment.isRunningTests else { return }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.scheduleNetworkRecovery() }
+        }
+        let monitor = NWPathMonitor()
+        pathMonitor = monitor
+        monitor.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor in
+                guard let self, self.pathMonitor != nil else { return }
+                let previous = self.lastPath
+                self.lastPath = path
+                if path.status != .satisfied {
+                    self.recoveryTask?.cancel()
+                } else if let previous, previous != path {
+                    self.scheduleNetworkRecovery()
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "com.oh-my-ghostty.session-network"))
+    }
+
+    static func recoverySockets(
+        surfaces: [Ghostty.SurfaceView], foreground: Ghostty.SurfaceView?,
+        directSocket: (SessionRuntimeDescriptor) -> URL?
+    ) -> [URL] {
+        var seen = Set<URL>()
+        let ordered = [foreground].compactMap { $0 } + surfaces.filter { $0 !== foreground }
+        return ordered.compactMap { surface in
+            let socket: URL?
+            if let inline = surface.runtimeInlineSession {
+                guard case .reconnecting(_, .some) = surface.inlineRuntimeConnectionState,
+                      inline.isRunningInThisBoot else { return nil }
+                socket = inline.socket
+            } else {
+                guard let descriptor = surface.runtimeDescriptor, !descriptor.isLocal,
+                      case .reconnecting(_, .some) = surface.runtimeConnectionState else { return nil }
+                socket = directSocket(descriptor)
+            }
+            guard let socket, seen.insert(socket).inserted else { return nil }
+            return socket
+        }
+    }
+
+    private func scheduleNetworkRecovery() {
+        guard pathMonitor != nil else { return }
+        recoveryTask?.cancel()
+        recoveryTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+                guard let self, self.lastPath?.status != .unsatisfied else { return }
+                let controllers = TerminalWorkspaceCoordinator.shared.liveControllers
+                let foreground = (NSApp.keyWindow?.windowController as? TerminalController)?.focusedSurface
+                let surfaces = controllers.flatMap { Array($0.surfaceTree) }
+                let sockets = Self.recoverySockets(surfaces: surfaces, foreground: foreground) {
+                    self.relays[$0.identity]?.socket
+                }
+                for socket in sockets {
+                    try Task.checkCancellation()
+                    let stillDisconnected = Self.recoverySockets(surfaces: surfaces, foreground: nil) {
+                        self.relays[$0.identity]?.socket
+                    }.contains(socket)
+                    guard stillDisconnected else { continue }
+                    try? self.launchRetryRequest(socket: socket, interactive: false)
+                    try await Task.sleep(for: .milliseconds(150))
+                }
+            } catch {}
+        }
+    }
     private var installationTasks: [String: Task<Void, Error>] = [:]
 
     nonisolated private static let activeRemoteRelaySockets = OSAllocatedUnfairLock(
@@ -1471,7 +1549,11 @@ final class SessionRuntimeConnections: SessionRuntimeRetrying {
         interactive: Bool = true,
         runtimeRoot: URL? = nil
     ) throws -> URL {
+        if let runtimeRoot { try SessionRuntimeBridgeStorage.ensurePrivateDirectory(runtimeRoot) }
         if let relay = relays[descriptor.identity], relay.process.isRunning {
+            if relay.revision != descriptor.revision {
+                _ = try artifactDirectory(revision: descriptor.revision)
+            }
             if let remoteConnection = descriptor.connection {
                 Self.registerActiveRemoteRelaySocket(
                     identity: descriptor.identity,
@@ -1545,7 +1627,8 @@ final class SessionRuntimeConnections: SessionRuntimeRetrying {
             relays[identity] = .init(
                 process: process,
                 socket: socket,
-                allowsInteractiveFirstAttempt: interactive
+                allowsInteractiveFirstAttempt: interactive,
+                revision: descriptor.revision
             )
             if let remoteConnection {
                 Self.registerActiveRemoteRelaySocket(
@@ -1572,7 +1655,8 @@ final class SessionRuntimeConnections: SessionRuntimeRetrying {
     }
 
     func prepareInteractiveSession(_ descriptor: SessionRuntimeDescriptor) throws -> URL {
-        guard let relay = relays[descriptor.identity], relay.process.isRunning else {
+        guard let relay = relays[descriptor.identity], relay.process.isRunning,
+              relay.revision == descriptor.revision else {
             return try prepare(descriptor, interactive: true)
         }
         if let remoteConnection = descriptor.connection {
@@ -1791,6 +1875,11 @@ final class SessionRuntimeConnections: SessionRuntimeRetrying {
     }
 
     func shutdown() {
+        recoveryTask?.cancel()
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        wakeObserver = nil
         installationTasks.values.forEach { $0.cancel() }
         installationTasks.removeAll()
         SessionRuntimeCloseQueue.shared.stop()

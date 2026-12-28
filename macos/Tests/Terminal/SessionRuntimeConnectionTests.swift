@@ -437,6 +437,37 @@ struct SessionRuntimeConnectionTests {
     }
 
     @MainActor
+    @Test func networkRecoveryPrioritizesForegroundAndSkipsHealthyOrInteractiveRelays() throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let views = try (0..<5).map { _ in
+            let controller = try fixture.tab()
+            return try #require(controller.surfaceTree.first)
+        }
+        let descriptor = SessionRuntimeDescriptor(
+            connection: try GitSSHConnection(destination: "fixture"), revision: "test", policy: .init()
+        )
+        let direct = URL(fileURLWithPath: "/tmp/direct.sock")
+        let inline = URL(fileURLWithPath: "/tmp/inline.sock")
+        for view in views {
+            view.runtimeDescriptor = descriptor
+            view.runtimeConnectionState = .reconnecting(attempt: 2, retryInMilliseconds: 500)
+        }
+        views[2].runtimeConnectionState = .ready
+        views[3].runtimeConnectionState = .attention(attempt: 1, message: nil)
+        views[4].runtimeInlineSession = .init(
+            descriptor: descriptor, pane: UUID(), connectionID: "fixture", socket: inline,
+            helperPID: getpid(), bootID: try #require(SessionRuntimeInlineSession.currentBootID)
+        )
+        views[4].inlineRuntimeConnectionState = .reconnecting(attempt: 3, retryInMilliseconds: 1000)
+        let sockets = SessionRuntimeConnections.recoverySockets(surfaces: views, foreground: views[4]) { _ in direct }
+        #expect(sockets == [inline, direct])
+        #expect(SessionRuntimeConnections.recoverySockets(
+            surfaces: [views[2], views[3]], foreground: nil, directSocket: { _ in direct }
+        ).isEmpty)
+    }
+
+    @MainActor
     @Test func relayRespawnMatchesRecoverableStatesOnly() {
         #expect(TerminalController.shouldRespawnRelay(for: .reconnecting(attempt: 1, retryInMilliseconds: 100)))
         #expect(TerminalController.shouldRespawnRelay(for: .reconnecting(attempt: 2, retryInMilliseconds: nil)))

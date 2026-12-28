@@ -38,23 +38,86 @@ struct TerminalWorkspaceAppearanceTests {
         #expect(table.selectedRow == selected)
     }
 
+    @Test func switcherFitsItsRowsAndDoesNotJumpWhileSearching() throws {
+        let fixture = try TerminalWorkspaceManagementTests.Fixture()
+        defer { fixture.close() }
+        let model = fixture.model
+        let picker = TerminalWorkspacePickerController(model: model)
+        let window = NSWindow(contentRect: .init(origin: .zero, size: picker.fittingSize(proposedWidth: nil)),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = picker
+        defer { window.contentViewController = nil; window.close() }
+        let table = try #require(find(NSTableView.self, in: picker.view).first)
+        let scroll = try #require(table.enclosingScrollView)
+        let empty = try #require(find(NSTextField.self, in: picker.view).first {
+            $0.accessibilityIdentifier() == "workspace.empty"
+        })
+        func refresh() {
+            picker.update(model: model)
+            window.setContentSize(picker.preferredContentSize)
+            picker.view.layoutSubtreeIfNeeded()
+        }
+        refresh()
+        #expect(picker.preferredContentSize == NSSize(width: 360, height: 180))
+        #expect(table.numberOfRows == 1)
+        #expect(scroll.contentSize.height >= table.rowHeight)
+        #expect(scroll.contentSize.height < table.rowHeight + 8)
+        #expect(find(NSButton.self, in: picker.view).allSatisfy {
+            $0.accessibilityIdentifier() != "workspace.move" || $0.isHiddenOrHasHiddenAncestor
+        })
+        let destination = try #require(fixture.store.create(name: "Project", symbol: "house", color: "blue"))
+        refresh()
+        let twoRows = picker.preferredContentSize
+        #expect(twoRows == NSSize(width: 360, height: 284))
+        #expect(scroll.contentSize.height >= table.rowHeight * 2)
+        #expect(find(NSButton.self, in: picker.view).contains {
+            $0.accessibilityIdentifier() == "workspace.move" && !$0.isHiddenOrHasHiddenAncestor
+        })
+        model.query = "Missing"
+        refresh()
+        #expect(picker.preferredContentSize == twoRows)
+        #expect(table.numberOfRows == 0)
+        #expect(!empty.isHidden)
+        #expect(abs(empty.convert(empty.bounds, to: scroll).midY - scroll.bounds.midY) < 1)
+        model.query = "Pro"
+        model.selectedID = destination
+        refresh()
+        #expect(picker.preferredContentSize == twoRows)
+        #expect(empty.isHidden && table.numberOfRows == 1 && table.selectedRow == 0)
+        model.reset()
+        for index in 1...8 {
+            _ = fixture.store.create(name: "Project \(index)", symbol: "house", color: "blue")
+        }
+        refresh()
+        #expect(picker.preferredContentSize == NSSize(width: 360, height: 500))
+        #expect(table.numberOfRows == 10)
+        #expect(scroll.contentSize.height >= table.rowHeight * 6)
+    }
+
     @Test func movePageKeepsSearchAtTheSamePosition() async throws {
         let fixture = try TerminalWorkspaceManagementTests.Fixture()
         defer { fixture.close() }
+        _ = try #require(fixture.store.create(name: "Work", symbol: "house", color: "blue"))
         let picker = TerminalWorkspacePickerController(model: fixture.model)
-        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 360, height: 500),
+        let window = NSWindow(contentRect: .init(origin: .zero, size: picker.fittingSize(proposedWidth: nil)),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentViewController = picker
         defer { window.contentViewController = nil; window.close() }
         picker.view.layoutSubtreeIfNeeded()
         let search = try #require(find(NSSearchField.self, in: picker.view).first)
-        let before = search.convert(search.bounds, to: picker.view)
+        func searchFrameFromTop() -> NSRect {
+            let frame = search.convert(search.bounds, to: picker.view)
+            return NSRect(x: frame.minX, y: picker.view.bounds.maxY - frame.maxY, width: frame.width, height: frame.height)
+        }
+        let before = searchFrameFromTop()
         fixture.model.beginMove()
         try await Task.sleep(for: .milliseconds(50))
+        window.setContentSize(picker.preferredContentSize)
         picker.view.layoutSubtreeIfNeeded()
-        #expect(search.convert(search.bounds, to: picker.view) == before)
-        #expect(picker.preferredContentSize == NSSize(width: 360, height: 500))
+        #expect(searchFrameFromTop() == before)
+        #expect(picker.preferredContentSize == NSSize(width: 360, height: 180))
     }
 
     @Test func rowActionsAlignAtTheTrailingEdgeAndHoverDoesNotSelect() throws {
@@ -165,8 +228,6 @@ struct TerminalWorkspaceAppearanceTests {
             }
         }
 
-        // Delete confirmation shrinks to a compact card, pins destructive confirm + cancel
-        // at the bottom-trailing edge, and restores full height on Back.
         let deletable = try #require(fixture.store.create(name: "test", symbol: "folder", color: "blue"))
         fixture.model.beginDelete(deletable)
         try await Task.sleep(for: .milliseconds(50))
@@ -193,6 +254,6 @@ struct TerminalWorkspaceAppearanceTests {
 
         fixture.model.back()
         try await Task.sleep(for: .milliseconds(50))
-        #expect(picker.preferredContentSize == NSSize(width: 360, height: 500))
+        #expect(picker.preferredContentSize == NSSize(width: 360, height: 284))
     }
 }

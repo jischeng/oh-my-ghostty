@@ -36,7 +36,9 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
     private let moveTitle = NSTextField(labelWithString: "")
     private let table = TerminalWorkspaceTableView()
     private let scroll = NSScrollView()
+    private let emptyLabel = NSTextField(labelWithString: "")
     private let footer = NSTextField(labelWithString: "")
+    private let moveDivider = NSBox()
     private let moveButton = NativeActionControl()
     private let previewIcon = NSImageView()
     private let nameField = OMGNativeTextField()
@@ -51,6 +53,8 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
     private var lastPage: TerminalWorkspacePickerModel.Page?
     private var lastRows: [TerminalWorkspaceRowSnapshot] = []
     private var isSyncingSelection = false
+    private var renderPending = false
+    private static let rowHeight: CGFloat = 54
     private var scrollHeightConstraint: NSLayoutConstraint?
     var onPreferredSizeChange: ((NSSize) -> Void)?
 
@@ -58,22 +62,10 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
         self.model = model
         super.init(nibName: nil, bundle: nil)
         model.objectWillChange
-            .receive(on: RunLoop.main)
-            .sink { [weak self] in
-                DispatchQueue.main.async { self?.render() }
-            }
-            .store(in: &cancellables)
-        model.store.$snapshot
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in DispatchQueue.main.async { self?.render() } }
-            .store(in: &cancellables)
-        model.store.$saveError
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in DispatchQueue.main.async { self?.render() } }
-            .store(in: &cancellables)
-        model.coordinator.$revision
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in DispatchQueue.main.async { self?.render() } }
+            .merge(with: model.store.$snapshot.dropFirst().map { _ in () },
+                   model.store.$saveError.dropFirst().map { _ in () },
+                   model.coordinator.$revision.dropFirst().map { _ in () })
+            .sink { [weak self] in self?.scheduleRender() }
             .store(in: &cancellables)
     }
 
@@ -91,6 +83,7 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
             self?.table.needsDisplay = true
             self?.table.enumerateAvailableRowViews { row, _ in row.needsDisplay = true }
             self?.footer.textColor = theme.secondary
+            self?.emptyLabel.textColor = theme.secondary
             self?.moveTitle.textColor = theme.secondary
             self?.deleteDescriptionLabel.textColor = theme.secondary
         }
@@ -146,7 +139,7 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
         table.headerView = nil
-        table.rowHeight = 54
+        table.rowHeight = Self.rowHeight
         table.postsFrameChangedNotifications = true
         table.intercellSpacing = .zero
         table.style = .plain
@@ -166,10 +159,15 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
 
+        emptyLabel.font = .systemFont(ofSize: 12)
+        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.setAccessibilityIdentifier("workspace.empty")
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         footer.font = .systemFont(ofSize: 10)
         footer.textColor = .tertiaryLabelColor
         footer.maximumNumberOfLines = 2
         footer.lineBreakMode = .byWordWrapping
+        moveDivider.boxType = .separator
         moveButton.title = WorkspaceL10n.text("Move current tab…", "移动当前标签…")
         moveButton.image = NSImage(systemSymbolName: "arrow.right.square", accessibilityDescription: nil)
         moveButton.imagePosition = .imageLeading
@@ -228,6 +226,13 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
     }
 
     func fittingSize(proposedWidth _: CGFloat?) -> CGSize {
+        if model.page == .switcher || model.page == .move {
+            let controls: CGFloat = showsMoveButton ? 176 : 126
+            let feedback = [errorLabel, noticeLabel].first { !$0.isHidden && !$0.stringValue.isEmpty }
+            let frame = NSRect(x: 0, y: 0, width: 328, height: 48)
+            let message = feedback?.cell.map { ceil($0.cellSize(forBounds: frame).height) + 8 } ?? 0
+            return CGSize(width: 360, height: min(500, controls + listHeight + message))
+        }
         if case .delete = model.page {
             stack.layoutSubtreeIfNeeded()
             let fitted = ceil(stack.fittingSize.height) + 28
@@ -236,11 +241,29 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
         return CGSize(width: 360, height: 500)
     }
 
-    private var listHeight: CGFloat { min(330, 54 * CGFloat(max(1, model.filtered.count))) }
+    private var showsMoveButton: Bool {
+        model.page == .switcher && model.store.workspaces.count > 1
+    }
+
+    private var listHeight: CGFloat {
+        let count = model.store.workspaces.count - (model.page == .move && model.currentID != nil ? 1 : 0)
+        return Self.rowHeight * CGFloat(min(6, max(1, count)))
+    }
+
+    private func scheduleRender() {
+        guard isViewLoaded, !renderPending else { return }
+        renderPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.renderPending else { return }
+            self.render()
+        }
+    }
 
     private func render() {
         guard isViewLoaded else { return }
-        if lastPage != model.page {
+        renderPending = false
+        let pageChanged = lastPage != model.page
+        if pageChanged {
             lastPage = model.page
             rebuildPage()
         }
@@ -267,12 +290,6 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
             }
             moveTitle.stringValue = model.movingTabTitle
             moveTitle.toolTip = model.movingTabTitle
-            footer.stringValue = model.filtered.isEmpty && !model.query.isEmpty
-                ? WorkspaceL10n.text("No workspaces match.", "没有匹配的工作区。")
-                : WorkspaceL10n.text("↑ ↓ Choose  ·  Return Confirm  ·  Esc Back",
-                                      "↑ ↓ 选择  ·  回车确认  ·  Esc 返回")
-            footer.isHidden = false
-            footer.textColor = .tertiaryLabelColor
             let rows = model.filtered.map { workspace in
                 TerminalWorkspaceRowSnapshot(
                     id: workspace.id,
@@ -286,14 +303,22 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
                     actionsEnabled: !model.isPerforming
                 )
             }
-            if lastRows != rows {
+            emptyLabel.stringValue = WorkspaceL10n.text("No workspaces match.", "没有匹配的工作区。")
+            emptyLabel.isHidden = !rows.isEmpty
+            footer.stringValue = rows.isEmpty
+                ? WorkspaceL10n.text("Esc Back", "Esc 返回")
+                : WorkspaceL10n.text("↑ ↓ Choose  ·  Return Confirm  ·  Esc Back",
+                                      "↑ ↓ 选择  ·  回车确认  ·  Esc 返回")
+            if pageChanged || lastRows != rows {
                 lastRows = rows
                 isSyncingSelection = true
                 table.reloadData()
                 isSyncingSelection = false
             }
             scrollHeightConstraint?.constant = listHeight
-            moveButton.isEnabled = !model.isPerforming && model.store.workspaces.count > 1
+            moveDivider.isHidden = !showsMoveButton
+            moveButton.isHidden = !showsMoveButton
+            moveButton.isEnabled = !model.isPerforming && showsMoveButton
             syncSelection()
         } else if model.page == .create || isEditingPage {
             renderEditorControls()
@@ -336,10 +361,8 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
             pageStack.addArrangedSubview(queryField)
             pageStack.addArrangedSubview(scroll)
             if model.page == .switcher {
-                let divider = NSBox()
-                divider.boxType = .separator
-                pageStack.addArrangedSubview(divider)
-                divider.widthAnchor.constraint(equalTo: pageStack.widthAnchor).isActive = true
+                pageStack.addArrangedSubview(moveDivider)
+                moveDivider.widthAnchor.constraint(equalTo: pageStack.widthAnchor).isActive = true
                 pageStack.addArrangedSubview(moveButton)
                 moveButton.widthAnchor.constraint(equalTo: pageStack.widthAnchor).isActive = true
             }
@@ -364,8 +387,14 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
             pageStack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
         content.setAccessibilityIdentifier("workspace.page.\(pageIdentifier)")
+        if model.page == .switcher || model.page == .move {
+            content.addSubview(emptyLabel)
+            NSLayoutConstraint.activate([
+                emptyLabel.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+                emptyLabel.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+            ])
+        }
         lastRows = []
-        render()
         let page = model.page
         DispatchQueue.main.async { [weak self] in
             guard let self, self.model.page == page, self.lastPage == page else { return }
@@ -654,6 +683,7 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
     @objc private func confirmDelete() { model.confirmDelete() }
     @objc private func nameSubmitted() { model.save() }
     @objc private func searchChanged(_ sender: NSSearchField) {
+        guard model.query != sender.stringValue else { return }
         model.query = sender.stringValue
         model.selectedID = model.filtered.first?.id
     }
@@ -672,15 +702,14 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
 
     @objc private func activateSelected(_ sender: NSTableView) {
         let row = sender.selectedRow
-        guard model.filtered.indices.contains(row) else { return }
-        model.activate(model.filtered[row].id)
+        guard lastRows.indices.contains(row) else { return }
+        model.activate(lastRows[row].id)
     }
 
     func controlTextDidChange(_ notification: Notification) {
         guard let field = notification.object as? NSTextField else { return }
         if field === queryField {
-            model.query = queryField.stringValue
-            model.selectedID = model.filtered.first?.id
+            searchChanged(queryField)
         } else if field === nameField {
             model.name = nameField.stringValue
         }
@@ -736,13 +765,13 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !isSyncingSelection else { return }
         let row = table.selectedRow
-        model.selectedID = model.filtered.indices.contains(row) ? model.filtered[row].id : nil
+        model.selectedID = lastRows.indices.contains(row) ? lastRows[row].id : nil
     }
 
     private func syncSelection() {
         isSyncingSelection = true
         if let id = model.selectedID,
-           let row = model.filtered.firstIndex(where: { $0.id == id }) {
+           let row = lastRows.firstIndex(where: { $0.id == id }) {
             if table.selectedRow != row {
                 table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
                 table.scrollRowToVisible(row)
@@ -778,10 +807,15 @@ final class TerminalWorkspaceTableView: NSTableView {
     private var hoverTracking: NSTrackingArea?
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let hoverTracking { removeTrackingArea(hoverTracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
-        hoverTracking = area
-        addTrackingArea(area)
+        if hoverTracking == nil {
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                owner: self
+            )
+            hoverTracking = area
+            addTrackingArea(area)
+        }
         refreshHover()
     }
     override func mouseMoved(with event: NSEvent) { refreshHover() }
@@ -791,9 +825,10 @@ final class TerminalWorkspaceTableView: NSTableView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: nil)
-        enclosingScrollView?.contentView.postsBoundsChangedNotifications = true
+        guard window != nil, let clip = enclosingScrollView?.contentView else { return }
+        clip.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(refreshHover), name: NSView.boundsDidChangeNotification,
-                                               object: enclosingScrollView?.contentView)
+                                               object: clip)
     }
     @objc private func refreshHover() {
         guard let window, NativePointerLocation.contains(self) else { setHoveredRow(-1); return }

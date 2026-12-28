@@ -178,6 +178,9 @@ struct VerticalTabFullscreenTests {
         try await Task.sleep(for: .milliseconds(150))
         try #require(targetWindow.firstResponder === extraPane,
                      "The new pane must own actual keyboard focus before workspace switching")
+        #expect(extraPane.window === targetWindow)
+        #expect(extraPane.bounds.width > 0 && extraPane.bounds.height > 0)
+        #expect(abs(extraPane.bounds.width - targetSurface.bounds.width) <= 1)
         coordinator.didActivate(target)
         try #require(coordinator.switchWorkspace(to: source.workspaceID, from: target) === source)
         let sourceLayout = source.tabLayoutState

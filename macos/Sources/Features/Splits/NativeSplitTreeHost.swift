@@ -597,7 +597,11 @@ final class NativeSplitTreeContainerView: NSView {
                     host.frame = frame
                 }
                 if frameChanged || wasHidden || newlyCreatedIDs.contains(surfaceID), !frame.isEmpty {
-                    host.layoutSubtreeIfNeeded()
+                    if window?.isVisible == true {
+                        host.needsLayout = true
+                    } else {
+                        host.layoutSubtreeIfNeeded()
+                    }
                 }
             } else if !host.isHidden {
                 // Keep non-zoomed panes mounted and retain their frame so unzoom

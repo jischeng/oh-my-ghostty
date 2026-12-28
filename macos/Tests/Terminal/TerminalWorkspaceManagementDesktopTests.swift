@@ -185,7 +185,9 @@ struct TerminalWorkspaceManagementDesktopTests {
         let first = TerminalController(app, withBaseConfig: config, tabLayout: .vertical, workspaceCoordinator: coordinator)
         var controllers = [first]
         defer {
-            for controller in controllers { controller.window?.delegate = nil; controller.window?.close() }
+            coordinator.commitTermination()
+            coordinator.closeBackgroundTabsForTermination()
+            for controller in coordinator.liveControllers { controller.window?.close() }
         }
         first.titleOverride = "A-1"
         first.showWindow(nil)

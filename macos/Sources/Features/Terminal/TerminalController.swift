@@ -5256,7 +5256,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // Mirrors the opaque-window condition in `TerminalWindow.syncAppearance`:
         // native fullscreen, the user's opaque-background toggle, and Mission
         // Control / off-Space / occluded blur suppression each force an opaque window.
-        let windowIsOpaque = window.styleMask.contains(.fullScreen) ||
+        let windowIsOpaque = (backgroundOpacity >= 1 && !surfaceConfig.backgroundBlur.isGlassStyle) ||
+            window.styleMask.contains(.fullScreen) ||
             isBackgroundOpaque ||
             NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ||
             MissionControlPresentationMonitor.shared.shouldSuppressBehindWindowBlur(for: window)

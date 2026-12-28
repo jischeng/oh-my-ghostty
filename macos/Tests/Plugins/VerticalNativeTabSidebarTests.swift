@@ -325,6 +325,8 @@ struct VerticalNativeTabSidebarTests {
         let liveView = try #require(sharedHost.liveView as? NativeTabSidebarHostingView)
         #expect(liveView === initialHost)
         #expect(liveView.window === secondWindow)
+        #expect(liveView.theme == OMGNativeTheme.resolve(for: secondWindow))
+        #expect(OMGNativeTheme.resolve(for: liveView.sidebar.list.view) == liveView.theme)
 
         let container = try #require(liveView.superview as? VerticalTabSidebarContainer)
         #expect(container.owner === sharedHost)

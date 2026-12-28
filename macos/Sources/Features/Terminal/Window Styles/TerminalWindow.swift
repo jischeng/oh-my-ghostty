@@ -413,6 +413,7 @@ class TerminalWindow: NSWindow {
     /// Sidebar tabs provide their own labels; native title decorations are
     /// useful only for window styles that actually display them.
     var usesNativeTitleDecorations: Bool { terminalController?.tabLayout != .vertical }
+    var matchesTerminalAppearance: Bool { false }
 
     override var title: String {
         didSet {
@@ -557,15 +558,19 @@ class TerminalWindow: NSWindow {
         defer { updateColorSchemeForSurfaceTree() }
 
         // Basic properties
-        appearance = if let appearanceOverride = (NSApp.delegate as? AppDelegate)?.appearanceOverride {
+        let resolvedAppearance: NSAppearance? = if let appearanceOverride = (NSApp.delegate as? AppDelegate)?.appearanceOverride {
             appearanceOverride.nsAppearance
+        } else if matchesTerminalAppearance, OhMyGhosttySettings.shared.windowThemeOverride == nil,
+                  let preferredBackgroundColor {
+            NSAppearance(named: preferredBackgroundColor.isLightColor ? .aqua : .darkAqua)
         } else {
             OMGAppearancePolicy(
                 override: OhMyGhosttySettings.shared.windowThemeOverride,
                 configured: surfaceConfig.windowAppearance
             ).appearance
         }
-        hasShadow = surfaceConfig.macosWindowShadow
+        if appearance?.name != resolvedAppearance?.name { appearance = resolvedAppearance }
+        if hasShadow != surfaceConfig.macosWindowShadow { hasShadow = surfaceConfig.macosWindowShadow }
 
         // Window transparency only takes effect if our window is not native fullscreen.
         // In native fullscreen we disable transparency/opacity because the background
@@ -585,13 +590,8 @@ class TerminalWindow: NSWindow {
             wantsBehindWindowBlur: wantsNonOpaqueBacking
         )
 
-        let forceOpaque = userForceOpaque ||
-            reduceTransparency ||
-            MissionControlPresentationMonitor.shared.shouldSuppressBehindWindowBlur(for: self)
-        if !styleMask.contains(.fullScreen) &&
-            !forceOpaque &&
-            (surfaceConfig.backgroundOpacity < 1 || surfaceConfig.backgroundBlur.isGlassStyle) {
-            isOpaque = false
+        if wantsNonOpaqueBacking && !MissionControlPresentationMonitor.shared.shouldSuppressBehindWindowBlur(for: self) {
+            if isOpaque { isOpaque = false }
 
             // Keep a minimal non-zero alpha on the window backing instead of `.clear`
             // (`alpha = 0`), tinted to the terminal's background rather than white on
@@ -600,14 +600,15 @@ class TerminalWindow: NSWindow {
             if surfaceConfig.backgroundBlur.isEnabled {
                 let baseColor = (preferredBackgroundColor ?? NSColor(surfaceConfig.backgroundColor))
                     .withAlphaComponent(0.001)
-                backgroundColor = baseColor
+                if backgroundColor != baseColor { backgroundColor = baseColor }
                 setAutoFlattenLayerTreeEnabled(false)
             } else {
-                backgroundColor = .white.withAlphaComponent(0.001)
+                let baseColor = NSColor.white.withAlphaComponent(0.001)
+                if backgroundColor != baseColor { backgroundColor = baseColor }
                 setAutoFlattenLayerTreeEnabled(true)
             }
         } else {
-            isOpaque = true
+            if !isOpaque { isOpaque = true }
             setAutoFlattenLayerTreeEnabled(true)
 
             let backgroundColor = preferredBackgroundColor ?? NSColor(surfaceConfig.backgroundColor)
@@ -616,10 +617,11 @@ class TerminalWindow: NSWindow {
             // code values the renderer produces. Paint the renderer-matched
             // Display P3 color to avoid a sub-1/255 mismatch at the surface
             // edges on opaque windows. See issue #15.
-            self.backgroundColor = TerminalRenderColorQuantizer.matchingRenderedNSColor(
+            let rendered = TerminalRenderColorQuantizer.matchingRenderedNSColor(
                 backgroundColor,
                 colorspaceIsDisplayP3: terminalController?.ghostty.config.windowColorspaceIsDisplayP3 ?? false
             ).withAlphaComponent(1)
+            if self.backgroundColor != rendered { self.backgroundColor = rendered }
         }
     }
 

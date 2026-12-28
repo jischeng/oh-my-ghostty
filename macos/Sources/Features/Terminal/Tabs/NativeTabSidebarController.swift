@@ -15,8 +15,9 @@ struct NativeTabSidebarConfiguration {
 
 /// The window container retains this view; the group retains it weakly.
 /// Its controller survives moving between native tab windows.
-final class NativeTabSidebarHostingView: NSView {
+final class NativeTabSidebarHostingView: NSView, OMGNativeThemeProviding {
     let sidebar: NativeTabSidebarController
+    var theme: OMGNativeTheme { sidebar.theme }
 
     init(configuration: NativeTabSidebarConfiguration) {
         sidebar = NativeTabSidebarController(configuration: configuration)
@@ -29,6 +30,11 @@ final class NativeTabSidebarHostingView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if let newWindow { sidebar.bindTheme(to: newWindow) }
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
@@ -78,6 +84,7 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
     private var workspaceWidth: NSLayoutConstraint?
     private var backgroundWidth: NSLayoutConstraint?
     private let themeObserver = OMGNativeThemeObserver()
+    private(set) var theme = OMGNativeTheme(background: .windowBackgroundColor, foreground: .labelColor)
     private(set) var refreshCount = 0
     /// The inbox rows on screen. They can lag behind the fresh order while
     /// the pointer holds them in place.
@@ -150,7 +157,11 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
             width,
         ])
         view = root
-        themeObserver.onChange = { [weak self] _ in self?.scheduleRefresh() }
+        themeObserver.onChange = { [weak self] theme in
+            guard let self else { return }
+            self.theme = theme
+            self.scheduleRefresh()
+        }
         bind()
         refresh(force: true)
     }
@@ -317,7 +328,13 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
     private func bindController() {
         let controller = configuration.controller
         controllerSubscription = controller.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }
-        themeObserver.sourceWindow = controller.window
+        bindTheme(to: view.window ?? controller.window)
+    }
+
+    func bindTheme(to window: NSWindow?) {
+        guard window == nil || themeObserver.sourceWindow !== window else { return }
+        themeObserver.sourceWindow = window
+        themeObserver.refresh()
     }
 
     private func observeMetadata() {

@@ -6,6 +6,11 @@ protocol OMGNativeThemeApplying: AnyObject {
     func applyTheme(_ theme: OMGNativeTheme)
 }
 
+@MainActor
+protocol OMGNativeThemeProviding: AnyObject {
+    var theme: OMGNativeTheme { get }
+}
+
 /// One palette and state vocabulary for OMG-owned native surfaces and controls.
 struct OMGNativeTheme: Equatable {
     let background: NSColor
@@ -72,9 +77,8 @@ struct OMGNativeTheme: Equatable {
         let configBlur = config.backgroundBlur
         let wantsBehindWindowBlur = !configForceOpaque &&
             (configBlur.isGlassStyle || configOpacity < 1)
-        let forceOpaque = configForceOpaque ||
-            missionControlMonitor.shouldSuppressBehindWindowBlur(for: targetWindow)
-        if !forceOpaque {
+        if !configForceOpaque, configOpacity < 1 || configBlur.isEnabled,
+           !missionControlMonitor.shouldSuppressBehindWindowBlur(for: targetWindow) {
             theme.opacity = configOpacity
             theme.blur = configBlur
         }
@@ -86,7 +90,7 @@ struct OMGNativeTheme: Equatable {
     static func resolve(for view: NSView) -> OMGNativeTheme {
         var parent = view.superview
         while let current = parent {
-            if let surface = current as? OMGNativeSurfaceView { return surface.theme }
+            if let provider = current as? OMGNativeThemeProviding { return provider.theme }
             parent = current.superview
         }
         return resolve(for: view.window)
@@ -213,7 +217,7 @@ final class OMGNativeThemeObserver: NSObject {
     }
 }
 
-class OMGNativeSurfaceView: NSView {
+class OMGNativeSurfaceView: NSView, OMGNativeThemeProviding {
     /// Embedded chrome inherits the terminal backdrop; only popup roots paint one.
     var paintsBackground = true { didSet { updateBackdrop(); needsDisplay = true } }
     private let themeObserver: OMGNativeThemeObserver

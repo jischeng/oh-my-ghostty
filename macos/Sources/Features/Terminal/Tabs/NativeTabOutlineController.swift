@@ -123,6 +123,7 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
     }
     var isCommandHeld: Bool { commandMonitor.isCommandHeld }
     private var selectionChangeGeneration = 0
+    private weak var selectionBeforePress: TerminalController?
     private var pendingReveal: (node: NativeTabNode, origin: NSPoint)?
     private var revealScheduled = false
     private(set) var revealCount = 0
@@ -273,10 +274,7 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
             self?.commandMonitor.reconcileWindowFocus()
         }
         outline.activateSelectedRow = { [weak self] in self?.activateSelectedRow() }
-        outline.didBeginMouseTracking = { [weak self] in
-            self?.pendingReveal = nil
-            self?.selectionChangeGeneration += 1
-        }
+        outline.didBeginMouseTracking = { [weak self] event in self?.beginPress(event) }
         outline.didBeginDrag = { [weak self] in self?.selectionChangeGeneration += 1 }
     }
 
@@ -347,7 +345,28 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
         activate(row: outline.selectedRow)
     }
 
+    private func beginPress(_ event: NSEvent) {
+        pendingReveal = nil
+        selectionChangeGeneration += 1
+        selectionBeforePress = nil
+        guard !updating, !outline.isDraggingTab, event.clickCount == 1,
+              event.modifierFlags.isDisjoint(with: [.option, .control, .command, .shift]),
+              let source = outline.window, event.window === source, source.isKeyWindow,
+              let current = source.windowController as? TerminalController,
+              let group = source.tabGroup, group.selectedWindow === source else { return }
+        let row = outline.row(at: outline.convert(event.locationInWindow, from: nil))
+        guard row >= 0, let item = outline.item(atRow: row) as? NativeTabNode,
+              let target = item.tab?.controller, target !== current,
+              target.window?.tabGroup === group else { return }
+        activate(row: row)
+        if outline.window === target.window { selectionBeforePress = current }
+    }
+
     @objc private func activateClickedRow() {
+        if selectionBeforePress != nil {
+            selectionBeforePress = nil
+            return
+        }
         guard let item = outline.item(atRow: outline.clickedRow) as? NativeTabNode else { return }
         let generation = selectionChangeGeneration
         // Main-queue blocks can run inside AppKit's mouse/drag tracking loop.
@@ -366,7 +385,9 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
         let controller = tab.controller
         selectionChangeGeneration += 1
         lastSelectedID = tab.id
-        controller.selectVerticalTab(controller)
+        if controller.window !== outline.window || controller.window?.isKeyWindow != true {
+            controller.selectVerticalTab(controller)
+        }
         if let surface = controller.focusedSurface ?? controller.surfaceTree.first {
             Ghostty.moveFocus(to: surface)
         }
@@ -603,9 +624,6 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
         updateHighlight(animated: true)
         guard let item = outline.item(atRow: outline.selectedRow) as? NativeTabNode,
               let tab = item.tab else { return }
-        // AppKit sends selection notifications inside mouseDown tracking.
-        // The completed click path activates after super.mouseDown returns;
-        // drag selection must never reparent the host during its preview.
         guard outline.isNavigatingWithKeyboard, !outline.isDraggingTab else { return }
         // Keyboard row changes select the matching native tab after AppKit
         // finishes dispatching the selection notification.
@@ -694,6 +712,18 @@ final class NativeTabOutlineController: NSViewController, NSOutlineViewDataSourc
                      willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any]) {
         pendingReveal = nil
         outline.dragBegan()
+        if let previous = selectionBeforePress {
+            selectionBeforePress = nil
+            let generation = selectionChangeGeneration
+            let pressed = configuration.controller
+            outline.afterDragEnds { [weak self, weak previous, weak pressed] in
+                guard let self, self.selectionChangeGeneration == generation,
+                      let previous, let pressed,
+                      let group = pressed.window?.tabGroup, group === previous.window?.tabGroup,
+                      group.selectedWindow === pressed.window else { return }
+                pressed.selectVerticalTab(previous)
+            }
+        }
         configuration.controller.beginManualTabDrag()
     }
 
@@ -874,7 +904,7 @@ final class NativeTabOutline: NSOutlineView {
     }
 
     var activateSelectedRow: (() -> Void)?
-    var didBeginMouseTracking: (() -> Void)?
+    var didBeginMouseTracking: ((NSEvent) -> Void)?
     var didBeginDrag: (() -> Void)?
     var onWindowDidChange: (() -> Void)?
     private(set) var isNavigatingWithKeyboard = false
@@ -932,7 +962,7 @@ final class NativeTabOutline: NSOutlineView {
         NativeTabDragDiagnostics.record("mouseDown-enter", outline: self, event: event)
         beginMouseGesture(event)
         mouseDownResponder = window?.firstResponder
-        didBeginMouseTracking?()
+        didBeginMouseTracking?(event)
         super.mouseDown(with: event)
         NativeTabDragDiagnostics.record("mouseDown-return", outline: self, event: event)
     }
@@ -1207,29 +1237,28 @@ final class NativeTabCell: NSTableCellView {
         )
         guard next != trailingAccessory else { return }
         if trailingAccessory == .renaming { renamingSpinner.setAnimating(false) }
-        if let previous = trailingSlot.subviews.first {
+        if let previous = accessory(for: trailingAccessory) {
             previous.isHidden = true
-            previous.removeFromSuperview()
+            if previous !== closeButton { previous.removeFromSuperview() }
         }
         trailingAccessory = next
-        let accessory: NSView? = switch next {
+        trailingSlot.isHidden = next == .none
+        if let accessory = accessory(for: next) {
+            if accessory !== closeButton { trailingSlot.addSubview(accessory) }
+            accessory.isHidden = false
+            if next == .renaming { renamingSpinner.setAnimating(true) }
+        }
+        needsLayout = true
+    }
+
+    private func accessory(for state: NativeTabTrailingAccessory) -> NSView? {
+        switch state {
         case .close: closeButton
         case .shortcut: shortcut
         case .renaming: renamingSpinner
         case .status: status
         case .none: nil
         }
-        if let accessory {
-            if trailingSlot.superview == nil { rowStack.addSubview(trailingSlot) }
-            trailingSlot.isHidden = false
-            trailingSlot.addSubview(accessory)
-            accessory.isHidden = false
-            if next == .renaming { renamingSpinner.setAnimating(true) }
-        } else {
-            trailingSlot.isHidden = true
-            trailingSlot.removeFromSuperview()
-        }
-        needsLayout = true
     }
 
     private var trailingWidth: CGFloat {
@@ -1259,6 +1288,8 @@ final class NativeTabCell: NSTableCellView {
         trailingSlot.isHidden = true
         rowStack.addSubview(icon)
         rowStack.addSubview(label)
+        rowStack.addSubview(trailingSlot)
+        trailingSlot.addSubview(closeButton)
         addSubview(rowStack)
         applyTheme()
     }
@@ -1271,19 +1302,18 @@ final class NativeTabCell: NSTableCellView {
         rowStack.frame = NSRect(x: 2, y: bounds.midY - height / 2, width: width, height: height)
         let size = Self.iconSize
         icon.frame = NSRect(x: 0, y: (height - size) / 2, width: size, height: size)
-        let slotWidth = trailingWidth
+        let reservedWidth = trailingWidth
         let textStart = size + Self.iconToTitleSpacing
-        let textWidth = max(0, width - textStart - slotWidth - (slotWidth > 0 ? 6 : 0))
+        let textWidth = max(0, width - textStart - reservedWidth - (reservedWidth > 0 ? 6 : 0))
         label.frame = label.frame(forAlignmentRect: NSRect(
             x: textStart, y: ((height - textHeight) / 2).rounded(), width: textWidth, height: textHeight
         ))
-        guard slotWidth > 0 else { return }
         let button = NativeInboxMetrics.closeButtonSize
+        let slotWidth = max(button, reservedWidth)
         trailingSlot.frame = NSRect(x: width - slotWidth, y: (height - button) / 2, width: slotWidth, height: button)
         let target = NSRect(x: slotWidth - button, y: 0, width: button, height: button)
+        closeButton.frame = target
         switch trailingAccessory {
-        case .close:
-            closeButton.frame = target
         case .status:
             let inset = (button - NativeInboxMetrics.statusBadgeSize) / 2
             status.frame = target.insetBy(dx: inset, dy: inset)
@@ -1295,7 +1325,7 @@ final class NativeTabCell: NSTableCellView {
             shortcut.frame = shortcut.frame(forAlignmentRect: NSRect(
                 x: 0, y: ((button - shortcutHeight) / 2).rounded(), width: slotWidth, height: shortcutHeight
             ))
-        case .none: break
+        case .none, .close: break
         }
     }
 

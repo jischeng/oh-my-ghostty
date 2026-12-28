@@ -3764,13 +3764,14 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             controller.selectVerticalTab(controller)
             return
         }
-        // Native selection can expose the destination before refreshTabs moves
-        // the shared sidebar into it. Commit both within one screen update.
-        NSDisableScreenUpdates()
-        defer { NSEnableScreenUpdates() }
+        let tabGroup = targetWindow.tabGroup
+        let needsScreenFreeze = targetWindow.styleMask.contains(.fullScreen) ||
+            targetWindow.frame != tabGroup?.selectedWindow?.frame ||
+            controller.surfaceTree.contains { $0.window !== targetWindow || $0.layer?.contents == nil }
+        if needsScreenFreeze { NSDisableScreenUpdates() }
+        defer { if needsScreenFreeze { NSEnableScreenUpdates() } }
         // The row's controller identifies the target. UI projections and the
         // source's group can lag behind native reorder/restore notifications.
-        let tabGroup = targetWindow.tabGroup
         if tabLayout == .vertical {
             let sourceID = (tabGroup?.selectedWindow?.windowController as? TerminalController)
                 .map(ObjectIdentifier.init)

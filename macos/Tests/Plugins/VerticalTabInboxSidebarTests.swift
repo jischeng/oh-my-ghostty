@@ -294,6 +294,44 @@ struct VerticalTabInboxSidebarTests {
         }
     }
 
+    @Test func inboxActivatesOnPressAndKeepsCloseAndRenameSeparate() throws {
+        let row = NativeInboxRowView(frame: NSRect(x: 0, y: 0, width: 234, height: 36))
+        row.canClose = true
+        row.isHovered = true
+        row.layoutSubtreeIfNeeded()
+        var selections = 0
+        var closes = 0
+        var renames = 0
+        row.selectAction = { selections += 1 }
+        row.closeAction = { closes += 1 }
+        row.doubleClickAction = { renames += 1 }
+        func event(_ type: NSEvent.EventType, at point: NSPoint, count: Int = 1) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: row.convert(point, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+                eventNumber: 0, clickCount: count, pressure: type == .leftMouseDown ? 1 : 0
+            ))
+        }
+        let title = NSPoint(x: 80, y: 18)
+        row.mouseDown(with: try event(.leftMouseDown, at: title))
+        #expect(selections == 1)
+        row.mouseUp(with: try event(.leftMouseUp, at: title))
+        row.mouseDown(with: try event(.leftMouseDown, at: title, count: 2))
+        row.mouseUp(with: try event(.leftMouseUp, at: title, count: 2))
+        #expect(renames == 1)
+        let button = row.closeButtonHitRect
+        try #require(!button.isEmpty)
+        let closePoint = NSPoint(x: button.midX, y: button.midY)
+        row.mouseDown(with: try event(.leftMouseDown, at: closePoint))
+        #expect(closes == 0)
+        row.mouseUp(with: try event(.leftMouseUp, at: title))
+        #expect(closes == 0)
+        row.mouseDown(with: try event(.leftMouseDown, at: closePoint))
+        row.mouseUp(with: try event(.leftMouseUp, at: closePoint))
+        #expect(closes == 1)
+        #expect(selections == 1)
+    }
+
     @Test func tabsViewGroupsCarryNoCount() throws {
         let controllers = try detachedTabs(created: [Date(), Date()])
         defer { for controller in controllers { controller.window?.delegate = nil; controller.window?.close() } }

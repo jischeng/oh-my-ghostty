@@ -146,6 +146,7 @@ final class NativeInboxRowView: NSView {
     private var presentationProvider: ((GhosttyOrganizedTab) -> GhosttyTabPresentation?)?
     private var refreshScheduled = false
     private var trackingClosePress = false
+    private var selectedOnPress = false
     private var closeSlotHovered = false
 
     private(set) var showsSubtitle = false
@@ -597,12 +598,18 @@ final class NativeInboxRowView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        selectedOnPress = false
         if !closeButton.isHidden && closeButtonHitRect.contains(point) {
             trackingClosePress = true
             closeButton.isPressed = true
             return
         }
         trackingClosePress = false
+        if event.clickCount == 1, bounds.contains(point),
+           event.modifierFlags.isDisjoint(with: [.option, .control, .command, .shift]) {
+            selectedOnPress = true
+            selectAction?()
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -612,6 +619,10 @@ final class NativeInboxRowView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if selectedOnPress {
+            selectedOnPress = false
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         if trackingClosePress {
             let insideClose = closeButtonHitRect.contains(point)

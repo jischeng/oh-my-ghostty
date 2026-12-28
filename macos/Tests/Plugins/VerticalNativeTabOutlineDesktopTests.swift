@@ -276,6 +276,7 @@ struct VerticalNativeTabOutlineDesktopTests {
             }
             NSApp.postEvent(try event(.leftMouseUp), atStart: false)
             NSApp.sendEvent(try event(.leftMouseDown))
+            #expect(group.selectedWindow === target.window, "Selection must not wait for a deferred click action")
             try await Task.sleep(for: .milliseconds(60))
             #expect(group.selectedWindow === target.window, "Click \(index) selects its target")
             #expect(outline.window === target.window, "Click \(index) transfers the live outline")
@@ -329,6 +330,7 @@ struct VerticalNativeTabOutlineDesktopTests {
             try await Task.sleep(for: .milliseconds(50))
             try post(.leftMouseDown, at: start)
             try await Task.sleep(for: .milliseconds(100))
+            #expect(group.selectedWindow === group.windows[sourceRow])
             try post(.leftMouseDragged, at: CGPoint(x: start.x + 18, y: start.y))
             try await Task.sleep(for: .milliseconds(150))
             try post(.leftMouseDragged, at: finish)
@@ -337,6 +339,7 @@ struct VerticalNativeTabOutlineDesktopTests {
             try await waitForAppKit {
                 pasteboard.changeCount > previousChangeCount &&
                     (outline as? NativeTabOutline)?.isDraggingTab == false &&
+                    group.selectedWindow === selectedController.window &&
                     selectedController.window?.firstResponder === selectedController.focusedSurface
             }
             #expect(pasteboard.changeCount > previousChangeCount, "Exercise a real native drag session")

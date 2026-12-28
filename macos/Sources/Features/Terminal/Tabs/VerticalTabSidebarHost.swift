@@ -118,11 +118,12 @@ final class VerticalTabSidebarHost {
                 // display is prepared; when hidden (collapsed), simply move the
                 // host so it stays retained without flushing off-screen pixels.
                 let visibleHandoff = !destination.isHiddenOrHasHiddenAncestor
-                if visibleHandoff { NSDisableScreenUpdates() }
-                defer { if visibleHandoff { NSEnableScreenUpdates() } }
                 let canReuseBacking = visibleHandoff && !hostingView.isHiddenOrHasHiddenAncestor &&
                     hostingView.window != nil && hostingView.frame.size == destination.bounds.size &&
                     hostingView.window?.backingScaleFactor == destination.window?.backingScaleFactor
+                let needsScreenFreeze = visibleHandoff && !canReuseBacking
+                if needsScreenFreeze { NSDisableScreenUpdates() }
+                defer { if needsScreenFreeze { NSEnableScreenUpdates() } }
                 if !handoffPending || !canReuseBacking || outgoingContainer === hostingView.superview {
                     outgoingContainer?.discardLastFrame()
                     outgoingContainer = hostingView.superview as? VerticalTabSidebarContainer

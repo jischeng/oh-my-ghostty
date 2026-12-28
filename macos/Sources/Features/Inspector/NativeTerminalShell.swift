@@ -34,7 +34,7 @@ enum TerminalChromeMotion {
 
 @MainActor
 final class ShellLayoutTransitionAnimator {
-    static let defaultDuration = TerminalChromeMotion.layoutDuration
+    nonisolated static let defaultDuration = TerminalChromeMotion.layoutDuration
 
     private let easing: (CGFloat) -> CGFloat
     private var startTime: CFTimeInterval = 0
@@ -170,7 +170,7 @@ struct NativeTerminalShell: NSViewControllerRepresentable {
             leading: AnyView(EmptyView()),
             center: center,
             trailing: trailing,
-            layout: chrome.geometry(for: layoutState, selected: controller.isSelected),
+            layout: chrome.geometry(for: layoutState, selected: controller.isSelected, retaining: controller.container),
             background: NSColor(chromeBackground),
             fillsCenterUntilSurfaceReady: fillsCenterUntilSurfaceReady,
             trackedSurfaces: trackedSurfaces,
@@ -190,13 +190,18 @@ struct TerminalShellChrome {
     let inspectorAvailable: Bool
 
     @MainActor
-    func geometry(for state: VerticalTabWindowLayoutState, selected: Bool) -> TerminalShellGeometry {
+    func geometry(
+        for state: VerticalTabWindowLayoutState,
+        selected: Bool,
+        retaining shell: TerminalShellNativeView? = nil
+    ) -> TerminalShellGeometry {
         let sidebar = selected ? state.sidebarWidth : state.committedSidebarWidth
+        let panels = selected ? nil : shell?.retainedPanels(for: state)
         return .init(
             leadingWidth: sidebar + TerminalShellStyle.dividerWidth,
             trailingWidth: selected ? state.effectiveInspectorWidth : state.committedInspectorWidth,
-            leadingVisible: leading != nil && state.isSidebarVisible,
-            trailingVisible: inspectorAvailable && state.isInspectorVisible,
+            leadingVisible: leading != nil && (panels?.leading ?? state.isSidebarVisible),
+            trailingVisible: inspectorAvailable && (panels?.trailing ?? state.isInspectorVisible),
             layoutStateID: ObjectIdentifier(state),
             leadingToggleGeneration: state.sidebarToggleGeneration,
             trailingToggleGeneration: state.inspectorToggleGeneration
@@ -212,6 +217,28 @@ struct TerminalShellGeometry {
     var layoutStateID: ObjectIdentifier?
     var leadingToggleGeneration: UInt64 = 0
     var trailingToggleGeneration: UInt64 = 0
+}
+
+@MainActor
+final class TerminalShellWidthQueue {
+    private var pending: [ObjectIdentifier: Weak<TerminalShellController>] = [:]
+    private var scheduled = false
+
+    func enqueue(_ controller: TerminalShellController) {
+        pending[ObjectIdentifier(controller)] = Weak(controller)
+        schedule()
+    }
+
+    private func schedule() {
+        guard !scheduled, !pending.isEmpty else { return }
+        scheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(8)) { [weak self] in
+            guard let self else { return }
+            self.scheduled = false
+            self.pending.popFirst()?.value.value?.applyCommittedWidths(from: self)
+            self.schedule()
+        }
+    }
 }
 
 final class TerminalShellController: NSViewController {
@@ -247,33 +274,45 @@ final class TerminalShellController: NSViewController {
         }
         committedWidthChanges = state.$committedSidebarWidth.combineLatest(state.$committedInspectorWidth)
             .dropFirst()
-            .sink { [weak self] _ in self?.scheduleLayout(includingBackground: true) }
+            .sink { [weak self, weak state] sidebar, inspector in
+                guard let self, let state,
+                      self.container.needsCommittedWidths(sidebar: sidebar, inspector: inspector) else { return }
+                state.backgroundWidthQueue.enqueue(self)
+            }
         container.didBecomeSelected = { [weak self] in
             guard let self, self.pendingLayout, self.isSelected else { return }
-            self.applyLayout(selected: true, animated: false)
+            self.applyLayout(animated: false)
         }
     }
 
-    private func scheduleLayout(includingBackground: Bool = false) {
+    private func scheduleLayout() {
         pendingLayout = true
-        guard !layoutScheduled, includingBackground || isSelected else { return }
+        guard !layoutScheduled, isSelected else { return }
         layoutScheduled = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.layoutScheduled = false
-            let selected = self.isSelected
-            guard self.pendingLayout, selected || includingBackground else { return }
-            self.applyLayout(selected: selected, animated: selected)
+            guard self.pendingLayout, self.isSelected else { return }
+            self.applyLayout(animated: true)
         }
     }
 
-    private func applyLayout(selected: Bool, animated: Bool) {
+    fileprivate func applyCommittedWidths(from queue: TerminalShellWidthQueue) {
+        guard let state = observedLayoutState, state.backgroundWidthQueue === queue,
+              let window = container.window, !window.isSelectedInTabGroup,
+              let controller = window.windowController as? TerminalController,
+              !controller.workspacePresentationIsParked, !controller.workspaceCoordinator.isTerminating,
+              controller.tabLayoutState === state else { return }
+        container.applyCommittedWidths(state)
+    }
+
+    private func applyLayout(animated: Bool) {
         guard let state = observedLayoutState, let chrome else { return }
         if let configuration = chrome.leading?.configuration,
            configuration.controller.tabLayoutState !== state { return }
         pendingLayout = false
         container.updateGeometry(
-            chrome.geometry(for: state, selected: selected),
+            chrome.geometry(for: state, selected: true),
             leadingSidebar: chrome.leading, animate: animated
         )
     }
@@ -362,6 +401,25 @@ final class TerminalShellNativeView: NSView {
     private var resizeTransactionStartBoundsWidth: CGFloat?
     var animationsEnabledOverride: Bool?
     var isAnimatingTransition: Bool { transitionAnimator.isRunning }
+
+    fileprivate func retainedPanels(for state: VerticalTabWindowLayoutState) -> (leading: Bool, trailing: Bool)? {
+        guard window != nil, hasAppliedInitialLayout, lastObservedLayoutStateID == ObjectIdentifier(state) else { return nil }
+        return (leadingVisible, trailingVisible)
+    }
+
+    fileprivate func needsCommittedWidths(sidebar: CGFloat, inspector: CGFloat) -> Bool {
+        (leadingVisible && leadingWidth != sidebar + TerminalShellStyle.dividerWidth) ||
+            (trailingVisible && trailingWidth != inspector)
+    }
+
+    fileprivate func applyCommittedWidths(_ state: VerticalTabWindowLayoutState) {
+        guard retainedPanels(for: state) != nil,
+              needsCommittedWidths(sidebar: state.committedSidebarWidth, inspector: state.committedInspectorWidth) else { return }
+        leadingWidth = state.committedSidebarWidth + TerminalShellStyle.dividerWidth
+        trailingWidth = state.committedInspectorWidth
+        needsLayout = true
+    }
+
     private var fillsCenterUntilSurfaceReady = false
     private var isEditorCoveringSurface: ((UUID) -> Bool)?
     private var surfaceObservations: [ObjectIdentifier: SurfaceObservation] = [:]

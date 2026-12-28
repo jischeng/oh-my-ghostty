@@ -605,6 +605,7 @@ struct VerticalTabsIntegrationTests {
         settings.tabLayout = .vertical
         settings.defaultSidebarWidth = 240
         settings.sidebarVisible = true
+        settings.toggleInspectorShortcut = OMGKeyboardShortcut.defaultToggleInspector.storageValue
         settings.groupingMode = .none
         settings.orderingMode = .manual
         settings.showShortcutLabels = true
@@ -640,17 +641,17 @@ struct VerticalTabsIntegrationTests {
             "research-notes",
             "oh-my-ghostty",
         ]
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
         var controllers: [TerminalController] = []
         defer {
-            for controller in controllers {
-                controller.window?.delegate = nil
-                controller.window?.close()
-            }
+            fixture.controllers = controllers
+            fixture.close()
         }
 
         let first = TerminalController(
             appDelegate.ghostty,
-            withBaseConfig: configuration(title: titles[0])
+            withBaseConfig: configuration(title: titles[0]),
+            workspaceCoordinator: fixture.coordinator
         )
         first.titleOverride = titles[0]
         controllers.append(first)
@@ -786,12 +787,13 @@ struct VerticalTabsIntegrationTests {
 
         let initialSurfaceSizes = controllers.map(surfaceSize)
         #expect(initialSurfaceSizes.allSatisfy { $0 != nil })
+        #expect(Set(initialSurfaceSizes).count == 1)
         #expect(!appDelegate.inspectorRegistry.isEmpty)
         let inspectorMenuItem = try #require(menuItem(
             withAction: #selector(AppDelegate.toggleInspector(_:)),
             in: NSApp.mainMenu
         ))
-        #expect(inspectorMenuItem.keyEquivalent == "i")
+        #expect(inspectorMenuItem.keyEquivalent == "b")
         #expect(inspectorMenuItem.keyEquivalentModifierMask.contains([.command, .shift]))
         #expect(NSApp.sendAction(
             inspectorMenuItem.action!,
@@ -814,9 +816,12 @@ struct VerticalTabsIntegrationTests {
             (terminalWindow.inspectorToggleWidthConstraint?.constant ?? 0) >
                 TerminalTitlebarMetrics.inspectorCollapsedWidth
         )
+        let workspaceStore = eighth.workspaceCoordinator.store
+        let defaultInspectorWidth = inspectorPresentation.snapshot.width
         eighth.updateInspectorWidth(380, persist: true)
         #expect(eighth.tabLayoutState.inspectorWidth == 380)
-        #expect(inspectorPresentation.snapshot.width == 380)
+        #expect(workspaceStore.presentation(for: eighth.workspaceID).inspectorWidth == 380)
+        #expect(inspectorPresentation.snapshot.width == defaultInspectorWidth)
         let presentedInspectorWidth = TerminalShellStyle.presentedInspectorWidth(
             preferred: 380,
             totalWidth: alignedContentView.bounds.width,
@@ -873,10 +878,21 @@ struct VerticalTabsIntegrationTests {
             for: inspectorSurface
         )?.conversationID?.rawValue == "019f-rotated")
 
-        let completionInputs = try terminalCompletionInputs() + [terminalScrollInput()]
+        let completionInputs = try terminalCompletionInputs()
         for input in completionInputs {
+            try await Task.sleep(for: .milliseconds(180))
+            let scroll = try terminalScrollInput()
+            scroll(inspectorSurface)
+            #expect(eighth.agentActivity(for: inspectorSurface)?.state == .done)
             input(inspectorSurface)
             #expect(eighth.agentActivity(for: inspectorSurface)?.state == .idle)
+            inspectorSurface.contextSignal = .init(
+                action: .start,
+                id: "omg-agent-codex",
+                metadata: "type=app;omg_agent=codex;omg_scope=local;" +
+                    "omg_state=working;omg_event=prompt;omg_conversation=019f-rotated"
+            )
+            #expect(eighth.agentActivity(for: inspectorSurface)?.state == .working)
             inspectorSurface.contextSignal = .init(
                 action: .start,
                 id: "omg-agent-codex",
@@ -908,6 +924,7 @@ struct VerticalTabsIntegrationTests {
         #expect(eighth.agentActivity(for: inspectorSurface)?.state == .error)
         eighth.markTabActivated()
         #expect(eighth.agentActivity(for: inspectorSurface)?.state == .error)
+        try await Task.sleep(for: .milliseconds(180))
         completionInputs[0](inspectorSurface)
         #expect(eighth.agentActivity(for: inspectorSurface) == nil)
         #expect(eighth.agentResumeDescriptor(for: inspectorSurface) == nil)
@@ -1021,15 +1038,13 @@ struct VerticalTabsIntegrationTests {
         #expect(!terminalWindow.inspectorTitlebarPresentation.isVisible)
         #expect(
             terminalWindow.inspectorToggleWidthConstraint?.constant ==
-                expandedInspectorAccessoryWidth
+                TerminalTitlebarMetrics.inspectorCollapsedWidth
         )
-        for _ in 0..<20 where
-            eighth.tabLayoutState.isInspectorVisible ||
-                terminalWindow.inspectorTitlebarPresentation.isVisible ||
-                terminalWindow.inspectorToggleWidthConstraint?.constant !=
-                    TerminalTitlebarMetrics.inspectorCollapsedWidth ||
-                controllers.map(surfaceSize) != initialSurfaceSizes {
-            try await Task.sleep(for: .milliseconds(50))
+        try await waitForAppKit {
+            !eighth.tabLayoutState.isInspectorVisible &&
+                !terminalWindow.inspectorTitlebarPresentation.isVisible &&
+                terminalWindow.inspectorToggleWidthConstraint?.constant == TerminalTitlebarMetrics.inspectorCollapsedWidth &&
+                controllers.map(surfaceSize) == initialSurfaceSizes
         }
         #expect(!eighth.tabLayoutState.isInspectorVisible)
         #expect(
@@ -1301,6 +1316,7 @@ struct VerticalTabsIntegrationTests {
         }
         #expect(controllers.dropLast().map(surfaceSize) == hiddenSurfaceSizes)
 
+        let globalSidebarWidth = VerticalTabSidebarMetrics.persistedWidth
         eighth.updateSidebarWidth(340, persist: true)
         #expect(controllers.allSatisfy { $0.sidebarWidth == 340 })
         #expect(VerticalTabSidebarMetrics.persistedWidth != 340)
@@ -1308,7 +1324,8 @@ struct VerticalTabsIntegrationTests {
         #expect(controllers.compactMap { $0.surfaceTree.first.map(ObjectIdentifier.init) } == surfaceObjectIDs)
         #expect(controllers.map { $0.surfaceTree.first?.id } == surfaceIDs)
         try await Task.sleep(for: .milliseconds(300))
-        #expect(VerticalTabSidebarMetrics.persistedWidth == 340)
+        #expect(workspaceStore.presentation(for: eighth.workspaceID).sidebarWidth == 340)
+        #expect(VerticalTabSidebarMetrics.persistedWidth == globalSidebarWidth)
         let resizedSurfaceSizes = controllers.map(surfaceSize)
         for index in switchOrder {
             eighth.selectVerticalTab(controllers[index])
@@ -1316,6 +1333,8 @@ struct VerticalTabsIntegrationTests {
         }
         #expect(controllers.map(surfaceSize) == resizedSurfaceSizes)
 
+        eighth.selectVerticalTab(eighth)
+        try #require(tabGroup.selectedWindow === eighth.window)
         eighth.setSidebarVisible(true)
         eighth.toggleSidebar(nil)
         #expect(controllers.allSatisfy { !$0.sidebarIsShowing })
@@ -1324,7 +1343,8 @@ struct VerticalTabsIntegrationTests {
 
         let restoredController = TerminalController(
             appDelegate.ghostty,
-            withBaseConfig: configuration(title: "restored-width")
+            withBaseConfig: configuration(title: "restored-width"),
+            workspaceCoordinator: fixture.coordinator
         )
         #expect(restoredController.tabLayout == .vertical)
         #expect(restoredController.sidebarWidth == 340)
@@ -1437,18 +1457,21 @@ struct VerticalTabsIntegrationTests {
         #expect(transparentDividerColor.distance(to: expectedTransparentDividerColor) < 0.001)
         #expect(transparentDividerColor.alphaComponent == 1)
         #expect(transparentDividerColor.distance(to: lightDividerColor) > 0.1)
-        // The Sidebar is AppKit/SwiftUI content and cacheDisplay returns its
-        // composited alpha reliably. CAMetalLayer may expose a stale opaque
-        // drawable while offscreen or under load, so terminal alpha is asserted
-        // through the live renderer-derived property above instead of a flaky
-        // bitmap sample.
-        let sidebarAlpha = try await settledScreenshotAlpha(
-            window: try #require(eighth.window),
-            path: transparencyVerticalScreenshotPath,
-            points: [CGPoint(x: 0.1, y: 0.5)],
-            target: 0.58
-        )
-        #expect(sidebarAlpha.allSatisfy { abs($0 - 0.58) < 0.01 })
+        let shell = try #require(eighthWindow.contentView?.firstDescendantTerminalShell())
+        try await waitForAppKit {
+            !eighthWindow.isOpaque && eighth.terminalViewContainer?.backdropBlurView != nil &&
+                abs((shell.chromeBackdrop.fillColor?.alpha ?? 0) - 0.58) < 0.01
+        }
+        #expect(eighth.terminalViewContainer?.opaqueBackdropView == nil)
+        try capture(window: eighthWindow, path: transparencyVerticalScreenshotPath)
+        let bitmap = try #require(shell.bitmapImageRepForCachingDisplay(in: shell.bounds))
+        shell.cacheDisplay(in: shell.bounds, to: bitmap)
+        for fraction in [0.25, 0.5, 0.75] {
+            let column = Int(4 * eighthWindow.backingScaleFactor)
+            let row = Int(fraction * Double(bitmap.pixelsHigh - 1))
+            let alpha = try #require(bitmap.colorAt(x: column, y: row)?.alphaComponent)
+            #expect(abs(alpha - 0.58) < 0.01)
+        }
 
         let appearanceSurface = try #require(eighth.focusedSurface)
         let initialCellSize = appearanceSurface.cellSize
@@ -1471,11 +1494,15 @@ struct VerticalTabsIntegrationTests {
             try await Task.sleep(for: .milliseconds(100))
         }
         #expect(eighth.window?.effectiveAppearance.isDark == false)
+        eighth.syncTabPresentationAppearance()
+        #expect(eighth.window?.effectiveAppearance.isDark == false)
 
         settings.windowThemeOverride = .system
         for _ in 0..<20 where eighth.window?.appearance != nil {
             try await Task.sleep(for: .milliseconds(100))
         }
+        #expect(eighth.window?.appearance == nil)
+        eighth.syncTabPresentationAppearance()
         #expect(eighth.window?.appearance == nil)
 
         settings.fontSizeOverride = nil
@@ -1514,7 +1541,8 @@ struct VerticalTabsIntegrationTests {
         )
         let horizontalFirst = TerminalController(
             appDelegate.ghostty,
-            withBaseConfig: configuration(title: "horizontal-a")
+            withBaseConfig: configuration(title: "horizontal-a"),
+            workspaceCoordinator: fixture.coordinator
         )
         horizontalFirst.titleOverride = "horizontal-a"
         let horizontalWindow = try #require(horizontalFirst.window)
@@ -1531,12 +1559,7 @@ struct VerticalTabsIntegrationTests {
         ))
         horizontalThird.titleOverride = "horizontal-c"
         let horizontalControllers = [horizontalFirst, horizontalSecond, horizontalThird]
-        defer {
-            for controller in horizontalControllers {
-                controller.window?.delegate = nil
-                controller.window?.close()
-            }
-        }
+        controllers.append(contentsOf: horizontalControllers)
         try await settle(horizontalControllers)
         let nativeWindow = try #require(horizontalThird.window as? TerminalWindow)
         #expect(horizontalThird.tabLayout == .horizontal)
@@ -1734,41 +1757,6 @@ struct VerticalTabsIntegrationTests {
             controller.refreshTabState()
         }
         try await Task.sleep(for: .milliseconds(150))
-    }
-
-    /// Captures and measures screenshot alpha repeatedly until it settles on
-    /// the expected composited value. The terminal's Metal layer may need a few
-    /// frames to present a new background-opacity, so a single-shot capture can
-    /// observe a stale opaque frame when the window is occluded or mid-reload.
-    private func settledScreenshotAlpha(
-        window: NSWindow,
-        path: String,
-        points: [CGPoint],
-        target: CGFloat
-    ) async throws -> [CGFloat] {
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
-        try await Task.sleep(for: .milliseconds(100))
-        var alpha: [CGFloat] = []
-        for _ in 0..<30 {
-            try capture(window: window, path: path)
-            alpha = try screenshotAlpha(at: points, path: path)
-            if alpha.allSatisfy({ abs($0 - target) < 0.01 }) { break }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        return alpha
-    }
-
-    private func screenshotAlpha(at points: [CGPoint], path: String) throws -> [CGFloat] {
-
-        let data = try Data(contentsOf: URL(fileURLWithPath: path))
-        let image = try #require(NSBitmapImageRep(data: data))
-        return try points.map { point in
-            let x = Int(CGFloat(image.pixelsWide - 1) * point.x)
-            let y = Int(CGFloat(image.pixelsHigh - 1) * point.y)
-            return try #require(image.colorAt(x: x, y: y)?.alphaComponent)
-        }
     }
 
     private func capture(window: NSWindow, path: String) throws {

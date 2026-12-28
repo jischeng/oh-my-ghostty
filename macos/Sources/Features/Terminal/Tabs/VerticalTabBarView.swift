@@ -98,6 +98,7 @@ final class VerticalTabWindowLayoutState: ObservableObject {
     // Frequent tab/hover changes must not invalidate shell geometry or inspector views.
     let tabPresentation = VerticalTabPresentationState()
     let sidebarHost = VerticalTabSidebarHost()
+    let backgroundWidthQueue = TerminalShellWidthQueue()
     weak var nativeTabGroup: NSWindowTabGroup?
     private var workspaceID: UUID?
     var workspaceBindingID: UUID? { workspaceID }

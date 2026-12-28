@@ -160,6 +160,56 @@ struct VerticalNativeTabOutlineDesktopTests {
         }
     }
 
+    @Test func committedWidthsDoNotOpenHiddenInspectorsOrOverrideAnIncomingTab() async throws {
+        try await withTabs(count: 4) { controllers, host, _, group in
+            let first = controllers[0]
+            let next = controllers[1]
+            let state = first.tabLayoutState
+            let initialLeading = state.committedSidebarWidth
+            let initialTrailing = state.committedInspectorWidth
+            let initialVisibility = state.isInspectorVisible
+            defer {
+                first.updateSidebarWidth(initialLeading, persist: true)
+                first.updateInspectorWidth(initialTrailing, persist: true)
+                first.setInspectorVisible(initialVisibility)
+            }
+            first.setInspectorVisible(false)
+            let shells = try controllers.map { try #require($0.window?.contentView?.firstDescendantTerminalShell()) }
+            for controller in controllers.reversed() {
+                first.selectVerticalTab(controller)
+            }
+            try await waitForAppKit {
+                shells.allSatisfy { $0.centerHost.frame.maxX == $0.bounds.maxX && $0.centerHost.frame.width > 0 }
+            }
+            first.setInspectorVisible(true)
+            try await waitForAppKit { shells[0].centerHost.frame.maxX < shells[0].bounds.maxX }
+            first.updateInspectorWidth(300, persist: true)
+            first.updateSidebarWidth(205, persist: true)
+            first.updateInspectorWidth(360, persist: true)
+            first.updateSidebarWidth(230, persist: true)
+            first.selectVerticalTab(next)
+            let leading = state.committedSidebarWidth + TerminalShellStyle.dividerWidth
+            let trailing = TerminalShellStyle.presentedInspectorWidth(
+                preferred: state.committedInspectorWidth, totalWidth: shells[1].bounds.width, leadingWidth: leading
+            ) + TerminalShellStyle.dividerWidth
+            let expected = shells[1].bounds.width - leading - trailing
+            #expect(group.selectedWindow === next.window)
+            #expect(shells[1].centerHost.frame.width == expected)
+            try await waitForAppKit { shells.allSatisfy { $0.centerHost.frame.minX == leading } }
+            #expect(shells[1].centerHost.frame.width == expected)
+            for hidden in shells.dropFirst(2) {
+                #expect(hidden.trailingHost?.isHidden != false)
+                #expect(hidden.centerHost.frame.maxX == hidden.bounds.maxX)
+            }
+            next.toggleInspectorPane()
+            try await waitForAppKit { shells[1].centerHost.frame.maxX == shells[1].bounds.maxX }
+            next.selectVerticalTab(first)
+            try await waitForAppKit { shells.allSatisfy { $0.centerHost.frame.maxX == $0.bounds.maxX } }
+            #expect(host.window === first.window)
+            #expect(first.window?.firstResponder === first.focusedSurface)
+        }
+    }
+
     @Test(arguments: [8, 20, 40])
     func rapidTabSelectionKeepsTheLivePresentation(count: Int) async throws {
         try await withTabs(count: count) { _, host, outline, group in

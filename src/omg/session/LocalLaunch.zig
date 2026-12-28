@@ -1,5 +1,7 @@
 //! Wire adapter for Ghostty's already-resolved local command configuration.
 const std = @import("std");
+const builtin = @import("builtin");
+const Exec = @import("../../termio/Exec.zig");
 const renderer = @import("../../renderer.zig");
 
 pub const max_initial_input = 10 * 1024 * 1024;
@@ -138,6 +140,17 @@ pub fn prepare(
             .scrollback_max_lines = scrollback.max_lines,
         },
     }, .{ .emit_null_optional_fields = false });
+}
+
+pub fn configureResurrection(arena: std.mem.Allocator, config: *Exec.Config, comptime passwd: type) !void {
+    config.working_directory = null;
+    config.survival_prelude = null;
+    config.command = null;
+    if (comptime builtin.target.os.tag == .windows) return;
+    const account = try passwd.get(arena);
+    const shell = account.shell orelse return;
+    if (!std.fs.path.isAbsolute(shell)) return;
+    config.command = .{ .direct = try arena.dupe([:0]const u8, &.{ shell, "-l" }) };
 }
 
 pub fn prepareResurrect(
@@ -449,6 +462,44 @@ test "runtime scrollback preserves stricter Ghostty limits and clamps wider ones
     const wider = effectiveScrollbackLimits(50_000_000, null);
     try std.testing.expectEqual(@as(usize, max_runtime_scrollback_bytes), wider.max_bytes);
     try std.testing.expect(wider.max_lines == null);
+}
+
+test "local resurrection integrates the account login shell without replaying startup commands" {
+    if (comptime builtin.target.os.tag == .windows) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const user = struct {
+        const shell = "/opt/user's shell; test/bin/zsh";
+        fn get(_: std.mem.Allocator) !@import("../../os/passwd.zig").Entry {
+            return .{ .shell = shell };
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+    var settings = try @import("../../config.zig").Config.default(alloc);
+    defer settings.deinit();
+    var resources = std.testing.tmpDir(.{});
+    defer resources.cleanup();
+    try resources.dir.createDirPath(std.testing.io, "shell-integration/zsh");
+    var config: Exec.Config = .{
+        .command = .{ .shell = "old-command --do-not-replay" },
+        .survival_prelude = "omg +ssh -- old-host",
+        .working_directory = "/previous/workspace",
+        .resources_dir = try resources.dir.realPathFileAlloc(std.testing.io, ".", arena.allocator()),
+        .env = .init(alloc),
+        .term = "xterm-ghostty",
+        .rt_pre_exec_info = .init(&settings),
+        .rt_post_fork_info = .init(&settings),
+    };
+    try configureResurrection(arena.allocator(), &config, user);
+    try std.testing.expect(config.working_directory == null);
+    try std.testing.expect(config.survival_prelude == null);
+    var prepared = try Exec.init(alloc, config);
+    defer prepared.deinit();
+    const args = prepared.subprocess.args;
+    try std.testing.expect(args.len >= 2);
+    try std.testing.expectEqualStrings(user.shell, args[args.len - 2]);
+    try std.testing.expectEqualStrings("-l", args[args.len - 1]);
+    try std.testing.expect(std.mem.endsWith(u8, prepared.subprocess.env.?.get("ZDOTDIR").?, "/shell-integration/zsh"));
 }
 
 test "local session resurrect prepares resurrect_launch without input_base64 and attachOnly clears it" {

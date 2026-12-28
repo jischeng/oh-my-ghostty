@@ -723,13 +723,11 @@ pub fn init(
             const launch = @import("omg/session/LocalLaunch.zig");
             if (local and launch.isOpenRequest(alloc, request)) {
                 const creates = launch.createsSession(alloc, request);
+                var launch_arena = ArenaAllocator.init(alloc);
+                defer launch_arena.deinit();
                 var launch_exec_config = exec_config;
                 if (!creates) {
-                    launch_exec_config.survival_prelude = null;
-                    if (survival_prelude == null) {
-                        launch_exec_config.command = null;
-                    }
-                    launch_exec_config.working_directory = null;
+                    try launch.configureResurrection(launch_arena.allocator(), &launch_exec_config, internal_os.passwd);
                 }
                 // Reuse Ghostty's shell/config preparation without starting a
                 // second PTY. Only the daemon may execute this launch request.

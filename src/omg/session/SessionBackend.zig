@@ -2022,5 +2022,6 @@ test "mid-session disconnect publishes reconnecting state while ConnectFailed an
 }
 
 test {
+    _ = LocalLaunch;
     _ = SnapshotPresentation;
 }

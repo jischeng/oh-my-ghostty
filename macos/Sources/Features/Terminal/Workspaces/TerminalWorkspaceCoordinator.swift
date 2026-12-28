@@ -967,6 +967,19 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
         savePresentation()
     }
 
+    func warmParkedWorkspace(_ workspace: UUID, host: UUID, tabs: Set<UUID>) {
+        guard !restoring, !applying, !quitting, !isTerminating,
+              !native.transitioningWindows.contains(host),
+              let window = store.snapshot.windows?[host], window.currentWorkspace != workspace,
+              window.groups[workspace] != nil,
+              let current = members(host: host, workspace: window.currentWorkspace, state: store.snapshot).first,
+              current.window?.isMiniaturized == false, current.fullscreenStyle?.isFullscreen != true else { return }
+        _ = perform(hosts: [host], focus: nil) { _ in
+            !self.sessions.restoreWorkspace(workspace, window: host, group: window.groups[workspace]?.id,
+                app: current.ghostty, parent: nil, including: tabs).isEmpty
+        }
+    }
+
     private func restoreMissing(workspace: UUID, host: UUID, app: Ghostty.App, parent: NSWindow?) {
         _ = sessions.restoreWorkspace(workspace, window: host,
             group: (draft ?? store.snapshot).windows?[host]?.groups[workspace]?.id,
@@ -1053,6 +1066,7 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
         applying = false
         updateRetention()
         ensureVisibleWorkspace()
+        sessions.scheduleWarmup()
     }
 
     @discardableResult

@@ -68,6 +68,15 @@ final class TerminalWorkspaceSessionStore {
     private var lastSubmittedCatalog: TerminalWorkspaceState?
     private var contentRevision: UInt64 = 0
     private var submittedContentRevision: UInt64 = 0
+    private var warmupTask: Task<Void, Never>?
+    private var pendingWarmup = Set<UUID>()
+
+    var pendingPaneIDs: Set<UUID> {
+        Set(pendingWarmup.flatMap { id -> [UUID] in
+            guard workspaces.snapshot.owner(of: id) != nil, let state = descriptors[id] else { return [] }
+            return (state.paneIDs ?? []) + (state.surfaceTree.root?.panes.compactMap { $0.inlineTarget?.pane } ?? [])
+        })
+    }
     // Exclude only the closing object, not its stable identity. Undo creates a
     // new controller with that ID and immediately becomes checkpointable again.
     private var closing: [UUID: Weak<TerminalController>] = [:]
@@ -221,15 +230,26 @@ final class TerminalWorkspaceSessionStore {
             let restoreSessions = SessionRuntimeRestorationPolicy.attachesSavedRuntime(
                 for: OhMyGhosttySettings.shared.startupMode
             )
-            for tab in saved.tabs { _ = restore(tab, app: app, restoreSessions: restoreSessions) }
+            let initial = workspaces.snapshot
+            let foregroundID = saved.foregroundTab ?? selectionRestoration?.pendingForeground
+            let deferParked = restoreSessions && saved.tabs.count > 8 && initial.windows?.count == 1
+            let ordered = saved.tabs.filter { $0.id == foregroundID } + saved.tabs.filter { $0.id != foregroundID }
+            for tab in ordered {
+                if deferParked, initial.isParked(tab.id) {
+                    pendingWarmup.insert(tab.id)
+                } else {
+                    _ = restore(tab, app: app, restoreSessions: restoreSessions)
+                }
+            }
             // Assembly uses the same checked native adapter as runtime handoff.
             let catalog = workspaces.snapshot
+            let live = Dictionary(uniqueKeysWithValues: runtime.liveControllers.map { ($0.tabSessionID, $0) })
             var groups: [TerminalWorkspaceNativeAdapter.Group] = []
             for host in (catalog.windows ?? [:]).keys.sorted(by: { $0.uuidString < $1.uuidString }) {
                 guard let record = catalog.windows?[host] else { continue }
                 for workspace in catalog.workspaces {
                     guard let group = record.groups[workspace.id] else { continue }
-                    let members = group.tabs.compactMap { id in runtime.liveControllers.first { $0.tabSessionID == id } }
+                    let members = group.tabs.compactMap { live[$0] }
                     guard let selected = members.first(where: { $0.tabSessionID == group.selected }) ?? members.first else { continue }
                     let layout = selected.tabLayoutState
                     layout.bindWorkspace(workspace.id, store: workspaces)
@@ -297,6 +317,45 @@ final class TerminalWorkspaceSessionStore {
         capture()
     }
 
+    func scheduleWarmup() {
+        guard !pendingWarmup.isEmpty else { return }
+        warmupTask?.cancel()
+        let catalog = workspaces.snapshot
+        let groups = (catalog.windows ?? [:]).flatMap { host, window in
+            catalog.workspaces.compactMap { workspace -> (UUID, UUID, [UUID])? in
+                guard let group = window.groups[workspace.id], workspace.id != window.currentWorkspace else { return nil }
+                return (host, workspace.id, group.tabs.filter { pendingWarmup.contains($0) })
+            }
+        }
+        warmupTask = Task { @MainActor [weak self] in
+            for (host, workspace, tabs) in groups {
+                for start in stride(from: 0, to: tabs.count, by: 2) {
+                    do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
+                    guard let self, !self.quitting, !self.runtime.isTerminating else { return }
+                    let batch = self.pendingWarmup.intersection(tabs[start...].prefix(2))
+                    guard !batch.isEmpty else { continue }
+                    self.runtime.warmParkedWorkspace(workspace, host: host, tabs: batch)
+                }
+            }
+        }
+    }
+
+    func revealPendingPane(_ pane: UUID) -> Bool {
+        guard let tab = pendingWarmup.first(where: { id in
+            guard let state = descriptors[id] else { return false }
+            return state.paneIDs?.contains(pane) == true ||
+                state.surfaceTree.root?.panes.contains(where: { $0.inlineTarget?.pane == pane }) == true
+        }), let owner = workspaces.snapshot.owner(of: tab),
+           let source = runtime.liveControllers.first(where: {
+               $0.windowSessionID == owner.window && !$0.workspacePresentationIsParked
+           }) else { return false }
+        runtime.requestWorkspaceSwitch(to: owner.workspace, from: source) { [weak self] result in
+            guard result == .committed, let self else { return }
+            _ = SessionRuntimeLibrary.focusExisting(paneID: pane, in: self.runtime.liveControllers)
+        }
+        return true
+    }
+
     private func bindLifecycleNotifications() {
         notifications.removeAll()
         let center = NotificationCenter.default
@@ -346,12 +405,15 @@ final class TerminalWorkspaceSessionStore {
         flush()
     }
 
-    func restoreWorkspace(_ id: UUID, window: UUID, group: UUID?, app: Ghostty.App, parent: NSWindow?) -> [TerminalController] {
+    func restoreWorkspace(_ id: UUID, window: UUID, group: UUID?, app: Ghostty.App, parent: NSWindow?,
+                          including: Set<UUID>? = nil) -> [TerminalController] {
         let wasRestoring = restoring
         restoring = true
         defer { restoring = wasRestoring }
         let ids = workspaces.group(window: window, workspace: id)?.tabs ?? []
-        let records = saved.tabs.filter { ids.contains($0.id) && closing[$0.id]?.value == nil }
+        let records = saved.tabs.filter {
+            (including?.contains($0.id) ?? true) && ids.contains($0.id) && closing[$0.id]?.value == nil
+        }
         return records.sorted { (ids.firstIndex(of: $0.id) ?? 0) < (ids.firstIndex(of: $1.id) ?? 0) }
             .compactMap { restore($0, app: app, parent: parent, restoreSessions: true) }
     }
@@ -400,6 +462,7 @@ final class TerminalWorkspaceSessionStore {
     func cancelQuit() {
         quitting = false
         if !testing || coordinator != nil { runtime.cancelQuit() }
+        scheduleWarmup()
         capture()
     }
 
@@ -444,6 +507,7 @@ final class TerminalWorkspaceSessionStore {
     func forget(_ controllers: [TerminalController]) {
         guard !quitting, !controllers.isEmpty else { return }
         let ids = Set(controllers.map(\.tabSessionID))
+        pendingWarmup.subtract(ids)
         for controller in controllers {
             closing[controller.tabSessionID] = Weak(controller)
             descriptors.removeValue(forKey: controller.tabSessionID)
@@ -458,7 +522,7 @@ final class TerminalWorkspaceSessionStore {
         capture()
     }
 
-    private func scheduleCapture() {
+    func scheduleCapture() {
         guard checkpointWork == nil, !preparing, !quitting else { return }
         isDirty = true
         debouncedCaptureWork?.cancel()
@@ -492,6 +556,7 @@ final class TerminalWorkspaceSessionStore {
         }
         for controller in runtime.liveControllers where closing[controller.tabSessionID]?.value !== controller {
             guard catalog.owner(of: controller.tabSessionID) != nil else { continue }
+            pendingWarmup.remove(controller.tabSessionID)
             let descriptor = TerminalWorkspaceSessionState(controller)
             guard descriptor.paneIDs != nil else { continue }
             if descriptors[controller.tabSessionID] != descriptor || records[controller.tabSessionID] == nil {

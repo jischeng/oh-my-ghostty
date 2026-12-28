@@ -279,8 +279,10 @@ final class TerminalWorkspaceNativeAdapter {
             guard let window = group.selected.window else { return false }
             let windows = physicalMembers(for: group, in: groups, retaining: retainedHosts).compactMap(\.window)
             if let native = window.tabGroup {
-                let currentOrder = native.windows
-                guard Set(currentOrder.map(ObjectIdentifier.init)) == Set(windows.map(ObjectIdentifier.init)) else { return false }
+                let currentOrder = native.windows.map { $0 }
+                let currentIDs = Set(currentOrder.map(ObjectIdentifier.init))
+                guard currentOrder.count == windows.count, currentIDs.count == windows.count,
+                      currentIDs == Set(windows.map(ObjectIdentifier.init)) else { return false }
                 let desiredOrder = retainedHosts.contains(group.selected.windowSessionID)
                     ? retainedOrder(currentOrder, groups: groups, host: group.selected.windowSessionID) : windows
                 // insertWindow moves an existing member without explicitly

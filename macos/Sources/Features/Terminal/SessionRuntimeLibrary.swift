@@ -231,6 +231,10 @@ enum SessionRuntimeLibrary {
         return result
     }
 
+    static func occupiedPaneIDs() -> Set<UUID> {
+        Set(openPaneOwners().keys).union(TerminalWorkspaceSessionStore.shared.pendingPaneIDs)
+    }
+
     @discardableResult
     static func openExisting(
         _ session: SessionRuntimeCatalogSession,
@@ -247,6 +251,7 @@ enum SessionRuntimeLibrary {
             )
         }
         if focusExisting(paneID: paneID, in: controllers) { return nil }
+        if controllers == nil, TerminalWorkspaceSessionStore.shared.revealPendingPane(paneID) { return nil }
         let inlineOwner = SessionRuntimeHandoff.shared.inlineOwner(for: paneID)
         let attachedPane = inlineOwner?.localPane ?? paneID
         if attachedPane != paneID, focusExisting(paneID: attachedPane, in: controllers) { return nil }
@@ -1373,7 +1378,7 @@ final class SessionRuntimeBackgroundStore: ObservableObject {
     }
 
     func items(for controller: TerminalController) -> [SessionRuntimeBackgroundItem] {
-        let openPanes = SessionRuntimeLibrary.openPaneOwners().keys
+        let openPanes = SessionRuntimeLibrary.occupiedPaneIDs()
         let pendingClosePanes = Set(SessionRuntimeCloseQueue.shared.requests.map(\.pane))
         let knownWorkspaces = Set(controller.workspaceCoordinator.store.workspaces.map { $0.id.uuidString.lowercased() })
         let currentWorkspaceID = controller.workspaceID.uuidString.lowercased()
@@ -1776,7 +1781,7 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
             if let controller {
                 return SessionRuntimeBackgroundStore.shared.items(for: controller)
             }
-            let openPanes = SessionRuntimeLibrary.openPaneOwners().keys
+            let openPanes = SessionRuntimeLibrary.occupiedPaneIDs()
             return SessionRuntimeBackgroundStore.shared.items.filter { item in
                 guard let paneID = item.session.paneID else { return false }
                 return !openPanes.contains(paneID)
@@ -1785,7 +1790,7 @@ final class SessionRuntimeBackgroundPopover: NSViewController {
         guard let endpoint = libraryModel.endpoints.first(where: { $0.id == selectedTargetID }) else {
             return []
         }
-        let openPanes = SessionRuntimeLibrary.openPaneOwners().keys
+        let openPanes = SessionRuntimeLibrary.occupiedPaneIDs()
         let homePath = FileManager.default.homeDirectoryForCurrentUser.path
         return libraryModel.sessions.compactMap { session in
             guard session.isAttachable(isLocalEndpoint: endpoint.descriptor.isLocal),

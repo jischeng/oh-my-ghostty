@@ -4,6 +4,48 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct TerminalWorkspaceLaunchTests {
+    @Test func largeRestoreShowsCurrentWorkspaceBeforeWarmingParkedPanes() async throws {
+        let settings = OhMyGhosttySettings.shared
+        let mode = settings.startupMode
+        settings.startupMode = .restoreSessions
+        defer { settings.startupMode = mode }
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let front = try fixture.tab()
+        front.showWindow(nil)
+        let parkedID = try #require(fixture.store.create(name: "Parked", symbol: "house", color: "blue"))
+        let parked = try #require(fixture.coordinator.switchWorkspace(to: parkedID, from: front))
+        fixture.controllers.append(parked)
+        for _ in 0..<7 { _ = try fixture.tab(workspace: parkedID, parent: parked) }
+        try #require(fixture.coordinator.switchWorkspace(to: front.workspaceID, from: parked) === front)
+        fixture.sessions.start(fixture.app)
+        fixture.sessions.capture(foreground: front.window)
+        fixture.sessions.flush()
+        let copy = fixture.directory.appendingPathComponent("relaunch.json")
+        try FileManager.default.copyItem(at: fixture.directory.appendingPathComponent("state.json"), to: copy)
+        let store = TerminalWorkspaceStore(fileURL: nil)
+        let sessions = TerminalWorkspaceSessionStore(url: copy, testing: true, workspaces: store)
+        let coordinator = TerminalWorkspaceCoordinator(store: store, sessions: sessions)
+        sessions.prepare()
+        sessions.start(fixture.app)
+        defer {
+            sessions.prepareToQuit()
+            coordinator.commitTermination()
+            coordinator.closeBackgroundTabsForTermination()
+            for controller in coordinator.liveControllers { controller.window?.close() }
+        }
+        #expect(coordinator.liveControllers.map(\.tabSessionID) == [front.tabSessionID])
+        #expect(sessions.pendingPaneIDs.count == 8)
+        sessions.flush()
+        let snapshot = try JSONDecoder().decode(TerminalWorkspaceSessionStore.Snapshot.self, from: Data(contentsOf: copy))
+        #expect(snapshot.isComplete && snapshot.tabs.count == 9)
+        coordinator.finishRestoring()
+        try await waitForAppKit(timeout: .seconds(10)) { coordinator.liveControllers.count == 9 }
+        #expect(sessions.pendingPaneIDs.isEmpty)
+        #expect(coordinator.parked.count == 8)
+        #expect(store.snapshot.windows?[front.windowSessionID]?.currentWorkspace == front.workspaceID)
+    }
+
     @Test(.tags(.interactiveDesktop))
     func coldTabGroupDisplaysItsSavedSelectionOnTheWindowServer() async throws {
         let fixture = try TerminalWorkspaceRefactorTests.Fixture()

@@ -72,6 +72,9 @@ struct SessionRuntimeQuitPlan {
             if let inline = session.inline, !policy.keepSSH {
                 append(.init(pane: inline.pane, descriptor: inline.descriptor))
                 sockets[inline.pane] = inline.socket
+                if let local = session.descriptor, local.isLocal, !closesBackingSession {
+                    replacements[session.pane] = .init(pane: session.pane, descriptor: local, create: false)
+                }
             }
             if let inline = session.inline, policy.keepSSH,
                closesBackingSession || session.descriptor == nil {

@@ -99,6 +99,46 @@ struct SessionRuntimeQuitTests {
         #expect(plan.replacements[local]?.create == false)
     }
 
+    @Test func inlineCheckpointRestoresOnlyTheRemoteIdentityAcrossBoots() throws {
+        let fixture = try TerminalWorkspaceRefactorTests.Fixture()
+        defer { fixture.close() }
+        let controller = try fixture.tab()
+        let surface = try #require(controller.surfaceTree.first)
+        surface.runtimeDescriptor = try descriptor(local: true)
+        controller.focusedSurface = surface
+        var viewer = inline(surface.id, descriptor: try descriptor(local: false))
+        viewer.workingDirectory = "/srv/project"
+        surface.runtimeInlineSession = viewer
+        let data = try JSONEncoder().encode(TerminalWorkspaceSessionState(controller))
+        #expect(data.range(of: Data("helperPID".utf8)) == nil)
+        var checkpoint = try JSONDecoder().decode(TerminalWorkspaceSessionState.self, from: data)
+        checkpoint.restoreInlineTargets(currentBoot: viewer.bootID)
+        #expect(checkpoint.paneIDs == [surface.id])
+        var layoutOnly = checkpoint
+        layoutOnly.remapPaneIDsForRestoreTabs()
+        #expect(layoutOnly.surfaceTree.root?.panes.first?.inlineTarget == nil)
+        var closed = checkpoint
+        let plan = SessionRuntimeQuitPlan(sessions: [.init(surface)], policy: .init(keepSSH: false))
+        closed.prepareRuntimeQuit(plan.replacements)
+        closed.restoreInlineTargets(currentBoot: UUID())
+        #expect(closed.paneIDs == [surface.id])
+        checkpoint.restoreInlineTargets(currentBoot: UUID())
+        let pane = try #require(checkpoint.surfaceTree.root?.panes.first)
+        #expect(checkpoint.paneIDs == [viewer.pane])
+        #expect(checkpoint.focusedSurface == viewer.pane.uuidString)
+        #expect(pane.pwd == "/srv/project")
+        #expect(pane.runtimeDescriptor?.connection == viewer.descriptor.connection)
+        #expect(pane.inlineTarget == nil)
+        var config = Ghostty.SurfaceConfiguration()
+        try pane.runtimeDescriptor?.configureSavedRestore(&config, createRuntime: false)
+        #expect(config.environmentVariables[SessionRuntimeDescriptor.attachExistingEnvironmentKey] == "1")
+        #expect(config.environmentVariables[SessionRuntimeDescriptor.recreateIfGoneEnvironmentKey] == "")
+        surface.runtimeInlineSession = nil
+        var exited = TerminalWorkspaceSessionState(controller)
+        exited.restoreInlineTargets(currentBoot: UUID())
+        #expect(exited.paneIDs == [surface.id])
+    }
+
     @Test func checkpointReplacesClosedIdentityAndUpdatesFocus() throws {
         let fixture = try TerminalWorkspaceRefactorTests.Fixture()
         defer { fixture.close() }

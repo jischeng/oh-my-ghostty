@@ -4,6 +4,12 @@ import AppKit
 /// Surface, launches a shell, or attaches to a remote runtime. Its wire format
 /// matches the existing terminal archive so the host remains the embedder.
 struct TerminalWorkspaceSessionState: Codable, Equatable {
+    struct InlineTarget: Codable, Equatable {
+        let bootID: UUID
+        let pane: UUID
+        var descriptor: SessionRuntimeDescriptor
+    }
+
     struct Pane: Codable, Equatable {
         var pwd: String?
         var uuid: String
@@ -14,10 +20,11 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
         var acknowledgedAgentStatus: AcknowledgedAgentStatus?
         var runtimeDescriptor: SessionRuntimeDescriptor?
         var runtimeCreateOnRestore: Bool?
+        var inlineTarget: InlineTarget?
 
         enum CodingKeys: String, CodingKey {
             case pwd, uuid, title, isUserSetTitle, agentResumeDescriptor, sshResumeDescriptor
-            case acknowledgedAgentStatus, runtimeDescriptor, runtimeCreateOnRestore
+            case acknowledgedAgentStatus, runtimeDescriptor, runtimeCreateOnRestore, inlineTarget
         }
 
         func encode(to encoder: Encoder) throws {
@@ -32,6 +39,7 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
             try container.encodeIfPresent(acknowledgedAgentStatus, forKey: .acknowledgedAgentStatus)
             try container.encodeIfPresent(runtimeDescriptor, forKey: .runtimeDescriptor)
             try container.encodeIfPresent(runtimeCreateOnRestore, forKey: .runtimeCreateOnRestore)
+            try container.encodeIfPresent(inlineTarget, forKey: .inlineTarget)
         }
 
         @MainActor init(_ view: Ghostty.SurfaceView) {
@@ -44,6 +52,13 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
             acknowledgedAgentStatus = view.acknowledgedAgentStatus
             runtimeDescriptor = view.runtimeDescriptor
             runtimeCreateOnRestore = view.runtimeNeedsCreationOnRestore ? true : nil
+            if let inline = view.runtimeInlineSession, inline.localPane == view.id,
+               runtimeDescriptor?.isLocal == true, !inline.descriptor.isLocal {
+                var remote = inline.descriptor
+                remote.initialWorkingDirectory = SessionRuntimeDescriptor.validWorkingDirectory(inline.workingDirectory)
+                    ?? remote.initialWorkingDirectory
+                inlineTarget = InlineTarget(bootID: inline.bootID, pane: inline.pane, descriptor: remote)
+            }
         }
     }
 
@@ -110,8 +125,12 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
             case .leaf(var pane):
                 if let id = UUID(uuidString: pane.uuid), let replacement = replacements[id] {
                     pane.uuid = replacement.pane.uuidString
+                    if replacement.descriptor.attachOnlyOnRestore == true {
+                        pane.pwd = replacement.descriptor.initialWorkingDirectory
+                    }
                     pane.runtimeDescriptor = replacement.descriptor
                     pane.runtimeCreateOnRestore = replacement.create ? true : nil
+                    pane.inlineTarget = nil
                 }
                 self = .leaf(pane)
             case .split(var branch):
@@ -127,6 +146,7 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
                 let newID = mapping[pane.uuid] ?? UUID().uuidString
                 mapping[pane.uuid] = newID
                 pane.uuid = newID
+                pane.inlineTarget = nil
                 pane.acknowledgedAgentStatus = nil
                 self = .leaf(pane)
             case .split(var branch):
@@ -182,6 +202,20 @@ struct TerminalWorkspaceSessionState: Codable, Equatable {
         guard surfaceTree.version == 1, let ids = surfaceTree.root?.paneIDs(), !ids.isEmpty,
               ids.count <= 256, Set(ids).count == ids.count else { return nil }
         return ids
+    }
+
+    mutating func restoreInlineTargets(currentBoot: UUID?) {
+        guard let currentBoot else { return }
+        var replacements: [UUID: SessionRuntimeQuitReplacement] = [:]
+        for pane in surfaceTree.root?.panes ?? [] {
+            guard let target = pane.inlineTarget, target.bootID != currentBoot,
+                  pane.runtimeDescriptor?.isLocal == true, !target.descriptor.isLocal,
+                  let localID = UUID(uuidString: pane.uuid), target.pane != localID else { continue }
+            var descriptor = target.descriptor
+            descriptor.attachOnlyOnRestore = true
+            replacements[localID] = .init(pane: target.pane, descriptor: descriptor, create: false)
+        }
+        if !replacements.isEmpty { prepareRuntimeQuit(replacements) }
     }
 
     mutating func prepareRuntimeQuit(_ replacements: [UUID: SessionRuntimeQuitReplacement]) {

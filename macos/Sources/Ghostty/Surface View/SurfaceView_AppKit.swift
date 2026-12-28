@@ -61,6 +61,10 @@ extension Ghostty {
         var runtimeInlineSession: SessionRuntimeInlineSession? {
             didSet {
                 SessionRuntimeConnections.syncInlineRelaySession(old: oldValue, new: runtimeInlineSession)
+                if oldValue?.pane != runtimeInlineSession?.pane ||
+                    oldValue?.workingDirectory != runtimeInlineSession?.workingDirectory {
+                    notifyOwningControllerCheckpointDirty()
+                }
                 if runtimeInlineSession == nil {
                     inlineRuntimeConnectionState = nil
                 } else {
@@ -76,7 +80,7 @@ extension Ghostty {
         private var runtimeConfirmedSession = false
 
         var runtimeNeedsCreationOnRestore: Bool {
-            guard runtimeDescriptor != nil,
+            guard let runtimeDescriptor, runtimeDescriptor.attachOnlyOnRestore != true,
                   pendingRevisionHandoff == nil,
                   !runtimeConfirmedSession else {
                 return false

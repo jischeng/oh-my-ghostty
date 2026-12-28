@@ -153,6 +153,7 @@ struct SessionRuntimeDescriptor: Codable, Equatable, Sendable {
     /// snapshot-scoped `omgd host-remote` + `session-holder`; `nil` for legacy
     /// monolithic per-revision remote `omgd host` archives such as v0.22.1).
     var remoteHostModel: String?
+    var attachOnlyOnRestore: Bool?
 
     var isLocal: Bool { connection == nil }
     var usesUnifiedRemoteHost: Bool {
@@ -214,7 +215,8 @@ struct SessionRuntimeDescriptor: Codable, Equatable, Sendable {
                 config.workingDirectory ?? localWorkingDirectory
             )
             try configureAttachExisting(&config)
-            config.environmentVariables[Self.recreateIfGoneEnvironmentKey] = recreateIfGone ? "1" : ""
+            config.environmentVariables[Self.recreateIfGoneEnvironmentKey] =
+                recreateIfGone && attachOnlyOnRestore != true ? "1" : ""
             if isLocal {
                 if let resurrectWorkingDirectory = savedWorkingDirectory
                     ?? Self.validWorkingDirectory(FileManager.default.homeDirectoryForCurrentUser.path) {

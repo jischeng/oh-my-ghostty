@@ -118,8 +118,15 @@ final class TerminalWorkspaceSessionStore {
             var paneIDs = Set<UUID>()
             let tabs = snapshot.tabs.filter { tab in
                 guard decoded[tab.id] == nil,
-                      let state = try? JSONDecoder().decode(TerminalWorkspaceSessionState.self, from: tab.state),
-                      let ids = state.paneIDs, paneIDs.isDisjoint(with: ids) else {
+                      var state = try? JSONDecoder().decode(TerminalWorkspaceSessionState.self, from: tab.state),
+                      state.paneIDs != nil else {
+                    recoveryWarnings.append("Skipped invalid or duplicate terminal \(tab.id)")
+                    return false
+                }
+                if SessionRuntimeRestorationPolicy.attachesSavedRuntime(for: OhMyGhosttySettings.shared.startupMode) {
+                    state.restoreInlineTargets(currentBoot: SessionRuntimeInlineSession.currentBootID)
+                }
+                guard let ids = state.paneIDs, paneIDs.isDisjoint(with: ids) else {
                     recoveryWarnings.append("Skipped invalid or duplicate terminal \(tab.id)")
                     return false
                 }

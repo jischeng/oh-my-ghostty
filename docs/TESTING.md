@@ -73,6 +73,29 @@ because it requires a permissions-enabled workflow. `--include-desktop-tests`
 does not enable XCUITest. Raw `xcodebuild` does not implement this wrapper's
 selection policy; a Swift Testing tag alone does not disable a suite.
 
+### macOS tab and panel checks
+
+Run `VerticalNativeTabOutlineDesktopTests` with `--include-desktop-tests`
+in the foreground guest. The 8/20/40-tab checks time synchronous selection
+and `goto_tab` dispatch, not the first displayed frame. They also check the
+selected row, shared sidebar layer, terminal focus and root update counts.
+
+For a visible handoff check, use disposable tabs in distinct directories.
+Put a different marker in each viewport and verify the markers after resizing.
+Check the selected row and terminal separately while clicking, holding Command
+and using number shortcuts. Repeat in Inbox using its displayed order. Try
+again after the hidden panes have gone idle. Watch for blank frames, a previous
+marker reappearing after the destination, or the first keystroke reaching a
+different pane. Reverse a sidebar toggle mid-slide, then switch tabs: no
+background tab should replay a slide. Repeat with Reduce Motion enabled.
+
+For recovery, record each test pane's ID, actual shell directory and selected
+tab before quitting. Check that reopening attaches to live processes. After
+a separate guest restart, check the paths and login shells, not just the tab
+titles: the old local processes cannot survive a reboot. Never use a real
+user session for destructive checks. Guest screen captures can compare builds
+under the same conditions; hardware latency and frame pacing require a host.
+
 ## Commands
 
 ```bash

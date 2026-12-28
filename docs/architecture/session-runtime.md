@@ -45,6 +45,8 @@ SSH 子进程使用普通管道与 `ssh -T`，它不持有 Agent PTY。Bridge �
 
 `macos/Sources/Features/Terminal/SSHRecovery.swift` 为普通 system SSH 保留新 PTY/重执行命令的恢复路径；不把这条路径当作 durable session attach。既有普通本地 session 继续 Exec；新本地窗口/tab/split 默认使用 runtime，可用 `sessions.localRuntimeEnabled` 为后续新终端关闭。新本地进程由独立 holder 持有，SSH 由远端 host 的 session thread 持有；两者共享协议和 snapshot backend。Ghostty 通过原有 Exec 准备路径解析本地 argv/env/cwd/shell integration，传递首次尺寸与初始输入，但不额外创建 GUI PTY。launch 仅存内存，首次创建后释放，重连不得重放；SSH 拒绝该本地 payload。
 
+重新打开应用时，优先接回存活的本地 holder，不改变 shell、进程或目录。系统重启后，符合恢复条件的本地会话可沿用原 UUID，但进程是新建的。目录按会话记录、该会话的 Agent 恢复目录、窗格保存的启动目录依次尝试，再回退到可用的主目录或 `/`。普通 shell 通过账户登录 shell 的直接参数启动，在准备 shell integration 前清除原配置的命令、启动目录和 SSH 前置命令，不重放初始输入。受验证的 Agent 恢复走独立描述符。
+
 SSH handoff 保留当前 Surface、pane UUID 和本地 PTY。经过 pane capability 验证后，GUI 只返回私有连接配置；前台 helper 在原 PTY 内作为远端会话的字节流 viewer，本地 shell 等待它结束。首次输出接在本地历史之后，正常退出恢复终端模式和退出码并返回同一个本地 shell，不新增 tab。helper 自己持有 relay，GUI 退出不切断这条连接。传输失败按既有策略重连同一远端 UUID；明确的认证/配置错误回到本地 prompt。TTY 认证不强制 Askpass 窗口。设置页显式连接仍可建立独立原生远端 tab。
 
 输入、resize、writer 和 snapshot ACK 继续受 generation 限制；断线输入不重放。重连快照恢复终端模式与程序颜色，已由权威 VT 回答的查询不再交给外层终端重复回答（覆盖 `XTVERSION`、`DA1`/`DA2`、`DECRQM`、`DSR 6n`、配色与窗口/cell 尺寸及精确分类的 OSC 颜色/`7501` 查询），`inline` 也不在 `DEC 2026` 同步输出帧或未闭合控制序列中插入 `OSC 3008` 元数据。远端创建协商 `init-size/1` 与 `remote-env/1`，直接以目标行列/像素尺寸创建 PTY，在远端部署 `xterm-ghostty` terminfo 并透传/设置终端身份与 `AGY_CLI_OSC7501=on`；SSH 传输默认启用压缩与 keepalive，并对慢读取应用 `?2026h..l` 合并窗口与 `POLLIN` 背压。借鉴的 Herdr Core viewer/relay 代码记录在 `session-runtime/THIRD-PARTY-NOTICES`，许可证随 App 打包。
@@ -102,6 +104,8 @@ Linux root 账号使用 systemd 系统级临时服务；普通账号仅在用户
 远端启动和周期维护把没有 actor 的运行中记录改为 Lost；本地先验证独立 holder，仅在没有可验证 holder 时标记 Lost。失效 socket 按所属 UUID 清理，不按会话记录中的历史 PID 发信号；adoption 探针不 attach，也不刷新 TTL。待关闭请求保存在 App Support 的 session-runtime/pending-closes.json，App 启动及运行中重试；设置页显示未确认数量。空 relay 在 30 秒无客户端后退出，host 仍按存活 actor 和既有空闲策略管理。旧版单进程远端 daemon（`remote`）保持原版本不强制重启；独立 holder 架构的本地（`host-local`）与远端（`remote-holder`）broker 在兼容 `snapshot-revision` 下支持 `b'T'` 原地退位接管并收编存活 `session-holder`（macOS 本地同时校验父级 `+internal-runtime-host` 的磁盘 `(st_dev, st_ino)` 与路径健康度）；不支持新关闭能力的旧版本仍有待确认限制。高权限进程主动迁移 cgroup、通过外部服务创建任务不在自动回收保证内。
 
 ## 退出策略
+
+本地 `host-local` 是代理，每个存活的本地持久会话另有一个 `session-holder`。判断是否重复启动要区分进程角色和会话 UUID，不能按 `omgd` 进程总数判断。显式关闭标签或分屏时，支持撤销的会话先暂留 `sessions.closeUndoRetentionMinutes`（默认 3 分钟，设为 0 则立即关闭）；暂留项不计入可接回的后台列表。
 
 `sessions.keepLocalOnQuit` 与 `sessions.keepSSHOnQuit` 分别控制退出后是否保留
 本应用打开的本地、SSH runtime 会话，默认均为开启，沿用既有行为。普通 PTY

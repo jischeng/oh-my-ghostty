@@ -820,12 +820,12 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
                inherited: .init(from: ghostty_surface_inherited_config(
                    surface, GHOSTTY_SURFACE_CONTEXT_TAB)),
                from: pane,
+               localRuntimeEnabled: false,
                inheritsWorkingDirectory: false
            ) {
             config = base
         } else {
             config = .init()
-            config.environmentVariables[Ghostty.SurfaceConfiguration.suppressInheritCwdEnvironmentKey] = "1"
         }
         let targetDirectory = savedDirectory
             ?? (config.workingDirectory.flatMap(SessionRuntimeDescriptor.validWorkingDirectory))
@@ -834,16 +834,10 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
         config.environmentVariables.removeValue(
             forKey: Ghostty.SurfaceConfiguration.suppressInheritCwdEnvironmentKey
         )
-        if OhMyGhosttySettings.shared.localRuntimeEnabled,
-           var descriptor = try? SessionRuntimeConnections.localDescriptor(
-               workingDirectory: targetDirectory,
-               policy: OhMyGhosttySettings.shared.runtimePolicy
-           ) {
-            descriptor.initialWorkingDirectory = targetDirectory
-            try? descriptor.configure(&config)
-            config.environmentVariables.removeValue(forKey: "OMG_RUNTIME_SOCKET")
-            config.environmentVariables.removeValue(forKey: "OMG_RUNTIME_PANE_ID")
-        }
+        let settings = OhMyGhosttySettings.shared
+        SessionRuntimeConnections.automaticallyConfigureLocalRuntime(
+            &config, policy: settings.runtimePolicy, enabled: settings.localRuntimeEnabled
+        )
         return config
     }
 

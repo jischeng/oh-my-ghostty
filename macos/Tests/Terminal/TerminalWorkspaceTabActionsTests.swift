@@ -348,10 +348,14 @@ struct TerminalWorkspaceTabActionsTests {
         #expect(fixture.store.snapshot.workspaces.first { $0.id == tabs.workID }?.lastWorkingDirectory == workDir.path)
         let config = fixture.coordinator.localShellConfiguration(forEmptyWorkspace: tabs.workID, from: personal)
         #expect(config?.workingDirectory == workDir.path)
+        #expect(config?.environmentVariables[SessionRuntimeDescriptor.environmentKey] == nil)
+        #expect(config?.environmentVariables["OMG_RUNTIME_SOCKET"] == nil)
+        #expect(config?.environmentVariables["OMG_RUNTIME_PANE_ID"] == nil)
 
         let reopened = try #require(fixture.coordinator.switchWorkspace(to: tabs.workID, from: personal))
         fixture.controllers.append(reopened)
         #expect(reopened.workspaceID == tabs.workID)
+        #expect(reopened.surfaceTree.first?.runtimeDescriptor == nil)
     }
 
     @Test func closeSplitSupportsUndoAndRestoresBothPanes() async throws {

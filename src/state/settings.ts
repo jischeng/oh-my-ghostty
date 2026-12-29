@@ -173,8 +173,6 @@ export interface Settings {
   autoDownloadUpdates: boolean;
   /** Install a downloaded version when the app quits, without asking. */
   autoInstallUpdates: boolean;
-  /** Count screens and a few actions, anonymously (state/analytics.ts). */
-  shareUsage: boolean;
   /** When updates were last checked (ms since the epoch), or null. */
   lastUpdateCheck: number | null;
   /** The shape of saved settings, for migrations. */
@@ -281,10 +279,9 @@ export const defaultSettings: Settings = {
   // Win+Tab for itself, so Super keys rarely reach an app there).
   keymap: platform.os === "linux" ? "omarchy" : "default",
   superKey: "super",
-  appIcon: "green-graphite",
+  appIcon: "omg",
   autoDownloadUpdates: true,
   autoInstallUpdates: true,
-  shareUsage: true,
   lastUpdateCheck: null,
   revision: 9,
 };

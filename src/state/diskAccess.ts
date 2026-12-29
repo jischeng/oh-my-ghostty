@@ -12,7 +12,7 @@ import { listDir, stopServer } from "../nex/actions";
 import { status } from "../nex/client";
 import { demoMode } from "./demo";
 import { setSetting, settings } from "./settings";
-import { updatesAvailableHere } from "./updates";
+import { installedVersion } from "./updates";
 
 /** What the launch check found: the app lacks the access, or only its
  * server does. */
@@ -24,7 +24,7 @@ const SETTINGS_URL = "x-apple.systempreferences:com.apple.preference.security?Pr
 
 /** Checks once, after the first connection. */
 export function startDiskAccessCheck() {
-  if (platform.os !== "macos" || !updatesAvailableHere() || demoMode) return;
+  if (platform.os !== "macos" || !installedVersion() || demoMode) return;
   let checked = false;
   effect(() => {
     if (checked || status().state !== "connected" || !settings().onboarded) return;

@@ -338,7 +338,7 @@ impl Store {
         let result = blocking(move || -> Result<(Connection, Origin), String> {
             let (ep, origin) = client::ensure_local_server().map_err(|e| e.to_string())?;
             let tx2 = tx.clone();
-            let conn = Connection::connect(&ep.address, &ep.token, "Nex", move |ev| {
+            let conn = Connection::connect(&ep.address, &ep.token, "OMG", move |ev| {
                 let _ = tx2.unbounded_send(ev);
             })
             .map_err(|e| e.to_string())?;

@@ -5,22 +5,16 @@
 
 import { expect, open, test } from "nsh/test";
 
-const UPDATE = { version: "9.9.10", build: 2, notes: "", canInstall: true };
-
-async function start(settings: object = {}, update: object = UPDATE) {
+test("a packaged OMG build without a feed cannot contact the Nex updater", async () => {
   const calls: string[] = [];
   const app = await open("../App.tsx", {
-    width: 1100,
-    height: 700,
-    platform: "macos",
-    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, shareUsage: false, askFullDiskAccess: false, revision: 7, ...settings }) },
+    width: 1100, height: 700, platform: "macos",
+    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, askFullDiskAccess: false, revision: 7 }) },
     modules: {
       "nsh/updater": {
-        shellInfo: { version: "9.9.9", build: 1 },
-        checkForUpdate: () => update,
+        shellInfo: { version: "1.0.0-alpha.1", build: 1 },
+        checkForUpdate: () => { calls.push("check"); return null; },
         downloadUpdate: () => void calls.push("download"),
-        installOnQuit: () => void calls.push("onQuit"),
-        installAndRestart: () => void calls.push("restart"),
       },
     },
   });
@@ -28,30 +22,9 @@ async function start(settings: object = {}, update: object = UPDATE) {
   await app.keyboard.press("cmd+shift+p");
   await app.type("id:palette-input", "check for updates");
   await app.keyboard.press("enter");
-  await app.waitFor("id:update-notice");
-  return { app, calls };
-}
-
-test("a downloaded update stays offered until it is relaunched", async () => {
-  const { app, calls } = await start({ autoDownloadUpdates: true, autoInstallUpdates: false });
-  await app.waitFor("text:Relaunch Now");
-  await app.wait(9000);
-  expect(app.shows("id:update-notice")).toBe(true);
-  await app.press("id:update-notice-action");
-  expect(calls).toEqual(["download", "restart"]);
-}, 60000);
-
-test("with downloads off it offers the update, and closes", async () => {
-  const { app, calls } = await start({ autoDownloadUpdates: false });
-  await app.waitFor("text:Update Now");
-  await app.press("id:update-notice-close");
-  expect(app.shows("id:update-notice")).toBe(false);
+  await app.waitFor("text:Updates are disabled in this build");
+  await app.wait(8500);
   expect(calls).toEqual([]);
-}, 60000);
-
-test("an update this run cannot install offers its download", async () => {
-  const { app, calls } = await start({ autoDownloadUpdates: true }, { ...UPDATE, canInstall: false, url: "https://example.com/nex.tar.gz" });
-  await app.waitFor("text:Download");
-  await app.press("id:update-notice-action");
-  expect(calls).toEqual([]);
+  expect(app.count("id:update-notice")).toBe(0);
+  app.dispose();
 }, 60000);

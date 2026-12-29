@@ -153,7 +153,7 @@ pub enum Origin {
 }
 
 /// Where a `nexd` binary may be: `NEX_SERVER_BIN`, beside this program,
-/// the source tree's build output, `PATH`.
+/// the source tree's build output.
 pub fn find_server_binary() -> Option<PathBuf> {
     let exe = if cfg!(windows) { "nexd.exe" } else { "nexd" };
     if let Some(p) = std::env::var_os("NEX_SERVER_BIN").map(paths::from_start_folder)
@@ -177,7 +177,8 @@ pub fn find_server_binary() -> Option<PathBuf> {
             }
         }
     }
-    crate::server::which(exe)
+    // A nexd on PATH may belong to a separate Nex installation.
+    None
 }
 
 fn try_endpoint(ep: &Endpoint) -> bool {

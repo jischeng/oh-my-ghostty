@@ -6,7 +6,7 @@
 
 import { computed, openUrl, signal } from "nsh";
 import { checkForUpdate, downloadUpdate, installAndRestart, installOnQuit, shellInfo, type AppUpdate } from "nsh/updater";
-import { Nex } from "nex-native";
+import manifest from "../../nsh.json";
 import { setSetting, settings } from "./settings";
 import { showToast } from "./toasts";
 
@@ -43,7 +43,7 @@ export const updateNotice = computed((): UpdateNotice | null => {
   if (!telling()) return null;
   switch (s.kind) {
     case "available":
-      return { text: `Nex ${s.update.version} is available`, busy: false, ready: false, action: s.update.canInstall ? "Update Now" : "Download" };
+      return { text: `OMG ${s.update.version} is available`, busy: false, ready: false, action: s.update.canInstall ? "Update Now" : "Download" };
     case "downloading":
       return { text: s.progress ? `Downloading update… ${Math.round(s.progress * 100)}%` : "Downloading update…", busy: true, ready: false };
     case "ready":
@@ -66,7 +66,7 @@ export function installedVersion(): string | null {
 }
 
 /** This build's version: the packaged app's version when installed, else
- * the native crate's version in a development run. */
+ * the app manifest version in a development run. */
 export function appVersion(): string {
   try {
     const v = shellInfo().version;
@@ -74,12 +74,12 @@ export function appVersion(): string {
   } catch {
     // Development run or test without nsh/updater.
   }
-  return Nex.version();
+  return manifest.version;
 }
 
 /** Whether this run can update itself at all (a packaged build). */
 export function updatesAvailableHere(): boolean {
-  return installedVersion() != null;
+  return "updater" in manifest && installedVersion() != null;
 }
 
 const HOURS = 60 * 60 * 1000;
@@ -114,7 +114,7 @@ export async function checkForUpdates(opts: { quiet?: boolean } = {}): Promise<v
   }
   if (!updatesAvailableHere()) {
     updateState.set({ kind: "unavailable" });
-    if (!opts.quiet) showToast({ kind: "info", title: "Updates are checked in installed builds" }, 3000);
+    if (!opts.quiet) showToast({ kind: "info", title: "Updates are disabled in this build" }, 3000);
     return;
   }
   busy = true;
@@ -124,7 +124,7 @@ export async function checkForUpdates(opts: { quiet?: boolean } = {}): Promise<v
     setSetting("lastUpdateCheck", Date.now());
     if (!found) {
       updateState.set({ kind: "upToDate" });
-      if (!opts.quiet) showToast({ kind: "success", title: "Nex is up to date" }, 2500);
+      if (!opts.quiet) showToast({ kind: "success", title: "OMG is up to date" }, 2500);
       return;
     }
     if (found.canInstall && settings().autoDownloadUpdates) {
@@ -177,7 +177,7 @@ export async function installUpdate(): Promise<void> {
   const st = updateState();
   if (st.kind === "available") {
     if (!st.update.canInstall) {
-      void openUrl(st.update.url ?? "https://github.com/huacnlee/nex/releases/latest");
+      void openUrl(st.update.url ?? "https://github.com/jischeng/oh-my-ghostty/releases/latest");
       return;
     }
     if (!(await download(st.update, false))) return;

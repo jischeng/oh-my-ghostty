@@ -124,11 +124,11 @@ export function DiskAccessRequest() {
         p() === "grant" ? (
           <Dialog
             testID="disk-access"
-            title="Give Nex Full Disk Access"
+            title="Give OMG Full Disk Access"
             body={
-              "Without it, macOS keeps asking whether Nex may access data from other apps whenever a program in a terminal reads their files. " +
-              "Turn on Nex under Privacy & Security ▸ Full Disk Access, then quit and reopen Nex. " +
-              "If Nex is already on, a Nex update changed its signature: remove it with − and add it again."
+              "Without it, macOS keeps asking whether OMG may access data from other apps whenever a program in a terminal reads their files. " +
+              "Turn on OMG under Privacy & Security ▸ Full Disk Access, then quit and reopen OMG. " +
+              "If OMG is already on, an OMG update changed its signature: remove it with − and add it again."
             }
             icon="warning"
             width={420}
@@ -143,8 +143,8 @@ export function DiskAccessRequest() {
             testID="disk-access"
             title="Restart the session server?"
             body={
-              "Nex has Full Disk Access, but its session server was started before it did, so macOS still asks whether Nex may access data from other apps. " +
-              "Restarting the server gives it the access, and ends every program running in Nex."
+              "OMG has Full Disk Access, but its session server was started before it did, so macOS still asks whether OMG may access data from other apps. " +
+              "Restarting the server gives it the access, and ends every program running in OMG."
             }
             icon="warning"
             width={420}

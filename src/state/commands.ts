@@ -116,7 +116,7 @@ export const commands: Command[] = [
   // App
   { id: "app.commandPalette", title: "Command Palette...", group: "App", mac: ["cmd+shift+p"], other: ["ctrl+shift+p"], run: () => openPalette() },
   { id: "app.settings", title: "Settings...", group: "App", mac: ["cmd+,"], other: ["ctrl+,"], palette: true, run: () => openSettings() },
-  { id: "app.diagnostics", title: "Nex Diagnostics", group: "App", mac: ["cmd+shift+,"], other: ["ctrl+shift+,"], palette: true, enabled: () => settings().developerMode, run: () => openDiagnostics() },
+  { id: "app.diagnostics", title: "OMG Diagnostics", group: "App", mac: ["cmd+shift+,"], other: ["ctrl+shift+,"], palette: true, enabled: () => settings().developerMode, run: () => openDiagnostics() },
   { id: "app.onboarding", title: "Open Onboarding Session...", group: "App", palette: true, run: () => setSetting("onboarded", false) },
   { id: "app.copyVersion", title: "Copy Version Info", group: "App", palette: true, run: () => copyVersionInfo() },
   { id: "app.copyDebug", title: "Copy Debug Info", group: "App", palette: true, run: () => copyDebugInfo() },
@@ -298,7 +298,7 @@ import { Nex } from "nex-native";
 import { status } from "../nex/client";
 
 export function versionInfo(): string {
-  return [`Nex ${appVersion()}`, "libghostty-vt 1.0.1", platform.os].join("\n");
+  return [`OMG ${appVersion()}`, "libghostty-vt 1.0.1", platform.os].join("\n");
 }
 
 async function copyVersionInfo() {

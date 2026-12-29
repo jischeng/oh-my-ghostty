@@ -164,7 +164,7 @@ test("find in the terminal opens the find bar and Escape closes it", async () =>
   await app.waitUntil(() => !app.shows("id:find-bar"));
 });
 
-test("Settings ▸ General shows the update card, and its switches persist", async () => {
+test("Settings ▸ General shows the build and omits unavailable services", async () => {
   const app = await start();
   await app.press("id:toolbar-palette");
   await app.type("id:palette-input", "settings");
@@ -173,8 +173,9 @@ test("Settings ▸ General shows the update card, and its switches persist", asy
   await app.waitFor("id:page-general");
   // A development run has nothing to update: Check Now stays disabled.
   expect(app.shows("id:update-check")).toBe(true);
-  await app.press("id:auto-download-updates");
-  await app.waitUntil(() => JSON.parse(app.storage()["nex.settings.v1"] ?? "{}").autoDownloadUpdates === false);
+  expect(app.count("id:auto-download-updates")).toBe(0);
+  expect(app.count("id:share-usage")).toBe(0);
+  expect(app.count("id:about-upstream")).toBe(1);
   settings.dispose();
 });
 

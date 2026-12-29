@@ -1,4 +1,4 @@
-// Rex plugins (rexpluginmarketplace.com): Lua code in ~/.config/nex that
+// Rex plugins (rexpluginmarketplace.com): Lua code in ~/.config/omg-nex-dev that
 // adds actions and keys, as in Rex. Settings ▸ Plugins installs them and
 // sets their options. nex-native downloads and runs the Lua; this side
 // answers what only the app can do: a picker or a text field in the
@@ -549,12 +549,12 @@ async function answer(id: number, kind: string, params: any) {
         return b ? reply(id, { block: b }) : fail(id, `there is no block ${params.block_id ?? params.scope}`);
       }
       case "client_list":
-        return reply(id, { clients: [{ client_id: "nex", info: { kind: "app", name: "Nex" } }] });
+        return reply(id, { clients: [{ client_id: "nex", info: { kind: "app", name: "OMG" } }] });
       case "select":
       case "client_perform": {
         // `session.select`, directly or as a client's action: shows a tab.
         const p = kind === "select" ? params : params.args ?? {};
-        if (kind === "client_perform" && params.action !== "session.select") return fail(id, `Nex does not support ${params.action} yet`);
+        if (kind === "client_perform" && params.action !== "session.select") return fail(id, `OMG does not support ${params.action} yet`);
         const session = model().sessions.find((s) => s.id === num(p.session_id));
         const tab = num(p.window_id) ?? session?.active_tab;
         if (session && tab === 0) {
@@ -619,7 +619,7 @@ async function answer(id: number, kind: string, params: any) {
           if (!l || !file) return fail(id, `${path} is not a file`);
           return reply(id, { path: `${l.path.replace(/\/+$/, "")}/${name}`, name, size: file.size });
         }
-        return fail(id, `Nex does not support block.${params.method} yet`);
+        return fail(id, `OMG does not support block.${params.method} yet`);
       }
       case "session_list":
         return reply(id, {
@@ -648,10 +648,10 @@ async function answer(id: number, kind: string, params: any) {
           if (num(a.window_id) != null) await A.selectTab(num(a.window_id)!);
           return reply(id, {});
         }
-        return fail(id, `Nex does not support ${params.name} yet`);
+        return fail(id, `OMG does not support ${params.name} yet`);
       }
       default:
-        return fail(id, `Nex does not support ${kind} yet`);
+        return fail(id, `OMG does not support ${kind} yet`);
     }
   } catch (e) {
     fail(id, String((e as Error)?.message ?? e));

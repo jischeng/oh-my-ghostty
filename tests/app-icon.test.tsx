@@ -21,13 +21,13 @@ test("Picking an icon saves it and checks it", async () => {
   await app.press("id:settings-nav-general");
   await app.waitFor("id:app-icon-picker", { timeout: 10000 });
 
-  // Green Graphite is the default; a saved Green Black was the earlier one.
-  expect(app.count("id:app-icon-green-graphite")).toBe(1);
+  // OMG is the default; a saved Green Black was the earlier one.
+  expect(app.count("id:app-icon-omg")).toBe(1);
   expect(app.count("id:app-icon-picker")).toBe(1);
-  expect(app.accessibility("id:app-icon-green-graphite")?.checked).toBe("true");
+  expect(app.accessibility("id:app-icon-omg")?.checked).toBe("true");
 
   await app.press("id:app-icon-blue-black");
   await app.waitUntil(() => app.accessibility("id:app-icon-blue-black")?.checked === "true", { timeout: 5000 });
-  expect(app.accessibility("id:app-icon-green-graphite")?.checked).toBe("false");
+  expect(app.accessibility("id:app-icon-omg")?.checked).toBe("false");
   await app.waitUntil(() => JSON.parse(app.storage()["nex.settings.v1"] ?? "{}").appIcon === "blue-black", { timeout: 5000 });
 });

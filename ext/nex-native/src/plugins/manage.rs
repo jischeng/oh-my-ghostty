@@ -1,6 +1,6 @@
 //! Installing plugins and what Nex remembers about them: a plugin is a
-//! folder in `~/.config/nex/plugins/`, downloaded from its GitHub
-//! repository, and `~/.config/nex/plugins.json` says which ones Nex loads
+//! folder in `~/.config/omg-nex-dev/plugins/`, downloaded from its GitHub
+//! repository, and `~/.config/omg-nex-dev/plugins.json` says which ones Nex loads
 //! and with what options, so nobody has to write init.lua.
 
 use std::collections::BTreeMap;

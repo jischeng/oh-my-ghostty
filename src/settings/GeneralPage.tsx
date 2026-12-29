@@ -46,30 +46,30 @@ function UpdateCard() {
     const s = st();
     switch (s.kind) {
       case "unavailable":
-        return `Nex ${appVersion()}`;
+        return `OMG ${appVersion()}`;
       case "checking":
         return "Checking for updates…";
       case "available":
-        return `Nex ${s.update.version} is available`;
+        return `OMG ${s.update.version} is available`;
       case "downloading":
-        return `Downloading Nex ${s.update.version}…`;
+        return `Downloading OMG ${s.update.version}…`;
       case "ready":
-        return `Nex ${s.update.version} is ready`;
+        return `OMG ${s.update.version} is ready`;
       case "error":
         return "Couldn't check for updates";
       default:
-        return "Nex is up to date";
+        return "OMG is up to date";
     }
   };
   const subtitle = () => {
     const s = st();
     switch (s.kind) {
       case "unavailable":
-        return "A development build: installed builds update themselves.";
+        return "Development build. Automatic updates are disabled.";
       case "available":
         return s.update.notes?.split("\n").find((l) => l.trim())?.replace(/^#+\s*/, "") ?? `You have ${installedVersion() ?? appVersion()}.`;
       case "ready":
-        return s.onQuit ? "Installs when Nex quits. Sessions keep running." : "Restart to install it. Sessions keep running.";
+        return s.onQuit ? "Installs when OMG quits. Sessions keep running." : "Restart to install it. Sessions keep running.";
       case "error":
         return s.message;
       case "downloading":
@@ -118,32 +118,36 @@ export function GeneralPage() {
       <Section>
         <Card>
           <UpdateCard />
-          <Row
-            label="Download updates automatically"
-            description="Downloads new versions in the background."
-            control={
-              <Switch
-                testID="auto-download-updates"
+          {updateState().kind !== "unavailable" ? (
+            <View>
+              <Row
                 label="Download updates automatically"
-                checked={s().autoDownloadUpdates}
-                onChange={(v) => setSetting("autoDownloadUpdates", v)}
+                description="Downloads new versions in the background."
+                control={
+                  <Switch
+                    testID="auto-download-updates"
+                    label="Download updates automatically"
+                    checked={s().autoDownloadUpdates}
+                    onChange={(v) => setSetting("autoDownloadUpdates", v)}
+                  />
+                }
               />
-            }
-          />
-          <Row
-            label="Install updates when Nex quits"
-            description="Your sessions keep running in the server."
-            disabled={!s().autoDownloadUpdates}
-            control={
-              <Switch
-                testID="auto-install-updates"
-                label="Install updates when Nex quits"
-                checked={s().autoInstallUpdates}
+              <Row
+                label="Install updates when OMG quits"
+                description="Your sessions keep running in the server."
                 disabled={!s().autoDownloadUpdates}
-                onChange={(v) => setSetting("autoInstallUpdates", v)}
+                control={
+                  <Switch
+                    testID="auto-install-updates"
+                    label="Install updates when OMG quits"
+                    checked={s().autoInstallUpdates}
+                    disabled={!s().autoDownloadUpdates}
+                    onChange={(v) => setSetting("autoInstallUpdates", v)}
+                  />
+                }
               />
-            }
-          />
+            </View>
+          ) : null}
         </Card>
       </Section>
       <Section title="App Icon" footnote="The icon in the taskbar, the Dock and here.">
@@ -151,21 +155,11 @@ export function GeneralPage() {
           <AppIconPicker />
         </Card>
       </Section>
-      <Section title="Privacy" footnote="Which screens are opened, and a few actions such as splitting a pane. Never what is in a terminal, nor names or paths.">
+      <Section title="About" footnote="Oh My Ghostty is based on Nex by Jason Lee, NSH and libghostty-vt.">
         <Card>
-          <Row
-            first
-            label="Share anonymous usage"
-            control={<Switch testID="share-usage" label="Share anonymous usage" checked={s().shareUsage} onChange={(v) => setSetting("shareUsage", v)} />}
-          />
-        </Card>
-      </Section>
-      {/* About Nex: where it lives, what it is built on, who makes it. */}
-      <Section title="About" footnote="Nex is open source, made by Jason Lee on NSH, with Ghostty's terminal engine inside.">
-        <Card>
-          <LinkRow first label="GitHub" value="huacnlee/nex" url="https://github.com/huacnlee/nex" testID="about-github" />
+          <LinkRow first label="GitHub" value="jischeng/oh-my-ghostty" url="https://github.com/jischeng/oh-my-ghostty" testID="about-github" />
           <LinkRow label="NSH" value="nsh.dev" url="https://nsh.dev" testID="about-nsh" />
-          <LinkRow label="Twitter" value="@huacnlee" url="https://x.com/huacnlee" testID="about-twitter" />
+          <LinkRow label="Upstream" value="huacnlee/nex" url="https://github.com/huacnlee/nex" testID="about-upstream" />
         </Card>
       </Section>
     </View>

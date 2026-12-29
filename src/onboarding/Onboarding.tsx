@@ -77,8 +77,8 @@ function Welcome(props: { next: () => void; skip: () => void }) {
         tone="brand"
         size={140}
         large
-        title="Get Started with Nex"
-        subtitle="Take a moment to customize Nex's appearance and learn the keys that drive it."
+        title="Get Started with OMG"
+        subtitle="Take a moment to customize OMG's appearance and learn the keys that drive it."
       />
       <View class="mt-6">
         <StepButton label="Continue" arrow size="lg" onPress={props.next} />
@@ -101,7 +101,7 @@ function Appearance(props: { back: () => void; next: () => void }) {
 
   return (
     <View class="items-center">
-      <Hero icon="palette" tone="appearance" title="Customize the look and feel of Nex" subtitle="Choose a color scheme, pane style, animation and theme." />
+      <Hero icon="palette" tone="appearance" title="Customize the look and feel of OMG" subtitle="Choose a color scheme, pane style, animation and theme." />
       <StepCard width={479} class="mt-5 gap-[18px]">
         <View class="flex-row gap-3">
           <View class="gap-2">
@@ -206,7 +206,7 @@ function Keyboard(props: { back: () => void; next: () => void }) {
   const omarchy = () => settings().keymap === "omarchy";
   return (
     <View class="items-center">
-      <Hero icon="keyboard" tone="keyboard" title="Drive Nex from the keyboard" subtitle="Choose a keymap. The shortcuts below follow it." />
+      <Hero icon="keyboard" tone="keyboard" title="Drive OMG from the keyboard" subtitle="Choose a keymap. The shortcuts below follow it." />
       <StepCard width={520} class="mt-5 gap-4">
         <View>
           <Row
@@ -285,7 +285,7 @@ function Finish(props: { back: () => void; done: () => void }) {
         <KeyRow inset={14} id="pane.splitBestFit" label="Split pane" />
       </StepCard>
       <View class="mt-6">
-        <StepButton label="Start Using Nex" size="lg" onPress={props.done} />
+        <StepButton label="Start Using OMG" size="lg" onPress={props.done} />
       </View>
       <View class="mt-5">
         <Button variant="link" icon="arrowLeft" label="Return to Shortcuts" onPress={props.back} />
@@ -375,7 +375,7 @@ function OnboardingPage() {
     >
       <View class="flex-row items-center gap-1.5 h-8 px-2.5">
         <Icon name="sparkles" size={13} tone="pane-icon-hover" />
-        <Text class="text-[13px] font-semibold text-foreground">Get Started with Nex</Text>
+        <Text class="text-[13px] font-semibold text-foreground">Get Started with OMG</Text>
       </View>
       <Scroll class="flex-1" contentClass="grow items-center justify-center px-4 py-6">
         {body}

@@ -91,7 +91,7 @@ test("Developer page shows and copies the installed app version from shellInfo",
 
   expect(app.shows("text:0.2.0")).toBe(true);
   await app.press("Copy");
-  await app.waitUntil(() => (app.clipboard() ?? "").startsWith("Nex 0.2.0\n"), { timeout: 5000 });
+  await app.waitUntil(() => (app.clipboard() ?? "").startsWith("OMG 0.2.0\n"), { timeout: 5000 });
 
   await app.press("id:show-fps");
   await app.waitUntil(() => JSON.parse(app.storage()["nex.settings.v1"] ?? "{}").showFps === true, { timeout: 5000 });

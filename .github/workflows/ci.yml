@@ -119,7 +119,9 @@ jobs:
                 ;;
               tests/plugins.test.tsx)
                 echo "::group::$f"
-                XDG_CONFIG_HOME="$PWD/tests/fixtures/plugins-config" NEX_HOME="$(mktemp -d)" NEX_NO_DAEMON=1 nsh test "$f"
+                config="$(mktemp -d)"
+                cp -R tests/fixtures/plugins-config/omg-nex-dev "$config/"
+                XDG_CONFIG_HOME="$config" NEX_HOME="$(mktemp -d)" NEX_NO_DAEMON=1 nsh test "$f"
                 echo "::endgroup::"
                 ;;
               *)

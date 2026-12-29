@@ -1,6 +1,6 @@
 //! Rex plugins: Lua 5.1 code that adds actions and keys, as in Rex
-//! (`~/.config/nex/init.lua`, which `require`s what's in
-//! `~/.config/nex/plugins/`). The code runs on a thread of its own, since
+//! (`~/.config/omg-nex-dev/init.lua`, which `require`s what's in
+//! `~/.config/omg-nex-dev/plugins/`). The code runs on a thread of its own, since
 //! the `rex` API blocks (a picker returns the choice); what only the app
 //! can do (pickers, windows, splits) goes to TSX as a host call and waits
 //! for its answer.
@@ -56,22 +56,22 @@ fn emit(event: Json) {
     }
 }
 
-/// Where Nex's config lives: `$XDG_CONFIG_HOME/nex`, `~/.config/nex`
-/// (macOS too, as Rex's `~/.config/rex`), `%APPDATA%\nex` on Windows.
+/// Where Nex's config lives: `$XDG_CONFIG_HOME/omg-nex-dev`, `~/.config/omg-nex-dev`
+/// (macOS too, as Rex's `~/.config/rex`), `%APPDATA%\omg-nex-dev` on Windows.
 /// Not `NEX_HOME`: that is where the server keeps its data.
 pub fn config_dir() -> PathBuf {
     if cfg!(windows) {
         if let Ok(d) = std::env::var("APPDATA") {
-            return PathBuf::from(d).join("nex");
+            return PathBuf::from(d).join("omg-nex-dev");
         }
     }
     if let Ok(d) = std::env::var("XDG_CONFIG_HOME") {
         if !d.is_empty() {
-            return PathBuf::from(d).join("nex");
+            return PathBuf::from(d).join("omg-nex-dev");
         }
     }
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    home.join(".config").join("nex")
+    home.join(".config").join("omg-nex-dev")
 }
 
 /// Starts the plugin thread (once) and sends its events to `events`:
@@ -697,7 +697,7 @@ mod tests {
         lua.load(r#"rex.action{ name = "a", title = "Do A", run = function() end }
                     rex.bind("alt+cmd+g", "a")
                     rex.bind("ctrl+b", function() end)"#)
-            .set_name("@/home/x/.config/nex/plugins/diffdeck/init.lua")
+            .set_name("@/home/x/.config/omg-nex-dev/plugins/diffdeck/init.lua")
             .exec()
             .unwrap();
         let f: Function = lua.globals().get("__nex_state").unwrap();
@@ -715,7 +715,7 @@ mod tests {
             return;
         }
         let home = PathBuf::from(std::env::var_os("HOME").unwrap());
-        assert_eq!(config_dir(), home.join(".config/nex"));
+        assert_eq!(config_dir(), home.join(".config/omg-nex-dev"));
     }
 
     #[test]

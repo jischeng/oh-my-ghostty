@@ -1,4 +1,11 @@
-# Contributing to Nex
+# Contributing to OMG 1.x
+
+See [the OMG plan](docs/omg-1.x.md) for branch, runtime, and release decisions.
+The upstream notes below describe the Nex baseline. The development app uses
+`omg-nex-dev` for its default data and plugin directories. Upstream publishing
+jobs are disabled here.
+
+## Nex upstream notes
 
 Nex is a TSX app on [NSH](https://nsh.dev) with Rust of its own: a session server and a libghostty terminal view.
 

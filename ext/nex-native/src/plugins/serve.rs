@@ -515,7 +515,7 @@ mod end_to_end {
         let nexd = PathBuf::from(std::env::var("NEX_TEST_NEXD").expect("NEX_TEST_NEXD"));
         let root = std::env::temp_dir().join(format!("nex-rex-e2e-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let config = root.join("config/nex");
+        let config = root.join("config/omg-nex-dev");
         std::fs::create_dir_all(&config).unwrap();
         std::fs::write(
             config.join("init.lua"),

@@ -70,20 +70,20 @@ export function appMenuItems(): Item[] {
 
   return [
     {
-      label: "Nex",
+      label: "OMG",
       submenu: [
-        { role: "about", label: "About Nex" },
+        { role: "about", label: "About OMG" },
         cmd("app.checkForUpdates"),
         cmd("app.installUpdate"),
         sep,
         cmd("app.settings"),
         cmd("app.defaultShell"),
         sep,
-        { role: "hide", label: "Hide Nex" },
+        { role: "hide", label: "Hide OMG" },
         { role: "hideOthers" },
         { role: "showAll" },
         sep,
-        { role: "quit", label: "Quit Nex" },
+        { role: "quit", label: "Quit OMG" },
       ],
     },
     {
@@ -268,8 +268,8 @@ export function appMenuItems(): Item[] {
         cmd("app.changeShortcut", { label: "Keyboard Shortcuts" }),
         cmd("app.onboarding", { label: "Open Onboarding Session" }),
         sep,
-        { label: "Nex on GitHub", onSelect: () => openUrl("https://github.com/huacnlee/nex") },
-        { label: "Report an Issue...", onSelect: () => openUrl("https://github.com/huacnlee/nex/issues/new") },
+        { label: "OMG on GitHub", onSelect: () => openUrl("https://github.com/jischeng/oh-my-ghostty") },
+        { label: "Report an Issue...", onSelect: () => openUrl("https://github.com/jischeng/oh-my-ghostty/issues/new") },
         sep,
         cmd("app.copyVersion"),
         cmd("app.copyDebug"),

@@ -17,7 +17,6 @@ import { startNotifications } from "./src/state/notify";
 import { startUpdates } from "./src/state/updates";
 import { startAgentIntegration } from "./src/state/agents";
 import { startDiskAccessCheck } from "./src/state/diskAccess";
-import { startAnalytics } from "./src/state/analytics";
 import { loadSettings, settings } from "./src/state/settings";
 import { startAppIcon } from "./src/state/appIcon";
 import { startAppMenu } from "./src/state/appMenu";
@@ -355,7 +354,6 @@ function App() {
   startAgentIntegration(settingsLoaded);
   startAppIcon();
   startAppMenu();
-  startAnalytics(settingsLoaded);
   // Full screen and back to the mode it had (maximized or not).
   let beforeFullScreen: "normal" | "maximized" = "normal";
   setFullScreenToggle(() => {
@@ -372,7 +370,7 @@ function App() {
   const title = () => {
     const s = currentSession();
     const t = s?.tabs.find((x) => x.id === s.active_tab);
-    return t && s ? `${tabTitle(t)} - ${s.name}` : "Nex";
+    return t && s ? `${tabTitle(t)} - ${s.name}` : "OMG";
   };
 
   return (

@@ -33,14 +33,14 @@ test("the list comes from the registry", async () => {
   // Not in the built-in list: only the registry has it.
   await app.waitFor("id:plugin-unsupported-fixture-newcomer", { timeout: 10000 });
   await app.waitFor("text:Fixture Newcomer");
-  await app.waitFor("text:Not checked on Nex yet.");
+  await app.waitFor("text:Not checked on OMG yet.");
   // Supported: installs.
   await app.waitFor("id:plugin-available-rex-claude-history");
   await app.waitFor("id:plugin-install-rex-claude-history");
   expect(app.enabled("id:plugin-install-rex-claude-history")).toBe(true);
   // Unsupported: greyed, with what Nex lacks.
   await app.waitFor("id:plugin-unsupported-rexstage");
-  await app.waitFor("text:Draws over Rex's own window, so it can't find a Nex pane.");
+  await app.waitFor("text:Draws over Rex's own window, so it can't find an OMG pane.");
   expect(app.enabled("id:plugin-install-rexstage")).toBe(false);
   // Not for this system.
   expect(app.count("text:Fixture Windows Only")).toBe(0);

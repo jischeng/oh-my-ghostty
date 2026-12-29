@@ -1,8 +1,7 @@
 # OMG 1.x 开发路线
 
 2026 年 12 月 29 日建立 `nex/main`，首个稳定版目标为 **OMG 1.0.0**。
-这次只建立开发基线。应用身份、版本、更新源和安装器仍属于 Nex。
-下列能力和验收项均为计划。
+源码标识为 `1.0.0-alpha.1`。沿用 OMG 的 1024 像素应用图标。开发 Bundle ID 为 `com.jischeng.omg.nex.dev`，避免和 0.x、OMG Dev、原版 Nex 冲突。默认数据目录和插件目录名为 `omg-nex-dev`。显式的 `NEX_HOME` 和 `NEX_SERVER_BIN` 会覆盖默认路径，请给测试使用单独的目录和二进制。上游更新与统计已停用。仓库内的上游安装脚本仍指向 Nex。
 
 ## 分支与来源
 
@@ -41,4 +40,4 @@ Workspace 组织 Nex Session。左右栏宽度随窗口保存，面板显示偏�
 - 上游构建命令见 [CONTRIBUTING.md](../CONTRIBUTING.md#commands)。按顺序运行检查和测试。无界面测试分别隔离 `NEX_HOME` 与 `XDG_CONFIG_HOME`，使用 `NEX_NO_DAEMON=1`。真实断线测试需要另起隔离服务。
 - 安装开发版本前，先隔离应用标识、数据目录、插件配置、套接字、更新和统计服务。仅替换 OMG Dev，保护现有 OMG、Nex 及运行中的会话。
 - 1.0 发布前验证正常启动、签名连续性、安装包、更新签名、0.x 升级与回退，以及真实 SSH 开发。保留 Nex 的 [LICENSE](../LICENSE) 和 [第三方声明](../THIRD_PARTY_NOTICES.md)，复核拟分发资源。
-- 旧仓库的 `v1.0.0` 已指向 Ghostty。OMG 版本号拟用 `1.0.0`，Git 标签建议用 `omg-v1.0.0`。发布工具和更新链路适配后再确认标签。现有 Nex 发布和网站部署作业仅供上游仓库使用。
+- 版本按 `1.0.0-alpha.N`、`1.0.0-beta.N`、`1.0.0-rc.N`、`1.0.0` 推进。Git 标签使用 `omg-v` 前缀，例如 `omg-v1.0.0`，避开历史 Ghostty 标签。现有 Nex 发布和网站部署作业仅供上游仓库使用。

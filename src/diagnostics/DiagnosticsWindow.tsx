@@ -68,7 +68,7 @@ export function DiagnosticsWindow() {
       id="diagnostics"
       open={diagnosticsOpen()}
       onOpenChange={(e) => diagnosticsOpen.set(e.open)}
-      title="Nex Diagnostics"
+      title="OMG Diagnostics"
       titleBar={{ style: "hidden", height: 52 }}
       defaultSize={{ width: 960, height: 640 }}
       minSize={{ width: 760, height: 480 }}

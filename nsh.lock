@@ -28,16 +28,6 @@
       "dependencies": [
         "nsh-icon"
       ]
-    },
-    {
-      "name": "nsmetry",
-      "version": "0.1.1",
-      "source": "crates.io",
-      "checksum": "sha256-a8aac7b7185bd1605eca2297af29d7c0775ded53e7a601568fb5c51d4dce1a5e",
-      "dir": "nsmetry/0.1.1",
-      "exports": {
-        "nsmetry": "src/index.ts"
-      }
     }
   ]
 }

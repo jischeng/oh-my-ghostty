@@ -161,7 +161,7 @@ impl Nex {
         std::env::var("NEX_DEMO").ok().filter(|p| !p.is_empty())
     }
 
-    /// Loads the Rex plugins (`~/.config/nex/init.lua`, which requires
+    /// Loads the Rex plugins (`~/.config/omg-nex-dev/init.lua`, which requires
     /// what's in `plugins/`) on a thread of their own, or reloads them, and
     /// calls `listener` with their events: `{ type: "state", configDir,
     /// init, plugins, actions, binds, errors }` after each load, `{ type:

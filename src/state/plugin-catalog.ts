@@ -146,7 +146,7 @@ const SUPPORTED: Record<string, PluginOverride> = {
   },
   "rex-routines": {
     name: "Routines",
-    description: "Starts a saved prompt for your coding agent in a tab of each of its projects. By hand only: no schedules or routines view on Nex.",
+    description: "Starts a saved prompt for your coding agent in a tab of each of its projects. By hand only: no schedules or routines view on OMG.",
     platforms: ["macos", "linux"],
     fields: [
       { key: "key", label: "Shortcut", kind: "text", description: "Picks a routine to run.", placeholder: "shift+cmd+r" },
@@ -202,7 +202,7 @@ const SUPPORTED: Record<string, PluginOverride> = {
 const SERVER = "Needs Rex's server.";
 // Draws its view in a window of its own, laid over the pane it finds in
 // Rex's window (by Rex's window owner and its session.view layout).
-const OVERLAY = "Draws over Rex's own window, so it can't find a Nex pane.";
+const OVERLAY = "Draws over Rex's own window, so it can't find an OMG pane.";
 
 /** What Nex lacks for each registry entry it can't run. */
 const REASONS: Record<string, string> = {
@@ -240,7 +240,7 @@ const REASONS: Record<string, string> = {
   "rex-tidy-sidebar": "Needs Rex's sidebar calls (session.collapse_others, transfer_window, move).",
   "rex-git": "Needs session.move_window.",
   rexfold: "A terminal app of its own, not a plugin.",
-  amber: "A plugin manager for Rex; Nex installs plugins itself.",
+  amber: "A plugin manager for Rex; OMG installs plugins itself.",
   memex: "Its plugin needs session.zoom_block and the rex resume-last command.",
   rexdiff: "Its launcher needs session.zoom_block.",
   "rex-workspaces": "Needs rex.exec.session, rex.layout and its own CLI.",
@@ -294,7 +294,7 @@ function toCatalog(r: RegistryPlugin): CatalogPlugin | null {
     platforms: o?.platforms ?? r.platforms ?? ["macos", "linux", "windows"],
     fields: o?.fields ?? [],
     supported: !!o,
-    reason: o ? undefined : (REASONS[r.id] ?? "Not checked on Nex yet."),
+    reason: o ? undefined : (REASONS[r.id] ?? "Not checked on OMG yet."),
   };
 }
 

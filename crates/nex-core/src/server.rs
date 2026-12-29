@@ -434,8 +434,8 @@ impl State {
         cmd.cwd(&cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        cmd.env("TERM_PROGRAM", "Nex");
-        cmd.env("TERM_PROGRAM_VERSION", VERSION);
+        cmd.env("TERM_PROGRAM", "OMG");
+        cmd.env("TERM_PROGRAM_VERSION", option_env!("OMG_VERSION").unwrap_or("1.0.0-alpha.1"));
         #[cfg(target_os = "macos")]
         if let Some(lang) = default_lang() {
             cmd.env("LANG", lang);

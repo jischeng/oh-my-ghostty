@@ -21,7 +21,7 @@ export function AppMark(props: { size?: number; badge?: AppMarkBadge }) {
   const s = () => props.size ?? 38;
   return (
     <View style={{ width: s(), height: s() }}>
-      <Image src={appIconDef().image} accessibilityLabel="Nex" style={{ width: s(), height: s() }} />
+      <Image src={appIconDef().image} accessibilityLabel="OMG" style={{ width: s(), height: s() }} />
       {props.badge ? (
         <View
           class={`absolute -right-[3px] -bottom-[3px] w-[17px] h-[17px] rounded-full items-center justify-center border-2 border-card ${BADGE[props.badge].fill}`}

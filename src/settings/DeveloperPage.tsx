@@ -15,7 +15,7 @@ export function DeveloperPage() {
   };
   return (
     <View testID="page-developer">
-      <Section title="Nex">
+      <Section title="OMG">
         <Card>
           <Row first label="Version" control={<Value text={appVersion()} />} />
           <Row label="Terminal engine" control={<Value text="libghostty-vt 1.0.1" />} />

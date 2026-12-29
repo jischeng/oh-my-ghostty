@@ -11,7 +11,7 @@ function Harness() {
   loadSettings();
   applyAppearance();
   return (
-    <Window id="main" title="Nex">
+    <Window id="main" title="OMG">
       <View class="flex-1 bg-chrome p-2">
         <View class="flex-1">
           <Onboarding />

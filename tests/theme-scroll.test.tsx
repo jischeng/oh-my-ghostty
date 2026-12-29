@@ -127,9 +127,9 @@ test("the onboarding Built-in themes row scrolls with the vertical wheel", async
     platform: "windows",
     storage: { [KEY]: JSON.stringify({ colorScheme: "light", revision: 7 }) },
   });
-  await app.waitFor("text:Get Started with Nex >> nth=1");
+  await app.waitFor("text:Get Started with OMG >> nth=1");
   await app.press("role:button[Continue]");
-  await app.waitFor("text:Customize the look and feel of Nex");
+  await app.waitFor("text:Customize the look and feel of OMG");
   const row = app.layout("id:onboarding-themes")!;
   const last = app.layout("role:radio[Terracotta Noon]") ?? app.layout("text:Terracotta Noon");
   expect(last).not.toBe(null);

@@ -142,7 +142,7 @@ export function ShortcutsPage() {
         title="Keymap"
         footnote={
           settings().keymap === "omarchy"
-            ? "Omarchy's Super keys for panes (its windows) and tabs (its workspaces): Super+Enter splits, Super+W closes, Super+arrows move focus, Super+F finds, Super+O zooms the pane, Super+T and Super+N open a tab and a session, Super+1–9 go to a tab. Everything else keeps its Default key. " + (platform.os === "linux" ? "With Super itself, Nex takes the Super keys from Omarchy while a Nex window is focused; Omarchy has them back in every other window. " : "") + "Super can be Alt, Ctrl, Shift or Ctrl+Shift instead, to leave the Super keys to the system; the stand-in then takes those keys from the shell."
+            ? "Omarchy's Super keys for panes (its windows) and tabs (its workspaces): Super+Enter splits, Super+W closes, Super+arrows move focus, Super+F finds, Super+O zooms the pane, Super+T and Super+N open a tab and a session, Super+1–9 go to a tab. Everything else keeps its Default key. " + (platform.os === "linux" ? "With Super itself, OMG takes the Super keys from Omarchy while an OMG window is focused; Omarchy has them back in every other window. " : "") + "Super can be Alt, Ctrl, Shift or Ctrl+Shift instead, to leave the Super keys to the system; the stand-in then takes those keys from the shell."
             : "Omarchy uses Omarchy's Super keys for panes (its windows) and tabs (its workspaces). Everything else keeps its Default key."
         }
       >

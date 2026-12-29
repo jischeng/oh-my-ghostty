@@ -70,7 +70,7 @@ function HostDialog(props: { editing: RemoteHost | null; onClose: () => void }) 
           <Text role="header" class="text-[17px] font-bold text-foreground">
             {props.editing ? "Configure Remote Host" : "Add Remote Host"}
           </Text>
-          <Text class="text-[13px] text-fg-secondary">Nex connects to the address and saves it on this Mac.</Text>
+          <Text class="text-[13px] text-fg-secondary">OMG connects to the address and saves it on this Mac.</Text>
         </View>
       </View>
       <View class="px-5 pt-4 pb-5 gap-2">
@@ -128,7 +128,7 @@ function HostDialog(props: { editing: RemoteHost | null; onClose: () => void }) 
           </Text>
         ) : null}
         <Text class="px-2.5 text-[11px] text-fg-muted">
-          Nex does not provide transport authentication. Use a trusted tunnel such as Tailscale or an SSH-forwarded socket.
+          OMG does not provide transport authentication. Use a trusted tunnel such as Tailscale or an SSH-forwarded socket.
         </Text>
       </View>
       <View class="h-[62px] flex-row items-center gap-2.5 px-4 border-t border-separator">
@@ -170,7 +170,7 @@ function RevokeDialog(props: { host: RemoteHost; onClose: () => void }) {
           </Text>
         </View>
         <Text class="text-[12.5px] leading-[18px] text-fg-secondary">
-          This removes the server from Nex. You can add it again later.
+          This removes the server from OMG. You can add it again later.
         </Text>
         <View class="flex-row justify-end gap-2 pt-1">
           <Button testID="remote-host-revoke-cancel" label="Cancel" variant="quiet" size="dialog" onPress={props.onClose} />

@@ -25,10 +25,10 @@ function saved(app: App): Record<string, unknown> {
 }
 
 async function walk(app: App) {
-  await app.waitFor("text:Get Started with Nex >> nth=1");
+  await app.waitFor("text:Get Started with OMG >> nth=1");
   await app.press("role:button[Continue]");
 
-  await app.waitFor("text:Customize the look and feel of Nex");
+  await app.waitFor("text:Customize the look and feel of OMG");
   await app.press("role:radio[Light]");
   await app.press("role:radio[Compact]");
   await app.press("role:radio[Alpine Milk]");
@@ -38,10 +38,10 @@ async function walk(app: App) {
   await app.press("role:button[Back]");
   await app.waitFor("text:Skip for now");
   await app.press("role:button[Continue]");
-  await app.waitFor("text:Customize the look and feel of Nex");
+  await app.waitFor("text:Customize the look and feel of OMG");
   await app.press("role:button[Continue]");
 
-  await app.waitFor("text:Drive Nex from the keyboard");
+  await app.waitFor("text:Drive OMG from the keyboard");
   // Windows bindings, as Settings ▸ Shortcuts has them.
   expect(app.shows("label:Ctrl+Shift+K")).toBe(true);
   // Omarchy's keys, and a stand-in for Super, show on the keycaps at once.
@@ -60,17 +60,17 @@ async function walk(app: App) {
   await app.waitFor("text:You're all set");
   expect(app.shows("label:Ctrl+Shift+P")).toBe(true);
   await app.press("role:button[Return to Shortcuts]");
-  await app.waitFor("text:Drive Nex from the keyboard");
+  await app.waitFor("text:Drive OMG from the keyboard");
   await app.press("role:button[Continue]");
   await app.waitFor("text:You're all set");
   expect(saved(app).onboarded).not.toBe(true);
-  await app.press("role:button[Start Using Nex]");
+  await app.press("role:button[Start Using OMG]");
 
   await app.waitUntil(() => saved(app).onboarded === true);
   await app.waitFor("id:onboarding", { state: "gone" });
 }
 
-test("the onboarding alone: every step, then Start Using Nex", async () => {
+test("the onboarding alone: every step, then Start Using OMG", async () => {
   const app = await open("./onboarding.harness.tsx", desktop);
   await walk(app);
 });
@@ -134,12 +134,12 @@ test("the app: after Skip for now, keys go to the terminal", async () => {
   await expectKeysInTerminal(app, "skipped");
 }, 60000);
 
-test("the app: after Start Using Nex, keys go to the terminal", async () => {
+test("the app: after Start Using OMG, keys go to the terminal", async () => {
   const app = await firstRun();
-  for (const next of ["Customize the look and feel of Nex", "Drive Nex from the keyboard", "You're all set"]) {
+  for (const next of ["Customize the look and feel of OMG", "Drive OMG from the keyboard", "You're all set"]) {
     await app.press("role:button[Continue]");
     await app.waitFor(`text:${next}`);
   }
-  await app.press("role:button[Start Using Nex]");
+  await app.press("role:button[Start Using OMG]");
   await expectKeysInTerminal(app, "finished");
 }, 60000);

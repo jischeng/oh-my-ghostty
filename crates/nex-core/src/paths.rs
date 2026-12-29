@@ -41,12 +41,12 @@ pub struct Endpoint {
     pub rex_listeners: Vec<String>,
 }
 
-/// `NEX_HOME`, else the platform's local data directory, `rex-nsh`.
+/// `NEX_HOME`, else the platform's local data directory, `omg-nex-dev`.
 pub fn home() -> PathBuf {
     if let Some(dir) = std::env::var_os("NEX_HOME") {
         return from_start_folder(dir);
     }
-    dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("nex")
+    dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("omg-nex-dev")
 }
 
 pub fn endpoint_file() -> PathBuf {

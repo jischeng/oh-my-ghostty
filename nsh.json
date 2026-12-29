@@ -1,25 +1,20 @@
 {
-  "name": "Nex",
-  "id": "com.huacnlee.nex",
-  "version": "0.4.0",
+  "name": "OMG",
+  "id": "com.jischeng.omg.nex.dev",
+  "version": "1.0.0-alpha.1",
   "build": 1,
   "appearance": "system",
   "theme": "theme.json",
   "icon": {
-    "macos": "assets/icon/icon-macos.png",
-    "windows": "assets/icon/icon.png",
-    "linux": "assets/icon/icon.png"
+    "macos": "assets/icon/omg.png",
+    "windows": "assets/icon/omg.png",
+    "linux": "assets/icon/omg.png"
   },
   "dependencies": {
     "nex-native": {
       "path": "ext/nex-native"
     },
     "nsh-icon": "^0.2.4",
-    "nsh-icon-lucide": "^0.2.4",
-    "nsmetry": "^0.1.1"
-  },
-  "updater": {
-    "github": "huacnlee/nex",
-    "publicKey": "DPbPbZIWiulNo1fuxHNDLAvk0k6ZDN8ORWMBwS+pB/s="
+    "nsh-icon-lucide": "^0.2.4"
   }
 }

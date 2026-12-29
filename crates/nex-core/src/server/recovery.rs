@@ -374,9 +374,25 @@ impl Drop for Store {
 
 impl State {
     pub(super) fn checkpoint(&mut self) {
-        let Some(store) = self.recovery.as_ref().filter(|s| s.dirty) else {
+        let Some(store) = &mut self.recovery else {
             return;
         };
+        // Observe the same private state as the outgoing model. Transient
+        // loss retains confirmed routes; ended PTYs leave the manifest.
+        for p in self.panes.values_mut().filter(|p| p.viewer.is_some()) {
+            let confirmed = match p.info.context.state {
+                ConnectionState::Ready => true,
+                ConnectionState::SessionGone => false,
+                _ => continue,
+            };
+            if p.recoverable != confirmed {
+                p.recoverable = confirmed;
+                store.dirty = true;
+            }
+        }
+        if !store.dirty {
+            return;
+        }
         let workspace = Workspace::capture(self, &store.deferred);
         self.recovery.as_mut().unwrap().submit(workspace);
     }

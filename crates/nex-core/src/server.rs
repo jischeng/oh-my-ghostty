@@ -539,13 +539,13 @@ impl State {
         let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
 
-        let input_tx = PaneInput::start(id, writer)?;
         #[cfg(unix)]
-        let restoring = viewer.as_ref().is_some_and(|v| v.attach_only);
+        let readiness = viewer.as_ref().and_then(|v| v.restored_ready.clone());
+        #[cfg(not(unix))]
+        let readiness = None;
         #[cfg(unix)]
-        if restoring {
-            input_tx.transition(false);
-        }
+        let restoring = readiness.is_some();
+        let input_tx = PaneInput::start(id, writer, readiness)?;
         let (emu_tx, emu_rx) = channel::<EmuCmd>();
         let (drained_tx, drained_rx) = channel::<()>();
 
@@ -1687,6 +1687,14 @@ fn pane_exited(state: &Arc<Mutex<State>>, pane: PaneId, code: i32) {
     if !st.panes.contains_key(&pane) {
         return;
     }
+    // A failed reattach is not permission to forget the remote job.
+    #[cfg(unix)]
+    if code != 0 && let Some(p) = st.panes.get_mut(&pane)
+        && p.info.context.state != ConnectionState::Ready && p.recoverable
+        && p.viewer.as_ref().is_some_and(|v| v.restored_ready.is_some())
+    {
+        p.keep_open = true;
+    }
     st.broadcast(&encode(&ServerMsg::Event { pane, event: PaneEvent::Exited { code } }));
     st.remember_exit(pane, code);
     // A program that ends takes its pane with it, as in Rex, unless it was
@@ -1694,20 +1702,12 @@ fn pane_exited(state: &Arc<Mutex<State>>, pane: PaneId, code: i32) {
     // Ended either way: its process was reaped, and closing it must not
     // signal the process ID it had.
     let keep_open = st.panes.get_mut(&pane).is_some_and(|p| {
-        #[cfg(unix)]
-        let failed_attach = p.info.context.state != ConnectionState::Ready
-            && p.recoverable && p.viewer.as_ref().is_some_and(|v| v.attach_only);
         p.info.exited = Some(code);
         p.info.foreground_pid = None;
         p.info.password_input = None;
         p.info.program_status = None;
         p.info.context.state = ConnectionState::Disconnected;
         p.info.context.generation = random_token();
-        #[cfg(unix)]
-        if code != 0 && failed_attach {
-            // A failed reattach is not permission to forget the remote job.
-            p.keep_open = true;
-        }
         p.keep_open
     });
     if keep_open {
@@ -1744,13 +1744,16 @@ impl ServerHandle {
     /// Stops accepting, ends every program, and removes the endpoint file.
     pub fn shutdown(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        // Declared before the guard so the final write drains after unlock.
+        #[cfg(unix)]
+        let _recovery;
         let mut st = self.state.lock();
         st.stopping = true;
         #[cfg(unix)]
-        let recovery = {
+        {
             st.checkpoint();
-            st.recovery.take()
-        };
+            _recovery = st.recovery.take();
+        }
         for p in st.panes.values_mut() {
             p.stop();
         }
@@ -1763,9 +1766,6 @@ impl ServerHandle {
         for path in &self.rex_sockets {
             let _ = std::fs::remove_file(path);
         }
-        drop(st);
-        #[cfg(unix)]
-        drop(recovery); // Drain the last checkpoint outside the server lock.
         // Wake the accept loop.
         let _ = TcpStream::connect(&self.endpoint.address);
     }

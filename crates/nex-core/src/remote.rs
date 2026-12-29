@@ -11,6 +11,7 @@ use std::{
     process::Command,
     time::{Duration, Instant},
 };
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use tempfile::TempDir;
 
 #[derive(Clone, Debug, Default)]
@@ -101,7 +102,7 @@ pub(crate) struct Viewer {
     token: String,
     host: String,
     session: String,
-    pub(crate) attach_only: bool,
+    pub(crate) restored_ready: Option<Arc<AtomicBool>>,
     cwd: Option<String>,
     helper: PathBuf,
 }
@@ -189,7 +190,7 @@ impl Viewer {
             token: crate::server::random_token(),
             host,
             session: existing.unwrap_or_else(crate::server::random_uuid),
-            attach_only,
+            restored_ready: attach_only.then(|| Arc::new(AtomicBool::new(false))),
             cwd,
             helper: bundle.join("omgd"),
         };
@@ -292,7 +293,7 @@ impl Viewer {
             json!({
                 "helper": self.helper, "configuration": dir.join("connection.json"),
                 "socket": self.socket(),
-                "open": {"id": self.session, "policy": {}, "create": !self.attach_only, "inline_viewer": true, "cwd": self.cwd},
+                "open": {"id": self.session, "policy": {}, "create": self.restored_ready.is_none(), "inline_viewer": true, "cwd": self.cwd},
                 "context": {"connection_id": self.connection_id(), "target": self.host, "local_cwd": local,
                             "active_record": self.record()}
             }),
@@ -308,7 +309,11 @@ impl Viewer {
             return None;
         }
         *stamp = next;
-        Some(self.view())
+        let view = self.view();
+        if let Some(ready) = &self.restored_ready {
+            ready.store(view.state == ConnectionState::Ready, Ordering::Release);
+        }
+        Some(view)
     }
 
     pub fn view(&self) -> View {

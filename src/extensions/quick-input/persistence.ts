@@ -24,6 +24,7 @@ import {
 } from "./types";
 import {
   isSensitiveContent,
+  isSshLocation,
   normalizeDirectoryPath,
   paneLocationKey,
   utf8ByteLength,
@@ -485,6 +486,10 @@ export function parsePersistedState(
             : key;
         if (targetKey !== key || key !== boundTarget.key || itemIds.has(rawItem.id) ||
             isSensitiveContent(rawItem.text) || !/^(local|ssh):/.test(key)) continue;
+        // A stored display key cannot override an incompatible route.
+        if (key.startsWith("ssh:") !== isSshLocation(boundTarget.location) ||
+            (isSshLocation(boundTarget.location) &&
+              paneLocationKey(boundTarget.location, boundTarget.paneId) !== key)) continue;
         itemIds.add(rawItem.id);
         const boundAgentId =
           typeof rawItem.boundAgentId === "string" ? rawItem.boundAgentId : null;

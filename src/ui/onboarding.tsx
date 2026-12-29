@@ -6,39 +6,33 @@
 
 import { Text, View, type JSX } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import { AppMark } from "./app-mark";
 import { Icon } from "./icon";
-import type { IconName } from "./icons";
 import { shortcutLabel } from "./panel";
 import { color, colorTransition } from "./tokens";
 
 export type HeroTone = "brand" | "appearance" | "keyboard";
 
-const HERO: Record<HeroTone, () => string> = {
-  brand: () => `linear-gradient(135deg, ${color("chart-4")}, ${color("chart-5")} 55%, ${color("chart-1")})`,
+const HERO = {
   appearance: () => `linear-gradient(135deg, ${color("chart-5")}, ${color("chart-1")})`,
   keyboard: () => `linear-gradient(135deg, ${color("chart-1")}, ${color("chart-2")})`,
 };
 
-/** A step's hero: a gradient squircle with a white glyph, and an optional
- * green check badge at its bottom right (Finish). */
-export function HeroIcon(props: { icon: IconName; tone: HeroTone; size?: number; badge?: boolean }) {
+/** The first and last steps use the original OMG artwork. */
+export function HeroIcon(props: { tone: HeroTone; size?: number; complete?: boolean }) {
   const s = () => props.size ?? 60;
+  if (props.tone === "brand") {
+    return <AppMark testID={props.complete ? "welcome-success" : "welcome-omg"}
+      icon={props.complete ? "omg-success" : "omg"} size={s()} />;
+  }
+  const tone = props.tone;
   return (
-    <View style={{ width: s(), height: s() }} accessibilityElementsHidden>
-      <View
-        class="items-center justify-center bg-tab-icon"
-        style={{ width: s(), height: s(), borderRadius: Math.round(s() * 0.235), borderCurve: "continuous", backgroundImage: HERO[props.tone]() }}
-      >
-        <Icon name={props.icon} size={Math.round(s() * 0.5)} tone="selection-row-foreground" />
-      </View>
-      {props.badge ? (
-        <View
-          class="absolute items-center justify-center rounded-full bg-success border-2 border-pane"
-          style={{ width: 30, height: 30, right: -6, bottom: -6 }}
-        >
-          <Icon name="check" size={16} tone="selection-row-foreground" />
-        </View>
-      ) : null}
+    <View
+      accessibilityElementsHidden
+      class="items-center justify-center bg-tab-icon"
+      style={{ width: s(), height: s(), borderRadius: Math.round(s() * 0.235), borderCurve: "continuous", backgroundImage: HERO[tone]() }}
+    >
+      <Icon name={tone === "appearance" ? "palette" : "keyboard"} size={Math.round(s() * 0.5)} tone="selection-row-foreground" />
     </View>
   );
 }

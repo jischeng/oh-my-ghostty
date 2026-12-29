@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Nex incorporates or supports the following third-party assets and components. All rights remain with their respective copyright holders.
+OMG is based on Nex by Jason Lee and incorporates or supports the following third-party assets and components. All rights remain with their respective copyright holders.
 
 ## Rex Theme Palettes & Design Tokens
 
@@ -13,6 +13,12 @@ Nex incorporates or supports the following third-party assets and components. Al
 
 - **Source**: https://ghostty.org
 - **License**: MIT License
+
+## OMG app icons
+
+The four `assets/icon/omg*.png` images come from the OMG 0.x
+`AgentStatusIcons` asset catalog at `e74d541d4800d96e361f69d3b6178b7daba0296d`.
+See [the Ghostty MIT license](assets/icon/LICENSE.omg).
 
 ## OMG SSH session runtime
 

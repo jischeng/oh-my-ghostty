@@ -26,6 +26,7 @@ function saved(app: App): Record<string, unknown> {
 
 async function walk(app: App) {
   await app.waitFor("text:Get Started with OMG >> nth=1");
+  expect(app.count("id:welcome-omg")).toBe(1);
   await app.press("role:button[Continue]");
 
   await app.waitFor("text:Customize the look and feel of OMG");
@@ -63,6 +64,7 @@ async function walk(app: App) {
   await app.waitFor("text:Drive OMG from the keyboard");
   await app.press("role:button[Continue]");
   await app.waitFor("text:You're all set");
+  expect(app.count("id:welcome-success")).toBe(1);
   expect(saved(app).onboarded).not.toBe(true);
   await app.press("role:button[Start Using OMG]");
 

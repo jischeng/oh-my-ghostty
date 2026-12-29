@@ -3,6 +3,7 @@
 // in JSX follows it; `setSetting` writes and persists.
 
 import { platform, signal, Storage } from "nsh";
+import { validIconId, type AppIconId } from "./appIconPolicy";
 import type { RemoteHost } from "./remoteHosts";
 
 export type ColorScheme = "auto" | "light" | "dark";
@@ -177,7 +178,8 @@ export interface Settings {
   superKey: SuperKey;
   /** The app's icon (Settings ▸ General ▸ App Icon): one of
    * src/state/appIcon.ts's. */
-  appIcon: string;
+  appIcon: AppIconId;
+  activityAppIcon: boolean;
   // Updates (Settings ▸ General)
   /** Download a new version in the background as soon as it is found. */
   autoDownloadUpdates: boolean;
@@ -300,6 +302,7 @@ export const defaultSettings: Settings = {
   keymap: platform.os === "linux" ? "omarchy" : "default",
   superKey: "super",
   appIcon: "omg",
+  activityAppIcon: true,
   autoDownloadUpdates: true,
   autoInstallUpdates: true,
   lastUpdateCheck: null,
@@ -368,11 +371,8 @@ export async function loadSettings(): Promise<void> {
           delete stored.sidebarVisible;
         }
       }
-      // Before revision 7 the icon was Green Gray by default; every setting is
-      // saved, so a saved "green-gray" is that default.
-      if ((stored.revision ?? 1) < 7 && stored.appIcon === "green-gray") delete stored.appIcon;
-      // Before revision 8 it was Green Black by default, the same way.
-      if ((stored.revision ?? 1) < 8 && stored.appIcon === "green-black") delete stored.appIcon;
+      // Retired Nex colours and unrecognised IDs use the original OMG mark.
+      stored.appIcon = validIconId(stored.appIcon);
       // Before revision 9 nothing used the agent integration setting and it
       // was on by default, saved with every other setting: a saved value is
       // no one's choice, and turning it on in Nex now is.

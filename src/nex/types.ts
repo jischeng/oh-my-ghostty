@@ -9,7 +9,18 @@ export type Layout = { Pane: number } | { Split: { axis: Axis; children: [number
 
 export type Activity = "Idle" | "Working" | "Blocked" | "Error" | "Done";
 
+export type PaneLocation = "Local" | "Unknown" | { Ssh: { host: string; session: string } };
+export type ConnectionState = "Connecting" | "Ready" | "Reconnecting" | "Attention" | "SessionGone" | "Disconnected" | "Unknown";
+
+export interface PaneContext {
+  location: PaneLocation;
+  state: ConnectionState;
+  /** Opaque server identity for this location, directory and attachment. */
+  generation: string;
+}
+
 export interface PaneInfo {
+  context: PaneContext;
   id: number;
   name: string | null;
   title: string;
@@ -26,6 +37,16 @@ export interface PaneInfo {
   owner: number | null;
   last_output_ms: number;
   at_prompt: boolean;
+}
+
+export function sshTarget(p: PaneInfo | undefined) {
+  const location = p?.context.location;
+  return typeof location === "object" ? location.Ssh : null;
+}
+
+/** A remote path must never become a local spawn directory. */
+export function localDirectory(p: PaneInfo | undefined) {
+  return p?.context.location === "Local" && p.context.state === "Ready" ? p.cwd || null : null;
 }
 
 export interface TabInfo {

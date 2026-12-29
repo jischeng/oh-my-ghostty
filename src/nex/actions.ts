@@ -2,8 +2,9 @@
 // to the person (a toast), never retried.
 
 import { Nex } from "nex-native";
-import { currentSession, currentSessionId, currentTab, focusedPaneId, followedTab, model, paneInfo, sessions, tabOfPane } from "./client";
-import { layoutPanes, type DirListing, type Direction, type ServerInfo, type SplitDirection } from "./types";
+import { currentSession, currentSessionId, currentTab, focusedPaneId, focusedPaneTarget, followedTab, model, paneInfo, sessions, tabOfPane } from "./client";
+import { layoutPanes, localDirectory, type DirListing, type Direction, type ServerInfo, type SplitDirection } from "./types";
+import { executeTarget, type PaneTarget } from "./target";
 import { showToast } from "../state/toasts";
 
 async function send<T = unknown>(request: Record<string, unknown> | string, quiet = false): Promise<T | null> {
@@ -46,8 +47,8 @@ export async function newTab(opts: { session?: number; cwd?: string | null; afte
     await newSession();
     return;
   }
-  // New tabs start where the focused pane is.
-  const cwd = opts.cwd !== undefined ? opts.cwd : (paneInfo(focusedPaneId())?.cwd ?? null);
+  // Plain new tabs are local, including when the focus is remote.
+  const cwd = opts.cwd !== undefined ? opts.cwd : localDirectory(paneInfo(focusedPaneId()));
   await send({ NewTab: { session, cwd, after: opts.after ?? currentTab()?.id ?? null, command: opts.command ?? null } });
 }
 
@@ -58,13 +59,13 @@ export function isSSHDestination(host: string): boolean {
 
 export async function newRemoteTab(session: number, host: string) {
   if (!isSSHDestination(host) || currentSession()?.id !== session) return;
-  const binary = Nex.serverBinary();
-  if (!binary) {
-    showToast({ kind: "error", title: "Build the OMG session server before connecting" });
-    return;
-  }
-  // A remote cwd must never be interpreted as a local path.
-  await newTab({ session, cwd: null, command: [binary, "omg-ssh", host] });
+  await send({ NewSshTab: { session, after: currentTab()?.id ?? null, host } });
+}
+
+/** For focus-following tools. Null means the target went away. Errors for
+ * the active target are returned to the caller, never retried elsewhere. */
+export function runPaneCommand(target: PaneTarget, argv: string[], timeoutMs = 10_000) {
+  return executeTarget(target, argv, timeoutMs, focusedPaneTarget, (op) => Nex.request(op));
 }
 
 export async function closeTab(tab: number) {
@@ -112,6 +113,16 @@ export async function muteTab(tab: number, muted: boolean) {
 
 export async function split(pane: number, direction: SplitDirection) {
   await send({ Split: { pane, direction, share: null, cwd: null } });
+}
+
+export async function splitLocal(pane: number, direction: SplitDirection = "Auto") {
+  await send({ SplitLocal: { pane, direction, share: null } });
+}
+
+export async function retrySsh(pane: number) {
+  const context = paneInfo(pane)?.context;
+  if (!context || (context.state !== "Reconnecting" && context.state !== "Attention")) return;
+  await send({ RetrySsh: { pane, generation: context.generation } });
 }
 
 export async function closePane(pane: number) {

@@ -6,6 +6,7 @@
 
 import { effect, openUrl, platform, untracked } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
+import { inspectorOpen } from "../inspector/state";
 import { currentTab } from "../nex/client";
 import { commands, commandsById, editsField, keyId, keysOf, runCommand } from "./commands";
 import { mainWindow, overlay, recordingShortcut } from "./ui";
@@ -98,6 +99,7 @@ export function appMenuItems(): Item[] {
         cmd("pane.splitLeft"),
         cmd("pane.splitUp"),
         cmd("pane.splitBestFit"),
+        cmd("pane.splitLocal"),
         sep,
         cmd("window.close"),
         cmd("tab.close"),
@@ -129,6 +131,7 @@ export function appMenuItems(): Item[] {
       submenu: [
         cmd("app.commandPalette"),
         sep,
+        cmd("view.toggleGit", { label: inspectorOpen() ? "Hide Git Inspector" : "Show Git Inspector" }),
         cmd("view.toggleSidebar", { label: sidebarOpen() ? "Hide Sidebar" : "Show Sidebar" }),
         cmd("view.toggleToolbarLayout", { label: sidebarOpen() ? "Move Tabs Above Panes" : "Move Tabs to Sidebar" }),
         cmd("view.toggleActivity", { label: overlay()?.kind === "activity" ? "Hide Activity" : "Show Activity" }),

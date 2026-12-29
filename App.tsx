@@ -2,6 +2,8 @@
 // split layouts and terminals (`nexd`, or a server inside the app when none
 // runs). Closing the window detaches; programs keep running in `nexd`.
 
+import { InspectorHost } from "./src/inspector/Inspector";
+import { renderGitInspector } from "./src/inspector/git";
 import { startShellSync } from "./src/state/shell";
 import { cleanup, computed, effect, keymap, mount, platform, setFpsEnabled, signal, untracked, View } from "nsh";
 import { Nex } from "nex-native";
@@ -241,10 +243,10 @@ function Workspace() {
             class={`flex-1 flex-row ${compactPanes() ? "border-b border-pane-border" : ""}`}
             style={compactPanes() ? undefined : { paddingLeft: 8, paddingRight: 8, paddingTop: 8 }}
           >
-            <View class="flex-1">
+            <InspectorHost panel={renderGitInspector}>
               <PaneArea windowControls={ownWindowControls} leadingInset={trafficLightsInset()} titleBar />
               <Onboarding />
-            </View>
+            </InspectorHost>
           </View>
           <Toolbar position="below" />
         </>
@@ -287,19 +289,21 @@ function Workspace() {
                     }
               }
             >
-              {/* Beside the sidebar the panes' headers are the title bar. On
-                  the right, the window's buttons are the sidebar's, and on
-                  macOS the traffic lights sit over the first pane's header;
-                  with the sidebar hidden (Compact), both are the panes'. */}
-              <PaneArea
-                // Not `barRoom`, which changes as the slide starts: becoming the
-                // title bar makes a header's views anew, and in the slide's
-                // animation the old ones would fade out and the new ones in.
-                windowControls={inSidebar() && (layoutMode() === "left" || !sidebarOpen()) && ownWindowControls}
-                titleBar={inSidebar()}
-                leadingInset={inSidebar() && (layoutMode() === "right" || !sidebarOpen()) ? trafficLightsInset() : 0}
-              />
-              <Onboarding />
+              <InspectorHost panel={renderGitInspector}>
+                {/* Beside the sidebar the panes' headers are the title bar. On
+                    the right, the window's buttons are the sidebar's, and on
+                    macOS the traffic lights sit over the first pane's header;
+                    with the sidebar hidden (Compact), both are the panes'. */}
+                <PaneArea
+                  // Not `barRoom`, which changes as the slide starts: becoming the
+                  // title bar makes a header's views anew, and in the slide's
+                  // animation the old ones would fade out and the new ones in.
+                  windowControls={inSidebar() && (layoutMode() === "left" || !sidebarOpen()) && ownWindowControls}
+                  titleBar={inSidebar()}
+                  leadingInset={inSidebar() && (layoutMode() === "right" || !sidebarOpen()) ? trafficLightsInset() : 0}
+                />
+                <Onboarding />
+              </InspectorHost>
             </View>
           </View>
         </View>

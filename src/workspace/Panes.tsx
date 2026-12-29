@@ -66,6 +66,9 @@ function terminalMenu(pane: number, hasSelection: boolean, programSelects: boole
       { label: "Split Left", shortcut: shortcutOf("pane.splitLeft"), onSelect: () => A.split(pane, "Left") },
       { label: "Split Down", shortcut: shortcutOf("pane.splitDown"), onSelect: () => A.split(pane, "Down") },
       { label: "Split Up", shortcut: shortcutOf("pane.splitUp"), onSelect: () => A.split(pane, "Up") },
+      ...(paneInfo(pane)?.context.location !== "Local"
+        ? [{ label: "Split with Local Shell", onSelect: () => A.splitLocal(pane) }]
+        : []),
       { label: "Zoom Pane", shortcut: shortcutOf("pane.zoom"), disabled: !multi, onSelect: () => A.zoom(pane) },
       { type: "separator" },
       { label: "Find…", shortcut: shortcutOf("find.find"), onSelect: () => openFind() },

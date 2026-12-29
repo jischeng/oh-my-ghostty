@@ -1,18 +1,17 @@
 //! Real Nex server and PTYs. The optional transport fixture substitutes only
 //! SSH with an omgd bridge on a private socket, never a user's live server.
 #![cfg(unix)]
+mod ssh_support;
 use nex_core::{
-    client::{ClientEvent, Connection},
-    emu::Emulator,
-    proto::{ClientMsg, PaneEvent, PaneId, Reply, Request, ServerMsg},
-    server::{self, ServerConfig, ServerHandle},
+    proto::{ClientMsg, PaneEvent, Reply, Request, ServerMsg},
+    server::{self, ServerConfig},
 };
+use ssh_support::*;
 use std::{
     env, fs,
     os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, Command},
-    sync::mpsc::{Receiver, channel},
     time::{Duration, Instant},
 };
 
@@ -22,62 +21,6 @@ impl Drop for Guard {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
-}
-
-struct Server(ServerHandle);
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.0.shutdown();
-    }
-}
-
-fn client(server: &Server) -> (Connection, Receiver<ServerMsg>) {
-    let (tx, rx) = channel();
-    let conn = Connection::connect(server.0.address(), server.0.token(), "test", move |e| {
-        if let ClientEvent::Message(msg) = e {
-            let _ = tx.send(msg);
-        }
-    })
-    .unwrap();
-    (conn, rx)
-}
-
-fn receive<T>(rx: &Receiver<ServerMsg>, mut select: impl FnMut(ServerMsg) -> Option<T>) -> T {
-    let deadline = Instant::now() + Duration::from_secs(12);
-    loop {
-        let msg = rx
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .expect("server event");
-        if let Some(value) = select(msg) {
-            return value;
-        }
-    }
-}
-
-fn request(client: &Connection, rx: &Receiver<ServerMsg>, op: Request) -> Reply {
-    let wanted = client.request(op);
-    receive(rx, |m| match m {
-        ServerMsg::Reply { id, reply } if id == wanted => Some(reply),
-        _ => None,
-    })
-}
-
-fn watch(rx: &Receiver<ServerMsg>, pane: PaneId, marker: &str) {
-    let mut screen = Emulator::new(80, 24, 100);
-    receive(rx, |m| {
-        match m {
-            ServerMsg::Snapshot { pane: p, data, .. } if p == pane => {
-                screen = Emulator::from_snapshot(&data, 100).unwrap()
-            }
-            ServerMsg::Output { pane: p, data } if p == pane => screen.feed(&data),
-            ServerMsg::Event {
-                pane: p,
-                event: PaneEvent::Exited { code },
-            } if p == pane => panic!("viewer exited ({code}) before {marker}: {}", screen.text()),
-            _ => {}
-        }
-        screen.text().contains(marker).then_some(())
-    });
 }
 
 fn script(path: &Path, text: &str) {

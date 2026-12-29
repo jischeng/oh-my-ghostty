@@ -4,7 +4,7 @@
 import { homedir } from "os";
 import { paneInfo } from "../nex/client";
 import type { Activity, PaneInfo, TabInfo } from "../nex/types";
-import { tabPanes } from "../nex/types";
+import { sshTarget, tabPanes } from "../nex/types";
 
 let home: string | null = null;
 function homeDir(): string {
@@ -49,8 +49,21 @@ function meaningful(p: PaneInfo): boolean {
   return true;
 }
 
+function sshTitle(p: PaneInfo): TitleParts | null {
+  const ssh = sshTarget(p);
+  if (!ssh) return null;
+  const label = p.name ? `${p.name} · ${ssh.host}` : ssh.host;
+  const state = p.context.state;
+  // Do not shorten remote paths using the local home folder.
+  if (state === "Ready") return { main: label, detail: p.cwd || "SSH" };
+  const detail = state === "SessionGone" ? "Session ended" : state === "Attention" ? "Authentication required" : state;
+  return { main: label, detail };
+}
+
 export function paneTitle(p: PaneInfo | undefined): string {
   if (!p) return "";
+  const ssh = sshTitle(p);
+  if (ssh) return [ssh.main, ssh.detail].join(" · ");
   if (p.name) return p.name;
   if (meaningful(p)) return p.title;
   const dir = baseName(p.cwd);
@@ -67,6 +80,8 @@ export interface TitleParts {
 
 export function paneTitleParts(p: PaneInfo | undefined): TitleParts {
   if (!p) return { main: "", detail: "" };
+  const ssh = sshTitle(p);
+  if (ssh) return ssh;
   if (p.name) return { main: p.name, detail: "" };
   if (meaningful(p)) {
     const t = p.title.trim();
@@ -79,7 +94,7 @@ export function paneTitleParts(p: PaneInfo | undefined): TitleParts {
 /** A shell at its prompt, unnamed, in a known folder: its tab is named
  * after that folder rather than the shell's own title. */
 function atPrompt(p: PaneInfo | undefined): p is PaneInfo {
-  return !!p && !p.name && !!p.cwd && isShell(p.program);
+  return !!p && !sshTarget(p) && !p.name && !!p.cwd && isShell(p.program);
 }
 
 /** A folder as a tab names it: its name, then the folder it is in

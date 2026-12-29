@@ -19,8 +19,6 @@ use nex_core::proto::Request;
 use nex_core::server::{self, ServerConfig};
 
 mod agent;
-#[cfg(unix)]
-mod omg_ssh;
 mod rex;
 mod rexwire;
 
@@ -28,7 +26,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(unix)]
     if args.first().is_some_and(|arg| arg == "omg-ssh") {
-        match omg_ssh::run(&args[1..]) {
+        match nex_core::remote::run(&args[1..]) {
             Ok(code) => std::process::exit(code),
             Err(error) => {
                 eprintln!("OMG SSH: {error}");

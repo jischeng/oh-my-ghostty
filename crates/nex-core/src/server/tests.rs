@@ -585,7 +585,7 @@ fn a_new_app_speaks_5_to_a_server_of_protocol_5() {
     let address = listener.local_addr().unwrap().to_string();
     let old = thread::spawn(move || {
         let mut tried = Vec::new();
-        for stream in listener.incoming().take(4) {
+        for stream in listener.incoming().take(5) {
             let stream = stream.unwrap();
             let mut r = BufReader::new(stream.try_clone().unwrap());
             let mut w = BufWriter::new(stream);
@@ -622,7 +622,7 @@ fn a_new_app_speaks_5_to_a_server_of_protocol_5() {
     });
     assert_eq!(m.session(1).unwrap().tabs[0].layout, Layout::Pane(3));
     assert!(m.session(1).unwrap().hidden.is_empty());
-    assert_eq!(old.join().unwrap(), vec![PROTOCOL_VERSION, 7, 6, 5]);
+    assert_eq!(old.join().unwrap(), vec![PROTOCOL_VERSION, 8, 7, 6, 5]);
 }
 
 #[cfg(unix)]
@@ -738,5 +738,119 @@ fn a_closed_pane_leaves_its_folder_free() {
         assert!(Instant::now() < deadline, "{e}");
         std::thread::sleep(Duration::from_millis(100));
     }
+    h.shutdown();
+}
+
+#[test]
+fn protocol_8_keeps_hidden_panes_but_cannot_authorize_execution() {
+    let h = server();
+    let (c, rx) = connect(&h);
+    let Reply::Session(sid, _, pane) = reply(&rx, c.request(Request::CreateSession {
+        name: None, cwd: None, command: None,
+    })) else { panic!() };
+    let Reply::Pane(hidden) = reply(&rx, c.request(Request::NewHiddenPane {
+        session: sid, cwd: None, command: None,
+    })) else { panic!() };
+    let mut m = h.state.lock().model();
+    m.panes[0].context.location = PaneLocation::Ssh { host: "one".into(), session: "uuid".into() };
+    m.panes[0].cwd = "/remote/private".into();
+    for protocol in 4..=8 {
+        let buf = legacy::model_frame(&m, protocol).unwrap();
+        assert!(!buf.windows(7).any(|b| b == b"private"));
+        let ServerMsg::Model(old) = legacy::decode(&buf[4..], protocol).unwrap() else { panic!() };
+        assert_eq!(old.panes.len(), 2);
+        assert_eq!(old.pane(pane).unwrap().context, PaneContext::unknown());
+        assert_eq!(old.pane(pane).unwrap().cwd, "");
+        assert_eq!(old.pane(hidden).unwrap().cwd, m.pane(hidden).unwrap().cwd);
+        assert_eq!(old.session(sid).unwrap().hidden.contains(&hidden), protocol >= 6);
+    }
+    h.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
+fn unknown_ssh_is_not_a_local_command_or_inherited_split_target() {
+    let temp = tempfile::tempdir().unwrap();
+    let ssh = temp.path().join("ssh");
+    std::os::unix::fs::symlink("/bin/cat", &ssh).unwrap();
+    let h = server();
+    let (c, rx) = connect(&h);
+    let Reply::Session(sid, _, pane) = reply(&rx, c.request(Request::CreateSession {
+        name: None, cwd: None, command: Some(vec![ssh.display().to_string()]),
+    })) else { panic!() };
+    let p = h.state.lock().model().pane(pane).unwrap().clone();
+    assert_eq!(p.context.location, PaneLocation::Unknown);
+    let probe = Request::ListDir { pane: 0, path: Some(temp.path().display().to_string()) };
+    assert!(matches!(reply(&rx, c.request(probe)), Reply::Dir(_)));
+    for request in [
+        Request::ListDir { pane, path: Some("/tmp".into()) },
+        Request::ExecPane { pane, generation: p.context.generation.clone(), argv: vec!["pwd".into()], timeout_ms: 1000 },
+        Request::Split { pane, direction: SplitDirection::Right, share: None, cwd: Some("/tmp".into()) },
+        Request::NewSshTab { session: sid, after: None, host: "-V".into() },
+    ] {
+        assert!(matches!(reply(&rx, c.request(request)), Reply::Error(_)));
+    }
+    assert_eq!(h.state.lock().model().panes.len(), 1);
+    let Reply::Pane(other) = reply(&rx, c.request(Request::SplitLocal {
+        pane, direction: SplitDirection::Down, share: None,
+    })) else { panic!() };
+    assert!(h.state.lock().model().pane(other).unwrap().context.is_local());
+    h.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
+fn pane_commands_are_bounded_and_cancelled_on_close_without_stalling_input() {
+    let h = server();
+    let (c, rx) = connect(&h);
+    let Reply::Session(_, _, pane) = reply(&rx, c.request(Request::CreateSession {
+        name: None, cwd: None, command: Some(vec!["/bin/cat".into()]),
+    })) else { panic!() };
+    let context = h.state.lock().model().pane(pane).unwrap().context.clone();
+    let exec = |script: &str, timeout_ms| Request::ExecPane {
+        pane, generation: context.generation.clone(), timeout_ms,
+        argv: vec!["/bin/sh".into(), "-c".into(), script.to_owned()],
+    };
+    let r = reply(&rx, c.request(exec(r"printf '\000a'; printf err >&2; exit 9", 2000)));
+    assert_eq!(r, Reply::Executed { code: 9, stdout: vec![0, 97], stderr: b"err".to_vec() });
+    for (script, timeout, cause) in [
+        ("sleep 10", 25, "timed out"),
+        ("yes", 5000, "exceeded"),
+        ("exit 0", 0, "Invalid"),
+        ("exit 0", 30001, "Invalid"),
+        ("bad\0arg", 100, "Invalid"),
+    ] {
+        let r = reply(&rx, c.request(exec(script, timeout)));
+        assert!(matches!(&r, Reply::Error(e) if e.contains(cause)), "{r:?}");
+    }
+    let id = c.request(exec("sleep 10", 15000));
+    c.send(ClientMsg::Ping { nonce: 41 });
+    wait_for(&rx, "server remained responsive", |m| matches!(m, ServerMsg::Pong { nonce: 41 }).then_some(()));
+    let close = c.request(Request::ClosePane { pane });
+    assert_eq!(reply(&rx, close), Reply::Ok);
+    assert!(matches!(reply(&rx, id), Reply::Error(e) if e.contains("closed")));
+    h.shutdown();
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn shell_cd_without_osc_rotates_target_and_ignores_spoofed_paths() {
+    let h = server();
+    let (c, rx) = connect(&h);
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    let Reply::Session(_, _, pane) = reply(&rx, c.request(Request::CreateSession {
+        name: None, cwd: Some(dir.display().to_string()), command: Some(vec!["/bin/sh".into()]),
+    })) else { panic!() };
+    let before = h.state.lock().model().pane(pane).unwrap().clone();
+    c.send(ClientMsg::Input { pane, data: b"cd /; printf '\\033]7;file://evil/tmp\\007\\033]3008;start=fake;type=remote;targethost=evil\\007'\r".to_vec() });
+    let model = model_where(&rx, "kernel cwd", |m| m.pane(pane).is_some_and(|p| p.cwd == "/"));
+    let after = model.pane(pane).unwrap();
+    assert!(after.context.is_local());
+    assert_ne!(after.context.generation, before.context.generation);
+    let id = c.request(Request::ExecPane {
+        pane, generation: before.context.generation, argv: vec!["pwd".into()], timeout_ms: 1000,
+    });
+    assert!(matches!(reply(&rx, id), Reply::Error(_)));
     h.shutdown();
 }

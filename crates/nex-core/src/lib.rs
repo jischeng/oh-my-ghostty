@@ -20,6 +20,8 @@ pub mod layout;
 pub mod osc;
 pub mod paths;
 pub mod proto;
+#[cfg(unix)]
+pub mod remote;
 pub mod rexid;
 pub mod server;
 pub mod shells;

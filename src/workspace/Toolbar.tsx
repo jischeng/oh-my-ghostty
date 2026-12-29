@@ -10,6 +10,7 @@ import { registerTabTarget, tabDropKey } from "../state/paneDrag";
 import { TitleBar } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import * as A from "../nex/actions";
+import { inspectorOpen, toggleGit } from "../inspector/state";
 import { currentSession, currentTab, paneInfo, sessions } from "../nex/client";
 import type { TabInfo } from "../nex/types";
 import { layoutPanes } from "../nex/types";
@@ -242,6 +243,9 @@ export function Toolbar(props: { position?: "above" | "below" }) {
         </View>
         {/* Rex keeps these plain glyphs; only the pressed one gets its circle. */}
         <View class="flex-row items-center gap-0.5">
+          {settings().gitInspectorEnabled ? (
+            <IconButton variant="toolbar" icon="gitBranch" testID="git-toggle" label={hint("view.toggleGit")} pressed={inspectorOpen()} onPress={toggleGit} />
+          ) : null}
           <IconButton
             variant="toolbar"
             testID="toolbar-activity"

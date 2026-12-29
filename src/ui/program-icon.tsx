@@ -108,8 +108,9 @@ const MATCHERS: [ProgramKind, RegExp][] = [
 
 /** Classifies a pane into a program/agent icon kind from its title, live
  * foreground executable and user name. */
-export function identifyProgram(pane?: Pick<PaneInfo, "name" | "title" | "program">): ProgramKind {
+export function identifyProgram(pane?: Pick<PaneInfo, "name" | "title" | "program"> & Partial<Pick<PaneInfo, "context">>): ProgramKind {
   if (!pane) return "shell";
+  if (typeof pane.context?.location === "object") return "ssh";
   const haystacks = [pane.title, pane.program, pane.name ?? ""];
   for (const [kind, re] of MATCHERS) {
     for (const h of haystacks) {

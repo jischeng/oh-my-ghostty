@@ -45,7 +45,8 @@ test("Cmd-click opens a link, whole where it wraps", async () => {
   // Long enough to cover the middle of the terminal, where the mouse goes.
   // (A plain click opens it too, as the mouse lets go, which headless runs
   // don't report for a terminal.)
-  await app.type(TERMINAL, `clear; s=https; printf "$s://example.com/"; printf 'a%.0s' {1..3000}; printf '。\\n'; sleep 20`);
+  // Build the same URL in fish, zsh and bash without shell-specific expansion.
+  await app.type(TERMINAL, "clear; printf 'https://example.com/%03000d。\\n' 0 | tr 0 a; sleep 20");
   await app.keyboard.press("enter");
   await app.wait(1500);
   await app.drag(TERMINAL, { x: 0, y: 0 });

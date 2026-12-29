@@ -226,7 +226,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
   cleanup(registerTabTarget(dropKey, props.tab.id, () => el));
   const dropLit = () => tabDropKey() === dropKey;
   const summary = computed(() => tabPaneSummary(props.tab));
-  const tooltip = tabIconTooltip(() => tabTooltip(props.tab), summary);
+  const tooltip = tabIconTooltip(() => tabTooltip(props.tab), summary, () => sidebarSide() === "right" ? "left" : "right");
   const activity = () => tabActivity(props.tab);
   const menu = () =>
     Menu.popup([

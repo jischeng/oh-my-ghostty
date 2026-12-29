@@ -83,12 +83,14 @@ function TabPill(props: { tab: TabInfo; index: number; step: number }) {
   cleanup(registerTabTarget(dropKey, props.tab.id, () => el));
   const dropLit = () => tabDropKey() === dropKey;
   const summary = computed(() => tabPaneSummary(props.tab));
-  const tooltip = tabIconTooltip(() => tabTooltip(props.tab), summary);
+  const tooltip = tabIconTooltip(() => tabTooltip(props.tab), summary, () => settings().toolbarLayout === "below" ? "top" : "bottom");
   const active = () => currentTab()?.id === props.tab.id;
   const fill = () => settings().tabsFill;
   const progress = () => tabProgress(props.tab);
   // At 44 pt the 24 pt map, 16 pt close target, inset and rim fit exactly.
   const tiny = () => props.step < 72;
+  // Don't paint a partial letter between the count and Close.
+  const hasTitleRoom = () => props.step >= 100;
   const gap = () => tiny() ? 0 : props.step < 120 ? 4 : 10;
   const title = () => tabTitle(props.tab);
 
@@ -155,7 +157,7 @@ function TabPill(props: { tab: TabInfo; index: number; step: number }) {
       <TabIcon tab={props.tab} active={active()} tabWidth={props.step} />
       <View class="flex-1 flex-row items-center overflow-hidden" style={{ gap: gap() }}>
         {settings().showTabNumbers ? <Text class="text-[11px] text-fg-muted">{props.index + 1}</Text> : null}
-        {tiny() ? <View class="flex-1" /> : (
+        {!hasTitleRoom() ? <View class="flex-1" /> : (
           <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} mainClass={active() || hovered() ? "text-tab-foreground" : "text-tab-foreground-inactive"} />
         )}
         {props.tab.muted ? <Icon name="bellOff" size={12} tone="fg-muted" /> : null}

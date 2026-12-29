@@ -45,6 +45,7 @@ test("Agent tab icons on real split panes", async () => {
   await app.hover("id:sidebar-tab-0");
   await app.waitFor("id:tab-icon-details", { timeout: 4000 });
   await shot("hover");
+  expect(app.layout("id:tab-icon-title")!.y >= 0).toBe(true);
   const left = app.layout("id:sidebar-tab-0 >> id:pane-mark-codex")!;
   const center = app.layout("id:sidebar-tab-0 >> id:pane-mark-claude")!;
   const right = app.layout("id:sidebar-tab-0 >> id:pane-mark-antigravity")!;
@@ -142,6 +143,8 @@ test("A narrow tab keeps the focused mark and counts the panes that cannot fit",
   const tab = app.layout("id:tab-3")!;
   const icons = app.layout("id:tab-3 >> id:tab-icon-summary")!;
   expect(close.clipped || close.x < icons.x + icons.width || close.x + close.width > tab.x + tab.width).toBe(false);
+  expect(app.layout("id:tab-icon-title")!.y >= 0).toBe(true);
+  expect(app.texts("id:tab-3").join("")).toBe("+2");
   await app.screenshot(".nsh/agent-icons-bar-narrow.png");
 }, 60000);
 

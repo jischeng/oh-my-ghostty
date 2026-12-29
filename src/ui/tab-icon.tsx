@@ -1,7 +1,7 @@
 // One tab presentation for both bars, the lifted tab and Settings.
 // Reading the existing split tree never moves or focuses an actual pane.
 import { computed, Text, View } from "nsh";
-import { Tooltip } from "nsh/base";
+import { Tooltip, type Placement } from "nsh/base";
 import { paneInfo, sessions } from "../nex/client";
 import { layoutPanes, type Activity, type Layout, type TabInfo } from "../nex/types";
 import { settings, visibleTabActivity } from "../state/settings";
@@ -116,9 +116,13 @@ export function TabIcon(props: TabIconProps) {
 
 /** Keep a single overlay per tab. Replacing the element on every title or
  * status change restarts the hover delay and can hide busy agents forever. */
-export function tabIconTooltip(title: () => string, summary: () => string | undefined) {
+export function tabIconTooltip(
+  title: () => string,
+  summary: () => string | undefined,
+  placement: () => Placement,
+) {
   return (
-    <Tooltip class="rounded-[6px] border border-panel-border bg-panel px-2 py-1.5 gap-1" style={{ maxWidth: 360 }}>
+    <Tooltip placement={placement()} class="rounded-[6px] border border-panel-border bg-panel px-2 py-1.5 gap-1" style={{ maxWidth: 360 }}>
       <Text testID="tab-icon-title" class="text-[12px] font-medium text-popover-foreground">{title()}</Text>
       {summary() ? <Text testID="tab-icon-details" class="text-[11px] text-popover-foreground">{summary()}</Text> : null}
     </Tooltip>

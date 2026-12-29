@@ -33,7 +33,7 @@ omg-dev test-rust nexd --test remote_reliability_lifecycle restart -- --test-thr
 omg-dev test-rust nexd --test ssh_recovery -- --test-threads=1
 omg-dev test-headless tests/ssh-recovery-input.test.ts
 omg-dev exec cargo build --manifest-path crates/nexd/Cargo.toml
-omg-dev exec python3 -B scripts/cloud/test-recovery.py
+./scripts/cloud/omg-dev isolated-ssh test-recovery
 ```
 
 GTK4 用例从真实窗口写入草稿与队列，重启专用服务，核对原 Shell、确认前零投递和确认后的发送。截图在 `.nsh/recovery/`。该测试不涵盖 Mac 休眠、交互式密钥解锁、真实广域网或远端主机重启。

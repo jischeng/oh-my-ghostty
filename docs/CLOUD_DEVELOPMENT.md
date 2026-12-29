@@ -212,6 +212,9 @@ omg-dev isolated-ssh verify
 omg-dev isolated-ssh test-rust nexd --test remote_reliability_lifecycle
 omg-dev isolated-ssh test-gui tests/remote-reliability-gui.test.tsx
 omg-dev isolated-ssh ssh-omgd-e2e
+./scripts/cloud/omg-dev exec cargo build --manifest-path crates/nexd/Cargo.toml
+./scripts/cloud/omg-dev isolated-ssh test-recovery
+./scripts/cloud/omg-dev isolated-ssh test-gui scripts/cloud/workflow.test.tsx scripts/cloud/port-forwarding.test.tsx
 ```
 
 The [test launcher](../scripts/cloud/isolated-ssh.py) keeps the staged

@@ -13,18 +13,20 @@
 
 ### 1.0.0-alpha.2
 
-2026 年 12 月 29 日。第二轮基于 Cloud `origin/nex/main` 的 `95d60f3`。以下进展对应同一个主应用。当前交付为开发源码，未发布安装包。
+2026 年 12 月 30 日。此并行验收分支从 Cloud `origin/nex/main` 的 `275f975` 起步，整合了下列功能。当前交付为开发源码，未发布安装包。
 
 | 功能 | 本轮完成 | 仍需验证或实现 |
 | --- | --- | --- |
 | [内置扩展](../src/extensions/builtins.tsx) | 统一登记 Inspector、底部面板、命令、快捷键、设置和生命周期。Files 与 Git 共用[只读编辑区](../src/extensions/editor.tsx)。可在 Settings → Plugins → Built-in 独立启停 | 新面板继续使用现有入口，按实际需求扩展 |
-| [Tab Groups](../src/extensions/tab-groups/README.md) | 给侧栏标签加一层可切换的分组，记录各组焦点，支持快捷切回和移动标签 | 只保存本地归属，不更改 Session 和 PTY 生命周期 |
+| [Tab Groups](../src/extensions/tab-groups/README.md) | 给侧栏标签加一层可切换的分组，记录各组焦点，支持快捷切回和移动标签 | 新服务只按相同主机和完整 PTY UUID 集合恢复远端标签归属。仅数字编号相同无法恢复 |
 | [Quick Input](../src/extensions/quick-input/README.md) | 原生多行输入、按 Pane 隔离的草稿和队列、历史搜索、固定、拖高、中文组词保护。协议 10 在写入交互 PTY 前核对目标、代次、前台和密码态 | SSH 缺少可信前台进程组，仅允许手动发送和手动出队。自动出队限明确开启且能通过系统核验的本地 Agent |
-| [Git Inspector](git-inspector.md) | Git、Files 与 Quota 共用右侧面板，拖宽、窄窗覆盖、切换和收起保留终端及分屏。变更与历史 Diff 可展开，Escape 返回 | 继续只读。暂存、提交等写入操作仍需目标复核 |
-| [Files Inspector](../src/extensions/files/README.md) | 跟随当前窗格的已验证目录，支持筛选、子目录搜索和 Git 状态。点击文件进入[原生代码预览](../src/extensions/code-viewer/README.md)。主机或目录变化时关闭旧预览 | 仅读取文件。远端需要受管 SSH 连接 |
-| [Agent Quota](../src/extensions/agent-quota/README.md) | 按目标主机查询 Codex、Claude、Antigravity，只挂载当前服务，支持账号来源、缓存、刷新及断线清空。远端不读取本机报告 | 登录账号在缓存有效期内改变时需要手动刷新。已登录厂商 CLI 的实际数据仍需验收 |
+| [Git Inspector](git-inspector.md) | Git、Files 与 Quota 共用右侧面板，拖宽、窄窗覆盖、切换和收起保留终端及分屏。变更与历史 Diff 可展开，Escape 返回 | 写入时复核窗格、仓库和索引。支持文件或分块暂存、取消暂存、提交和 Amend。AI 草稿只取经用户确认的暂存摘录，真实计费服务待验收 |
+| [Files Inspector](../src/extensions/files/README.md) | 跟随当前窗格的已验证目录，支持筛选、子目录搜索和 Git 状态。点击文件进入[原生代码预览](../src/extensions/code-viewer/README.md)。主机或目录变化时关闭旧预览 | 支持离线 Markdown 预览，保留源码与行号定位。仅读取文件，远端需要受管 SSH 连接 |
+| [Agent Quota](../src/extensions/agent-quota/README.md) | 按目标主机查询 Codex、Claude、Antigravity，只挂载当前服务，支持账号来源、缓存、刷新及断线清空。远端不读取本机报告 | Codex 账号核对、Claude 报告切换及缓存失效已接入。真实登录数据待验收 |
 | [AI Rename](../src/extensions/ai-rename/README.md) | Session、Tab、Pane 使用独立展示名。手动命名优先，显式恢复才清除。默认停用扩展与外部请求。支持命令、设置、受限上下文、冷却、过期结果丢弃 | 需有可识别的 Agent 元数据。未使用真实计费服务 |
-| [远端运行时](remote-runtime.md) | 复用受管 SSH、omgd 和 relay。服务端新增检查式交互输入，保留协议 4–9 的兼容布局。Linux 命令面板可连接受管主机 | [重启恢复](ssh-recovery.md)仅限原 PTY 仍在的受管 SSH 窗格。尚未支持自动安装远端运行时和嵌套 SSH 的受管身份 |
+| [远端运行时](remote-runtime.md) | 复用受管 SSH、omgd 和 relay。服务端支持检查式输入、主动关闭和[回环端口转发](port-forwarding.md)。协议 11 可与版本 4 至 10 协商。Remote Hosts 支持 SSH 主机选择 | [重启恢复](ssh-recovery.md)仅限原 PTY 仍在的受管 SSH 窗格。尚未支持自动安装远端运行时和嵌套 SSH 的受管身份 |
+
+组合验收命令见 [Cloud 开发环境](CLOUD_DEVELOPMENT.md#independent-ssh-capacity-for-parallel-worktrees)。`test-recovery` 覆盖服务重启、标签组、草稿及未发送队列。`workflow.test.tsx` 验证同一 SSH 文件在 Files 中显示工作区内容，而 Git 草稿只使用暂存内容。
 
 ### 如何验收
 

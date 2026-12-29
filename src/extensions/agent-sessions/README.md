@@ -8,7 +8,7 @@
 2. 在 **Settings → Plugins → Built-in → Agent Sessions** 查看默认智能体。内置扩展默认开启，默认适配器为 Codex。选择所需的适配器，在终端里安装并完成该智能体要求的登录。**Copy install command** 只复制命令。
 3. 点工具栏或侧栏下方的星光按钮，或从命令面板选择 **Toggle Agent Sessions**。左上角可以更换智能体。首次点 **Connect** 只连接适配器，草稿留在输入框。查看输入框下方的模式，按需在菜单中切换模型、权限模式等，再点 **Send**。想直接按默认模式发送，可关闭 **Connect before the first message**。
 4. 工具调用可单独展开。连续三次及以上成功的读取、搜索和抓取默认合并为一行。展开含 Diff 的操作可以查看智能体报告的文件快照。设置中的 **Expand tool details by default** 会默认展开工具详情并关闭分组。
-5. 用历史按钮或命令 **Show Agent Session History** 列出此目录下的会话。支持 `session/list` 与 `session/load` 的适配器可以回放和续聊。历史、授权和持久化由适配器管理。换到另一个目录或适配器时，不会展示原目录的会话列表。
+5. 用历史按钮或命令 **Show Agent Session History** 列出此目录下的会话。支持 `session/list` 与 `session/load` 的适配器可以回放和续聊。可以用标题、会话 ID 或日期搜索已加载的记录，多个词用空格隔开。只有一个匹配项时按 Enter 可以打开它，按 Esc 先清空搜索，再返回对话。**Load more** 加载下一页并保留过滤条件。搜索词仅在当前面板中使用，不会传给适配器。历史、授权和持久化由适配器管理。换到另一个目录或适配器时，不会展示原目录的会话列表。
 
 | 智能体 | OMG 直接启动的命令 | 安装与登录 |
 | --- | --- | --- |

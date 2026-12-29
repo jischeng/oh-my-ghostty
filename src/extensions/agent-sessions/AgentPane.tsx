@@ -1,14 +1,14 @@
-import { cleanup, computed, effect, keymap, List, Scroll, signal, Text, untracked, View, type InputRef } from "nsh";
+import { cleanup, computed, effect, keymap, linkedSignal, List, Scroll, signal, Text, untracked, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { focusPane } from "../../nex/actions";
 import { focusedPaneId } from "../../nex/client";
 import { confirmClose, dialogsOpen, editorOpen, find, overlay, windowFocused } from "../../state/ui";
 import { settings } from "../../state/settings";
-import { Button, color, Icon, IconButton, middleTruncate, PopupSelect, Pressable, StatusDot } from "../../ui";
+import { Button, color, Icon, IconButton, middleTruncate, PanelSearch, PopupSelect, Pressable, StatusDot } from "../../ui";
 import { shortPath } from "../../workspace/titles";
 import { AgentMark, ToolDetail, Transcript } from "./Transcript";
-import { caption, isMode, selected, type Permission } from "./model";
+import { caption, filterHistory, isMode, selected, type Permission } from "./model";
 import { agentFor, agents, generating, idle, type Session } from "./session";
 
 const labels = {
@@ -61,16 +61,44 @@ function Welcome(props: { chat: Session; compact: boolean; short: boolean; sugge
   );
 }
 
-function History(props: { chat: Session }) {
+function History(props: { chat: Session; query: string; change: (value: string) => void; focused: boolean }) {
   const chat = props.chat;
+  const items = computed(() => filterHistory(chat.state().history ?? [], props.query));
+  const hasQuery = () => !!props.query.trim();
+  let search: InputRef | undefined;
+  let live = true;
+  cleanup(() => { live = false; });
+  async function more() {
+    await chat.history(true);
+    if (live && props.focused && hasQuery()) search?.focus();
+  }
+  const submit = () => {
+    const results = items();
+    if (hasQuery() && props.focused && results.length === 1 && idle(chat.state().phase)) {
+      void chat.load(results[0]);
+    }
+  };
   return (
     <View class="flex-1 gap-2 py-2" testID="agent-history">
       <View class="flex-row items-center gap-2">
         <Text class="flex-1 text-[13px] font-semibold text-foreground">Sessions in this folder</Text>
         <IconButton icon="close" label="Back to conversation" testID="agent-history-back" onPress={() => chat.closeHistory()} />
       </View>
-      {!chat.state().history?.length ? <Text class="text-[12px] text-fg-secondary">No sessions in this folder.</Text> : null}
-      <List class="flex-1" each={chat.state().history ?? []} keyExtractor={item => item.id} estimatedItemSize={44}>
+      <PanelSearch testID="agent-history-search" ref={r => { search = r; }} placeholder="Search by title, ID or date"
+        value={props.query} autoFocus={props.focused} onChange={props.change} onSubmit={submit}
+        trailing={hasQuery() ? (
+          <View class="flex-row items-center gap-1">
+            <Text testID="agent-history-count" class="text-[11px] text-fg-secondary">{String(items().length)}</Text>
+            <IconButton testID="agent-history-clear" label="Clear search" icon="close" variant="plain"
+              onPress={() => props.change("")} />
+          </View>
+        ) : undefined} />
+      {!items().length ? (
+        <Text testID="agent-history-empty" class="text-[12px] text-fg-secondary">
+          {hasQuery() ? (chat.state().cursor ? "No matches in the loaded sessions." : "No matching session.") : "No sessions in this folder."}
+        </Text>
+      ) : null}
+      <List class="flex-1" each={items()} keyExtractor={item => item.id} estimatedItemSize={44}>
         {(item, i) => (
           <Pressable testID={"agent-resume-" + i()} label={item().title} onPress={() => void chat.load(item())}
             class="flex-row items-center h-11 gap-2 px-2 hover:bg-tab-hover rounded-[7px]">
@@ -81,8 +109,8 @@ function History(props: { chat: Session }) {
           </Pressable>
         )}
       </List>
-      {chat.state().cursor ? <Button label="Load more" variant="quiet" disabled={chat.state().phase === "listing"}
-        onPress={() => void chat.history(true)} /> : null}
+      {chat.state().cursor ? <Button testID="agent-history-more" label="Load more" variant="quiet" disabled={chat.state().phase === "listing"}
+        onPress={() => void more()} /> : null}
     </View>
   );
 }
@@ -190,7 +218,8 @@ export function AgentPane(props: Props) {
   const focused = () => chat.target.pane === focusedPaneId();
   const canFocus = computed(() => focused() && !overlay() && !find() && !editorOpen() && !dialogsOpen() && windowFocused());
   const inputFocused = signal(false);
-  const history = () => state().history !== null;
+  const history = computed(() => state().history !== null);
+  const historyQuery = linkedSignal<string>(() => { history(); provider(); return ""; });
   const ask = () => state().permissions[0];
   const busy = () => !idle(state().phase);
   const locked = () => state().phase === "failed" && !!state().rows.length;
@@ -237,7 +266,8 @@ export function AgentPane(props: Props) {
     }
     cleanup(keymap.bind("escape", () => {
       if (untracked(composing)) return;
-      if (history()) chat.closeHistory();
+      if (history() && historyQuery()) historyQuery.set("");
+      else if (history()) chat.closeHistory();
       else if (state().phase === "working") chat.cancel();
       else props.hide();
     }, { when: "always", overFocused: true }));
@@ -270,7 +300,7 @@ export function AgentPane(props: Props) {
         {!small() ? <IconButton variant="pane" icon="close" label="End agent session" testID="agent-end" onPress={props.end} /> : null}
       </View>
       <View class="flex-1 min-h-0 self-center" style={{ width: "100%", maxWidth: 820, paddingHorizontal: compact() ? 10 : 24, paddingBottom: compact() ? 8 : 16 }}>
-        {short() && ask() ? <View class="flex-1" /> : history() ? <History chat={chat} /> : state().rows.length
+        {short() && ask() ? <View class="flex-1" /> : history() ? <History chat={chat} query={historyQuery()} change={historyQuery.set} focused={canFocus()} /> : state().rows.length
           ? <Transcript chat={chat} />
           : <Welcome chat={chat} compact={compact()} short={short() || !!state().error} suggest={suggest} />}
         {state().error ? (

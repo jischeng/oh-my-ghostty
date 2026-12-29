@@ -156,6 +156,16 @@ pub(super) fn initial(program: &str, command: &[String]) -> PaneContext {
     }
 }
 
+/// Use the same OS path as subsequent foreground polls from the first
+/// frame. A launch path such as /tmp on macOS can be a symlink, and
+/// resolving it later would invalidate a still-current pane target.
+pub(super) fn initial_cwd(context: &PaneContext, pid: Option<u32>, requested: &str) -> String {
+    if !context.is_local() {
+        return String::new();
+    }
+    pid.and_then(process_cwd).unwrap_or_else(|| requested.to_owned())
+}
+
 /// The local PTY master exposes its slave's termios. Shell line editors
 /// also disable echo, but do so in noncanonical mode.
 pub(super) fn local_input(

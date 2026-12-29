@@ -718,6 +718,35 @@ fn launch_name_keeps_a_symlink_name() {
     assert_eq!(name.as_deref(), Some("claude"));
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_symlink_cwd_is_stable_from_the_first_pane_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let physical = dir.path().canonicalize().unwrap();
+    let link = dir.path().join("alias");
+    std::os::unix::fs::symlink(&physical, &link).unwrap();
+    let h = server();
+    let (a, rx) = connect(&h);
+    let id = a.request(Request::CreateSession {
+        name: None,
+        cwd: Some(link.to_str().unwrap().into()),
+        command: Some(vec!["/bin/cat".into()]),
+    });
+    // The server publishes the model before the create reply.
+    let first = model_where(&rx, "initial local pane", |m| !m.panes.is_empty());
+    let Reply::Session(_, _, pane) = reply(&rx, id) else { panic!() };
+    let initial = first.pane(pane).unwrap();
+    assert_eq!(Path::new(&initial.cwd), physical);
+    {
+        let mut state = h.state.lock();
+        state.refresh_foreground_programs();
+        let current = &state.panes[&pane];
+        assert_eq!(current.info.context.generation, initial.context.generation);
+        assert!(current.check_target().is_ok());
+    }
+    h.shutdown();
+}
+
 /// Windows deletes no folder a program works in: closing a pane must end
 /// all of them, not only its shell.
 #[cfg(windows)]

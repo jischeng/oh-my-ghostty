@@ -123,7 +123,7 @@ omg-dev test-rust nexd
 omg-dev test-rust omg-ssh               # isolated omgd inline-viewer test (unsets LD_LIBRARY_PATH)
 
 # Headless NSH behavior tests (matches .github/workflows/ci.yml)
-omg-dev test-headless                   # all 42 headless test files
+omg-dev test-headless                   # all headless test files
 omg-dev test-headless tests/omg-ssh.test.tsx tests/plugins.test.tsx
 
 # Real Linux GTK4 GUI interactive tests & screenshots (Xvfb)
@@ -137,13 +137,10 @@ omg-dev ssh-omgd-e2e                    # real PTY E2E: nexd omg-ssh omg-ssh-tes
 omg-dev ssh-cut 3                       # drops omg-ssh-target network for 3s then reconnects
 
 # Full pre-handoff gate
-omg-dev verify                          # check + test-rust + omg-ssh + 42 headless tests
+omg-dev verify                          # check + test-rust + omg-ssh + headless tests
 
-# Worktree & cache management
-omg-dev wt list
-omg-dev wt start agent-2 nex/git-inspector
-omg-dev wt create agent-6 nex/quick-input
-omg-dev wt clean agent-2
+# Git and caches
+git worktree list
 omg-dev cache-stats
 ```
 
@@ -163,7 +160,7 @@ NSH 0.11.1 natively launches an isolated Xvfb display for `--target linux --head
 1. `01-main.png` — main window with live `zsh` PTY output (`OMG_CLOUD_LINUX_GUI_OK`)
 2. `02-split.png` — side-by-side split pane with pointer hover revealing inactive pane header controls
 3. `03-palette.png` — Command Palette overlay with filter match (`splr` -> Split Pane Right)
-4. `04-settings.png` — OMG `1.0.0-alpha.1` Settings window with OMG icon and navigation sidebar
+4. `04-settings.png` — OMG `1.0.0-alpha.2` Settings window with OMG icon and navigation sidebar
 
 To inspect screenshots on Mac:
 ```sh
@@ -215,23 +212,19 @@ Using `omg-dev` avoids this in two ways:
 
 ## 8. Starting a New Codex Agent Directly on Cloud
 
-1. SSH to Cloud and assign a worktree slot to a topic branch from `origin/nex/main`:
-   ```sh
-   ssh cloud
-   omg-dev wt start agent-1 nex/git-inspector
-   cd /home/chengjisheng/omg-dev/worktrees/agent-1
-   ```
-   (Use `agent-1` through `agent-5` for up to 5 concurrent agents, or `omg-dev wt create agent-6 nex/<topic>` for more.)
+1. On Cloud create a fresh worktree with a unique name. Pre-provisioned slots are optional. Use a direct child of `worktrees/` so the container can select a dedicated Cargo target directory.
 
-2. Launch Codex directly inside that worktree directory (recommend running inside `tmux` or a Rex/OMG remote session):
    ```sh
-   cd /home/chengjisheng/omg-dev/worktrees/agent-1
-   codex
+   cd /home/chengjisheng/omg-dev/repo
+   git fetch --no-tags origin nex/main
+   git worktree add --no-track -b nex/my-topic ../worktrees/my-topic origin/nex/main
    ```
-   For non-interactive / one-shot dispatch from a coordinator:
+
+2. Launch Codex from the worktree.
+
    ```sh
-   cd /home/chengjisheng/omg-dev/worktrees/agent-1
-   codex exec "Read AGENTS.md, docs/omg-1.x.md, and docs/CLOUD_DEVELOPMENT.md first. Implement <task> on branch nex/<topic>. Run omg-dev verify (and omg-dev gui-smoke / omg-dev ssh-omgd-e2e as applicable), commit locally, and git push origin HEAD. Never push to GitHub."
+   cd /home/chengjisheng/omg-dev/worktrees/my-topic
+   codex
    ```
 
 3. Codex automatically reads `AGENTS.md` in the worktree root and runs all checks/builds/tests via `omg-dev`.
@@ -256,7 +249,9 @@ git remote add cloud-omg ssh://cloud/home/chengjisheng/omg-dev/origin.git
 git push --no-tags cloud-omg refs/heads/nex/<topic>:refs/heads/nex/<topic>
 
 # On Cloud:
-omg-dev wt start agent-2 nex/<topic> origin/nex/<topic>
+cd /home/chengjisheng/omg-dev/repo
+git fetch --no-tags origin
+git worktree add --track -b nex/my-topic ../worktrees/my-topic origin/nex/my-topic
 ```
 
 ### Pulling a Cloud-Verified Branch to Mac for macOS Acceptance & Release

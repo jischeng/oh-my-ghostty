@@ -17,14 +17,16 @@ All routine development, compilation, unit/integration testing, headless UI test
 ### Workspace & Branch Rules
 
 - Cloud environment root: `/home/chengjisheng/omg-dev`
-- Work exclusively inside your assigned Git worktree under `/home/chengjisheng/omg-dev/worktrees/<slot>` (pre-provisioned slots: `agent-1` through `agent-5`, or create a new one with `omg-dev wt create <name> nex/<topic>`).
-- Start every feature/fix from `origin/nex/main` on a topic branch `nex/<topic>`:
+- Use native Git to manage topic branches and worktrees. Create an isolated directory with a unique name under `/home/chengjisheng/omg-dev/worktrees/`. Pre-provisioned slots are optional. Use `omg-dev` for the environment, builds and tests.
+- Start from the latest Cloud `origin/nex/main`. For example, from the primary clone:
   ```sh
-  omg-dev wt start agent-1 nex/<topic>
+  git fetch --no-tags origin nex/main
+  git worktree add --no-track -b nex/my-topic ../worktrees/my-topic origin/nex/main
+  cd ../worktrees/my-topic
   ```
 - Cloud's `origin` remote is the local bare hub `/home/chengjisheng/omg-dev/origin.git` (safe for sharing commits across worktrees and syncing to Mac). `nex-upstream` push is `DISABLED`.
 - **Never push to GitHub** without explicit user authorization.
-- Never disturb sibling worktrees or uncommitted changes in other slots.
+- Never disturb sibling worktrees or uncommitted changes in other worktrees.
 
 ## Standard Commands (`omg-dev`)
 
@@ -39,7 +41,7 @@ All routine development, compilation, unit/integration testing, headless UI test
 | All Rust unit & integration tests | `omg-dev test-rust` |
 | Targeted Rust crate test | `omg-dev test-rust nex-core` / `nex-native` / `nexd` |
 | Isolated `omgd` inline-viewer integration test | `omg-dev test-rust omg-ssh` |
-| Full headless NSH test suite (42 files) | `omg-dev test-headless` |
+| Full headless NSH test suite (all suites) | `omg-dev test-headless` |
 | Targeted headless test file(s) | `omg-dev test-headless tests/omg-ssh.test.tsx` |
 | Real Linux GTK4 GUI interactive tests (Xvfb) | `omg-dev test-gui` (or pass specific test files) |
 | Real Linux GTK4 GUI smoke + 4 PNG screenshots | `omg-dev gui-smoke` |

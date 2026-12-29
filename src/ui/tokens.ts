@@ -8,7 +8,7 @@
 import { platform, token, type Tokens } from "nsh";
 import { settings } from "../state/settings";
 import { appearance } from "../state/appearance";
-import { glassOn } from "./glass";
+import { glassOn, translucent } from "./glass";
 
 /** Every colour role the app draws with (theme.json). */
 export type ColorToken = keyof Tokens;
@@ -34,6 +34,15 @@ export const radius = {
   /** Capsules: buttons, tabs, toggles, segmented controls. */
   full: 999,
 } as const;
+
+/** List selection is a wash over the surface. Reserve the accent for
+ * focus, drag destinations and status. */
+export function rowFill(selected: boolean, hovered = false) {
+  const dark = appearance() === "dark";
+  return selected
+    ? translucent(color("foreground"), dark ? 0.12 : 0.085)
+    : hovered ? translucent(color("foreground"), dark ? 0.06 : 0.045) : "transparent";
+}
 
 /** Rex's spacing scale. */
 export const space = { 0: 0, 0.5: 2, 1: 4, 1.5: 6, 2: 8, 2.5: 10, 3: 12, 3.5: 14, 4: 16, 5: 20, 6: 24, 7: 28 } as const;

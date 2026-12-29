@@ -1,26 +1,28 @@
 import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { bottomPanels, builtins, enabled, panels, selectedPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
 import { bottomPanelFocused, editorOpen } from "../state/ui";
-import { IconButton, Segmented, size } from "../ui";
+import { Icon, IconButton, InspectorGrip, InspectorTabs, size } from "../ui";
 import { EditorHost } from "../extensions/editor";
 import { settings, setSetting } from "../state/settings";
 import { beginInspectorResize, defaultInspectorWidth, endInspectorResize, inspectorWidth, moveInspectorResize, setInspectorVisible, toggleInspector } from "./state";
 
 /** One Inspector toggle follows the last choice. Commands can still
  * select Git or Quota directly while another panel is already open. */
-export function ExtensionButtons(props: { hint: (id: string) => string }) {
+export function ExtensionButtons(props: { hint: (id: string) => string; above?: boolean; right?: boolean }) {
   const preferred = computed(() => selectedPanel() ?? panels()[0]);
   return (
     <>
       {bottomPanels.map(ext => (
         <If when={enabled(ext)}>
           <IconButton variant="toolbar" icon={ext.bottom!.icon} testID={`${ext.id}-toggle`} label={props.hint(ext.bottom!.command)}
+            hintSide={props.above ? "bottom" : "top"} hintAlign={props.right ? "end" : "start"}
             disabled={editorOpen()} pressed={ext.bottom!.visible()} onPress={ext.bottom!.toggle} />
         </If>
       ))}
       <If when={preferred()}>
         {ext => (
           <IconButton variant="toolbar" focusable={!bottomPanelFocused()} icon={ext().inspector!.icon} testID={`${ext().id}-toggle`}
+            hintSide={props.above ? "bottom" : "top"} hintAlign={props.right ? "end" : "start"}
             label={props.hint(ext().inspector!.command)} pressed={!!visiblePanel()} onPress={() => toggleInspector(ext().id)} />
         )}
       </If>
@@ -29,17 +31,20 @@ export function ExtensionButtons(props: { hint: (id: string) => string }) {
 }
 
 function InspectorHeader() {
-  const options = computed(() => panels().map(p => ({ value: p.id, label: p.inspector!.label })));
+  const options = computed(() => panels().map(p => ({ value: p.id, label: p.inspector!.label, icon: p.inspector!.icon })));
   return (
-    <View class="h-10 flex-row items-center pl-3 pr-2 gap-2">
+    <View class="h-10 flex-row items-center px-2 gap-1 border-b border-separator">
       {options().length > 1 ? (
-        <Segmented label="Inspector" testID="inspector-tabs" value={settings().inspectorTab}
+        <InspectorTabs label="Inspector" testID="inspector-tabs" value={settings().inspectorTab} preserveFocus={bottomPanelFocused()}
           options={options()} onChange={id => setSetting("inspectorTab", id)} />
       ) : (
-        <Text class="text-[13px] font-semibold text-foreground">{selectedPanel()?.inspector?.label}</Text>
+        <View class="pl-1 flex-row items-center gap-1.5">
+          <Icon name={selectedPanel()?.inspector?.icon ?? "sidebarRight"} size={14} tone="fg-secondary" />
+          <Text class="text-[13px] font-semibold text-foreground">{selectedPanel()?.inspector?.label}</Text>
+        </View>
       )}
       <View class="flex-1" />
-      <IconButton testID={`${settings().inspectorTab}-close`} focusable={!bottomPanelFocused()} icon="close" label="Close Inspector"
+      <IconButton testID={`${settings().inspectorTab}-close`} variant="pane" hintSide="bottom" hintAlign="end" focusable={!bottomPanelFocused()} icon="close" label="Close Inspector"
         onPress={() => setInspectorVisible(false)} />
     </View>
   );
@@ -61,6 +66,7 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
   const overlay = computed(() => room() < 600);
   const maxWidth = () => Math.max(0, room() - (overlay() ? 0 : 320));
   const width = computed(() => Math.min(inspectorWidth(), maxWidth()));
+  const compact = computed(() => settings().paneStyle === "compact");
   cleanup(() => endInspectorResize(undefined, true));
   return (
     <View
@@ -78,33 +84,41 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
           ))}
         </View>
       </View>
-      {visiblePanel() ? (
+      <If when={!!visiblePanel()}>
         <View
           testID="inspector"
-          class={`overflow-hidden bg-chrome border-l border-pane-border ${overlay() ? "absolute right-0" : ""}`}
-          style={{ width: width(), top: overlay() ? top() : undefined, bottom: overlay() ? bottomHeight() : undefined }}
+          class={`overflow-hidden ${overlay() ? "absolute right-0" : ""}`}
+          style={{
+            width: width(), top: overlay() ? top() : undefined, bottom: overlay() ? bottomHeight() : undefined,
+            paddingLeft: compact() || overlay() ? 0 : size.paneInset,
+          }}
         >
-          <InspectorHeader />
-          {/* Keep the provider mounted while the composer grows. A very
-              short overlay can scroll its controls below the fixed header. */}
-          <Scroll class="flex-1" onLayout={e => bodyHeight.set(e.bounds.size.height)}>
-            <View style={{ height: Math.max(bodyHeight(), 210) }}>
-              {builtins.filter(ext => ext.inspector).map(ext => (
-                <If when={visiblePanel() === ext}>{() => ext.inspector!.render()}</If>
-              ))}
-            </View>
-          </Scroll>
+          <View testID="inspector-surface"
+            class={`flex-1 overflow-hidden bg-sidebar border-pane-border ${compact() ? "border-l" : "border rounded-(--radius-pane)"}`}>
+            <InspectorHeader />
+            {/* Keep the provider mounted while the composer grows. A very
+                short overlay can scroll its controls below the fixed header. */}
+            <Scroll class="flex-1" onLayout={e => bodyHeight.set(e.bounds.size.height)}>
+              <View style={{ height: Math.max(bodyHeight(), 210) }}>
+                {builtins.filter(ext => ext.inspector).map(ext => (
+                  <If when={visiblePanel() === ext}>{() => ext.inspector!.render()}</If>
+                ))}
+              </View>
+            </Scroll>
+          </View>
           <View
             testID="inspector-resize"
             focusable={false}
-            class="absolute top-0 bottom-0 left-0 w-[5px] hover:bg-primary"
+            class="group absolute top-0 bottom-0 left-0 w-2 items-center justify-center"
             style={{ cursor: "col-resize" }}
             onPressDown={(e) => beginInspectorResize(e.pagePosition.x, width(), maxWidth())}
             onPanEnd={(e) => endInspectorResize(e.translation.x, e.cancelled)}
             onPress={(e) => { if (e.clickCount === 2) setSetting("inspectorWidth", defaultInspectorWidth); }}
-          />
+          >
+            <InspectorGrip testID="inspector-grip" />
+          </View>
         </View>
-      ) : null}
+      </If>
       <EditorHost top={top()} />
     </View>
   );

@@ -7,15 +7,15 @@
 // - Fixed-box refresh slot so idle <-> refreshing <-> hidden never shifts layout.
 
 import { Text, View, type FontVariantName } from "nsh";
-import { Tooltip } from "nsh/base";
 import {
   Button,
   color,
   colorTransition,
   Icon,
-  IconButton,
+  InspectorRefresh as QuotaFixedRefreshSlot,
   middleTruncate,
   ProgramGlyph,
+  tooltip as quotaTooltip,
   translucent,
   type ColorToken,
   type IconTone,
@@ -43,7 +43,6 @@ export const TABULAR_NUMS_STYLE: { fontVariant: FontVariantName[] } = {
   fontVariant: ["tabular-nums"],
 };
 
-export const FIXED_REFRESH_SLOT_SIZE = 24;
 
 export function toneColorToken(tone: AgentQuotaTone): ColorToken {
   switch (tone) {
@@ -86,15 +85,7 @@ export function providerProgramKind(provider: AgentQuotaProviderId): ProgramKind
   }
 }
 
-/** Token-styled tooltip bubble for Views and Texts (never bare strings). */
-export function quotaTooltip(text: string | null | undefined) {
-  if (!text) return undefined;
-  return (
-    <Tooltip class="rounded-[6px] border border-panel-border bg-panel px-2 py-1">
-      <Text class="text-[11px] text-popover-foreground">{text}</Text>
-    </Tooltip>
-  );
-}
+export { quotaTooltip };
 
 export function shouldHideRefreshAction(snapshot: Pick<AgentQuotaSnapshot, "availability">): boolean {
   return (
@@ -322,75 +313,9 @@ export function QuotaProvenanceBadge(props: QuotaProvenanceBadgeProps) {
   );
 }
 
-/**
- * Fixed 24x24 refresh slot so idle, refreshing, and hidden states always occupy
- * identical bounding geometry (zero layout shift).
- */
-export interface QuotaFixedRefreshSlotProps {
-  isRefreshing?: boolean;
-  hidden?: boolean;
-  disabled?: boolean;
-  label: string;
-  onPress?: () => void;
-  testID?: string;
-  buttonTestID?: string;
-}
-
-export function QuotaFixedRefreshSlot(props: QuotaFixedRefreshSlotProps) {
-  return (
-    <View
-      testID={props.testID}
-      class="items-center justify-center shrink-0"
-      style={{
-        width: FIXED_REFRESH_SLOT_SIZE,
-        height: FIXED_REFRESH_SLOT_SIZE,
-        flexShrink: 0,
-      }}
-    >
-      <If when={!props.hidden}>
-        <If
-          when={props.isRefreshing}
-          else={
-            <IconButton
-              testID={props.buttonTestID ?? (props.testID ? `${props.testID}-btn` : undefined)}
-              variant="pane"
-              icon="refresh"
-              size={13}
-              label={props.label}
-              disabled={props.disabled || !props.onPress}
-              onPress={props.onPress}
-            />
-          }
-        >
-          <View
-            testID={props.testID ? `${props.testID}-spinner` : undefined}
-            role="status"
-            accessibilityLabel={`Refreshing: ${props.label}`}
-            accessibilityState={{ busy: true }}
-            class="items-center justify-center"
-            style={{
-              width: FIXED_REFRESH_SLOT_SIZE,
-              height: FIXED_REFRESH_SLOT_SIZE,
-            }}
-          >
-            <View
-              style={{
-                width: 13,
-                height: 13,
-                animationName: "spin",
-                animationDuration: 900,
-                animationTimingFunction: "linear",
-                animationIterationCount: "infinite",
-              }}
-            >
-              <Icon name="spinner" size={13} tone="status-working" />
-            </View>
-          </View>
-        </If>
-      </If>
-    </View>
-  );
-}
+// Keep the extension's public entry point while sharing the native action.
+export { QuotaFixedRefreshSlot };
+export type { InspectorRefreshProps as QuotaFixedRefreshSlotProps } from "../../../ui/inspector";
 
 /** Compact inline status, setup, disconnect, or non-destructive warning hint. */
 export interface QuotaStatusHintProps {
@@ -620,6 +545,7 @@ export function QuotaUnavailableBody(props: QuotaUnavailableBodyProps) {
 
 /** Single quota window row with responsive narrow stacking and tabular numerals. */
 export interface QuotaWindowRowProps {
+  inspector?: boolean;
   window: AgentQuotaWindow;
   nowMs: number;
   narrow?: boolean;
@@ -646,6 +572,55 @@ export function QuotaWindowRow(props: QuotaWindowRowProps) {
     if (rolledOver()) return "Reset window elapsed — refresh to update";
     return undefined;
   };
+
+  // The inspector has room for a clear numeric column. The detail dialog
+  // keeps its dense rows for comparing several providers at once.
+  if (props.inspector) {
+    const value = () => (
+      <Text testID={props.testID ? `${props.testID}-usage` : undefined}
+        class="text-[16px] font-semibold text-foreground shrink-0" style={TABULAR_NUMS_STYLE}>
+        {usageLabel()}
+      </Text>
+    );
+    const label = () => (
+      <Text testID={props.testID ? `${props.testID}-label` : undefined}
+        class="text-[13px] font-medium text-foreground line-clamp-1 flex-1"
+        tooltip={quotaTooltip(props.window.label, "bottom", "end")}>
+        {props.window.label}
+      </Text>
+    );
+    const reset = () => (
+      <If when={countdown()} else={rolledOver() ? (
+        <Text class="text-[11px] text-status-blocked">Reset time passed</Text>
+      ) : null}>
+        {(cd) => (
+          <Text testID={props.testID ? `${props.testID}-countdown` : undefined}
+            class="text-[11px] text-fg-secondary line-clamp-1" style={TABULAR_NUMS_STYLE}
+            tooltip={quotaTooltip(resetTooltip(), "bottom", "end")}>
+            {`Resets in ${cd()}`}
+          </Text>
+        )}
+      </If>
+    );
+    return (
+      <View testID={props.testID} class="w-full min-w-0 gap-1.5">
+        <View class="flex-row items-baseline gap-2">
+          {label()}
+          {!props.narrow ? value() : null}
+        </View>
+        {props.narrow ? (
+          <View class="flex-row items-baseline justify-between gap-1">
+            {value()}
+            {reset()}
+          </View>
+        ) : null}
+        <QuotaBar testID={props.testID ? `${props.testID}-bar` : undefined}
+          height={5} remainingPercent={props.window.remainingPercent} tone={props.window.tone}
+          isEnabled={props.window.isEnabled} label={`${props.window.label}: ${usageLabel()}`} />
+        {!props.narrow ? reset() : null}
+      </View>
+    );
+  }
 
   return (
     <View testID={props.testID} class="w-full min-w-0 gap-1">

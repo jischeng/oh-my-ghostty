@@ -3,11 +3,12 @@
 // headers and popovers, and link buttons.
 
 import { Text, type JSX } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { Button as BaseButton, type Align, type Placement } from "nsh/base";
 import { Icon, type IconTone } from "./icon";
 import type { IconName } from "./icons";
 import { colorTransition } from "./tokens";
 import { glassOn } from "./glass";
+import { tooltip } from "./tooltip";
 
 /** Hover and press fills: the solid tokens in Classic; under Glass a
  * see-through wash of the foreground, so the glass shows through them. */
@@ -79,7 +80,7 @@ export function Button(props: {
       accessibilityLabel={props.label}
       disabled={props.disabled}
       onPress={props.onPress}
-      tooltip={props.tooltip}
+      tooltip={tooltip(props.tooltip)}
       class={`flex-row items-center justify-center gap-1.5 ${s().shape} ${s().h} ${props.variant === "link" ? "" : s().px} ${v().box} ${
         props.disabled ? "opacity-45" : ""
       } ${props.grow ? "flex-1" : ""} focus-visible:outline-2 focus-visible:outline-ring`}
@@ -124,6 +125,9 @@ const ICON_VARIANT: Record<IconButtonVariant, { box: string; live: string; size:
 export function IconButton(props: {
   icon: IconName;
   label: string;
+  tooltip?: string;
+  hintSide?: Placement;
+  hintAlign?: Align;
   onPress?: () => void;
   variant?: IconButtonVariant;
   /** A pointer-only control can preserve the current text insertion point. */
@@ -143,7 +147,7 @@ export function IconButton(props: {
     <BaseButton
       testID={props.testID}
       accessibilityLabel={props.label}
-      tooltip={props.disabled ? undefined : props.label}
+      tooltip={props.disabled ? undefined : tooltip(props.tooltip ?? props.label, props.hintSide, props.hintAlign)}
       disabled={props.disabled}
       selected={props.pressed}
       focusable={props.focusable}
@@ -161,11 +165,12 @@ export function IconButton(props: {
 }
 
 /** A capsule that holds other content and presses (pills, chips). */
-export function Pressable(props: { children?: JSX.Element; onPress?: () => void; class?: string; label: string; testID?: string; selected?: boolean }) {
+export function Pressable(props: { children?: JSX.Element; onPress?: () => void; class?: string; label: string; tooltip?: string; hintAlign?: Align; testID?: string; selected?: boolean }) {
   return (
     <BaseButton
       testID={props.testID}
       accessibilityLabel={props.label}
+      tooltip={tooltip(props.tooltip, "top", props.hintAlign)}
       selected={props.selected}
       onPress={props.onPress}
       class={props.class}

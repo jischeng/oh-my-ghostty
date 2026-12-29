@@ -8,6 +8,7 @@ import { Button as BaseButton, ColorArea, ColorField, ColorPicker, ColorSlider, 
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { colorTransition, shadow } from "./tokens";
+import { tooltip } from "./tooltip";
 
 export function ColorSwatchButton(props: {
   /** What the colour is (Background, Red): the caption and its name for screen readers. */
@@ -37,7 +38,7 @@ export function ColorSwatchButton(props: {
           <BaseButton
             testID={props.testID}
             accessibilityLabel={`${name()} ${props.value.toUpperCase()}`}
-            tooltip={name()}
+            tooltip={tooltip(name())}
             class="h-[42px] rounded-[5px] border border-field-border overflow-hidden focus-visible:outline-2 focus-visible:outline-ring"
             style={colorTransition()}
           >

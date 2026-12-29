@@ -338,6 +338,7 @@ impl State {
                 }
                 // The pane owns the directory. The observer must not keep
                 // it alive while sleeping or when the server shuts down.
+                let restoring = viewer.attach_only;
                 let weak_viewer = Arc::downgrade(&viewer);
                 drop(viewer);
                 let mut connected_once = false;
@@ -369,15 +370,25 @@ impl State {
                             state => state,
                         };
                         connected_once |= state == ConnectionState::Ready;
+                        let was_recoverable = p.recoverable;
+                        match state {
+                            ConnectionState::Ready => p.recoverable = true,
+                            ConnectionState::SessionGone => p.recoverable = false,
+                            _ => {}
+                        }
+                        if was_recoverable != p.recoverable
+                            && let Some(store) = &mut st.recovery
+                        {
+                            store.dirty = true;
+                        }
                         if p.attachment != view.attachment || p.info.context.state != state {
                             // Before the first snapshot, OpenSSH may own the cooked
                             // TTY for authentication. After a loss discard input.
-                            p.input.transition(matches!(
-                                state,
-                                ConnectionState::Ready
-                                    | ConnectionState::Connecting
-                                    | ConnectionState::SessionGone
-                            ));
+                            // An automatic attach never sends keystrokes to a
+                            // missing session's Enter-to-recreate prompt.
+                            let accepts = state == ConnectionState::Ready
+                                || (!restoring && matches!(state, ConnectionState::Connecting | ConnectionState::SessionGone));
+                            p.input.transition(accepts);
                         }
                         if p.attachment != view.attachment
                             || p.info.context.state != state

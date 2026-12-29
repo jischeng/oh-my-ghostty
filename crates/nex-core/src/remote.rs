@@ -47,7 +47,7 @@ impl Config {
     }
 }
 
-fn destination(text: &str) -> bool {
+pub(crate) fn destination(text: &str) -> bool {
     let mut parts = text.split('@');
     let name = |s: &str| {
         !s.is_empty()
@@ -101,6 +101,7 @@ pub(crate) struct Viewer {
     token: String,
     host: String,
     session: String,
+    pub(crate) attach_only: bool,
     cwd: Option<String>,
     helper: PathBuf,
 }
@@ -120,6 +121,27 @@ impl Viewer {
         cwd: Option<String>,
         local: &Path,
     ) -> io::Result<Self> {
+        Self::prepare(config, host, cwd, local, None)
+    }
+
+    /// A missing old PTY must never turn into a fresh shell.
+    pub(crate) fn attach(
+        config: &Config,
+        host: String,
+        session: String,
+        local: &Path,
+    ) -> io::Result<Self> {
+        Self::prepare(config, host, None, local, Some(session))
+    }
+
+    fn prepare(
+        config: &Config,
+        host: String,
+        cwd: Option<String>,
+        local: &Path,
+        existing: Option<String>,
+    ) -> io::Result<Self> {
+        let attach_only = existing.is_some();
         if !destination(&host) || cwd.as_deref().is_some_and(|p| !valid_cwd(p)) {
             return Err(io::Error::other("invalid OMG SSH target"));
         }
@@ -132,7 +154,8 @@ impl Viewer {
         {
             return Err(io::Error::other("invalid OMG runtime revision"));
         }
-        let mut args = vec!["-T".to_owned(), "-o".to_owned(), "BatchMode=no".to_owned()];
+        let batch = if attach_only { "BatchMode=yes" } else { "BatchMode=no" };
+        let mut args = vec!["-T".to_owned(), "-o".to_owned(), batch.to_owned()];
         if let Some(path) = &config.ssh_config {
             if !path.is_absolute() || !path.is_file() {
                 return Err(io::Error::other(
@@ -165,7 +188,8 @@ impl Viewer {
             dir,
             token: crate::server::random_token(),
             host,
-            session: crate::server::random_uuid(),
+            session: existing.unwrap_or_else(crate::server::random_uuid),
+            attach_only,
             cwd,
             helper: bundle.join("omgd"),
         };
@@ -268,7 +292,7 @@ impl Viewer {
             json!({
                 "helper": self.helper, "configuration": dir.join("connection.json"),
                 "socket": self.socket(),
-                "open": {"id": self.session, "policy": {}, "create": true, "inline_viewer": true, "cwd": self.cwd},
+                "open": {"id": self.session, "policy": {}, "create": !self.attach_only, "inline_viewer": true, "cwd": self.cwd},
                 "context": {"connection_id": self.connection_id(), "target": self.host, "local_cwd": local,
                             "active_record": self.record()}
             }),

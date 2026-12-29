@@ -33,6 +33,8 @@ use crate::proto::*;
 
 mod context;
 mod execution;
+#[cfg(unix)]
+mod recovery;
 mod submission;
 use context::PaneInput;
 
@@ -244,6 +246,8 @@ struct Pane {
     viewer: Option<Arc<crate::remote::Viewer>>,
     #[cfg(unix)]
     attachment: Option<u64>,
+    #[cfg(unix)]
+    recoverable: bool,
     /// When the running shell command started (OSC 133 B/C).
     command_started: Option<Instant>,
     /// The records OSC 7501 reports leave, and the brief they derive.
@@ -304,6 +308,8 @@ pub struct State {
     /// report one after its pane has closed. Oldest first, bounded.
     exit_codes: std::collections::VecDeque<(PaneId, i32)>,
     executions: usize,
+    #[cfg(unix)]
+    recovery: Option<recovery::Store>,
 }
 
 impl State {
@@ -314,6 +320,10 @@ impl State {
 
     fn touch(&mut self) {
         self.dirty = true;
+        #[cfg(unix)]
+        if let Some(store) = &mut self.recovery {
+            store.dirty = true;
+        }
     }
 
     fn remember_exit(&mut self, pane: PaneId, code: i32) {
@@ -409,6 +419,8 @@ impl State {
         if !self.dirty {
             return;
         }
+        #[cfg(unix)]
+        self.checkpoint();
         self.dirty = false;
         self.version += 1;
         let model = self.model();
@@ -448,24 +460,30 @@ impl State {
 
     fn launch(&mut self, cwd: Option<String>, command: Option<Vec<String>>, ssh: Option<(String, Option<String>)>) -> Result<PaneId, String> {
         let id = self.id();
-        let command = command
-            .filter(|c| !c.is_empty())
-            .or_else(|| self.chosen_shell.clone())
-            .or_else(|| self.config.shell.clone())
-            .unwrap_or_else(default_shell);
-        let cwd = cwd
-            .filter(|c| Path::new(c).is_dir())
-            .unwrap_or_else(home_dir);
-        // The outer PTY always starts in a local directory. Only omgd sees
-        // an inherited SSH directory, even if that path also exists here.
+        let cwd = cwd.filter(|c| Path::new(c).is_dir()).unwrap_or_else(home_dir);
         #[cfg(not(unix))]
         if ssh.is_some() {
             return Err("OMG SSH requires a Unix session server".into());
         }
         #[cfg(unix)]
-        let viewer = ssh.map(|(host, remote_cwd)| {
-            crate::remote::Viewer::new(&self.config.remote, host, remote_cwd, Path::new(&cwd)).map(Arc::new)
+        let viewer = ssh.map(|(host, dir)| {
+            crate::remote::Viewer::new(&self.config.remote, host, dir, Path::new(&cwd))
         }).transpose().map_err(|e| e.to_string())?;
+        self.launch_pty(id, cwd, command, #[cfg(unix)] viewer)
+    }
+
+    fn launch_pty(
+        &mut self, id: PaneId, cwd: String, command: Option<Vec<String>>,
+        #[cfg(unix)] viewer: Option<crate::remote::Viewer>,
+    ) -> Result<PaneId, String> {
+        let command = command
+            .filter(|c| !c.is_empty())
+            .or_else(|| self.chosen_shell.clone())
+            .or_else(|| self.config.shell.clone())
+            .unwrap_or_else(default_shell);
+        // The outer PTY always starts locally. Only omgd sees a remote cwd.
+        #[cfg(unix)]
+        let viewer = viewer.map(Arc::new);
         #[cfg(unix)]
         let command = match &viewer {
             Some(viewer) => viewer.command().map_err(|e| e.to_string())?,
@@ -522,6 +540,12 @@ impl State {
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
 
         let input_tx = PaneInput::start(id, writer)?;
+        #[cfg(unix)]
+        let restoring = viewer.as_ref().is_some_and(|v| v.attach_only);
+        #[cfg(unix)]
+        if restoring {
+            input_tx.transition(false);
+        }
         let (emu_tx, emu_rx) = channel::<EmuCmd>();
         let (drained_tx, drained_rx) = channel::<()>();
 
@@ -578,6 +602,8 @@ impl State {
                 viewer: viewer.clone(),
                 #[cfg(unix)]
                 attachment: None,
+                #[cfg(unix)]
+                recoverable: restoring,
                 command_started: None,
                 status: StatusStore::new(),
                 keep_open: false,
@@ -1668,12 +1694,20 @@ fn pane_exited(state: &Arc<Mutex<State>>, pane: PaneId, code: i32) {
     // Ended either way: its process was reaped, and closing it must not
     // signal the process ID it had.
     let keep_open = st.panes.get_mut(&pane).is_some_and(|p| {
+        #[cfg(unix)]
+        let failed_attach = p.info.context.state != ConnectionState::Ready
+            && p.recoverable && p.viewer.as_ref().is_some_and(|v| v.attach_only);
         p.info.exited = Some(code);
         p.info.foreground_pid = None;
         p.info.password_input = None;
         p.info.program_status = None;
         p.info.context.state = ConnectionState::Disconnected;
         p.info.context.generation = random_token();
+        #[cfg(unix)]
+        if code != 0 && failed_attach {
+            // A failed reattach is not permission to forget the remote job.
+            p.keep_open = true;
+        }
         p.keep_open
     });
     if keep_open {
@@ -1712,6 +1746,11 @@ impl ServerHandle {
         self.stop.store(true, Ordering::SeqCst);
         let mut st = self.state.lock();
         st.stopping = true;
+        #[cfg(unix)]
+        let recovery = {
+            st.checkpoint();
+            st.recovery.take()
+        };
         for p in st.panes.values_mut() {
             p.stop();
         }
@@ -1724,6 +1763,9 @@ impl ServerHandle {
         for path in &self.rex_sockets {
             let _ = std::fs::remove_file(path);
         }
+        drop(st);
+        #[cfg(unix)]
+        drop(recovery); // Drain the last checkpoint outside the server lock.
         // Wake the accept loop.
         let _ = TcpStream::connect(&self.endpoint.address);
     }
@@ -2003,6 +2045,8 @@ pub fn start(mut config: ServerConfig) -> io::Result<ServerHandle> {
     info.default_shell = chosen_shell.clone().or_else(|| config.shell.clone()).unwrap_or_else(default_shell).join(" ");
     let initial = config.initial_session;
     let publish = config.publish_endpoint;
+    #[cfg(unix)]
+    let recovery = if publish { recovery::Store::open(&paths::home())? } else { None };
     let state = Arc::new(Mutex::new(State {
         next_id: 0,
         version: 0,
@@ -2020,9 +2064,16 @@ pub fn start(mut config: ServerConfig) -> io::Result<ServerHandle> {
         rex_server: None,
         exit_codes: std::collections::VecDeque::new(),
         executions: 0,
+        #[cfg(unix)]
+        recovery: None,
     }));
     state.lock().weak = Some(Arc::downgrade(&state));
     let stop = Arc::new(AtomicBool::new(false));
+    // Reserve the restored ids before either listener can accept a command.
+    #[cfg(unix)]
+    if let Some((store, workspace)) = recovery {
+        state.lock().restore_ssh(store, workspace);
+    }
     let rex_started = match rex::start(&state, &rex_listen, rex_allow_anonymous, stop.clone()) {
         Ok(started) => started,
         // The default socket is a convenience: a server still starts
@@ -2039,7 +2090,9 @@ pub fn start(mut config: ServerConfig) -> io::Result<ServerHandle> {
         None => e.clone(),
     });
     // After the Rex listener, so the first panes get `REX_SERVER` too.
-    if initial {
+    #[cfg(unix)]
+    let initial = initial && !state.lock().has_deferred_ssh();
+    if initial && state.lock().sessions.is_empty() {
         let mut st = state.lock();
         if let Err(e) = st.create_session(None, None, None) {
             log::warn!("first session: {e}");
@@ -2213,10 +2266,20 @@ fn serve_client(state: Arc<Mutex<State>>, stream: TcpStream) {
                 }
             }
             ClientMsg::Request { id, request } => {
+                #[cfg(unix)]
+                let closing = matches!(request, Request::ClosePane { .. } | Request::CloseTab { .. } | Request::CloseSession { .. });
                 let reply = st.handle(client, request);
                 // The model goes out before the reply, so a client that
                 // acts on the reply already knows the new ids.
                 st.flush_model();
+                // An acknowledged close must not be undone by an immediate restart.
+                #[cfg(unix)]
+                if closing && let Some(store) = &st.recovery {
+                    let flush = store.barrier();
+                    drop(st);
+                    flush();
+                    st = state.lock();
+                }
                 st.send_to(client, &ServerMsg::Reply { id, reply });
             }
             ClientMsg::Attach { pane } => st.attach(client, pane),

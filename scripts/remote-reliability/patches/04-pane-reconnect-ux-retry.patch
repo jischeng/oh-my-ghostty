@@ -1,0 +1,97 @@
+diff --git a/src/workspace/Panes.tsx b/src/workspace/Panes.tsx
+--- a/src/workspace/Panes.tsx
++++ b/src/workspace/Panes.tsx
+@@ -8,7 +8,7 @@
+ import { NexTerminal, type NexTerminalRef } from "nex-native";
+ import * as A from "../nex/actions";
+ import { currentSession, currentTab, focusedPaneId, paneInfo } from "../nex/client";
+-import { layoutPanes, type TabInfo } from "../nex/types";
++import { layoutPanes, sshTarget, type TabInfo } from "../nex/types";
+ import { terminalTheme, appearance } from "../state/appearance";
+ import { mix, shaded } from "../state/themes";
+ import { bindingsOf, commandsById, openFind } from "../state/commands";
+@@ -51,6 +51,11 @@
+  * Ctrl+V for an image. */
+ function terminalMenu(pane: number, hasSelection: boolean, programSelects: boolean, at?: { x: number; y: number }) {
+   const multi = (currentTab() ? layoutPanes(currentTab()!.layout).length : 1) > 1;
++  const info = paneInfo(pane);
++  const ssh = sshTarget(info);
++  const sshState = info?.context.state;
++  const sshNotReady = !!ssh && sshState !== "Ready";
++  const canRetrySsh = !!ssh && (sshState === "Reconnecting" || sshState === "Attention");
+   return Menu.popup(
+     [
+       {
+@@ -62,18 +67,21 @@
+       { label: "Paste", shortcut: shortcutOf("pane.paste"), onSelect: () => commandsById.get("pane.paste")!.run() },
+       { label: "Select All", onSelect: () => terminalRef(pane)?.selectAll() },
+       { type: "separator" },
+-      { label: "Split Right", shortcut: shortcutOf("pane.splitRight"), onSelect: () => A.split(pane, "Right") },
+-      { label: "Split Left", shortcut: shortcutOf("pane.splitLeft"), onSelect: () => A.split(pane, "Left") },
+-      { label: "Split Down", shortcut: shortcutOf("pane.splitDown"), onSelect: () => A.split(pane, "Down") },
+-      { label: "Split Up", shortcut: shortcutOf("pane.splitUp"), onSelect: () => A.split(pane, "Up") },
+-      ...(paneInfo(pane)?.context.location !== "Local"
++      ...(canRetrySsh
++        ? [{ label: "Retry SSH Connection", onSelect: () => A.retrySsh(pane) }, { type: "separator" as const }]
++        : []),
++      { label: "Split Right", shortcut: shortcutOf("pane.splitRight"), disabled: sshNotReady, onSelect: () => A.split(pane, "Right") },
++      { label: "Split Left", shortcut: shortcutOf("pane.splitLeft"), disabled: sshNotReady, onSelect: () => A.split(pane, "Left") },
++      { label: "Split Down", shortcut: shortcutOf("pane.splitDown"), disabled: sshNotReady, onSelect: () => A.split(pane, "Down") },
++      { label: "Split Up", shortcut: shortcutOf("pane.splitUp"), disabled: sshNotReady, onSelect: () => A.split(pane, "Up") },
++      ...(info?.context.location !== "Local"
+         ? [{ label: "Split with Local Shell", onSelect: () => A.splitLocal(pane) }]
+         : []),
+       { label: "Zoom Pane", shortcut: shortcutOf("pane.zoom"), disabled: !multi, onSelect: () => A.zoom(pane) },
+       { type: "separator" },
+       { label: "Find…", shortcut: shortcutOf("find.find"), onSelect: () => openFind() },
+-      { label: "Go to Directory…", shortcut: shortcutOf("pane.goToDirectory"), onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: false }) },
+-      { label: "Insert Path…", shortcut: shortcutOf("pane.insertPath"), onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: true }) },
++      { label: "Go to Directory…", shortcut: shortcutOf("pane.goToDirectory"), disabled: sshNotReady, onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: false }) },
++      { label: "Insert Path…", shortcut: shortcutOf("pane.insertPath"), disabled: sshNotReady, onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: true }) },
+       { label: "Rename Pane…", onSelect: () => openPalette({ kind: "renamePane", pane }) },
+       { type: "separator" },
+       { label: "Close Pane", shortcut: shortcutOf("pane.close"), onSelect: () => requestClosePane(pane) },
+@@ -153,6 +161,8 @@
+     let d = 0;
+     if (content && multi() && !focused() && !zoomed()) d = 0.15;
+     if (settings().fadeForInactiveWindows && !windowFocused()) d = Math.max(d, 0.18);
++    const p = info();
++    if (sshTarget(p) && p?.context.state !== "Ready") d = Math.max(d, 0.25);
+     if (find()?.pane === props.id) d = Math.max(d, 0.35);
+     // Behind a dialog the terminals recede: the dialog is see-through, and
+     // their text would otherwise read through it.
+@@ -271,11 +281,32 @@
+           <View class="flex-1" />
+           {info()?.progress != null ? <Text class="text-[11px] text-fg-muted">{`${info()!.progress}%`}</Text> : null}
+           {/* Rex: the pane's buttons show on the focused pane, and on a hovered one. */}
++          {sshTarget(info()) && (info()?.context.state === "Reconnecting" || info()?.context.state === "Attention") ? (
++            <IconButton
++              testID="pane-retry-ssh"
++              variant="pane"
++              icon="refresh"
++              label="Retry SSH Connection"
++              onPress={() => A.retrySsh(props.id)}
++            />
++          ) : null}
+           {focused() || hovered() ? (
+             // No gap: the 24 pt buttons are 24 pt apart (Rex).
+             <View class="flex-row items-center">
+-              <IconButton variant="pane" icon="splitRight" label={labelWith("Split Right", "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
+-              <IconButton variant="pane" icon="splitDown" label={labelWith("Split Down", "pane.splitDown")} onPress={() => A.split(props.id, "Down")} />
++              <IconButton
++                variant="pane"
++                icon="splitRight"
++                label={labelWith("Split Right", "pane.splitRight")}
++                disabled={!!sshTarget(info()) && info()?.context.state !== "Ready"}
++                onPress={() => A.split(props.id, "Right")}
++              />
++              <IconButton
++                variant="pane"
++                icon="splitDown"
++                label={labelWith("Split Down", "pane.splitDown")}
++                disabled={!!sshTarget(info()) && info()?.context.state !== "Ready"}
++                onPress={() => A.split(props.id, "Down")}
++              />
+               <IconButton
+                 variant="pane"
+                 icon={zoomed() ? "unzoom" : "zoom"}

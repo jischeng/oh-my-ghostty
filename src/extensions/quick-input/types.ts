@@ -1,39 +1,15 @@
-// Frozen public contract for the OMG 1.x Quick Input extension.
-// Shared by core state/safety/persistence/host-adapter logic and native NSH+TSX UI.
-// Compatible with both `nex/main` and `nex/remote-runtime` without importing
-// branch-specific host modules.
-
+// Quick Input state uses the same pane context as the other built-ins.
 import type { Accessor } from "nsh";
+import type { Activity, ConnectionState, PaneLocation, Status } from "../../nex/types";
 
-// ---------------------------------------------------------------------------
-// Normalized Pane, Target & Connection Types
-// ---------------------------------------------------------------------------
-
-/** Matches `nex/remote-runtime`'s `PaneLocation` 1:1 while compiling cleanly on `nex/main`. */
-export type PaneLocation =
-  | "Local"
-  | "Unknown"
-  | { readonly Ssh: { readonly host: string; readonly session: string } };
-
-/** Matches `nex/remote-runtime`'s `ConnectionState` 1:1. */
-export type PaneConnectionState =
-  | "Connecting"
-  | "Ready"
-  | "Reconnecting"
-  | "Attention"
-  | "SessionGone"
-  | "Disconnected"
-  | "Unknown";
-
-/** Matches `src/nex/types.ts`'s `Status["state"]` 1:1. */
-export type ServerConnectionState = "idle" | "connecting" | "connected" | "disconnected";
-
-/** Matches `src/nex/types.ts`'s `Activity` 1:1. */
-export type PaneActivity = "Idle" | "Working" | "Blocked" | "Error" | "Done";
+export type { PaneLocation };
+export type PaneConnectionState = ConnectionState;
+export type ServerConnectionState = Status["state"];
+export type PaneActivity = Activity;
 
 /**
  * Canonical stable pane/draft identity key:
- * - Local pane: `local:<paneId>`
+ * - Local pane: `local:<server instance>:<paneId>`
  * - Remote SSH pane: `ssh:<host>:<session>` (survives reconnect to the same omgd PTY)
  * - Unconfirmed/unknown pane: `unknown:<paneId>`
  */
@@ -80,6 +56,10 @@ export interface AgentSessionInfo {
 
 /** Normalized, host-injected snapshot of a terminal pane. */
 export interface PaneSnapshot {
+  /** Identifies one server lifetime, even across app restarts. */
+  readonly serverInstance?: string;
+  /** Only confirmed, non-password input may enter persistent storage. */
+  readonly privateInput?: boolean;
   readonly paneId: number;
   readonly tabId: number | null;
   readonly sessionId?: number | null;
@@ -334,6 +314,7 @@ export type GuardReason =
   | "editing-queue-item"
   | "empty-payload"
   | "payload-too-large"
+  | "unsafe-payload"
   | "payload-nul-byte";
 
 /** Persistent delivery guard state for the currently targeted pane (kept separate from transient notices). */
@@ -642,6 +623,7 @@ export interface QuickInputController {
 // ---------------------------------------------------------------------------
 
 export interface QuickInputPanelProps {
+  readonly hostShortcuts?: boolean;
   readonly controller: QuickInputController;
   readonly testID?: string;
   /** Optional explicit max height cap in points (defaults to viewport-clamped config cap). */

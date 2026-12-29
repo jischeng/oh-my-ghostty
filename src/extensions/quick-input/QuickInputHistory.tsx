@@ -121,8 +121,13 @@ function statusTag(status: HistoryDeliveryStatus): { label: string; class: strin
 }
 
 function HistorySurface(props: QuickInputHistoryProps) {
-  let searchRef: InputRef | undefined;
   const composing = signal(false);
+  const focused = signal(false);
+  let searchRef: InputRef | undefined;
+  const mode = (choice: "append" | "replace") => {
+    props.controller.setHistoryInsertionMode(choice);
+    searchRef?.focus();
+  };
 
   const selectedEntry = computed(() => {
     const list = props.results;
@@ -133,10 +138,7 @@ function HistorySurface(props: QuickInputHistoryProps) {
 
   const applySelected = (mode?: "append" | "replace") => {
     if (!untracked(() => props.open)) return;
-    if (untracked(composing)) {
-      searchRef?.commitComposition();
-      composing.set(false);
-    }
+    if (untracked(composing)) return;
     const entry = untracked(selectedEntry);
     if (!entry) return;
     props.controller.applyHistoryEntry(entry.id, mode);
@@ -144,7 +146,7 @@ function HistorySurface(props: QuickInputHistoryProps) {
 
   // Focus-scoped keyboard navigation while history is open and search IME is not composing.
   effect(() => {
-    if (composing()) return;
+    if (!focused() || composing()) return;
     const offs: (() => void)[] = [];
     const bind = (key: string, fn: () => void, repeat = false) => {
       try {
@@ -163,15 +165,15 @@ function HistorySurface(props: QuickInputHistoryProps) {
   });
 
   return (
-    <View class="mb-1.5" testID={props.testID ?? "quick-input-history"}>
+    <View class="mb-1.5" testID={props.testID ?? "quick-input-history"}
+      onFocusIn={() => { focused.set(true); props.controller.setFocused(true); }}
+      onFocusOut={() => focused.set(false)}>
       <PanelFrame enter="fadeInUp" elevation="popover">
         {/* Search header */}
         <View class="h-8 px-2 flex-row items-center gap-1.5 border-b border-panel-separator">
           <Icon name="search" size={13} tone="panel-glyph" />
           <Input
-            ref={(r) => {
-              searchRef = r;
-            }}
+            ref={r => { searchRef = r; }}
             testID="quick-input-history-search"
             accessibilityLabel="Search Quick Input History"
             class="flex-1 text-[13px] text-foreground placeholder:text-fg-placeholder"
@@ -184,6 +186,7 @@ function HistorySurface(props: QuickInputHistoryProps) {
             placeholder="Search history…"
             value={props.query}
             autoFocus
+            onFocus={() => focused.set(true)}
             autoCorrect={false}
             autoCapitalize="none"
             submitBehavior="submit"
@@ -334,10 +337,11 @@ function HistorySurface(props: QuickInputHistoryProps) {
           <View class="flex-row items-center gap-0.5 rounded-(--radius-field) p-0.5 bg-panel-field-alt">
             <View
               testID="quick-input-history-mode-append"
+              focusable={false}
               role="button"
               accessibilityLabel="Append mode"
               accessibilityState={{ selected: props.insertionMode === "append" }}
-              onPress={() => props.controller.setHistoryInsertionMode("append")}
+              onPress={() => mode("append")}
               class={`h-5 px-2 rounded-[5px] items-center justify-center ${
                 props.insertionMode === "append"
                   ? "bg-selection-row"
@@ -359,10 +363,11 @@ function HistorySurface(props: QuickInputHistoryProps) {
             </View>
             <View
               testID="quick-input-history-mode-replace"
+              focusable={false}
               role="button"
               accessibilityLabel="Replace mode"
               accessibilityState={{ selected: props.insertionMode === "replace" }}
-              onPress={() => props.controller.setHistoryInsertionMode("replace")}
+              onPress={() => mode("replace")}
               class={`h-5 px-2 rounded-[5px] items-center justify-center ${
                 props.insertionMode === "replace"
                   ? "bg-selection-row"

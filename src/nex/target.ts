@@ -26,9 +26,10 @@ export function resolveTarget(
   p: PaneInfo | undefined,
   status: Pick<Status, "state" | "generation">,
 ): PaneTarget | null {
-  if (status.state !== "connected" || !p || p.exited != null || !p.cwd) return null;
+  if (status.state !== "connected" || !p?.context || p.exited != null || !p.cwd) return null;
   const { location, state, generation } = p.context;
-  if (!generation || state !== "Ready" || location === "Unknown") return null;
+  if (!generation || state !== "Ready" || (location !== "Local" &&
+      (typeof location !== "object" || !location?.Ssh?.host || !location.Ssh.session))) return null;
   if (last && last.serverGeneration === status.generation && last.pane === p.id &&
       last.generation === generation && last.cwd === p.cwd && sameLocation(last.location, location)) return last;
   return { pane: p.id, cwd: p.cwd, location, generation, serverGeneration: status.generation };

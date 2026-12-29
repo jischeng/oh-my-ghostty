@@ -455,6 +455,7 @@ export function parsePersistedState(
         typeof value.updatedAt === "number" && Number.isFinite(value.updatedAt)
           ? value.updatedAt
           : savedAt;
+      if (targetKey !== key || !/^(local|ssh):/.test(key) || isSensitiveContent(value.text)) continue;
       drafts[targetKey] = {
         targetKey,
         paneId: value.paneId,
@@ -466,6 +467,7 @@ export function parsePersistedState(
 
   // Queues
   const queues: Record<TargetKey, PersistedQueueItem[]> = {};
+  const itemIds = new Set<string>();
   if (isRecord(parsed.queues)) {
     for (const [key, rawItems] of Object.entries(parsed.queues)) {
       if (!Array.isArray(rawItems)) continue;
@@ -481,6 +483,9 @@ export function parsePersistedState(
           typeof rawItem.targetKey === "string" && rawItem.targetKey.length > 0
             ? rawItem.targetKey
             : key;
+        if (targetKey !== key || key !== boundTarget.key || itemIds.has(rawItem.id) ||
+            isSensitiveContent(rawItem.text) || !/^(local|ssh):/.test(key)) continue;
+        itemIds.add(rawItem.id);
         const boundAgentId =
           typeof rawItem.boundAgentId === "string" ? rawItem.boundAgentId : null;
         const boundAgentEpoch =
@@ -535,6 +540,7 @@ export function parsePersistedState(
         typeof item.updatedAt === "number" && Number.isFinite(item.updatedAt)
           ? item.updatedAt
           : createdAt;
+      if (isSensitiveContent(item.text)) continue;
       rawHistory.push({
         id: item.id,
         text: item.text,

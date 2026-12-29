@@ -838,9 +838,9 @@ describe("Persistence, post-restart hydration, corruption recovery & sensitive f
     const dumped2 = host.getStorageSnapshot()[QUICK_INPUT_STORAGE_KEY] ?? "";
     expect(dumped2).not.toContain("plainlookingpassphrase");
 
-    // Enqueue while password-locked -> omitted from persisted queues & history.
+    // Password input cannot enter a delivery queue.
     const pwQueued = ctrl.enqueue();
-    expect(pwQueued).not.toBeNull();
+    expect(pwQueued).toBeNull();
     await ctrl.flushPersistence();
     const dumped3 = host.getStorageSnapshot()[QUICK_INPUT_STORAGE_KEY] ?? "";
     expect(dumped3).not.toContain("plainlookingpassphrase");

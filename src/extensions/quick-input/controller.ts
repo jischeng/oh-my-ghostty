@@ -44,7 +44,7 @@ import {
   isConfirmedLocation,
   isPanePasswordLocked,
   isSensitiveContent,
-  paneLocationKey,
+  paneKey,
   resolveHistoryLocation,
   resolveTargetIdentity,
   sameHistoryLocation,
@@ -128,6 +128,8 @@ function guardReasonMessage(reason: GuardReason): string {
       return "Enter a message first.";
     case "payload-too-large":
       return "Message exceeds maximum allowed size.";
+    case "unsafe-payload":
+      return "Remove terminal control characters before sending.";
     case "payload-nul-byte":
       return "Message contains an invalid NUL byte.";
   }
@@ -281,7 +283,7 @@ export function createQuickInputController(
 
   const activeTargetKey = computed<TargetKey | null>(() => {
     const pane = activePane();
-    return pane ? paneLocationKey(pane.location, pane.paneId) : null;
+    return pane ? paneKey(pane) : null;
   });
 
   const activeQueue = computed<readonly QueueItem[]>(() => {
@@ -307,7 +309,7 @@ export function createQuickInputController(
     paneVersionSig();
     const enabled = enabledSig();
     const pane = activePane();
-    const key = pane ? paneLocationKey(pane.location, pane.paneId) : null;
+    const key = pane ? paneKey(pane) : null;
     const queue = key ? (queuesSig()[key] ?? []) : [];
     const passwordLocked = isPanePasswordLocked(pane, host);
     const hasUnconfirmedQueue = queue.some((item) => item.requiresConfirmation);
@@ -340,7 +342,7 @@ export function createQuickInputController(
     now: number,
   ): HistoryEntry[] {
     const pruned = pruneHistoryEntries(entries, cfg, now);
-    const key = pane ? paneLocationKey(pane.location, pane.paneId) : null;
+    const key = pane ? paneKey(pane) : null;
     const paneLoc = resolveHistoryLocation(pane);
 
     const seenTexts = new Set<string>();
@@ -529,7 +531,8 @@ export function createQuickInputController(
     const cfg = untracked(() => configSig());
     if (validatePayload(params.text, cfg.maxPayloadBytes) !== null) return;
     // Never record history entries captured during password input.
-    if (isPanePasswordLocked(params.pane, host)) return;
+    if (isPanePasswordLocked(params.pane, host) || params.pane.privateInput ||
+        sensitiveHistoryIds.has(params.id) || (cfg.sensitivePersistenceFilter && isSensitiveContent(params.text))) return;
 
     const location = resolveHistoryLocation(params.pane);
     const existing = untracked(() => historyEntriesSig());
@@ -583,6 +586,10 @@ export function createQuickInputController(
     const idx = existing.findIndex((e) => e.id === id);
     if (idx < 0) return;
     const now = getNow();
+    if (sensitiveHistoryIds.has(id) || (text && isSensitiveContent(text))) {
+      historyEntriesSig.set(existing.filter(e => e.id !== id));
+      return;
+    }
     const prev = existing[idx];
     const updated: HistoryEntry = {
       ...prev,
@@ -658,8 +665,9 @@ export function createQuickInputController(
       // 1. Detect removed panes.
       for (const [oldPaneId, oldPane] of previousPanesById.entries()) {
         if (!liveById.has(oldPaneId)) {
-          const oldKey = paneLocationKey(oldPane.location, oldPaneId);
+          const oldKey = paneKey(oldPane);
           cancelAutoDeliveryTimer(oldKey);
+          pauseTargetQueueForReverification(oldKey, "target-mismatch");
           agentGate.resetPane(oldPaneId);
           deferredPasswordEvents.delete(oldPaneId);
           wasPasswordLockedByPane.delete(oldPaneId);
@@ -677,8 +685,8 @@ export function createQuickInputController(
       // 2. Inspect live panes for disconnect, reconnect, location change, or password unlock.
       for (const pane of livePanes) {
         const prev = previousPanesById.get(pane.paneId);
-        const key = paneLocationKey(pane.location, pane.paneId);
-        const prevKey = prev ? paneLocationKey(prev.location, prev.paneId) : null;
+        const key = paneKey(pane);
+        const prevKey = prev ? paneKey(prev) : null;
         const isReady =
           pane.exited === null &&
           pane.serverStatus === "connected" &&
@@ -699,6 +707,7 @@ export function createQuickInputController(
         // If disconnected / non-Ready / exited: halt timers immediately and never replay.
         if (!isReady) {
           cancelAutoDeliveryTimer(key);
+          if (pauseTargetQueueForReverification(key, "generation-mismatch")) reconnectNoticeNeeded = true;
           deferredPasswordEvents.delete(pane.paneId);
           if (prev && prev.location !== "Local" && pane.connectionState !== "Ready") {
             agentGate.resetPane(pane.paneId);
@@ -737,6 +746,10 @@ export function createQuickInputController(
         wasPasswordLockedByPane.set(pane.paneId, nowLocked);
         if (nowLocked) {
           cancelAutoDeliveryTimer(key);
+          if (!wasLocked && untracked(draftsSig)[key]) {
+            sensitiveTargetKeys.add(key);
+            schedulePersist();
+          }
         } else if (wasLocked && !nowLocked) {
           const curNotice = untracked(() => noticeSig());
           if (curNotice?.code === "password-locked") {
@@ -753,7 +766,12 @@ export function createQuickInputController(
       // 3. Detect focus switches across panes / tabs.
       const prevId = prevFocused?.paneId ?? null;
       const nextId = nextFocused?.paneId ?? null;
-      if (prevId !== nextId) {
+      if (prevId !== nextId || (prevFocused && nextFocused && paneKey(prevFocused) !== paneKey(nextFocused))) {
+        if (prevFocused) {
+          cancelAutoDeliveryTimer(paneKey(prevFocused));
+          deferredPasswordEvents.delete(prevFocused.paneId);
+        }
+        noticeSig.set(null);
         explicitTargetPaneIdSig.set(null);
         // Cancel any in-progress queued-item edit without corrupting either pane's draft.
         if (untracked(() => editingQueueItemIdSig()) !== null) {
@@ -823,6 +841,7 @@ export function createQuickInputController(
     }
 
     if (event.kind !== "completed") {
+      if (pane) cancelAutoDeliveryTimer(paneKey(pane));
       deferredPasswordEvents.delete(event.paneId);
       return;
     }
@@ -837,13 +856,14 @@ export function createQuickInputController(
     if (!cfg.autoDeliveryEnabled) return;
 
     const pane = host.getPane(event.paneId);
-    if (!pane) return;
-    const targetKey = paneLocationKey(pane.location, pane.paneId);
+    if (!pane || host.getFocusedPane()?.paneId !== event.paneId) return;
+    const targetKey = paneKey(pane);
     if (event.targetKey && event.targetKey !== targetKey) return;
 
     const queue = untracked(() => queuesSig())[targetKey];
     const head = queue?.[0];
-    if (!head) return;
+    if (!head || !head.boundAgentId || !pane.agentSession || pane.privateInput ||
+        sensitiveQueueItemIds.has(head.id) || isSensitiveContent(head.text)) return;
 
     // Stale/wrong agent guard against both the live pane session and the queued item's bound agent.
     if (pane.agentSession) {
@@ -918,7 +938,7 @@ export function createQuickInputController(
 
     const livePane = host.getPane(event.paneId);
     const liveHead = untracked(() => queuesSig())[targetKey]?.[0];
-    if (!livePane || !liveHead) return;
+    if (!livePane?.agentSession || !liveHead || host.getFocusedPane()?.paneId !== event.paneId) return;
     if (liveHead.id !== expectedItemId || liveHead.text !== expectedItemText) return;
     if (livePane.agentSession) {
       if (
@@ -983,7 +1003,8 @@ export function createQuickInputController(
     // Re-verify pane, head item, agent session, and password state right after async foreground probe.
     const finalPane = host.getPane(event.paneId);
     const finalHead = untracked(() => queuesSig())[targetKey]?.[0];
-    if (!finalPane || !finalHead) return;
+    if (!finalPane?.agentSession || !finalHead || host.getFocusedPane()?.paneId !== event.paneId ||
+        finalPane.privateInput || sensitiveQueueItemIds.has(finalHead.id)) return;
     if (finalHead.id !== expectedItemId || finalHead.text !== expectedItemText) return;
     if (finalPane.agentSession) {
       if (
@@ -1077,7 +1098,7 @@ export function createQuickInputController(
       if (inFlightByTarget.get(targetKey) === myLifecycle) {
         inFlightByTarget.delete(targetKey);
       }
-      if (untracked(() => dispatchingTargetKeySig()) === targetKey) {
+      if (myLifecycle === lifecycleToken && untracked(() => dispatchingTargetKeySig()) === targetKey) {
         dispatchingTargetKeySig.set(null);
       }
     }
@@ -1096,7 +1117,8 @@ export function createQuickInputController(
       // requires explicit confirmation rather than reverting to unguarded `"queued"`.
       const livePaneNow = host.getPane(pane.paneId);
       const isTargetMismatch =
-        result.reason === "target-mismatch" ||
+        result.reason === "target-mismatch" || result.reason === "transport-error" ||
+        result.reason === "aborted" || !livePaneNow ||
         (livePaneNow !== null &&
           (livePaneNow.paneId !== item.boundTarget.paneId ||
             !samePaneLocation(livePaneNow.location, item.boundTarget.location)));
@@ -1169,11 +1191,10 @@ export function createQuickInputController(
       if (existingHistory) {
         updateHistoryStatus(item.id, "sent", item.text);
       } else {
-        const livePaneAfter = host.getPane(pane.paneId) ?? pane;
         recordHistoryEntry({
           id: item.id,
           text: item.text,
-          pane: livePaneAfter,
+          pane,
           targetKey,
           status: "sent",
           createdAt: item.createdAt,
@@ -1191,7 +1212,8 @@ export function createQuickInputController(
     } else {
       agentGate.acknowledgePane(pane.paneId);
     }
-    host.acknowledgeAgentState?.(pane.paneId);
+    if (host.getFocusedPane()?.paneId === pane.paneId && host.getPane(pane.paneId)?.contextGeneration === pane.contextGeneration)
+      host.acknowledgeAgentState?.(pane.paneId);
     schedulePersist();
     emitNotice("sent", "success", "Sent queued message.");
     return result;
@@ -1344,7 +1366,8 @@ export function createQuickInputController(
     const wasFocused = untracked(() => focusedSig());
 
     batch(() => {
-      // Recover any items that were mid-dispatch back to queued so they are never stuck.
+      // The write may already have reached the PTY. Never retry an
+      // unacknowledged submission when the user enables the extension again.
       const currentQueues = untracked(() => queuesSig());
       let restoredDispatching = false;
       const cleanedQueues: Record<TargetKey, readonly QueueItem[]> = {};
@@ -1352,7 +1375,7 @@ export function createQuickInputController(
         cleanedQueues[key] = items.map((it) => {
           if (it.status === "dispatching") {
             restoredDispatching = true;
-            return { ...it, status: "queued" as const };
+            return { ...it, status: "paused" as const, requiresConfirmation: true, blockReason: "post-restart-unconfirmed" as const };
           }
           return it;
         });
@@ -1500,7 +1523,7 @@ export function createQuickInputController(
     if (!pane || !key) return;
 
     const locked = isPanePasswordLocked(pane, host);
-    if (locked && text.length > 0) {
+    if ((locked || pane.privateInput) && text.length > 0) {
       sensitiveTargetKeys.add(key);
     } else if (!locked && text.trim().length === 0) {
       sensitiveTargetKeys.delete(key);
@@ -1525,9 +1548,7 @@ export function createQuickInputController(
       draftsSig.set(next);
     });
 
-    if (!locked) {
-      schedulePersist();
-    }
+    schedulePersist();
   }
 
   function insertTextIntoDraft(text: string, range?: SelectionRange): string {
@@ -1631,7 +1652,7 @@ export function createQuickInputController(
       if (inFlightByTarget.get(targetKey) === myLifecycle) {
         inFlightByTarget.delete(targetKey);
       }
-      if (untracked(() => dispatchingTargetKeySig()) === targetKey) {
+      if (myLifecycle === lifecycleToken && untracked(() => dispatchingTargetKeySig()) === targetKey) {
         dispatchingTargetKeySig.set(null);
       }
     }
@@ -1645,7 +1666,12 @@ export function createQuickInputController(
     }
 
     if (!result.ok) {
-      // Keep draft untouched on failure.
+      // Keep the draft on failure. A password transition can precede
+      // the next model update, even if the field was clear at submission.
+      if (result.reason === "password-input") {
+        sensitiveTargetKeys.add(targetKey);
+        schedulePersist();
+      }
       emitNotice(
         result.reason === "password-input" ? "password-locked" : "delivery-failed",
         result.reason === "password-input" ? "warning" : "error",
@@ -1660,7 +1686,7 @@ export function createQuickInputController(
 
     batch(() => {
       // Clear draft ONLY if unchanged since send started (preserves edits typed mid-flight).
-      if (untracked(() => browsingTextSig()) === text) {
+      if (untracked(activeTargetKey) === targetKey && untracked(() => browsingTextSig()) === text) {
         resetArrowNav();
       }
       const currentDrafts = untracked(() => draftsSig());
@@ -1675,18 +1701,18 @@ export function createQuickInputController(
       if (wasPasswordTaintedDraft) {
         sensitiveHistoryIds.add(historyId);
       }
-      const livePaneAfter = host.getPane(pane.paneId) ?? pane;
       recordHistoryEntry({
         id: historyId,
         text,
-        pane: livePaneAfter,
+        pane,
         targetKey,
         status: "sent",
       });
     });
 
     agentGate.acknowledgePane(pane.paneId);
-    host.acknowledgeAgentState?.(pane.paneId);
+    if (host.getFocusedPane()?.paneId === pane.paneId && host.getPane(pane.paneId)?.contextGeneration === pane.contextGeneration)
+      host.acknowledgeAgentState?.(pane.paneId);
     schedulePersist();
 
     if (sensitive) {
@@ -1765,7 +1791,7 @@ export function createQuickInputController(
       updatedAt: now,
     };
 
-    const passwordTainted = passwordLocked || sensitiveTargetKeys.has(targetKey);
+    const passwordTainted = passwordLocked || pane.privateInput || sensitiveTargetKeys.has(targetKey);
     const sensitive =
       passwordTainted || (cfg.sensitivePersistenceFilter && isSensitiveContent(text));
     if (passwordTainted) {
@@ -1895,7 +1921,7 @@ export function createQuickInputController(
 
     const now = getNow();
     const editPane = host.getPane(list[index].boundTarget.paneId);
-    if (isPanePasswordLocked(editPane, host)) {
+    if (isPanePasswordLocked(editPane, host) || editPane?.privateInput) {
       sensitiveQueueItemIds.add(editId);
       sensitiveHistoryIds.add(editId);
     }
@@ -2010,6 +2036,9 @@ export function createQuickInputController(
     }
 
     const pane = host.getPane(found.item.boundTarget.paneId);
+    if (found.targetKey !== untracked(activeTargetKey) || host.getFocusedPane()?.paneId !== pane?.paneId) {
+      return { ok: false, reason: "target-mismatch", message: guardReasonMessage("target-mismatch") };
+    }
     const passwordLocked = isPanePasswordLocked(pane, host);
     const check = verifyQueueItemDelivery({
       enabled: untracked(() => enabledSig()),
@@ -2102,10 +2131,12 @@ export function createQuickInputController(
 
     // Locate the matching live Ready pane for this targetKey.
     const candidatePane =
-      host.listPanes().find((p) => paneLocationKey(p.location, p.paneId) === key) ?? null;
+      host.listPanes().find((p) => paneKey(p) === key) ?? null;
 
     if (
-      !candidatePane ||
+      !candidatePane || host.getFocusedPane()?.paneId !== candidatePane.paneId ||
+      isPanePasswordLocked(candidatePane, host) ||
+      items.some(it => it.boundTarget.paneId !== candidatePane.paneId || !samePaneLocation(it.boundTarget.location, candidatePane.location)) ||
       candidatePane.exited !== null ||
       candidatePane.readonly === true ||
       candidatePane.serverStatus !== "connected" ||
@@ -2136,8 +2167,8 @@ export function createQuickInputController(
             boundTarget: identity,
             boundServerGeneration: candidatePane.serverGeneration,
             boundContextGeneration: candidatePane.contextGeneration,
-            boundAgentId: candidatePane.agentSession?.agentId ?? it.boundAgentId,
-            boundAgentEpoch: candidatePane.agentSession?.agentEpoch ?? it.boundAgentEpoch,
+            boundAgentId: candidatePane.agentSession?.agentId ?? null,
+            boundAgentEpoch: candidatePane.agentSession?.agentEpoch ?? null,
             status: "queued",
             requiresConfirmation: false,
             blockReason: null,
@@ -2180,6 +2211,7 @@ export function createQuickInputController(
       queueExpandedSig.set(false);
       visibleSig.set(true);
       historyOpenSig.set(true);
+      setFocusedInternal(true);
       const len = untracked(() => historyResults()).length;
       if (len === 0) historyCursorSig.set(0);
       else historyCursorSig.set(Math.max(0, Math.min(len - 1, untracked(() => historyCursorSig()))));
@@ -2187,7 +2219,7 @@ export function createQuickInputController(
   }
 
   function closeHistory(): void {
-    // Preserves `historyQuery` across reopen (matching legacy UX).
+    if (historyOpenSig() && visibleSig()) setFocusedInternal(true);
     historyOpenSig.set(false);
   }
 

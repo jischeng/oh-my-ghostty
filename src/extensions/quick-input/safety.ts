@@ -70,6 +70,13 @@ export function paneLocationKey(location: PaneLocation, paneId: number): TargetK
   return `unknown:${paneId}`;
 }
 
+/** Numeric pane ids are only unique for one lifetime of nexd. */
+export function paneKey(p: PaneSnapshot): TargetKey {
+  return p.location === "Local" && p.serverInstance
+    ? `local:${p.serverInstance}:${p.paneId}`
+    : paneLocationKey(p.location, p.paneId);
+}
+
 /** Structural equality check for `PaneLocation`. */
 export function samePaneLocation(a: PaneLocation, b: PaneLocation): boolean {
   if (a === b) return true;
@@ -82,7 +89,7 @@ export function samePaneLocation(a: PaneLocation, b: PaneLocation): boolean {
 /** Captures an immutable target identity snapshot from a live `PaneSnapshot`. */
 export function resolveTargetIdentity(pane: PaneSnapshot): TargetIdentity {
   return {
-    key: paneLocationKey(pane.location, pane.paneId),
+    key: paneKey(pane),
     paneId: pane.paneId,
     tabId: pane.tabId,
     sessionId: pane.sessionId ?? null,
@@ -154,6 +161,9 @@ export function validatePayload(
   maxPayloadBytes: number = DEFAULT_QUICK_INPUT_CONFIG.maxPayloadBytes,
 ): GuardReason | null {
   if (text.includes("\0")) return "payload-nul-byte";
+  // Neither terminal controls nor an embedded bracketed-paste terminator
+  // may turn a paste into additional keystrokes. LF and TAB are data.
+  if (/[\x01-\x08\x0b-\x1f\x7f-\x9f]/.test(text)) return "unsafe-payload";
   if (text.trim().length === 0) return "empty-payload";
   if (utf8ByteLength(text) > maxPayloadBytes) return "payload-too-large";
   return null;
@@ -246,10 +256,8 @@ export function evaluatePaneDeliveryGuard(input: GuardEvaluationInput): Delivery
   const canSendManual =
     targetReady && !passwordLocked && !input.deliveryInFlight && !input.editingQueueItem;
 
-  // Enqueuing does not write to the PTY immediately, so it remains available during
-  // password prompts (the queued item stays blocked until password mode clears), but
-  // requires a live, connected, confirmed target so offline input is never queued for replay.
-  const canEnqueue = targetReady && !input.editingQueueItem;
+  // Text typed at a password prompt must never be replayed later.
+  const canEnqueue = targetReady && !passwordLocked && !input.editingQueueItem;
 
   const canAutoDeliver =
     canSendManual &&
@@ -288,7 +296,7 @@ export function verifyTargetBindingSnapshot(
   if (passwordLocked) return "password-input";
   if (pane.paneId !== target.paneId) return "target-mismatch";
   if (!samePaneLocation(pane.location, target.location)) return "target-mismatch";
-  if (paneLocationKey(pane.location, pane.paneId) !== target.targetKey) return "target-mismatch";
+  if (paneKey(pane) !== target.targetKey) return "target-mismatch";
   if (pane.serverGeneration !== target.serverGeneration) return "generation-mismatch";
   if (pane.contextGeneration !== target.contextGeneration) return "generation-mismatch";
   return null;
@@ -340,7 +348,7 @@ export function verifyQueueItemDelivery(
   if (!samePaneLocation(pane.location, item.boundTarget.location)) {
     return { ok: false, reason: "target-mismatch" };
   }
-  if (paneLocationKey(pane.location, pane.paneId) !== item.targetKey) {
+  if (paneKey(pane) !== item.targetKey) {
     return { ok: false, reason: "target-mismatch" };
   }
 

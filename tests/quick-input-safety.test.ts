@@ -5,17 +5,16 @@
 // - agent completion dedup, stale/old-agent rejection, restoring ignore, subagent deferral
 // - post-restart unconfirmed queue guard
 // - mid-settle & mid-delivery async races
-// - dual-branch `createNexQuickInputHost` (`nex/main` + `nex/remote-runtime`) verification
+// - live Nex adapter, fail closed without trusted context or focus
 
+import type { Model, Status } from "../src/nex/types";
+import { resolveTarget } from "../src/nex/target";
 import { describe, expect, test } from "nsh/test";
 import { createQuickInputController } from "../src/extensions/quick-input/controller";
 import {
   createMockPane,
   createMockQuickInputHost,
   createNexQuickInputHost,
-  type NexModelLike,
-  type NexPaneEventLike,
-  type NexStatusLike,
 } from "../src/extensions/quick-input/hostAdapter";
 import {
   AgentEventGate,
@@ -26,7 +25,6 @@ import {
 import {
   QUICK_INPUT_STORAGE_KEY,
   type PaneConnectionState,
-  type QuickInputStorage,
 } from "../src/extensions/quick-input/types";
 
 describe("Target identity, isolation & non-ready pane guards", () => {
@@ -112,7 +110,7 @@ describe("Target identity, isolation & non-ready pane guards", () => {
     host.advanceTime(500);
     expect(host.deliveries.length).toBe(0);
 
-    // Pane 1 completes -> delivers ONLY to pane 1 (even while pane 2 is focused).
+    // A background completion is never eligible for live delivery.
     host.emitAgentEvent({
       eventId: "p1-done",
       paneId: 1,
@@ -123,7 +121,11 @@ describe("Target identity, isolation & non-ready pane guards", () => {
     });
     host.advanceTime(150);
     await Promise.resolve();
-    expect(host.deliveries.length).toBe(1);
+    expect(host.deliveries.length).toBe(0);
+    host.setFocusedPane(1);
+    host.advanceTime(1000);
+    expect(host.deliveries.length).toBe(0);
+    expect((await ctrl.sendQueuedItemNow(ctrl.activeQueue()[0].id)).ok).toBe(true);
     expect(host.deliveries[0].target.paneId).toBe(1);
     expect(host.deliveries[0].target.targetKey).toBe("local:1");
     expect(host.deliveries[0].text).toBe("for pane 1 only");
@@ -821,7 +823,7 @@ describe("Post-restart unconfirmed queue guard", () => {
   });
 });
 
-describe("Async race protection & dual-branch Nex host adapter", () => {
+describe("Async race protection & interactive Nex host adapter", () => {
   test("preserves newer draft edits and isolates pane switches during in-flight sendNow", async () => {
     let finishSend!: (ok: boolean) => void;
     const host = createMockQuickInputHost({
@@ -979,206 +981,73 @@ describe("Async race protection & dual-branch Nex host adapter", () => {
     ctrl.dispose();
   });
 
-  test("createNexQuickInputHost supports nex/main + nex/remote-runtime and aborts Return if pane disconnects during preEnterDelayMs", async () => {
-    let currentStatus: NexStatusLike = { state: "connected", generation: 4 };
-    let currentModel: NexModelLike = {
-      sessions: [{ id: 1, tabs: [{ id: 10, focused: 1, layout: { Pane: 1 } }] }],
+  test("live submission requires the original focused target and a trusted server context", async () => {
+    const status = { state: "connected", generation: 4, server: { protocol: 10, pid: 11, started_at: 22 } } as Status;
+    const model = {
+      sessions: [{ id: 1, tabs: [{ id: 10, focused: 1, layout: { Pane: 1 }, floats: [{ pane: 2 }] }] }],
       panes: [
-        {
-          id: 1,
-          name: null,
-          title: "zsh",
-          cwd: "/workspace",
-          program: "claude",
-          pid: 4242,
-          exited: null,
-          activity: "Working",
-          activity_message: null,
-          last_output_ms: 0,
-          at_prompt: false,
-          // No `context` field: tests `nex/main` fallback!
-        },
-        {
-          id: 2,
-          name: "remote",
-          title: "ssh",
-          cwd: "/srv/app",
-          program: "codex",
-          pid: null,
-          exited: null,
-          activity: "Idle",
-          activity_message: null,
-          last_output_ms: 0,
-          at_prompt: true,
-          // Present `context` field: tests `nex/remote-runtime` native mapping!
-          context: {
-            location: { Ssh: { host: "prod-1", session: "omgd-uuid-7" } },
-            state: "Ready",
-            generation: "remote-gen-9",
-          },
-        },
+        { id: 1, cwd: "/work", exited: null, activity: "Idle", password_input: false },
+        { id: 2, cwd: "/work", exited: null, activity: "Idle", password_input: false,
+          context: { location: { Ssh: { host: "test", session: "uuid" } }, state: "Ready", generation: "ssh:9" } },
       ],
-    };
-
-    const pasted: string[] = [];
-    const sent: string[] = [];
-    let focusedCount = 0;
-    const rawSent: Array<[number, string]> = [];
-    const stateListeners = new Set<() => void>();
-    const paneEventListeners = new Set<(e: NexPaneEventLike) => void>();
-
-    let now = 1_700_000_000_000;
-    let nextTimer = 1;
-    const timers = new Map<number, { runAt: number; fn: () => void }>();
-    const advance = (ms: number) => {
-      now += ms;
-      for (const [id, t] of [...timers.entries()]) {
-        if (t.runAt <= now) {
-          timers.delete(id);
-          t.fn();
-        }
-      }
-    };
-
-    const mem = new Map<string, string>();
-    const storage: QuickInputStorage = {
-      getItem: async (k) => mem.get(k) ?? null,
-      setItem: async (k, v) => {
-        mem.set(k, v);
-      },
-      removeItem: async (k) => {
-        mem.delete(k);
-      },
-    };
-
-    const nexHost = createNexQuickInputHost({
-      getModel: () => currentModel,
-      getStatus: () => currentStatus,
-      getFocusedPaneId: () => 1,
-      subscribeStateChanges: (l) => {
-        stateListeners.add(l);
-        return () => stateListeners.delete(l);
-      },
-      subscribePaneEvents: (l) => {
-        paneEventListeners.add(l);
-        return () => paneEventListeners.delete(l);
-      },
-      getTerminalRef: (paneId) =>
-        paneId === 1
-          ? {
-              paste: (t) => pasted.push(t),
-              sendText: (t) => sent.push(t),
-              focus: () => {
-                focusedCount += 1;
-              },
-            }
-          : undefined,
-      sendRawText: (paneId, text) => rawSent.push([paneId, text]),
-      storage,
-      now: () => now,
-      timers: {
-        setTimeout: (fn, ms) => {
-          const id = nextTimer++;
-          timers.set(id, { runAt: now + ms, fn });
-          return id as unknown as ReturnType<typeof setTimeout>;
-        },
-        clearTimeout: (id) => {
-          timers.delete(id as unknown as number);
-        },
-      },
+    } as Model;
+    let focus = 1;
+    const writes: string[] = [];
+    const host = createNexQuickInputHost({
+      getModel: () => model, getStatus: () => status, getFocusedPaneId: () => focus,
+      getTarget: () => resolveTarget(null, model.panes[focus - 1], status),
+      subscribeStateChanges: () => () => {}, subscribePaneEvents: () => () => {},
+      onFocusChange: () => {}, acknowledgeAgentState: () => {}, restoreTerminalFocus: () => {},
+      storage: createMockQuickInputHost().storage,
+      async submit(target, text) { writes.push(`${target.pane}/${target.generation}/${text}`); return "sent"; },
     });
+    expect(host.getPane(1)?.location).toBe("Unknown");
+    const target = { paneId: 2, targetKey: "ssh:test:uuid", location: model.panes[1].context.location,
+      serverGeneration: 4, contextGeneration: "ssh:9" };
+    const send = (text: string) => host.deliverText(target, text, {
+      appendReturn: true, useBracketedPaste: true, preEnterDelayMs: 0, source: "manual",
+    });
+    expect((await send("background")).ok).toBe(false);
+    focus = 2;
+    expect((await send("hello\x1b[201~\r")).ok).toBe(false);
+    expect((await send("hello\n世界")).ok).toBe(true);
+    model.panes[1].context.generation = "ssh:10";
+    expect((await send("too late")).ok).toBe(false);
+    expect(writes).toEqual(["2/ssh:9/hello\n世界"]);
+  });
 
-    // Verify `nex/main` fallback mapping for pane 1.
-    const snap1 = nexHost.getPane(1)!;
-    expect(snap1.location).toBe("Local");
-    expect(snap1.connectionState).toBe("Ready");
-    expect(snap1.contextGeneration).toBe("main:4:1");
-    expect(snap1.tabId).toBe(10);
+  test("disabling while a write is pending never schedules a second delivery", async () => {
+    let finish!: () => void;
+    const host = createMockQuickInputHost({
+      initialPanes: [createMockPane({ agentSession: { agentId: "a", agentEpoch: 1, phase: "working", updatedAt: 1 } })],
+      deliverHandler: () => new Promise(resolve => { finish = () => resolve({ ok: true, bracketed: true, deliveredAt: 1 }); }),
+    });
+    const ctrl = createQuickInputController(host);
+    await ctrl.enable();
+    ctrl.setDraftText("only once");
+    const pending = ctrl.sendQueuedItemNow(ctrl.enqueue()!.id);
+    ctrl.disable();
+    await ctrl.enable();
+    finish();
+    expect((await pending).ok).toBe(false);
+    expect(ctrl.activeQueue()[0].requiresConfirmation).toBe(true);
+    host.emitAgentEvent({ eventId: "later", paneId: 1, agentId: "a", agentEpoch: 1, kind: "completed", timestamp: host.now!() });
+    host.advanceTime(1000);
+    expect(host.deliveries.length).toBe(1);
+    ctrl.dispose();
+  });
 
-    // Verify `nex/remote-runtime` native mapping for pane 2.
-    const snap2 = nexHost.getPane(2)!;
-    expect(snap2.location).toEqual({ Ssh: { host: "prod-1", session: "omgd-uuid-7" } });
-    expect(snap2.connectionState).toBe("Ready");
-    expect(snap2.contextGeneration).toBe("remote-gen-9");
-
-    // Interactive mounted delivery uses paste() + settle delay + sendText("\r").
-    const deliveryPromise = nexHost.deliverText(
-      {
-        paneId: 1,
-        targetKey: "local:1",
-        location: "Local",
-        serverGeneration: 4,
-        contextGeneration: "main:4:1",
-      },
-      "echo hello",
-      {
-        useBracketedPaste: true,
-        appendReturn: true,
-        preEnterDelayMs: 200,
-        source: "manual",
-      },
-    );
-    expect(pasted).toEqual(["echo hello"]);
-    expect(sent).toEqual([]);
-    advance(200);
-    const res1 = await deliveryPromise;
-    expect(res1.ok).toBe(true);
-    expect(sent).toEqual(["\r"]);
-
-    // Unmounted pane 2 falls back to interactive `sendRawText` (NEVER runPaneCommand).
-    const unmountedPromise = nexHost.deliverText(
-      {
-        paneId: 2,
-        targetKey: "ssh:prod-1:omgd-uuid-7",
-        location: { Ssh: { host: "prod-1", session: "omgd-uuid-7" } },
-        serverGeneration: 4,
-        contextGeneration: "remote-gen-9",
-      },
-      "ls -la",
-      {
-        useBracketedPaste: true,
-        appendReturn: true,
-        preEnterDelayMs: 100,
-        source: "manual",
-      },
-    );
-    advance(100);
-    const res2 = await unmountedPromise;
-    expect(res2.ok).toBe(true);
-    expect(rawSent).toEqual([
-      [2, "ls -la"],
-      [2, "\r"],
-    ]);
-
-    // Pre-Enter abort safety: disconnect during preEnterDelayMs prevents sending "\r"!
-    const abortPromise = nexHost.deliverText(
-      {
-        paneId: 1,
-        targetKey: "local:1",
-        location: "Local",
-        serverGeneration: 4,
-        contextGeneration: "main:4:1",
-      },
-      "abort me",
-      {
-        useBracketedPaste: true,
-        appendReturn: true,
-        preEnterDelayMs: 200,
-        source: "manual",
-      },
-    );
-    currentStatus = { state: "disconnected", generation: 4 };
-    advance(200);
-    const resAbort = await abortPromise;
-    expect(resAbort.ok).toBe(false);
-    if (!resAbort.ok) expect(resAbort.reason).toBe("server-disconnected");
-    // Only the first delivery's "\r" was sent; aborted delivery NEVER sent "\r"!
-    expect(sent).toEqual(["\r"]);
-
-    // restoreTerminalFocus defers to next tick.
-    nexHost.restoreTerminalFocus(1);
-    expect(focusedCount).toBe(0);
-    advance(0);
-    expect(focusedCount).toBe(1);
+  test("local drafts and queues do not follow a recycled pane id", async () => {
+    const a = { ...createMockPane(), serverInstance: "1:1" };
+    const host = createMockQuickInputHost({ initialPanes: [a] });
+    const ctrl = createQuickInputController(host);
+    await ctrl.enable();
+    ctrl.setDraftText("queued on old server");
+    ctrl.enqueue();
+    ctrl.setDraftText("draft on old server");
+    host.updatePane(1, { serverInstance: "2:2" });
+    expect(ctrl.activeQueue().length).toBe(0);
+    expect(ctrl.draftText()).toBe("");
+    ctrl.dispose();
   });
 });

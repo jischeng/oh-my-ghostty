@@ -13,8 +13,6 @@ import {
   untracked,
   View,
   type InputRef,
-  type KeyEvent,
-  type PasteEvent,
 } from "nsh";
 import { Input } from "nsh/base";
 import {
@@ -185,6 +183,9 @@ function noticeTone(notice: QuickInputNotice): {
 }
 
 export function QuickInputComposer(props: QuickInputComposerProps) {
+  const owner = untracked(props.controller.activeTargetKey);
+  let mounted = true;
+  const current = () => mounted && owner === untracked(props.controller.activeTargetKey);
   let inputRef: InputRef | undefined;
   let dragState: { startY: number; startHeight: number; moved: boolean } | null = null;
   let lastHandleTapAt = 0;
@@ -198,6 +199,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
   let suppressCaretTimer: ReturnType<typeof setTimeout> | null = null;
 
   cleanup(() => {
+    mounted = false;
     if (suppressCaretTimer != null) clearTimeout(suppressCaretTimer);
   });
 
@@ -312,19 +314,19 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
   });
 
   const canPrimaryAction = computed(() => {
-    if (!hasNonEmptyDraft()) return false;
+    if (!hasNonEmptyDraft() || composing()) return false;
     if (isEditing()) return !isDispatchingActive();
     return props.controller.guardState().canSendManual && !isDispatchingActive();
   });
 
   const canSecondaryAction = computed(() => {
-    if (!hasNonEmptyDraft()) return false;
+    if (!hasNonEmptyDraft() || composing()) return false;
     if (isEditing()) return !isDispatchingActive();
     return props.controller.guardState().canEnqueue;
   });
 
   const handlePrimarySubmit = async () => {
-    commitIme();
+    if (!current() || untracked(composing)) return;
     browsingDepth.set(0);
     if (untracked(isEditing)) {
       const saved = props.controller.saveEditQueueItem({ moveToEnd: false });
@@ -334,13 +336,13 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
       return;
     }
     const result = await props.controller.sendNow();
-    if (result.ok && untracked(props.controller.pinned) && untracked(props.controller.visible)) {
+    if (result.ok && current() && untracked(props.controller.focused) && untracked(props.controller.pinned) && untracked(props.controller.visible)) {
       inputRef?.focus();
     }
   };
 
   const handleSecondarySubmit = () => {
-    commitIme();
+    if (!current() || untracked(composing)) return;
     browsingDepth.set(0);
     if (untracked(isEditing)) {
       const saved = props.controller.saveEditQueueItem({ moveToEnd: true });
@@ -356,7 +358,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
   };
 
   const handleEscape = () => {
-    if (untracked(composing)) return;
+    if (!current() || untracked(composing)) return;
     browsingDepth.set(0);
     if (untracked(isEditing)) {
       props.controller.cancelEditQueueItem();
@@ -366,7 +368,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
   };
 
   const handleInsertNewline = () => {
-    if (untracked(composing)) return;
+    if (!current() || untracked(composing)) return;
     if (inputRef) {
       inputRef.insertText("\n");
     } else {
@@ -452,15 +454,6 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
       for (const off of offs) off();
     });
   });
-
-  const handlePaste = (_e: PasteEvent) => {
-    // Native text insertion runs via default pasteBehavior="insert".
-    // P1 attachment hooks will intercept `_e.files` / `_e.uris` via host.onAttachmentPaste.
-  };
-
-  const handleKeyDown = (e: KeyEvent) => {
-    if (e.isComposing || composing()) return;
-  };
 
   const targetMeta = computed(() =>
     formatTargetLabel(
@@ -637,17 +630,20 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
             lineHeight: 20,
             caretColor: color("link"),
           }}
-          onFocus={() => props.controller.setFocused(true)}
-          onBlur={() => props.controller.setFocused(false)}
+          onFocus={() => { if (current()) props.controller.setFocused(true); }}
+          onBlur={() => {
+            if (current() && !props.controller.historyOpen()) props.controller.setFocused(false);
+          }}
           onChange={(e) => {
+            if (!current()) return;
             suppressCaretNotify = false;
             browsingDepth.set(0);
-            if (untracked(composing)) {
-              imeDraft.set(e.value);
-            }
-            props.controller.setDraftText(e.value);
+            const value = e.value.replace(/\r\n/g, "\n");
+            if (untracked(composing)) imeDraft.set(value);
+            props.controller.setDraftText(value);
           }}
           onCompositionChange={(e) => {
+            if (!current()) return;
             if (e.composing && !untracked(composing)) {
               imeDraft.set(untracked(props.controller.draftText));
             }
@@ -659,19 +655,18 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
             }
           }}
           onSelectionChange={(e) => {
+            if (!current()) return;
             selection.set({ start: e.start, end: e.end });
             if (suppressCaretNotify) return;
             browsingDepth.set(0);
             props.controller.notifyCaretMoved();
           }}
           onSubmit={() => {
-            if (untracked(composing)) return;
+            if (!current() || untracked(composing)) return;
             if (props.controller.config().submitMode === "enter") {
               void handlePrimarySubmit();
             }
           }}
-          onPaste={handlePaste}
-          onKeyDown={handleKeyDown}
         />
       </View>
 

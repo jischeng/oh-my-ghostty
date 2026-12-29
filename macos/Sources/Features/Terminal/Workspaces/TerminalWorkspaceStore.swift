@@ -86,22 +86,29 @@ final class TerminalWorkspaceStore: ObservableObject {
     private static func restoringSidebarWidths(_ value: Snapshot) -> Snapshot {
         var restored = value
         for (host, window) in value.windows ?? [:] {
-            let legacy = value.presentations?[window.currentWorkspace].map { TerminalWorkspaceState.SidebarWidth.resized($0.sidebarWidth) }
             restored.windows?[host]?.sidebarWidth = OhMyGhosttySettings.shared.rememberSidebarWidth
-                ? window.sidebarWidth ?? legacy ?? .configured : .configured
+                ? window.sidebarWidth ?? Self.initialWidth(value.presentations?[window.currentWorkspace]) : .configured
         }
         return restored
     }
 
+    private static func initialWidth(_ presentation: Presentation?) -> TerminalWorkspaceState.SidebarWidth {
+        guard let presentation, presentation.followsDefaultSidebarWidth != true else { return .configured }
+        return .resized(presentation.sidebarWidth)
+    }
+
+    func sidebarPreference(in host: UUID, startingIn workspace: UUID) -> TerminalWorkspaceState.SidebarWidth {
+        if let width = snapshot.windows?[host]?.sidebarWidth { return width }
+        guard OhMyGhosttySettings.shared.rememberSidebarWidth else { return .configured }
+        return Self.initialWidth(snapshot.presentations?[workspace])
+    }
+
     func sidebarWidth(in host: UUID, startingIn workspace: UUID) -> Double {
         if let temporary = temporarySidebarWidths[host] { return temporary }
-        let settings = OhMyGhosttySettings.shared
-        guard let window = snapshot.windows?[host] else {
-            guard settings.rememberSidebarWidth else { return settings.defaultSidebarWidth }
-            return snapshot.presentations?[workspace]?.sidebarWidth ?? settings.defaultSidebarWidth
+        switch sidebarPreference(in: host, startingIn: workspace) {
+        case .configured: return OhMyGhosttySettings.shared.defaultSidebarWidth
+        case .resized(let width): return width
         }
-        if case let .resized(width) = window.sidebarWidth { return width }
-        return settings.defaultSidebarWidth
     }
 
     func setSidebarWidth(_ width: Double, in host: UUID, workspace: UUID, remember: Bool) {
@@ -110,6 +117,7 @@ final class TerminalWorkspaceStore: ObservableObject {
             temporarySidebarWidths.removeValue(forKey: host)
             var seed = presentation(for: workspace)
             seed.sidebarWidth = width
+            seed.followsDefaultSidebarWidth = false
             transaction { state in
                 state.windows?[host]?.sidebarWidth = .resized(width)
                 if state.presentations == nil { state.presentations = [:] }
@@ -126,18 +134,26 @@ final class TerminalWorkspaceStore: ObservableObject {
     private var quickInputPresentations: [UUID: QuickInputGlobalPresentation] = [:]
 
     func presentation(for id: UUID) -> Presentation {
-        snapshot.presentations?[id] ?? Presentation(
-            sidebarVisible: OhMyGhosttySettings.shared.sidebarVisible,
-            sidebarWidth: OhMyGhosttySettings.shared.defaultSidebarWidth,
+        let settings = OhMyGhosttySettings.shared
+        if var stored = snapshot.presentations?[id] {
+            if stored.followsDefaultSidebarWidth == true { stored.sidebarWidth = settings.defaultSidebarWidth }
+            return stored
+        }
+        return Presentation(
+            sidebarVisible: settings.sidebarVisible,
+            sidebarWidth: settings.defaultSidebarWidth,
+            followsDefaultSidebarWidth: true,
             inspectorVisible: false,
             inspectorWidth: Double(RightInspectorMetrics.defaultWidth),
-            quickInputHeight: OhMyGhosttySettings.shared.quickInputHeight
+            quickInputHeight: settings.quickInputHeight
         )
     }
 
     func updatePresentation(for id: UUID, _ update: (inout Presentation) -> Void) {
         var value = presentation(for: id)
+        let previousWidth = value.sidebarWidth
         update(&value)
+        if value.sidebarWidth != previousWidth { value.followsDefaultSidebarWidth = false }
         guard snapshot.presentations?[id] != value else { return }
         if snapshot.presentations == nil { snapshot.presentations = [:] }
         snapshot.presentations?[id] = value

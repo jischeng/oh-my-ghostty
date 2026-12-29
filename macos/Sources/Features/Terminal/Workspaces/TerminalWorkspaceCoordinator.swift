@@ -155,9 +155,8 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
             store.transaction {
                 let newHost = $0.windows?[owner.window] == nil
                 if $0.owner(of: controller.tabSessionID) == nil { $0.register(controller.tabSessionID, owner: owner) }
-                if newHost, OhMyGhosttySettings.shared.rememberSidebarWidth,
-                   let seed = $0.presentations?[owner.workspace]?.sidebarWidth {
-                    $0.windows?[owner.window]?.sidebarWidth = .resized(seed)
+                if newHost {
+                    $0.windows?[owner.window]?.sidebarWidth = store.sidebarPreference(in: owner.window, startingIn: owner.workspace)
                 }
                 if $0.windows?[owner.window]?.tabLayout == nil {
                     $0.windows?[owner.window]?.tabLayout = controller.tabLayout.rawValue
@@ -232,7 +231,7 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
         }
         let selected = (nativeGroup?.selectedWindow?.windowController as? TerminalController)?.tabSessionID
         store.transaction { state in
-            let detached = state.windows?[host] == nil
+            let newHost = state.windows?[host] == nil
             let existing = state.windows?[host]?.groups[anchor.workspaceID]
             let registered = existing?.id == groupID ? Set(existing?.tabs ?? []) : []
             for id in orderedIDs where !registered.contains(id) {
@@ -246,8 +245,8 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
             group.selected = selected.flatMap { group.tabs.contains($0) ? $0 : nil } ?? group.selected ?? group.tabs.first
             group.scrollOffset = anchor.tabLayoutState.sidebarHost.scrollOffset ?? group.scrollOffset
             state.windows?[host]?.groups[anchor.workspaceID] = group
-            if detached, OhMyGhosttySettings.shared.rememberSidebarWidth {
-                state.windows?[host]?.sidebarWidth = .resized(Double(anchor.tabLayoutState.committedSidebarWidth))
+            if newHost, OhMyGhosttySettings.shared.rememberSidebarWidth {
+                state.windows?[host]?.sidebarWidth = store.sidebarPreference(in: anchor.windowSessionID, startingIn: anchor.workspaceID)
             }
             state.updateLegacyPresentation()
         }

@@ -213,6 +213,29 @@ struct TerminalWorkspaceRefactorTests {
         #expect(first.window?.isVisible == true && second.window?.isVisible == true)
     }
 
+    @Test func savingOtherControlsAndDetachingTabsPreserveDefaultWidthInheritance() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let store = fixture.store
+        store.updatePresentation(for: store.defaultID) { $0.quickInputHeight = 205 }
+        let first = try fixture.tab()
+        let second = try fixture.tab(parent: first)
+        let firstWindow = try #require(first.window)
+        let secondWindow = try #require(second.window)
+        let original = first.windowSessionID
+        #expect(store.snapshot.windows?[original]?.sidebarWidth == .configured)
+        firstWindow.tabGroup?.removeWindow(secondWindow)
+        second.refreshWorkspaceTabs()
+        #expect(second.windowSessionID != original)
+        #expect(store.snapshot.windows?[second.windowSessionID]?.sidebarWidth == .configured)
+        #expect(store.snapshot.windows?[original]?.sidebarWidth == .configured)
+        first.updateSidebarWidth(312, persist: true)
+        let inherited = try fixture.tab()
+        #expect(inherited.sidebarWidth == 312)
+        #expect(store.snapshot.windows?[inherited.windowSessionID]?.sidebarWidth == .resized(312))
+        #expect(store.snapshot.windows?[second.windowSessionID]?.sidebarWidth == .configured)
+    }
+
     @Test func workspaceSwitchHoldsTheTerminalEdgeFromTheFirstFrame() async throws {
         let fixture = try Fixture()
         defer { fixture.close() }

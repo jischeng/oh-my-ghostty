@@ -35,6 +35,7 @@ struct TerminalWorkspaceState: Codable, Equatable {
     struct Presentation: Codable, Equatable {
         var sidebarVisible: Bool
         var sidebarWidth: Double
+        var followsDefaultSidebarWidth: Bool?
         var inspectorVisible: Bool
         var inspectorWidth: Double
         var inspectorPane: String?

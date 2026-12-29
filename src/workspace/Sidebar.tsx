@@ -23,7 +23,7 @@ import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
 import { color, colorTransition, duration, glassOn, IconButton, motion, selectedGlass, sidebarBevel, translucent, WindowControls, shortcutLabel, size, StatusDot, TabIconStack } from "../ui";
-import { tabActivity, tabTitle, tabTitleParts, tabTooltip } from "./titles";
+import { sessionTitle, tabActivity, tabTitle, tabTitleParts, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 import { moveToSessionItem, selectedEdge, selectedFill } from "./tabMove";
 
@@ -333,7 +333,7 @@ function SessionGroup(props: { session: SessionInfo; index: number }) {
       <View
         testID={`sidebar-session-${props.index}`}
         role="button"
-        accessibilityLabel={`Session ${props.session.name}`}
+        accessibilityLabel={`Session ${sessionTitle(props.session)}`}
         accessibilityState={{ selected: current() }}
         class="h-7 flex-row items-center pl-2 pr-1"
         onMouseEnter={() => hovered.set(true)}
@@ -341,7 +341,7 @@ function SessionGroup(props: { session: SessionInfo; index: number }) {
         onPress={() => currentSessionId.set(props.session.id)}
         onContextMenu={() => void menu()}
       >
-        <Text class={`flex-1 line-clamp-1 text-[12px] ${current() ? "text-fg-secondary" : "text-fg-muted"}`}>{props.session.name}</Text>
+        <Text class={`flex-1 line-clamp-1 text-[12px] ${current() ? "text-fg-secondary" : "text-fg-muted"}`}>{sessionTitle(props.session)}</Text>
         {hovered() ? (
           <IconButton variant="pane" icon="plus" label="New Tab in Session" onPress={() => void A.newTab({ session: props.session.id })} />
         ) : null}

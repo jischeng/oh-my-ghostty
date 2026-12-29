@@ -2,7 +2,7 @@
 // Built strictly from `src/ui` components and semantic `theme.json` tokens
 // (zero raw hex colors, zero custom control restyling, pure NSH signals).
 
-import { signal, Text, View } from "nsh";
+import { platform, signal, Text, View } from "nsh";
 import {
   Badge,
   Button,
@@ -66,6 +66,9 @@ export interface ConnectionTestResult {
 }
 
 export interface AiRenameSettingsPageProps {
+  /** The built-in host owns the only enable switch. */
+  managed?: boolean;
+  canRegenerate?: () => boolean;
   configStore: AiRenameConfigStore;
   status: () => AiRenameRuntimeStatus;
   onRegenerateCurrent: () => Promise<ManualRenameResult>;
@@ -100,7 +103,8 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
   const kind = (): AiProviderKind => draftKind() ?? savedKind();
   const baseUrl = () => draftBaseUrl() ?? savedBaseUrl();
   const modelId = () => draftModel() ?? savedModel();
-  const hasSavedKey = () => Boolean(props.configStore.secretPresence()[activeProviderId()]);
+  const sameEndpoint = () => baseUrl().trim() === savedBaseUrl() && kind() === savedKind();
+  const hasSavedKey = () => sameEndpoint() && Boolean(props.configStore.secretPresence()[activeProviderId()]);
 
   const providerDirty = () =>
     (draftKind() !== null && draftKind() !== savedKind()) ||
@@ -223,25 +227,28 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
         />
       </Section>
 
-      <Section title="AI Rename" subtitle="Automatic concise titles for coding agent tabs and sessions">
+      <Section title="Naming" subtitle="Use agent titles for panes, tabs and unnamed sessions.">
         <Card>
+          {!props.managed ? (
+            <Row
+              first
+              label="Enable AI Rename"
+              description="Turn off to stop background naming and requests."
+              control={
+                <Switch
+                  testID="ai-rename-enabled"
+                  label="Enable AI Rename"
+                  checked={enabled()}
+                  onChange={(v) => props.configStore.setEnabled(v)}
+                />
+              }
+            />
+          ) : null}
           <Row
-            first
-            label="Enable AI Rename"
-            description="Turn off to stop all background naming, timers, and AI requests."
-            control={
-              <Switch
-                testID="ai-rename-enabled"
-                label="Enable AI Rename"
-                checked={enabled()}
-                onChange={(v) => props.configStore.setEnabled(v)}
-              />
-            }
-          />
-          <Row
+            first={props.managed}
             disabled={!enabled()}
             label="Naming mode"
-            description="Choose whether to generate missing titles, show agent titles only, or stay manual."
+            description="Off keeps automatic naming paused."
             control={
               <Segmented<TitleNamingMode>
                 testID="ai-rename-mode"
@@ -257,7 +264,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
           <Row
             disabled={!enabled() || cfg().mode !== "generate"}
             label="Always prefer AI title"
-            description="Shorten auto-generated agent titles with AI. Explicit CLI /rename titles still win."
+            description="Ask your provider to shorten reported titles automatically."
             control={
               <Switch
                 testID="ai-rename-always-use-ai"
@@ -292,7 +299,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
           <Row
             disabled={!enabled()}
             label="Maximum width"
-            description="Display columns (CJK = 2, ASCII = 1). Clamped between 12 and 80."
+            description="Wide characters occupy two columns."
             control={
               <Stepper
                 testID="ai-rename-max-width"
@@ -315,7 +322,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
               <View class="gap-0.5">
                 <Text class="text-[13px] text-foreground">Custom prompt</Text>
                 <Text class="text-[11px] text-fg-muted">
-                  Optional instruction appended safely to the title prompt (leave empty for defaults).
+                  Optional style instructions for your AI provider.
                 </Text>
               </View>
               <TextArea
@@ -336,14 +343,14 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
 
       <Section
         title="External AI Provider"
-        footnote="Privacy: Outbound AI requests are off by default. When opted in, only secret-redacted prompt text, project folder basename, and native title are sent. API keys are stored only in SecretStoreHost, never in settings JSON."
+        footnote="Requests are off by default. Changing the endpoint requires fresh consent. Terminal text, command history and drafts stay private."
       >
         <Card>
           <Row
             first
             disabled={!enabled()}
             label="Allow external AI requests"
-            description="Explicit opt-in required before sending redacted context to the configured endpoint."
+            description="Share filtered agent titles, the project folder name and your custom prompt with this provider."
             control={
               <Switch
                 testID="ai-rename-allow-external"
@@ -415,7 +422,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
           <Row
             disabled={!enabled()}
             label="API key"
-            description="Stored separately in SecretStoreHost (never saved to settings JSON)."
+            description={platform.os === "macos" ? "Stored in Keychain for this endpoint." : "Kept in memory until you disable AI Rename or quit."}
             control={
               <TextField
                 testID="ai-rename-api-key"
@@ -423,7 +430,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
                 width={260}
                 masked
                 value={draftApiKey()}
-                placeholder={hasSavedKey() ? "Saved in secret store" : "Paste API key"}
+                placeholder={hasSavedKey() ? "Key saved" : "Paste API key"}
                 onChange={(v) => {
                   if (!enabled()) return;
                   draftApiKey.set(v);
@@ -484,7 +491,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
               testID="ai-rename-test-connection"
               variant="secondary"
               label={testingConnection() ? "Testing…" : "Test Connection"}
-              disabled={!enabled() || testingConnection() || !cfg().allowExternalRequests}
+              disabled={!enabled() || savingProvider() || testingConnection() || providerDirty() || !props.configStore.externalAiReady()}
               onPress={() => void runConnectionTest()}
             />
           ) : null}
@@ -503,6 +510,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
         status={props.status}
         currentTabLabel={props.currentTabLabel}
         isCurrentTabLocked={props.isCurrentTabLocked}
+        canRegenerate={props.canRegenerate}
         onRegenerateCurrent={props.onRegenerateCurrent}
         onRestoreAutoCurrent={props.onRestoreAutoCurrent}
       />

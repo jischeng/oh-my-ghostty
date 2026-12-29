@@ -104,7 +104,7 @@ export function buildTitleSystemPrompt(options: BuildSystemPromptOptions): strin
   const rawCustom = options.customPrompt?.trim();
   if (rawCustom) {
     const cleanedCustom = escapeXmlClosingTags(
-      rawCustom
+      redactContext(rawCustom)
         .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
         .slice(0, DEFAULT_MAX_CUSTOM_PROMPT_CHARS)
         .trim(),
@@ -265,6 +265,11 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
       : async () => null);
 
   let disposed = false;
+  let epoch = 0;
+  // Terminal status reports are untrusted. A program changing its title
+  // repeatedly cannot trigger unbounded paid completions, even after opt-in.
+  const automaticStarts = new Map<number, number>();
+  let lastManualStart: number | undefined;
   let nextWaiterId = 1;
   let inFlight = 0;
   const waiters: SlotWaiter[] = [];
@@ -339,19 +344,29 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
 
   function onConfigChanged() {
     if (disposed) return;
-    currentEndpoint = null;
-    consecutiveFailures = 0;
-    pausedUntil = null;
-    tailWaitWindowMs = 0;
-    authBlocked = false;
-    lastError = null;
+    epoch++;
+    for (const request of activeControllers) request.abort();
+    // Preserve rate/auth failures on style edits. Only a new destination
+    // or key clears the breaker.
     rejectAllWaiters("rejected");
     clearPendingSleeps();
     emitCircuitChange();
   }
 
   const unsubscribeConfig = options.configStore
-    ? options.configStore.subscribe((_cfg, _meta) => {
+    ? options.configStore.subscribe((cfg, meta) => {
+        const route = cfg.route;
+        const provider = cfg.providers.find((p) => p.id === route?.providerId);
+        if (meta.secretChanged || !cfg.enabled || !cfg.allowExternalRequests ||
+            provider?.baseURL !== currentEndpoint?.baseURL ||
+            provider?.kind !== currentEndpoint?.kind || route?.model !== currentEndpoint?.model) {
+          currentEndpoint = null;
+          consecutiveFailures = 0;
+          pausedUntil = null;
+          tailWaitWindowMs = 0;
+          authBlocked = false;
+          lastError = null;
+        }
         onConfigChanged();
       })
     : null;
@@ -571,7 +586,7 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
   ): TitleGenerationOutcome {
     const code = mapHttpErrorCode(err);
     const now = clock.now();
-    const message = err.detail ?? err.message;
+    const message = redactContext(err.detail ?? err.message, target.apiKey);
     const isSame = sameEndpointConfig(currentEndpoint, target);
 
     if (err.code === "cancelled") {
@@ -630,7 +645,9 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
   async function generateTitle(request: TitleGenerationRequest): Promise<TitleGenerationOutcome> {
     try {
       const force = request.force === true;
-      if (disposed || request.signal?.aborted) {
+      const startedAtEpoch = epoch;
+      const stale = () => disposed || epoch !== startedAtEpoch || request.signal?.aborted || request.isCurrent?.() === false;
+      if (stale()) {
         return { status: "rejected_or_cancelled", reason: "Request cancelled." };
       }
 
@@ -652,7 +669,7 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
       }
 
       const rawEndpoint = await resolveEndpointRaw(force);
-      if (disposed || request.signal?.aborted) {
+      if (stale()) {
         return { status: "rejected_or_cancelled", reason: "Request cancelled." };
       }
       if (!rawEndpoint) {
@@ -722,7 +739,7 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
       }
 
       try {
-        if (disposed || request.signal?.aborted) {
+        if (stale()) {
           return { status: "rejected_or_cancelled", reason: "Request cancelled." };
         }
 
@@ -742,7 +759,7 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
         }
 
         const latestRaw = await resolveEndpointRaw(force);
-        if (disposed || request.signal?.aborted) {
+        if (stale()) {
           return { status: "rejected_or_cancelled", reason: "Request cancelled." };
         }
         if (!latestRaw) {
@@ -791,6 +808,22 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
           targetKind: request.targetKind ?? "tab",
         });
 
+        const now = clock.now();
+        if (force) {
+          if (lastManualStart !== undefined && now - lastManualStart < 1_000) {
+            return { status: "paused", reason: "Wait a second before requesting another title." };
+          }
+          lastManualStart = now;
+        } else if (request.paneId !== undefined) {
+          for (const [pane, at] of automaticStarts) {
+            if (now - at >= 60_000) automaticStarts.delete(pane);
+          }
+          if (automaticStarts.has(request.paneId) || automaticStarts.size >= 6) {
+            return { status: "rejected_or_cancelled", reason: "Automatic naming rate limit reached." };
+          }
+          automaticStarts.set(request.paneId, now);
+        }
+
         const controller = new AbortController();
         activeControllers.add(controller);
         const onExternalAbort = () => controller.abort();
@@ -806,7 +839,7 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
             signal: controller.signal,
           });
 
-          if (disposed || request.signal?.aborted) {
+          if (stale()) {
             return { status: "rejected_or_cancelled", reason: "Request cancelled." };
           }
 
@@ -819,7 +852,8 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
             emitCircuitChange();
           }
 
-          const sanitized = sanitizeTitle(completion.text, { maxWidth });
+          const redacted = redactContext(completion.text, latestTarget.apiKey);
+          const sanitized = sanitizeTitle(redacted, { maxWidth });
           if (!sanitized) {
             return {
               status: "empty_output",
@@ -830,12 +864,12 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
           return {
             status: "ok",
             title: sanitized,
-            rawText: completion.text,
+            rawText: redacted,
             model: latestTarget.model,
             providerId: latestTarget.providerId,
           };
         } catch (err) {
-          if (disposed || request.signal?.aborted) {
+          if (stale()) {
             return { status: "rejected_or_cancelled", reason: "Request cancelled." };
           }
           const httpErr =
@@ -861,6 +895,8 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
   function dispose() {
     if (disposed) return;
     disposed = true;
+    currentEndpoint = null;
+    automaticStarts.clear();
     unsubscribeConfig?.();
     clearPendingSleeps();
     rejectAllWaiters("rejected");

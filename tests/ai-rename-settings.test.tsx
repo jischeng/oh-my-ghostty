@@ -36,7 +36,7 @@ describe("AiRenameSettingsPage & AiRenameActions", () => {
       expect(app.accessibility("id:ai-rename-always-use-ai")?.checked).toBe("false");
       expect(app.accessibility("id:ai-rename-allow-external")?.checked).toBe("false");
       expect(app.value("id:ai-rename-max-width")).toBe("36");
-      expect(app.enabled("id:ai-rename-action-regenerate")).toBe(true);
+      expect(app.enabled("id:ai-rename-action-regenerate")).toBe(false);
       expect(app.enabled("id:ai-rename-action-restore-auto")).toBe(true);
     } finally {
       app.dispose();
@@ -55,7 +55,7 @@ describe("AiRenameSettingsPage & AiRenameActions", () => {
 
       await app.press("id:ai-rename-enabled");
       await app.waitFor("text:Using local fallback titles");
-      expect(app.enabled("id:ai-rename-action-regenerate")).toBe(true);
+      expect(app.enabled("id:ai-rename-action-regenerate")).toBe(false);
       expect(app.enabled("id:ai-rename-action-restore-auto")).toBe(true);
       await app.waitUntil(() => readStoredConfig(app).enabled === true);
     } finally {
@@ -160,6 +160,9 @@ describe("AiRenameSettingsPage & AiRenameActions", () => {
       await app.clear("id:ai-rename-model-id");
       await app.type("id:ai-rename-model-id", "gpt-4o-mini");
       await app.press("id:ai-rename-save-provider");
+      await app.waitFor("text:External AI opt-in is off");
+      expect(readStoredConfig(app).allowExternalRequests).toBe(false);
+      await app.press("id:ai-rename-allow-external");
       await app.waitFor("text:Ready with OpenAI Compatible");
     } finally {
       app.dispose();

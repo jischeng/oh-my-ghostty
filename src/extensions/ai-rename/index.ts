@@ -227,6 +227,7 @@ export function createAiRenameExtension(options: AiRenameExtensionOptions = {}):
     if (disposed) return;
     manuallyDisabled = true;
     coordinator.disable();
+    internalService?.onConfigChanged();
   }
 
   function dispose(): void {
@@ -269,8 +270,8 @@ export function createAiRenameExtension(options: AiRenameExtensionOptions = {}):
   }
 
   async function testConnection(): Promise<ConnectionTestResult> {
-    if (disposed) {
-      return { ok: false, message: "AI Rename extension has been disposed." };
+    if (disposed || manuallyDisabled) {
+      return { ok: false, message: "Enable AI Rename before testing the connection." };
     }
     const cfg = configStore.config();
     if (!cfg.enabled) {

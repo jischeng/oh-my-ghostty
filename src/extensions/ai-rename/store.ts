@@ -86,7 +86,8 @@ export interface TitleStoreChangeEvent {
 export type TitleStoreListener = (event: TitleStoreChangeEvent) => void;
 
 export interface TitleStoreOptions {
-  readonly storage?: StorageHost;
+  /** Null keeps ephemeral pane identities and their titles off disk. */
+  readonly storage?: StorageHost | null;
   readonly storageKey?: string;
   readonly clock?: ClockHost;
   /** Retention window in ms (default 90 days). */
@@ -323,7 +324,7 @@ export function createTitleStore(options: TitleStoreOptions = {}): TitleStore {
   const loadedSig = signal<boolean>(false);
   const readOnlySig = signal<boolean>(false);
 
-  let canWriteArchive = true;
+  let canWriteArchive = options.storage !== null;
   let disposed = false;
   let persistTimer: TimerHandle | null = null;
   let pendingPersist: Promise<void> = Promise.resolve();
@@ -418,7 +419,7 @@ export function createTitleStore(options: TitleStoreOptions = {}): TitleStore {
   async function load(): Promise<StoredTitleRecord[]> {
     if (disposed) return sortedRecords();
     try {
-      const raw = await storage.getItem(storageKey);
+      const raw = canWriteArchive ? await storage.getItem(storageKey) : null;
       if (disposed) return sortedRecords();
       if (raw) {
         const parsed: unknown = JSON.parse(raw);

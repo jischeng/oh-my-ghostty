@@ -10,6 +10,7 @@ import { currentSessionId, sessions } from "../nex/client";
 import { bindingsOf, commandsById } from "../state/commands";
 import { fuzzyFilter } from "../state/fuzzy";
 import { settings } from "../state/settings";
+import { sessionTitle } from "../workspace/titles";
 import { sidebarHidden } from "../workspace/Sidebar";
 import { closeOverlay } from "../state/ui";
 import { PanelFrame, PanelRow, PanelSearch, PanelSeparator, shortcutLabel, size } from "../ui";
@@ -31,10 +32,10 @@ export function SessionSwitcher() {
 
   const items = computed<Item[]>(() => {
     const q = query().trim();
-    const list = fuzzyFilter(q, sessions(), (s) => s.name);
+    const list = fuzzyFilter(q, sessions(), sessionTitle);
     const out: Item[] = list.map(({ item, match }, i) => ({
       key: `s${item.id}`,
-      label: item.name,
+      label: sessionTitle(item),
       matches: match.indices,
       check: item.id === currentSessionId(),
       shortcut: i < 9 && !q ? shortcutLabel(mac ? `cmd+${i + 1}` : `alt+${i + 1}`) : null,
@@ -43,7 +44,7 @@ export function SessionSwitcher() {
         closeOverlay();
       },
     }));
-    const exact = sessions().some((s) => s.name.toLowerCase() === q.toLowerCase());
+    const exact = sessions().some((s) => sessionTitle(s).toLowerCase() === q.toLowerCase());
     out.push({
       key: "new",
       label: q && !exact ? `New Session “${q}”` : "New Session",

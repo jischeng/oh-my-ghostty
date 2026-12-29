@@ -12,7 +12,7 @@ import { fuzzyFilter } from "../state/fuzzy";
 import { settings } from "../state/settings";
 import { closeOverlay } from "../state/ui";
 import { ACTIVITY_TONE, color, PanelFrame, PanelHeader, PanelSearch, ProgramTile } from "../ui";
-import { age, paneTitle } from "../workspace/titles";
+import { age, paneTitle, sessionTitle } from "../workspace/titles";
 import { barHeight, sidebarOpen, sidebarSide, sidebarWidth } from "../workspace/Sidebar";
 import { ownWindowControls } from "../state/ui";
 
@@ -37,7 +37,7 @@ export function ActivityPopover() {
 
   const groups = computed(() => {
     const panes = model().panes.filter((p) => p.activity !== "Idle" || (settings().includeIdle && p.bell));
-    const visible = fuzzyFilter(filter(), panes, (p) => `${paneTitle(p)} ${p.activity_message ?? ""} ${tabOfPane(p.id)?.session.name ?? ""}`).map((x) => x.item);
+    const visible = fuzzyFilter(filter(), panes, (p) => `${paneTitle(p)} ${p.activity_message ?? ""} ${sessionTitle(tabOfPane(p.id)?.session)}`).map((x) => x.item);
     return ORDER.map((a) => ({ activity: a, panes: visible.filter((p) => p.activity === a) })).filter((g) => g.panes.length > 0);
   });
   const flat = computed(() => groups().flatMap((g) => g.panes));
@@ -114,7 +114,7 @@ function ActivityRow(props: { pane: PaneInfo; selected: boolean; onPress: () => 
           {paneTitle(props.pane)}
         </Text>
         <Text class={`line-clamp-1 text-[11px] ${props.selected ? "text-shortcut-selected" : "text-fg-muted"}`}>
-          {props.pane.activity_message || where()?.session.name || ""}
+          {props.pane.activity_message || sessionTitle(where()?.session)}
         </Text>
       </View>
       <View class="items-end gap-1">

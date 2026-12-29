@@ -83,10 +83,8 @@ export interface AiRenameCoordinatorOptions {
 }
 
 export interface RegenerateTabOptions {
-  /** Clear Slot 1 tab manual title AFTER forced generation succeeds (default `true`). */
-  readonly clearTabManual?: boolean;
-  /** Clear Slot 1 pane manual title AFTER forced generation succeeds (default `true`). */
-  readonly clearPaneManual?: boolean;
+  /** Scope the interactive command to its original pane, even inside a split. */
+  readonly focusedOnly?: boolean;
 }
 
 export interface AiRenameCoordinator {
@@ -160,9 +158,6 @@ interface ForcedPaneOutcome {
 
 interface ForcedWaiter {
   readonly paneId: number;
-  readonly tabId: number | null;
-  readonly clearTabManual: boolean;
-  readonly clearPaneManual: boolean;
   readonly resolve: (result: ForcedPaneOutcome) => void;
 }
 
@@ -546,7 +541,7 @@ export function createAiRenameCoordinator(
       const liveKey = verifiedBindingKey(binding);
       const liveCanonical = liveKey ? serializeConversationKey(liveKey) : null;
 
-      if (!pane || liveCanonical !== flight.canonicalKey) {
+      if (!pane || pane.exited !== null || liveCanonical !== flight.canonicalKey) {
         flight.owners.delete(ownerPaneId);
         flight.generatingOwners.delete(ownerPaneId);
         flight.manualTabsByOwner.delete(ownerPaneId);
@@ -557,6 +552,8 @@ export function createAiRenameCoordinator(
       const tabId = binding?.tabId ?? getTabIdOfPane(ownerPaneId);
       if (isPaneLocked(ownerPaneId, tabId)) {
         flight.generatingOwners.delete(ownerPaneId);
+        flight.manualTabsByOwner.delete(ownerPaneId);
+        cancelPaneWaiters(flight, ownerPaneId, "Title was manually named.");
       } else {
         flight.generatingOwners.add(ownerPaneId);
       }
@@ -574,14 +571,13 @@ export function createAiRenameCoordinator(
     title: string | null,
     source: StoredTitleSource | null,
     reason: TitleChangeReason,
-    optionsNotify?: { includeLocked?: boolean },
   ) {
     bumpTitleRevision();
     if (!titleSlots.onDisplayTitleChanged) return;
     const notifiedTabs = new Set<number>();
     for (const paneId of ownerPaneIds) {
       const tabId = getTabIdOfPane(paneId);
-      if (!optionsNotify?.includeLocked && isPaneLocked(paneId, tabId)) {
+      if (isPaneLocked(paneId, tabId)) {
         continue;
       }
       if (tabId != null && notifiedTabs.has(tabId)) continue;
@@ -619,43 +615,14 @@ export function createAiRenameCoordinator(
     }
   }
 
-  async function resolveForcedWaitersWithSuccess(
+  function resolveForcedWaitersWithSuccess(
     waiters: ForcedWaiter[],
     title: string,
     source: StoredTitleSource,
   ) {
-    const clearedTabs = new Set<number>();
-    const clearedPanes = new Set<number>();
-    const snapshot = waiters.splice(0, waiters.length);
-    for (const waiter of snapshot) {
-      // ONLY clear Slot 1 manual overrides AFTER forced generation has succeeded!
-      if (waiter.clearTabManual && waiter.tabId != null && !clearedTabs.has(waiter.tabId)) {
-        clearedTabs.add(waiter.tabId);
-        try {
-          await titleSlots.setTabManualTitle(waiter.tabId, null);
-          await titleSlots.setTabManualLocked?.(waiter.tabId, false);
-        } catch {
-          // Ignore host clear errors.
-        }
-      }
-      if (waiter.clearPaneManual && !clearedPanes.has(waiter.paneId)) {
-        clearedPanes.add(waiter.paneId);
-        try {
-          await titleSlots.setPaneManualTitle(waiter.paneId, null);
-        } catch {
-          // Ignore host clear errors.
-        }
-      }
-      waiter.resolve({
-        ok: true,
-        paneId: waiter.paneId,
-        title,
-        source,
-        outcome: "ok",
-      });
-    }
-    if (clearedTabs.size > 0 || clearedPanes.size > 0) {
-      bumpTitleRevision();
+    // A request to regenerate a display title never clears a user name.
+    for (const waiter of waiters.splice(0)) {
+      waiter.resolve({ ok: true, paneId: waiter.paneId, title, source, outcome: "ok" });
     }
   }
 
@@ -973,9 +940,12 @@ export function createAiRenameCoordinator(
       }
     }
 
-    // Select retry schedule matching OMG parity.
+    // Let a stream of OSC title updates settle. The local presentation is
+    // immediate, only the opt-in model call needs this delay.
     let retryDelays: readonly number[];
-    if (
+    if (!force && cfg.alwaysUseAI && paneStates.get(params.paneId)?.programStatusTitle) {
+      retryDelays = [params.trigger === "working" ? cfg.debounceWorkingMs : cfg.debounceDoneMs];
+    } else if (
       force ||
       params.trigger === "done" ||
       params.trigger === "restored" ||
@@ -1026,7 +996,7 @@ export function createAiRenameCoordinator(
 
     const cfgBefore = configStore.config();
     if (!cfgBefore.enabled) return;
-    if (!flight.forced && flight.epoch !== configurationEpoch) {
+    if (flight.epoch !== configurationEpoch) {
       flight.needsReevaluation = true;
       return;
     }
@@ -1035,7 +1005,7 @@ export function createAiRenameCoordinator(
     if (liveBefore.aliveCount === 0) return;
 
     // If background flight lost all unlocked owners while reading seed, skip LLM (store prompt fallback only).
-    if (!flight.forced && liveBefore.generatingCount === 0) {
+    if (liveBefore.generatingCount === 0) {
       if (cfgBefore.mode === "generate" && genInput.rawPromptForFallback) {
         const fallback = extractLocalFallbackTitle(genInput.rawPromptForFallback, cfgBefore.maxWidth);
         if (fallback) {
@@ -1063,6 +1033,9 @@ export function createAiRenameCoordinator(
       customPrompt: cfgBefore.customPrompt || undefined,
       force: flight.forced,
       targetKind: "tab",
+      paneId: ownerPaneId,
+      isCurrent: () => !isFlightCancelled(flight) && flight.epoch === configurationEpoch &&
+        refreshLiveOwners(flight).generatingCount > 0,
       signal: flight.abortController.signal,
     };
 
@@ -1089,27 +1062,17 @@ export function createAiRenameCoordinator(
     if (!isActiveAndEnabled()) return;
     // (b) Flight token still current & not aborted.
     if (isFlightCancelled(flight)) return;
-    // (c) Configuration epoch guard.
+    // (c) A forced request must respect changes to privacy settings and route too.
     if (flight.epoch !== configurationEpoch) {
-      if (flight.forced && flight.pendingForcedRetry) {
-        // Stale background flight upgraded to forced mid-flight: let finishFlight run one fresh forced retry.
-        return;
-      }
-      if (!flight.forced) {
-        flight.needsReevaluation = true;
-        return;
-      }
+      flight.needsReevaluation = true;
+      return;
     }
     // (d) Live owner & manual-lock re-verification.
     const liveAfter = refreshLiveOwners(flight);
-    if (liveAfter.aliveCount === 0) return;
+    if (liveAfter.generatingCount === 0) return;
 
     const cfgAfter = configStore.config();
-    if (!flight.forced) {
-      if (cfgAfter.mode !== "generate") return;
-      // All owners became manually renamed/locked mid-flight -> NEVER overwrite manual title!
-      if (liveAfter.generatingCount === 0) return;
-    }
+    if (!flight.forced && cfgAfter.mode !== "generate") return;
 
     // ---- Handle model outcome ----
     if (outcome.status === "ok") {
@@ -1140,7 +1103,7 @@ export function createAiRenameCoordinator(
         flight.pendingForcedRetry = false;
 
         if (flight.forced) {
-          await resolveForcedWaitersWithSuccess(
+          resolveForcedWaitersWithSuccess(
             flight.forcedWaiters,
             stored?.title ?? sanitized,
             "generated",
@@ -1152,7 +1115,6 @@ export function createAiRenameCoordinator(
               stored.title,
               "generated",
               "manual_regenerate",
-              { includeLocked: true },
             );
           }
         } else if (stored) {
@@ -1272,7 +1234,7 @@ export function createAiRenameCoordinator(
 
         const cfgPost = configStore.config();
         if (!cfgPost.enabled) return;
-        if (!flight.forced && flight.epoch !== configurationEpoch) {
+        if (flight.epoch !== configurationEpoch) {
           flight.needsReevaluation = true;
           return;
         }
@@ -1280,7 +1242,8 @@ export function createAiRenameCoordinator(
         const livePost = refreshLiveOwners(flight);
         if (livePost.aliveCount === 0) return;
 
-        const allowsGen = flight.forced || livePost.generatingCount > 0;
+        if (flight.forced && livePost.generatingCount === 0) return;
+        const allowsGen = livePost.generatingCount > 0;
         const existing = titleStore.get(flight.key);
         const flags = computeUpgradeFlags(flight.canonicalKey, existing, cfgPost, allowsGen);
         const isLastAttempt = attempt + 1 >= retryDelays.length;
@@ -1387,7 +1350,7 @@ export function createAiRenameCoordinator(
 
           if (flight.forced) {
             flight.pendingForcedRetry = false;
-            await resolveForcedWaitersWithSuccess(
+            resolveForcedWaitersWithSuccess(
               flight.forcedWaiters,
               written?.title ?? normalizedNative!,
               "native",
@@ -1398,7 +1361,6 @@ export function createAiRenameCoordinator(
               written?.title ?? normalizedNative!,
               "native",
               "manual_regenerate",
-              { includeLocked: true },
             );
           } else if (written) {
             notifyDisplayChangeForOwners(
@@ -1724,6 +1686,11 @@ export function createAiRenameCoordinator(
     const activeFlight = flights.get(nextCanonical);
     if (activeFlight && !allowsGeneration) {
       activeFlight.generatingOwners.delete(pane.id);
+      activeFlight.manualTabsByOwner.delete(pane.id);
+      cancelPaneWaiters(activeFlight, pane.id, "Title was manually named.");
+      if (!activeFlight.generatingOwners.size && activeFlight.isGenerating) {
+        cancelFlight(activeFlight, "Title was manually named.");
+      }
     }
 
     if (trigger) {
@@ -1824,6 +1791,7 @@ export function createAiRenameCoordinator(
     }
 
     invalidateSettledState();
+    abortAllFlights("configuration_changed");
     modelGenerator.onConfigChanged?.();
 
     if (!nextConfig.enabled) {
@@ -1861,7 +1829,7 @@ export function createAiRenameCoordinator(
       }
     }
 
-    // Re-evaluate all bound panes under the updated configuration without losing active flights.
+    // Re-evaluate only under the new configuration.
     evaluateNow("config_changed");
   }
 
@@ -2090,9 +2058,9 @@ export function createAiRenameCoordinator(
       };
     }
 
-    const clearTabManual = regenOptions?.clearTabManual ?? true;
-    const clearPaneManual = regenOptions?.clearPaneManual ?? true;
-    const orderedPaneIds = getOrderedPaneIdsForTab(tabEntry.tab);
+    const orderedPaneIds = regenOptions?.focusedOnly
+      ? [tabEntry.tab.focused]
+      : getOrderedPaneIdsForTab(tabEntry.tab);
 
     const boundTargets: Array<{ paneId: number; key: AgentConversationKey }> = [];
     for (const paneId of orderedPaneIds) {
@@ -2101,13 +2069,7 @@ export function createAiRenameCoordinator(
       const binding = agentSessions.resolvePaneBinding(paneId);
       const key = verifiedBindingKey(binding);
       if (!key) continue;
-      // Preserve pinned split-pane manual title when caller sets `clearPaneManual: false`.
-      if (!clearPaneManual) {
-        const hasPaneManual =
-          titleSlots.hasPaneManualTitle?.(paneId) === true ||
-          Boolean(titleSlots.getPaneManualTitle(paneId)?.trim());
-        if (hasPaneManual) continue;
-      }
+      if (isPaneLocked(paneId, tabId)) continue;
       boundTargets.push({ paneId, key });
     }
 
@@ -2118,7 +2080,9 @@ export function createAiRenameCoordinator(
         title: null,
         source: null,
         outcome: "empty_output",
-        error: "No verified agent conversation in this tab.",
+        error: isPaneLocked(tabEntry.tab.focused, tabId)
+          ? "Restore automatic naming before regenerating a manually named title."
+          : "No verified agent conversation in this tab.",
         processedPaneIds: [],
       };
     }
@@ -2135,9 +2099,6 @@ export function createAiRenameCoordinator(
             force: true,
             forcedWaiter: {
               paneId,
-              tabId,
-              clearTabManual,
-              clearPaneManual,
               resolve,
             },
           });
@@ -2199,12 +2160,7 @@ export function createAiRenameCoordinator(
         // Batch workspace rename skips tabs with an explicit manual title override or lock.
         if (isTabLocked(tab.id)) continue;
         if (!canAutoRenameTab(tab.id)) continue;
-        tasks.push(
-          regenerateTab(tab.id, {
-            clearTabManual: false,
-            clearPaneManual: false,
-          }),
-        );
+        tasks.push(regenerateTab(tab.id));
       }
     }
     return Promise.all(tasks);
@@ -2212,7 +2168,7 @@ export function createAiRenameCoordinator(
 
   async function restoreAutoNaming(tabId: number): Promise<RestoreAutoResult> {
     const tabEntry = workspace.getTab(tabId);
-    if (!tabEntry) {
+    if (!tabEntry || !isActiveAndEnabled()) {
       return {
         ok: false,
         tabId,
@@ -2227,9 +2183,10 @@ export function createAiRenameCoordinator(
     const focusedPaneId = tabEntry.tab.focused;
     const hadPaneManual = Boolean(titleSlots.getPaneManualTitle(focusedPaneId)?.trim());
 
-    await titleSlots.setTabManualTitle(tabId, null);
-    await titleSlots.setTabManualLocked?.(tabId, false);
-    if (hadPaneManual) {
+    if (hadTabManual || hadTabLock) {
+      await titleSlots.setTabManualTitle(tabId, null);
+      await titleSlots.setTabManualLocked?.(tabId, false);
+    } else if (hadPaneManual) {
       await titleSlots.setPaneManualTitle(focusedPaneId, null);
     }
     bumpTitleRevision();

@@ -1,10 +1,37 @@
 // What tabs and panes are called: a name a person gave, else the title the
 // program set, else its directory, as Rex generates titles.
 
+import { signal } from "nsh";
 import { homedir } from "os";
 import { paneInfo } from "../nex/client";
-import type { Activity, PaneInfo, TabInfo } from "../nex/types";
+import type { Activity, PaneInfo, SessionInfo, TabInfo } from "../nex/types";
 import { sshTarget, tabPanes } from "../nex/types";
+
+/** A built-in can supply display-only names. A manual rename stays on the
+ * server, independent of an extension's lifetime or a late async result. */
+export const titleProvider = signal<((pane: PaneInfo) => string | null) | null>(null);
+
+function displayName(p: PaneInfo): string | null {
+  return p.name || titleProvider()?.(p) || null;
+}
+
+/** Never infer an automatic session name from its spelling. Older servers
+ * cannot prove provenance, so their names stay as supplied. Use tab order
+ * rather than switching the session label on every focus change. */
+export function sessionTitle(session: SessionInfo | null | undefined): string {
+  if (!session) return "";
+  if (session.auto_name && titleProvider()) {
+    for (const tab of session.tabs) {
+      if (tab.name) continue;
+      for (const id of tabPanes(tab)) {
+        const pane = paneInfo(id);
+        const title = pane && !pane.name && titleProvider()?.(pane);
+        if (title) return title;
+      }
+    }
+  }
+  return session.name;
+}
 
 let home: string | null = null;
 function homeDir(): string {
@@ -52,7 +79,8 @@ function meaningful(p: PaneInfo): boolean {
 function sshTitle(p: PaneInfo): TitleParts | null {
   const ssh = sshTarget(p);
   if (!ssh) return null;
-  const label = p.name ? `${p.name} · ${ssh.host}` : ssh.host;
+  const name = displayName(p);
+  const label = name ? `${name} · ${ssh.host}` : ssh.host;
   const state = p.context.state;
   // Do not shorten remote paths using the local home folder.
   if (state === "Ready") return { main: label, detail: p.cwd || "SSH" };
@@ -64,7 +92,8 @@ export function paneTitle(p: PaneInfo | undefined): string {
   if (!p) return "";
   const ssh = sshTitle(p);
   if (ssh) return [ssh.main, ssh.detail].join(" · ");
-  if (p.name) return p.name;
+  const name = displayName(p);
+  if (name) return name;
   if (meaningful(p)) return p.title;
   const dir = baseName(p.cwd);
   return dir ? `${p.program} — ${dir}` : p.program;
@@ -82,7 +111,8 @@ export function paneTitleParts(p: PaneInfo | undefined): TitleParts {
   if (!p) return { main: "", detail: "" };
   const ssh = sshTitle(p);
   if (ssh) return ssh;
-  if (p.name) return { main: p.name, detail: "" };
+  const name = displayName(p);
+  if (name) return { main: name, detail: p.name ? "" : shortPath(p.cwd) };
   if (meaningful(p)) {
     const t = p.title.trim();
     const hasPath = /[\\/~]/.test(t);
@@ -94,7 +124,7 @@ export function paneTitleParts(p: PaneInfo | undefined): TitleParts {
 /** A shell at its prompt, unnamed, in a known folder: its tab is named
  * after that folder rather than the shell's own title. */
 function atPrompt(p: PaneInfo | undefined): p is PaneInfo {
-  return !!p && !sshTarget(p) && !p.name && !!p.cwd && isShell(p.program);
+  return !!p && !sshTarget(p) && !displayName(p) && !!p.cwd && isShell(p.program);
 }
 
 /** A folder as a tab names it: its name, then the folder it is in

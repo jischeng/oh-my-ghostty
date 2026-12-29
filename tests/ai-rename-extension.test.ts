@@ -302,7 +302,7 @@ describe("createAiRenameExtension end-to-end", () => {
       },
     };
     const secrets = createMemorySecretStoreHost();
-    await secrets.set(secretKeyForProvider("p-openai"), "sk-live-test-key-1234567890");
+    await secrets.set(secretKeyForProvider({ id: "p-openai", kind: "openai", baseURL: "https://api.openai.com/v1" }), "sk-live-test-key-1234567890");
 
     const ext = createAiRenameExtension({
       host: {
@@ -386,7 +386,7 @@ describe("createAiRenameExtension end-to-end", () => {
     });
 
     const secrets = createMemorySecretStoreHost();
-    await secrets.set(secretKeyForProvider("p1"), "sk-test-token-abcdef1234567890");
+    await secrets.set(secretKeyForProvider({ id: "p1", kind: "openai", baseURL: "https://api.openai.com/v1" }), "sk-test-token-abcdef1234567890");
 
     const ext = createAiRenameExtension({
       host: {
@@ -428,7 +428,11 @@ describe("createAiRenameExtension end-to-end", () => {
     expect(actionsProps.enabled()).toBe(true);
     expect(httpCalls).toHaveLength(0);
 
-    // Explicit manual regenerate succeeds, clears manual override, and updates title.
+    // No request can clear a manual title. Only explicit restoration unlocks it.
+    expect((await ext.regenerateFocusedTab()).ok).toBe(false);
+    expect(settingsProps.currentTabLabel?.()).toBe("User Custom Tab");
+    expect(httpCalls).toHaveLength(0);
+    expect((await ext.restoreAutoNamingFocusedTab()).ok).toBe(true);
     const regen = await ext.regenerateFocusedTab();
     expect(regen.ok).toBe(true);
     expect(regen.title).toBe("SSH 断线重连修复");

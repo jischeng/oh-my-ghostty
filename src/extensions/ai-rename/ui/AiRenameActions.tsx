@@ -194,6 +194,7 @@ export interface AiRenameActionsProps {
   currentTabLabel?: () => string | null;
   /** Whether the current tab has a manual title lock eligible for unlock/restore. */
   isCurrentTabLocked?: () => boolean;
+  canRegenerate?: () => boolean;
   /** Manually regenerate the current tab/session title. */
   onRegenerateCurrent: () => Promise<ManualRenameResult>;
   /** Clear manual override / lock and restore automatic naming on the current tab. */
@@ -223,7 +224,8 @@ export function AiRenameActions(props: AiRenameActionsProps) {
 
   const busy = () => regenerating() || restoring();
   const canRegenerate = () =>
-    props.enabled() && !busy() && props.status().manualRenamingTabIds.length === 0;
+    props.enabled() && !busy() && !props.isCurrentTabLocked?.() &&
+    (props.canRegenerate?.() ?? true) && props.status().manualRenamingTabIds.length === 0;
   const locked = () => (props.isCurrentTabLocked ? props.isCurrentTabLocked() : true);
   const canRestore = () => props.enabled() && !busy() && locked();
 
@@ -295,9 +297,9 @@ export function AiRenameActions(props: AiRenameActionsProps) {
         ) : null}
         <Row
           first={!props.currentTabLabel}
-          disabled={!props.enabled()}
+          disabled={!canRegenerate()}
           label="Regenerate current title"
-          description="Generates a fresh title for the active tab without waiting for cooldown."
+          description="Requires an agent-reported title and an enabled provider."
           control={
             <Button
               testID="ai-rename-action-regenerate"
@@ -312,7 +314,7 @@ export function AiRenameActions(props: AiRenameActionsProps) {
         <Row
           disabled={!props.enabled() || !locked()}
           label="Restore automatic naming"
-          description="Clears a manual tab title lock so AI and agent titles can update again."
+          description="Clears the tab name, or the focused pane name if the tab is unnamed."
           control={
             <Button
               testID="ai-rename-action-restore-auto"
@@ -342,7 +344,7 @@ export function AiRenameActions(props: AiRenameActionsProps) {
   return (
     <Section
       title={props.sectionTitle ?? "Quick Actions"}
-      footnote="Manual tab renames always stay locked until you choose Restore Auto-Naming or explicitly regenerate."
+      footnote="Only Restore Auto-Naming clears a manual name."
     >
       {content}
     </Section>

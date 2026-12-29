@@ -8,7 +8,7 @@ import type { TabInfo } from "../nex/types";
 import { appearance } from "../state/appearance";
 import { gapOpen, lifted, tabGrab } from "../state/tabDrag";
 import { duration, glassOn, motion, TabIconStack } from "../ui";
-import { tabTitleParts } from "./titles";
+import { sessionTitle, tabTitleParts } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 
 /** The selected tab's fill under its glass, which alone takes the strip's
@@ -58,6 +58,6 @@ export function moveToSessionItem(tab: number) {
   return {
     label: "Move to Session",
     disabled: others.length === 0 || !canMoveToSession(),
-    submenu: others.map((s) => ({ label: s.name, onSelect: () => void A.moveTabToSession(tab, s.id) })),
+    submenu: others.map((s) => ({ label: sessionTitle(s), onSelect: () => void A.moveTabToSession(tab, s.id) })),
   };
 }

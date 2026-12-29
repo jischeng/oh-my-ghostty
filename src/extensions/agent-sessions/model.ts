@@ -13,10 +13,11 @@ export const caption = (s: string, length = 80) => {
 };
 
 export type Id = string | number;
-export interface Choice { value: string; label: string }
+export interface Choice { value: string; label: string; description?: string }
 export interface Config extends Choice {
   id: string;
   options: Choice[];
+  category?: string;
   legacy?: "mode" | "model";
 }
 export interface HistoryItem { id: string; title: string; updated: string }
@@ -43,13 +44,18 @@ export type Row = { id: number } & (
   | { kind: "plan"; steps: Step[] }
 );
 
+export const isMode = (c: Config) => c.category === "mode" || c.id === "mode";
+export const selected = (c: Config) => c.options.find(o => o.value === c.value);
+
 export function readConfig(payload: ObjectValue): Config[] {
   const choices: Config[] = [];
   for (const c of objects(payload.configOptions)) {
     const options = objects(c.options).flatMap(o => o.group != null ? objects(o.options) : [o])
-      .map(o => ({ value: string(o.value), label: string(o.name) })).filter(o => o.label && o.value);
+      .map(o => ({ value: string(o.value), label: string(o.name),
+        ...(string(o.description) ? { description: string(o.description) } : {}) })).filter(o => o.label && o.value);
     if (c.type === "select" && string(c.id) && string(c.currentValue) && options.length) {
-      choices.push({ id: string(c.id), label: string(c.name) || string(c.id), value: string(c.currentValue), options });
+      choices.push({ id: string(c.id), label: string(c.name) || string(c.id), value: string(c.currentValue), options,
+        ...(string(c.category) ? { category: string(c.category) } : {}) });
     }
   }
   if (choices.length) return choices;
@@ -59,7 +65,8 @@ export function readConfig(payload: ObjectValue): Config[] {
     const data = object(payload[legacy + "s"]);
     const value = string(data["current" + name + "Id"]);
     const options = objects(data["available" + name + "s"])
-      .map(o => ({ value: string(o.id ?? o.modelId), label: string(o.name) })).filter(o => o.value && o.label);
+      .map(o => ({ value: string(o.id ?? o.modelId), label: string(o.name),
+        ...(string(o.description) ? { description: string(o.description) } : {}) })).filter(o => o.value && o.label);
     if (options.length && value) choices.push({ id: legacy, label: name, value, options, legacy });
   }
   return choices;

@@ -1,7 +1,7 @@
 import { signal } from "nsh";
 import type { PaneTarget } from "../../nex/target";
 import {
-  caption, interrupt, object, objects, permission, pushText, readConfig, string, timeline,
+  caption, interrupt, isMode, object, objects, permission, pushText, readConfig, string, timeline,
   type Config, type HistoryItem, type Id, type ObjectValue, type Permission, type Row,
 } from "./model";
 import { messageOf, Protocol, type Pipes } from "./protocol";
@@ -91,7 +91,7 @@ export class Session {
       case "config_option_update": this.patch({ config: readConfig(u) }); break;
       case "current_mode_update":
         if (string(u.currentModeId)) this.patch({ config: this.state().config.map(c =>
-          c.legacy === "mode" || c.id === "mode" ? { ...c, value: string(u.currentModeId) } : c) });
+          isMode(c) ? { ...c, value: string(u.currentModeId) } : c) });
         break;
       case "available_commands_update":
         this.patch({ commands: objects(u.availableCommands).map(c => string(c.name)).filter(Boolean).slice(0, 100) });

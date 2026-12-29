@@ -25,6 +25,9 @@ test("agent conversation, approval, diff, history and a narrow window", async ()
     await app.waitFor(input);
     await shot("01-welcome");
     await app.press("id:agent-starter-0");
+    await app.press("id:agent-connect");
+    await app.waitFor("id:agent-options");
+    expect(app.count("id:agent-user")).toBe(0);
     await app.press("id:agent-send");
     await app.waitFor("id:agent-approval", { timeout: 8000 });
     await shot("02-permission");
@@ -74,6 +77,10 @@ test("small light pane retains send, history and the approval choices", async ()
     await app.waitFor(input);
     await app.screenshot(root + "08-small.png");
     await app.type(input, "approve");
+    await app.press("id:agent-connect");
+    await app.waitFor("id:agent-options");
+    expect(app.value(input)).toBe("approve");
+    await app.screenshot(root + "08-small-ready.png");
     await app.keyboard.press("enter");
     await app.waitFor("id:agent-approval");
     await app.wait(180);

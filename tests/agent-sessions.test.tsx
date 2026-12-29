@@ -6,7 +6,7 @@ const input = "id:agent-input";
 const send = "id:agent-send";
 const terminal = "id:pane-terminal";
 async function workspace(extra: object = {}) {
-  const app = await open("../App.tsx", { width: 1120, height: 760, platform: "macos", storage: agentSettings(extra) });
+  const app = await open("../App.tsx", { width: 1120, height: 760, platform: "macos", storage: agentSettings({ agentReviewMode: false, ...extra }) });
   await app.waitFor(terminal, { timeout: 20000 });
   if (app.count(terminal) > 1) {
     await app.keyboard.press("cmd+shift+n");
@@ -28,6 +28,11 @@ test("ACP in an actual local pane streams tool updates, waits for a decision and
     expect(app.count("id:agent-tool")).toBe(2);
     expect(app.count("id:agent-plan")).toBe(1);
     expect(app.texts().join(" ")).toContain("src/retry.ts");
+    await app.press("id:agent-permission-allow_always");
+    await app.waitFor("id:confirm-close");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.count("id:confirm-close") === 0);
+    expect(app.count("id:agent-approval")).toBe(1);
     await app.press("id:agent-permission-allow_once");
     await app.waitFor("id:agent-markdown");
     await app.waitUntil(() => app.count("id:agent-stop") === 0);
@@ -135,6 +140,25 @@ test("The composer respects marked text, routes shortcuts and accepts an adapter
     await app.keyboard.press("escape");
     await app.waitFor(input);
     expect(app.count("id:agent-markdown")).toBe(1);
+  } finally { app.dispose(); }
+}, 30000);
+
+test("Connect before sending keeps the first draft local until the mode is visible", async () => {
+  const app = await workspace({ agentReviewMode: true });
+  try {
+    await app.type(input, "only after review");
+    expect(app.count(send)).toBe(0);
+    await app.keyboard.press("enter");
+    await app.waitFor("id:agent-options");
+    expect(app.texts("id:agent-mode-hint").join(" ")).toContain("Ask");
+    expect(app.value(input)).toBe("only after review");
+    expect(app.count("id:agent-user")).toBe(0);
+    await app.press("id:agent-options");
+    await app.chooseMenuItem("Mode > Review");
+    await app.waitUntil(() => app.texts("id:agent-mode-hint").join(" ").includes("Review"));
+    await app.press(send);
+    await app.waitFor("id:agent-markdown");
+    expect(app.texts().join(" ")).toContain("Round 1");
   } finally { app.dispose(); }
 }, 30000);
 

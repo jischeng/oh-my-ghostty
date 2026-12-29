@@ -8,7 +8,7 @@ import { settings } from "../../state/settings";
 import { Button, color, Icon, IconButton, middleTruncate, PopupSelect, Pressable, StatusDot } from "../../ui";
 import { shortPath } from "../../workspace/titles";
 import { AgentMark, ToolDetail, Transcript } from "./Transcript";
-import { caption, type Permission } from "./model";
+import { caption, isMode, selected, type Permission } from "./model";
 import { agentFor, agents, generating, idle, type Session } from "./session";
 
 const labels = {
@@ -22,6 +22,16 @@ const starters = [
 ];
 
 function Welcome(props: { chat: Session; compact: boolean; short: boolean; suggest: (text: string) => void }) {
+  const modeHint = computed(() => {
+    const state = props.chat.state();
+    if (state.phase !== "ready") return settings().agentReviewMode
+      ? "Connect to review the agent’s mode before sending."
+      : "Tools use the agent’s defaults and may run without asking.";
+    const mode = state.config.find(isMode);
+    if (!mode) return "This agent manages its own permissions.";
+    const choice = selected(mode);
+    return (choice?.label ?? mode.value) + " · " + (choice?.description || "Tools follow this agent’s permission settings.");
+  });
   return (
     <Scroll class="flex-1" contentClass="grow justify-center">
       <View class="items-center py-3 gap-2.5" testID="agent-welcome">
@@ -35,6 +45,11 @@ function Welcome(props: { chat: Session; compact: boolean; short: boolean; sugge
             {middleTruncate(shortPath(props.chat.target.cwd), props.compact ? 28 : 70)}
           </Text>
         </View>
+        {!props.chat.state().error ? (
+          <Text testID="agent-mode-hint" class="text-center text-[12px] text-fg-secondary" style={{ maxWidth: 440 }}>
+            {modeHint()}
+          </Text>
+        ) : null}
         {!props.short ? <View class="flex-row items-center justify-center flex-wrap pt-2 gap-1.5">
           {starters.map(([label, text], i) => (
             <Button testID={"agent-starter-" + i} label={label} variant="quiet" size="md"
@@ -88,7 +103,7 @@ function Approval(props: { chat: Session; request: Permission; height: number })
     <View testID="agent-approval" class="rounded-[10px] border border-status-blocked bg-card p-2.5 gap-2 overflow-hidden">
         <View class="flex-row gap-2 items-center">
           <Icon name="hand" tone="status-blocked" size={14} />
-          <Text class="flex-1 text-[13px] font-semibold text-foreground">Permission needed · {props.request.tool.kind}</Text>
+          <Text class="flex-1 text-[13px] font-semibold text-foreground">{props.chat.state().permissions.length > 1 ? "1 of " + props.chat.state().permissions.length + " permissions" : "Permission needed"} · {props.request.tool.kind}</Text>
           <IconButton icon="stop" label="Stop response" testID="agent-stop" onPress={() => props.chat.cancel()} />
         </View>
         <Scroll testID="agent-permission-details" style={{ maxHeight: Math.min(220, Math.max(44, props.height - 164)) }}>
@@ -100,8 +115,8 @@ function Approval(props: { chat: Session; request: Permission; height: number })
         <Scroll horizontal scrollbar={false} contentClass="flex-row items-center gap-1.5" style={{ height: 26 }}>
           <Each of={props.request.options} key={o => o.id}>
             {option => (
-              <Button label={option().name.toLowerCase() === badge(option().kind).toLowerCase() ? option().name
-                : badge(option().kind) + " · " + option().name}
+              <Button label={/^(yes|no)$/i.test(option().name) || option().name.toLowerCase() === badge(option().kind).toLowerCase()
+                ? badge(option().kind) : badge(option().kind) + " · " + option().name}
                 testID={"agent-permission-" + option().kind} size="md" variant={option().kind === "allow_once" ? "tinted" : "quiet"}
                 onPress={() => choose(option())} />
             )}
@@ -113,18 +128,25 @@ function Approval(props: { chat: Session; request: Permission; height: number })
 
 function Options(props: { chat: Session; compact: boolean }) {
   const chat = props.chat;
-  const current = computed(() => chat.state().config.map(o => {
-    const value = o.options.find(v => v.value === o.value)?.label ?? o.value;
-    return /^default\b/i.test(value) ? o.label + " · Default" : value;
-  }));
+  const current = computed(() => {
+    const config = chat.state().config;
+    const mode = config.find(isMode);
+    const model = config.find(c => c.id === "model" || c.category === "model");
+    const label = (c: typeof config[number]) => selected(c)?.label ?? c.value;
+    if (props.compact) return mode ? caption(label(mode), 15) : "Options";
+    const main = mode ? label(mode) : "";
+    const secondary = model ? label(model).replace(/^default \(recommended\)$/i, "Default") : "";
+    return caption([main, secondary].filter(Boolean).join(" · ") || "Options", 30);
+  });
   const show = () => {
-    const items: MenuItem[] = chat.state().config.map(c => ({ label: c.label, submenu: c.options.map(v => ({
+    const options = [...chat.state().config].sort((a, b) => Number(isMode(b)) - Number(isMode(a)));
+    const items: MenuItem[] = options.map(c => ({ label: c.label, submenu: c.options.map(v => ({
       label: v.label, checked: c.value === v.value, onSelect: () => void chat.configure(c, v.value),
     })) }));
     void Menu.popup(items);
   };
   return (
-    <Button variant="quiet" size="sm" icon="chevronDown" label={props.compact ? "Options" : caption(current().slice(0, current()[0]?.includes("Default") ? 1 : 2).join(" · "), 30)}
+    <Button variant="quiet" size="sm" icon="chevronDown" label={current()}
       disabled={chat.state().phase !== "ready"} testID="agent-options" onPress={show} />
   );
 }
@@ -157,6 +179,7 @@ export function AgentPane(props: Props) {
   const canChoose = () => state().phase === "draft" || (state().phase === "failed" && !locked());
   const adapter = () => agentFor(provider()).command || settings().agentCustomCommand;
   const needsCommand = () => canChoose() && !adapter().trim();
+  const firstConnect = () => settings().agentReviewMode && canChoose() && !needsCommand();
   const canSend = () => !!draft().trim() && draft().length <= 128000 && !busy() && !locked() && !composing() && !needsCommand();
   const showComposer = computed(() => !ask() && !history() && !locked());
   const actions = () => void Menu.popup([
@@ -168,8 +191,8 @@ export function AgentPane(props: Props) {
   ]);
   let input: InputRef | undefined;
   const send = () => {
-    if (!canSend() || !canFocus()) return;
-    void chat.start(true);
+    if (!canFocus() || composing() || (!firstConnect() && !canSend())) return;
+    void chat.start(!firstConnect());
     input?.focus();
   };
   const suggest = (text: string) => {
@@ -271,7 +294,7 @@ export function AgentPane(props: Props) {
                 onSubmit={send} />
               <View class="px-2.5 pb-2 flex-row items-center gap-2">
                 {state().config.length ? <Options chat={chat} compact={compact()} /> :
-                  canChoose() && adapter() ?
+                  canChoose() && adapter() && !firstConnect() ?
                     <Button label="Connect" size="sm" variant="quiet" icon="plug" testID="agent-connect" onPress={() => void chat.start()} />
                     : null}
                 <View class="flex-1 min-w-0">
@@ -284,6 +307,7 @@ export function AgentPane(props: Props) {
                   <Button label="Stop" size="md" icon="stop" variant="destructive" testID="agent-stop"
                     disabled={state().phase === "stopping"} onPress={() => chat.cancel()} /> :
                   needsCommand() ? <Button label="Set command" variant="tinted" onPress={props.settings} /> :
+                  firstConnect() ? <Button label="Connect" icon="plug" variant="primary" testID="agent-connect" disabled={composing()} onPress={send} /> :
                   <Button label="Send" icon="arrowUp" size="md" variant="primary" testID="agent-send" disabled={!canSend()} onPress={send} />}
               </View>
             </View>

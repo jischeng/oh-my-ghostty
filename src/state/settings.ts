@@ -169,6 +169,7 @@ export interface Settings {
   agentDefault: string;
   agentCustomCommand: string;
   agentExpandTools: boolean;
+  agentReviewMode: boolean;
   inspectorTab: string;
   inspectorVisible: boolean;
   inspectorWidth: number;
@@ -299,6 +300,7 @@ export const defaultSettings: Settings = {
   agentDefault: "codex",
   agentCustomCommand: "",
   agentExpandTools: false,
+  agentReviewMode: true,
   inspectorTab: "git",
   inspectorVisible: false,
   inspectorWidth: 348,

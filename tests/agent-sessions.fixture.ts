@@ -76,7 +76,7 @@ for line in sys.stdin:
    update('tool_call_update',toolCallId='read',status='completed',content=[dict(type='content',content=dict(type='text',text='export const retries = 2;'))])
    update('tool_call',toolCallId='edit',title='Update retry limit',kind='edit',status='pending',locations=[dict(path='src/retry.ts',line=4)],rawInput=dict(path='src/retry.ts',retries=3))
    ask='grant-'+str(turn)
-   emit(id=ask,method='session/request_permission',params=dict(sessionId=sid,toolCall=dict(toolCallId='edit'),options=[dict(name='Allow once',optionId='yes',kind='allow_once'),dict(name='Reject once',optionId='no',kind='reject_once')]))
+   emit(id=ask,method='session/request_permission',params=dict(sessionId=sid,toolCall=dict(toolCallId='edit'),options=[dict(name='Allow once',optionId='yes',kind='allow_once'),dict(name='Reject once',optionId='no',kind='reject_once'),dict(name='Always allow',optionId='always',kind='allow_always')]))
    continue
   emit(method='session/update',params=dict(sessionId='foreign',update=dict(sessionUpdate='agent_message_chunk',content=dict(type='text',text='CROSS_SESSION_ERROR'))))
   text('Round '+str(turn)+' · ')

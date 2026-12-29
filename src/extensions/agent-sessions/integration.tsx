@@ -168,7 +168,11 @@ function Preferences() {
       </Section>
       <Section title="Conversation" footnote="Adapters run as your user in the pane’s directory. Only requests sent by the adapter can be reviewed here. The adapter controls its own files, history and network access.">
         <Card>
-          <Row first label="Expand tool details by default" control={
+          <Row first label="Connect before the first message" description="Check the agent’s mode before sending. If off, Send connects and uses its defaults." control={
+            <Switch checked={settings().agentReviewMode} label="Connect before the first message" testID="agent-review-mode"
+              onChange={on => setSetting("agentReviewMode", on)} />
+          } />
+          <Row label="Expand tool details by default" control={
             <Switch checked={settings().agentExpandTools} label="Expand tool details" testID="agent-expand-tools"
               onChange={on => setSetting("agentExpandTools", on)} />
           } />

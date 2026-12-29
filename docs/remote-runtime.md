@@ -122,4 +122,4 @@ python3 scripts/test-omg-ssh.py "$bundle" --linux-image omg-ssh-repro:v1
 
 可选的 `--x86-sysroot DIR` 配合 `--linux-image` 在 Rosetta 下运行 x86_64 omgd，DIR 需要包含从 Debian amd64 的 libc6、libgcc-s1 解出的 `lib/x86_64-linux-gnu`。这项测试不能代替原生 x86_64 硬件验证。
 
-验证范围截至 2026 年 12 月 29 日为独立服务存活期间的网络恢复。尚未实现跨 `nexd` 重启恢复窗格、自动安装远端运行时、将嵌套 SSH 会话转换为独立受管目标。未对个人云主机、密码登录、跳板机、生产签名和升级回退做验收。
+[本地服务重启恢复](ssh-recovery.md)会按原主机和远端 PTY UUID 重新挂接已确认的受管 SSH 窗格。尚未实现自动安装远端运行时或将嵌套 SSH 会话转换为独立受管目标。未对个人云主机、密码登录、跳板机、生产签名和升级回退做验收。

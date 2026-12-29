@@ -25,7 +25,6 @@ import {
   quotaTooltip,
   QuotaUnavailableBody,
   QuotaWindowRow,
-  shouldHideRefreshAction,
   TABULAR_NUMS_STYLE,
 } from "./primitives";
 
@@ -105,8 +104,9 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
             {(plan) => (
               <Text
                 testID="quota-inspector-plan"
-                class="text-[11px] font-medium text-fg-secondary shrink-0"
-                style={{ flexShrink: 0, numberOfLines: 1 }}
+                class="text-[11px] font-medium text-fg-secondary line-clamp-1"
+                style={{ flexShrink: 1, minWidth: 0, maxWidth: 100 }}
+                tooltip={quotaTooltip(plan())}
               >
                 {plan()}
               </Text>
@@ -128,7 +128,8 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
             testID="quota-inspector-refresh-slot"
             buttonTestID="quota-inspector-refresh-btn"
             isRefreshing={props.isRefreshing}
-            hidden={shouldHideRefreshAction(props.snapshot) && props.snapshot.provider !== "claude"}
+            hidden={props.snapshot.availability === "awaiting_manual_trigger" ||
+              (props.snapshot.availability === "unavailable" && props.isRefreshing)}
             label={formatRefreshTooltip(props.snapshot, now())}
             onPress={props.onRefresh}
           />
@@ -149,8 +150,9 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
             {(plan) => (
               <Text
                 testID="quota-inspector-plan"
-                class="text-[11px] font-medium text-fg-secondary shrink-0"
-                style={{ flexShrink: 0, numberOfLines: 1 }}
+                class="text-[11px] font-medium text-fg-secondary line-clamp-1"
+                style={{ flexShrink: 1, minWidth: 0, maxWidth: 100 }}
+                tooltip={quotaTooltip(plan())}
               >
                 {plan()}
               </Text>
@@ -159,13 +161,10 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
           <If
             when={props.snapshot.hostLabel}
             else={
-              <Text
-                testID="quota-inspector-host"
-                class="text-[11px] text-fg-tertiary shrink-0"
-                style={{ flexShrink: 0, numberOfLines: 1 }}
-              >
-                Local
-              </Text>
+              <View testID="quota-inspector-host" class="flex-row items-center gap-1">
+                <Icon name="laptop" size={12} tone="fg-secondary" />
+                <Text class="text-[11px] text-fg-secondary">Local</Text>
+              </View>
             }
           >
             {(host) => (
@@ -175,9 +174,9 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
                 style={{ flexShrink: 1, minWidth: 0 }}
                 tooltip={quotaTooltip(`Remote host: ${host()}`)}
               >
-                <Icon name="server" size={10} tone="fg-muted" />
+                <Icon name="server" size={12} tone="fg-secondary" />
                 <Text
-                  class="text-[11px] text-fg-muted"
+                  class="text-[11px] text-fg-secondary"
                   style={{
                     flexShrink: 1,
                     minWidth: 0,
@@ -192,7 +191,9 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
           </If>
         </View>
 
-        <If when={props.snapshot.accountDisplayLabel}>
+        <If when={props.snapshot.accountDisplayLabel} else={
+          hasWindows() ? <Text class="text-[11px] text-fg-secondary">Account unconfirmed</Text> : null
+        }>
           {(account) => (
             <View class="flex-row items-center gap-1.5 min-w-0">
               <Text
@@ -230,7 +231,7 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
           <QuotaUnavailableBody
             snapshot={props.snapshot}
             isRefreshing={props.isRefreshing}
-            onRefresh={props.onRefresh}
+            onRefresh={props.snapshot.availability === "awaiting_manual_trigger" ? props.onRefresh : undefined}
             testIDPrefix="quota-inspector"
           />
         }
@@ -241,11 +242,7 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
               testID="quota-inspector-disconnected-banner"
               tone="warning"
               icon="plug"
-              message={
-                props.snapshot.hostLabel
-                  ? `Disconnected from @${middleTruncate(props.snapshot.hostLabel, 18)} — showing last remote snapshot.`
-                  : "Remote host disconnected — showing last remote snapshot."
-              }
+              message="Disconnected. Showing the last report from this host."
             />
           </If>
 
@@ -273,7 +270,7 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
 
           <QuotaExtrasRows snapshot={props.snapshot} testIDPrefix="quota-inspector" />
 
-          <If when={props.snapshot.refreshError}>
+          <If when={props.snapshot.connectionState !== "disconnected" && props.snapshot.refreshError}>
             {(err) => (
               <QuotaStatusHint
                 testID="quota-inspector-refresh-error"

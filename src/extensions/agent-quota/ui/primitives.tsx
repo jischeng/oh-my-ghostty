@@ -493,9 +493,9 @@ export function QuotaUnavailableBody(props: QuotaUnavailableBodyProps) {
     const state = props.snapshot.claudeStatusLineState ?? "absent";
     if (state === "foreign") {
       return {
-        title: "Claude statusLine uses another command",
+        title: "Custom status line",
         message:
-          "This host has a custom status line. Add a quota recorder to your existing command.",
+          "Claude uses another command. Add a quota recorder to that command.",
       };
     }
     if (state === "unreadable") {
@@ -520,7 +520,7 @@ export function QuotaUnavailableBody(props: QuotaUnavailableBodyProps) {
   };
 
   const disconnectedHint = () => {
-    const host = props.snapshot.hostLabel ? `@${props.snapshot.hostLabel}` : "remote host";
+    const host = props.snapshot.hostLabel ?? "remote host";
     return (
       props.snapshot.reason ??
       `Reconnect to ${host} to check quota.`
@@ -558,7 +558,7 @@ export function QuotaUnavailableBody(props: QuotaUnavailableBodyProps) {
           icon="plug"
           title={
             props.snapshot.hostLabel
-              ? `Disconnected · @${middleTruncate(props.snapshot.hostLabel, 24)}`
+              ? `Disconnected · ${middleTruncate(props.snapshot.hostLabel, 24)}`
               : "Remote disconnected"
           }
           message={disconnectedHint()}
@@ -720,7 +720,7 @@ export function QuotaWindowRow(props: QuotaWindowRowProps) {
                   style={{ ...TABULAR_NUMS_STYLE, flexShrink: 0, numberOfLines: 1 }}
                   tooltip={quotaTooltip(resetTooltip())}
                 >
-                  {cd()}
+                  {`Resets in ${cd()}`}
                 </Text>
               )}
             </If>

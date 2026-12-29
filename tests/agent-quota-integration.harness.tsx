@@ -6,7 +6,7 @@ import { canRefreshAgentQuota, QuotaPanel, refreshAgentQuota } from "../src/exte
 import type { CommandResult, PaneTarget } from "../src/nex/target";
 import { Button } from "../src/ui";
 import { applyAppearance } from "../src/state/appearance";
-import { loadSettings } from "../src/state/settings";
+import { loadSettings, setSetting } from "../src/state/settings";
 
 const local: PaneTarget = { location: "Local", serverGeneration: 1, pane: 1, cwd: "/demo", generation: "local-1" };
 const remote: PaneTarget = {
@@ -65,6 +65,7 @@ function Harness() {
     Focus: () => focused.update((v) => !v),
     Manual: () => manual.update((v) => !v),
     Narrow: () => width.set(268),
+    Dark: () => setSetting("colorScheme", "dark"),
     Claude: () => provider.set("claude"),
     Agy: () => provider.set("antigravity"),
     Refresh: refreshAgentQuota,

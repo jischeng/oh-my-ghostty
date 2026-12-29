@@ -13,7 +13,9 @@ test("the visible Inspector scopes even identical accounts by host and releases 
     expect(app.texts(panel).join(" ")).toContain("dev@ci.example");
     expect(app.texts(panel).join(" ")).not.toContain("83% left");
     await app.press("id:choose-Fail");
-    await app.waitFor("id:quota-inspector-refresh-error");
+    await app.waitFor("id:quota-inspector-disconnected-banner");
+    expect(app.count("id:quota-inspector-refresh-error")).toBe(0);
+    expect(app.texts(panel).join(" ")).toContain("Cached · Stale");
     expect(app.shows("text:24% left")).toBe(true);
     expect(app.texts(panel).join(" ")).not.toContain("fixture-private-detail");
     await app.press("id:choose-Local");

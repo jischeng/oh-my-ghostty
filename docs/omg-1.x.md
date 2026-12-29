@@ -19,7 +19,7 @@
 | --- | --- | --- |
 | [内置扩展](../src/extensions/builtins.tsx) | 统一登记 Inspector、底部面板、命令、快捷键、设置和生命周期。Files 与 Git 共用[只读编辑区](../src/extensions/editor.tsx)。可在 Settings → Plugins → Built-in 独立启停 | 新面板继续使用现有入口，按实际需求扩展 |
 | [Tab Groups](../src/extensions/tab-groups/README.md) | 给侧栏标签加一层可切换的分组，记录各组焦点，支持快捷切回和移动标签 | 新服务只按相同主机和完整 PTY UUID 集合恢复远端标签归属。仅数字编号相同无法恢复 |
-| [智能体会话](../src/extensions/agent-sessions/README.md) | 在本地窗格切换终端和 ACP 会话。原生呈现流式 Markdown、计划、工具、Diff 与审批。支持选区引用、历史恢复和适配器配置 | 远端尚无双向管道，SSH 窗格禁止启动本地适配器。真实账号和模型需要单独验收 |
+| [智能体会话](../src/extensions/agent-sessions/README.md) | 在本地窗格切换终端和 ACP 会话。原生呈现流式 Markdown、计划、工具、Diff 与审批。支持选区引用、按标题、ID 或日期检索当前目录已加载的历史、恢复对话及配置适配器 | 远端尚无双向管道，SSH 窗格禁止启动本地适配器。真实账号和模型需要单独验收 |
 | [Quick Input](../src/extensions/quick-input/README.md) | 原生多行输入、按 Pane 隔离的草稿和队列、历史搜索、固定、拖高、中文组词保护。协议 10 在写入交互 PTY 前核对目标、代次、前台和密码态 | SSH 缺少可信前台进程组，仅允许手动发送和手动出队。自动出队限明确开启且能通过系统核验的本地 Agent |
 | [Git Inspector](git-inspector.md) | Git、Files 与 Quota 共用右侧面板，拖宽、窄窗覆盖、切换和收起保留终端及分屏。变更与历史 Diff 可展开，Escape 返回 | 写入时复核窗格、仓库和索引。支持文件或分块暂存、取消暂存、提交和 Amend。AI 草稿只取经用户确认的暂存摘录，真实计费服务待验收 |
 | [Files Inspector](../src/extensions/files/README.md) | 跟随当前窗格的已验证目录，支持筛选、子目录搜索和 Git 状态。点击文件进入[原生代码预览](../src/extensions/code-viewer/README.md)。主机或目录变化时关闭旧预览 | 支持离线 Markdown 预览，保留源码与行号定位。仅读取文件，远端需要受管 SSH 连接 |
@@ -30,6 +30,17 @@
 组合验收命令见 [Cloud 开发环境](CLOUD_DEVELOPMENT.md#independent-ssh-capacity-for-parallel-worktrees)。`test-recovery` 覆盖服务重启、标签组、草稿及未发送队列。`workflow.test.tsx` 验证同一 SSH 文件在 Files 中显示工作区内容，而 Git 草稿只使用暂存内容。
 
 ### 如何验收
+
+在同时处理多个 Agent 的环境中，可以运行以下独立验收。每条 SSH 命令都在测试目标内使用专用的临时服务，无需改动共享网络。智能体与模型使用测试替身，不调用计费服务。
+
+```sh
+./scripts/cloud/omg-dev isolated-ssh verify
+./scripts/cloud/omg-dev isolated-ssh ssh-omgd-e2e
+./scripts/cloud/omg-dev isolated-ssh test-recovery
+./scripts/cloud/omg-dev isolated-ssh test-gui scripts/cloud/workflow.test.tsx scripts/cloud/port-forwarding.test.tsx
+./scripts/cloud/omg-dev test-gui scripts/cloud/history-search.test.tsx scripts/cloud/git-commit-draft.test.tsx scripts/cloud/markdown-gtk.test.tsx tests/agent-quota-integration.test.tsx
+./scripts/cloud/omg-dev gui-smoke
+```
 
 1. 启动两个本地窗格，在输入区写不同草稿并排队，拖动切换面板后仍可继续输入。查看[主应用测试](../tests/builtin-extensions.test.tsx)，覆盖中文组词、键盘、焦点、启停、关闭、无回显提示、手动命名和恢复。
 2. 打开 Git，展开只读 Diff 并切换单栏和双栏。进入 Files，筛选并打开文件，在预览中查找，依次按 Escape 关闭查找和预览。切到 Quota 后只有当前主机的数据。关闭或停用面板不能创建或终止 PTY。[主应用模拟模型测试](../tests/ai-rename-app.test.tsx) 还会核对外发请求次数和内容，排除终端文本与未发送的草稿。

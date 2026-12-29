@@ -378,7 +378,7 @@ fn fault_pane_switch_and_close_during_reconnect() {
     let info_a = wait_pane_state(&events, pane_a, ConnectionState::Ready, Duration::from_secs(20));
     let info_b = wait_pane_state(&events, pane_b, ConnectionState::Ready, Duration::from_secs(20));
     cleanup.track_pane(&info_a);
-    cleanup.track_pane(&info_b);
+    let closing_uuid = cleanup.track_pane(&info_b);
 
     send_line(&client, pane_a, &format!("mkdir -p '{work_dir}' && cd '{work_dir}' && echo $$ > '{work_dir}/pid_a'"));
     let ready_a = wait_pane_ready_cwd(&events, pane_a, &work_dir, Duration::from_secs(15));
@@ -408,7 +408,10 @@ fn fault_pane_switch_and_close_during_reconnect() {
         m.pane(pane_b).is_none()
     });
 
-    // Resume network -> pane_a must recover cleanly; pane_b must stay gone.
+    // Keep the transport down past a short RPC timeout. The other tab must
+    // stay usable and the pending close must reach only pane_b on reconnect.
+    thread::sleep(Duration::from_secs(5));
+    assert_eq!(exec_stdout(&client, &rx, &local_info, &["echo", "still-local"]), "still-local");
     proxy.resume_pass();
     let recovered_a = wait_pane_ready_cwd(&events, pane_a, &work_dir, Duration::from_secs(25));
     assert_eq!(recovered_a.context.location, ready_a.context.location);
@@ -423,6 +426,7 @@ fn fault_pane_switch_and_close_during_reconnect() {
         Reply::Error(_)
     ));
 
+    assert_remote_closed(&closing_uuid);
     send_line(&client, pane_a, "exit 0");
     receive_timeout(&events, Duration::from_secs(10), "pane_a exit", |m| match m {
         ServerMsg::Event {
@@ -561,49 +565,29 @@ fn fault_ssh_auth_failure_fails_closed() {
     };
     client.send(ClientMsg::Attach { pane });
 
-    // Must NEVER reach Ready; must either enter Attention/Disconnected or Exit non-zero.
-    let mut observed_states = Vec::new();
-    let outcome = receive_timeout(&events, Duration::from_secs(20), "SSH auth failure outcome", |m| match m {
-        ServerMsg::Model(model) => {
-            if let Some(p) = model.pane(pane) {
-                if observed_states.last() != Some(&p.context.state) {
-                    observed_states.push(p.context.state);
-                }
-                assert_ne!(
-                    p.context.state,
-                    ConnectionState::Ready,
-                    "SSH auth failure must NEVER reach Ready"
-                );
-                if matches!(
-                    p.context.state,
-                    ConnectionState::Attention | ConnectionState::Disconnected
-                ) {
-                    return Some((format!("State({:?})", p.context.state), Some(p.clone())));
-                }
-            } else {
-                return Some(("PaneRemoved".into(), None));
-            }
-            None
-        }
-        ServerMsg::Event {
-            pane: id,
-            event: PaneEvent::Exited { code },
-        } if id == pane => Some((format!("Exited({code})"), None)),
-        _ => None,
+    // An exited viewer must leave its diagnostics visible until explicitly
+    // closed. The remaining pane must never be usable as a local target.
+    let failed = receive_timeout(&events, Duration::from_secs(20), "SSH auth failure", |m| {
+        let ServerMsg::Model(model) = m else { return None };
+        let p = model.pane(pane)?;
+        assert_ne!(p.context.state, ConnectionState::Ready);
+        matches!(p.context.state, ConnectionState::Attention | ConnectionState::Disconnected)
+            .then(|| p.clone())
     });
-    eprintln!("SSH auth failure -> {}; observed_states={observed_states:?}", outcome.0);
-
-    if let Some(p) = outcome.1 {
-        assert_eq!(p.cwd, "");
-        assert!(matches!(
-            request_reply(&client, &rx, exec_req(&p, &["pwd"], 3000)),
-            Reply::Error(_)
-        ));
-        assert!(matches!(
-            request_reply(&client, &rx, split_req(pane, nex_core::proto::SplitDirection::Right)),
-            Reply::Error(_)
-        ));
+    assert!(matches!(failed.context.location, PaneLocation::Ssh { .. }));
+    if failed.context.state == ConnectionState::Disconnected {
+        assert!(failed.exited.is_some_and(|code| code != 0));
     }
+    assert_eq!(failed.cwd, "");
+    assert!(matches!(
+        request_reply(&client, &rx, exec_req(&failed, &["pwd"], 3000)),
+        Reply::Error(_)
+    ));
+    assert!(matches!(
+        request_reply(&client, &rx, split_req(pane, nex_core::proto::SplitDirection::Right)),
+        Reply::Error(_)
+    ));
+    assert_eq!(request_reply(&client, &rx, Request::ClosePane { pane }), Reply::Ok);
     assert_eq!(exec_stdout(&client, &rx, &local_info, &["echo", "local-ok"]), "local-ok");
 }
 
@@ -664,7 +648,7 @@ fn fault_host_key_verification_failure_and_retry_recovery() {
         _ => None,
     });
     eprintln!("Initial host-key mismatch -> {initial_fail}");
-    let _ = request_reply(&client, &rx, Request::ClosePane { pane: bad_pane });
+    assert_eq!(request_reply(&client, &rx, Request::ClosePane { pane: bad_pane }), Reply::Ok);
 
     // Part 2: Restore valid host key, establish session, cut proxy, verify RetrySsh generation
     // enforcement during Reconnecting (stale rejected, current succeeds and recovers original PID).

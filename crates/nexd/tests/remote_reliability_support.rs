@@ -629,6 +629,23 @@ pub fn remote_session_record(uuid: &str) -> Option<Value> {
         .find(|entry| entry["id"].as_str() == Some(uuid))
 }
 
+/// An accepted close can remain pending during the remote host's five
+/// second termination grace period. A missing record is not proof of exit.
+pub fn assert_remote_closed(uuid: &str) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let rec = remote_session_record(uuid).expect("remote session record");
+        if rec["ended"] == "explicit_close" && rec["pid"].is_null() {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "remote {uuid} still present: ended={} pid={}", rec["ended"], rec["pid"]
+        );
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
 pub fn remote_pid_alive(pid: u32) -> bool {
     direct_remote_ssh(&format!("kill -0 {pid} 2>/dev/null && echo ALIVE || echo DEAD"))
         .map(|s| s.trim() == "ALIVE")

@@ -59,7 +59,7 @@ def main() -> int:
                 settle_secs=1.5 if args.quick else 2.5,
                 nexd_bin=args.nexd_bin,
             )
-            if res["verdict"]["true_local_leaks"]:
+            if res["verdict"]["true_local_leaks"] or res["verdict"]["remote_close_failed"]:
                 rc = 1
         elif name == "reconnect":
             res = run_reconnect(

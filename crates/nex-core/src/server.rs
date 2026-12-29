@@ -217,12 +217,24 @@ enum EmuCmd {
     BracketedPaste { reply: Sender<bool> },
 }
 
+enum Process {
+    Local(Box<dyn ChildKiller + Send + Sync>),
+    #[cfg(unix)]
+    Viewer(Sender<Stop>),
+}
+
+#[derive(Clone, Copy)]
+enum Stop {
+    Close,
+    Detach,
+}
+
 struct Pane {
     info: PaneInfo,
     emu: Sender<EmuCmd>,
     input: PaneInput,
     master: Box<dyn MasterPty + Send>,
-    killer: Box<dyn ChildKiller + Send + Sync>,
+    process: Process,
     /// Clients subscribed to its output (the emulator thread keeps their
     /// queues).
     subscribers: BTreeSet<ClientId>,
@@ -254,15 +266,34 @@ struct Pane {
 }
 
 impl Pane {
-    /// Ends its program, if it still runs: one that ended (a pane kept open)
-    /// was reaped, and its process ID may be another program's by now.
+    /// Stop only the local process. A server shutdown or a failed
+    /// startup must never end a remote session.
     fn stop(&mut self) {
-        #[cfg(unix)]
-        if self.viewer.is_some() {
-            self.input.transition(false);
+        self.finish(Stop::Detach);
+    }
+
+    /// The user explicitly discarded this pane, tab or session.
+    fn close(mut self) {
+        self.finish(Stop::Close);
+    }
+
+    fn finish(&mut self, reason: Stop) {
+        #[cfg(not(unix))]
+        let _ = reason;
+        // An exited process was reaped and its PID may have been reused.
+        if self.info.exited.is_some() {
+            return;
         }
-        if self.info.exited.is_none() {
-            let _ = self.killer.kill();
+        match &mut self.process {
+            Process::Local(killer) => {
+                let _ = killer.kill();
+            }
+            #[cfg(unix)]
+            Process::Viewer(tx) => {
+                self.input.transition(false);
+                // Only the viewer's waiter may signal or reap its child.
+                let _ = tx.send(reason);
+            }
         }
     }
 }
@@ -287,6 +318,9 @@ pub struct State {
     sessions: Vec<Session>,
     panes: HashMap<PaneId, Pane>,
     clients: HashMap<ClientId, Client>,
+    /// Includes viewers finishing an explicit close after their pane was removed.
+    #[cfg(unix)]
+    viewer_threads: Vec<thread::JoinHandle<()>>,
     info: ServerInfo,
     config: ServerConfig,
     /// The shell chosen in the app (`SetShell`), over the configured one.
@@ -565,7 +599,7 @@ impl State {
                 emu: emu_tx.clone(),
                 input: input_tx.clone(),
                 master: pair.master,
-                killer,
+                process: Process::Local(killer),
                 subscribers: BTreeSet::new(),
                 program_title: None,
                 last_output: Instant::now(),
@@ -596,9 +630,15 @@ impl State {
             .map_err(|e| e.to_string())?;
         let weak = self.weak.clone().expect("state handle");
         let mut child = child;
-        thread::Builder::new()
+        #[cfg(unix)]
+        let (close_tx, close_rx) = viewer.as_ref().map(|_| channel()).unzip();
+        let waiter = thread::Builder::new()
             .name(format!("pane-{id}-wait"))
             .spawn(move || {
+                #[cfg(unix)]
+                if let (Some(viewer), Some(stop)) = (viewer, close_rx) {
+                    context::watch_viewer(&weak, id, &viewer, Path::new(&cwd), child.as_mut(), stop);
+                }
                 let code = child.wait().map(|s| s.exit_code() as i32).unwrap_or(-1);
                 if let Some(state) = weak.upgrade() {
                     // The last output first. Its end may not come: a program
@@ -607,18 +647,20 @@ impl State {
                     pane_exited(&state, id, code);
                 }
             })
-            .map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        if let Some(viewer) = viewer {
-            let result = pid.ok_or("missing omgd process ID".to_owned())
-                .and_then(|pid| self.watch_viewer(id, pid, viewer, PathBuf::from(cwd)));
-            if let Err(e) = result {
+            .map_err(|e| {
                 if let Some(mut pane) = self.panes.remove(&id) {
                     pane.stop();
                 }
-                return Err(e);
-            }
+                e.to_string()
+            })?;
+        #[cfg(unix)]
+        if let Some(tx) = close_tx {
+            self.panes.get_mut(&id).unwrap().process = Process::Viewer(tx);
+            self.viewer_threads.retain(|t| !t.is_finished());
+            self.viewer_threads.push(waiter);
         }
+        #[cfg(not(unix))]
+        drop(waiter);
         self.touch();
         Ok(id)
     }
@@ -672,8 +714,8 @@ impl State {
         for s in &mut self.sessions {
             s.hidden.retain(|p| *p != pane);
         }
-        if let Some(mut p) = self.panes.remove(&pane) {
-            p.stop();
+        if let Some(p) = self.panes.remove(&pane) {
+            p.close();
         }
         self.touch();
     }
@@ -722,8 +764,8 @@ impl State {
         let removed = s.tabs.remove(ti);
         self.last_tiled.remove(&removed.id);
         for f in &removed.floats {
-            if let Some(mut p) = self.panes.remove(&f.pane) {
-                p.stop();
+            if let Some(p) = self.panes.remove(&f.pane) {
+                p.close();
             }
         }
         let s = &mut self.sessions[si];
@@ -731,8 +773,8 @@ impl State {
             // Its hidden panes go with it.
             let s = self.sessions.remove(si);
             for p in s.hidden {
-                if let Some(mut pane) = self.panes.remove(&p) {
-                    pane.stop();
+                if let Some(pane) = self.panes.remove(&p) {
+                    pane.close();
                 }
             }
         } else if s.active_tab == removed.id {
@@ -771,8 +813,8 @@ impl State {
         let panes = self.sessions[si].tabs[ti].panes();
         self.remove_tab(si, ti);
         for p in panes {
-            if let Some(mut pane) = self.panes.remove(&p) {
-                pane.stop();
+            if let Some(pane) = self.panes.remove(&p) {
+                pane.close();
             }
         }
         Ok(())
@@ -782,8 +824,8 @@ impl State {
         let si = self.sessions.iter().position(|s| s.id == session).ok_or("no such session")?;
         let s = self.sessions.remove(si);
         for p in s.tabs.iter().flat_map(|t| t.panes()).chain(s.hidden) {
-            if let Some(mut pane) = self.panes.remove(&p) {
-                pane.stop();
+            if let Some(pane) = self.panes.remove(&p) {
+                pane.close();
             }
         }
         self.touch();
@@ -1663,11 +1705,17 @@ fn pane_exited(state: &Arc<Mutex<State>>, pane: PaneId, code: i32) {
     }
     st.broadcast(&encode(&ServerMsg::Event { pane, event: PaneEvent::Exited { code } }));
     st.remember_exit(pane, code);
-    // A program that ends takes its pane with it, as in Rex, unless it was
-    // started to stay open.
+    // Preserve failed SSH handshakes so their diagnostic output stays
+    // readable. Normal remote shell exits still close their panes.
     // Ended either way: its process was reaped, and closing it must not
     // signal the process ID it had.
     let keep_open = st.panes.get_mut(&pane).is_some_and(|p| {
+        #[cfg(unix)]
+        if p.viewer.is_some() {
+            p.input.transition(false);
+            p.info.cwd.clear();
+            p.keep_open |= code != 0 && p.info.context.state != ConnectionState::Ready;
+        }
         p.info.exited = Some(code);
         p.info.foreground_pid = None;
         p.info.password_input = None;
@@ -1723,6 +1771,15 @@ impl ServerHandle {
         }
         for path in &self.rex_sockets {
             let _ = std::fs::remove_file(path);
+        }
+        // Give explicit closes already in flight time to finish. Waiters
+        // also take State to publish their exit, so unlock before joining.
+        #[cfg(unix)]
+        let viewers = std::mem::take(&mut st.viewer_threads);
+        drop(st);
+        #[cfg(unix)]
+        for waiter in viewers {
+            let _ = waiter.join();
         }
         // Wake the accept loop.
         let _ = TcpStream::connect(&self.endpoint.address);
@@ -2010,6 +2067,8 @@ pub fn start(mut config: ServerConfig) -> io::Result<ServerHandle> {
         sessions: Vec::new(),
         panes: HashMap::new(),
         clients: HashMap::new(),
+        #[cfg(unix)]
+        viewer_threads: Vec::new(),
         info,
         config,
         chosen_shell,

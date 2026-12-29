@@ -3,7 +3,7 @@
 
 Exercises repeated remote SSH pane creation and closure against isolated `omg-ssh-target`
 through a per-test local TCP fault proxy. Explicitly distinguishes:
-  - Intentionally retained remote `omgd` sessions (after UI `ClosePane`)
+  - Remote `omgd` sessions still running after the termination grace period
   - True resource leaks (orphaned processes, unclosed FDs/sockets, growing `/tmp/omg-nex-*`,
     thread leaks, leaked `ExecPane` slots/children)
 """
@@ -148,6 +148,16 @@ def run_churn(
 
                         base_loc, base_rem = record("00_baseline")
 
+                        def wait_for_release(uuids: set[str]) -> None:
+                            # The host acknowledges an explicit close before it
+                            # reaps the process. Do not count its 5s grace as a
+                            # leak or let fixture cleanup mask surviving PTYs.
+                            deadline = time.monotonic() + 15.0
+                            while uuids and time.monotonic() < deadline:
+                                if not sample_remote(cfg, uuids).our_active_sessions:
+                                    return
+                                time.sleep(0.25)
+
                         # --- Phase A: UI ClosePane cycles ---
                         a_t0 = time.monotonic()
                         for i in range(1, close_pane_cycles + 1):
@@ -202,6 +212,7 @@ def run_churn(
 
                         results["phase_a_elapsed_s"] = round(time.monotonic() - a_t0, 2)
                         time.sleep(settle_secs)
+                        wait_for_release(phase_a_uuids)
                         after_a_loc, after_a_rem = record("03_phaseA_settled")
 
                         # Explicitly clean up Phase A's retained remote sessions so we measure remote recovery!
@@ -319,6 +330,7 @@ def run_churn(
                             )
 
                         time.sleep(settle_secs)
+                        wait_for_release(phase_c_uuids)
                         final_loc, final_rem = record("07_final_pre_cleanup")
 
                         # Summary & explicit retained-session vs true-leak analysis
@@ -348,6 +360,10 @@ def run_churn(
                             "local_orphans": len(final_loc.orphan_pids),
                             "local_tmp_dirs_left": final_loc.tmp_omg_nex_dirs_for_run,
                             "true_local_leaks": true_local_leaks,
+                            "remote_close_failed": (
+                                after_a_rem.our_ended_sessions != len(phase_a_uuids)
+                                or final_rem.our_active_sessions > 0
+                            ),
                             "phase_a_retained_remote_sessions": after_a_rem.our_active_sessions,
                             "phase_a_remote_omgd_fd_delta_before_cleanup": after_a_rem.omgd_fd_total - base_rem.omgd_fd_total,
                             "phase_a_remote_omgd_thread_delta_before_cleanup": after_a_rem.omgd_threads - base_rem.omgd_threads,
@@ -392,7 +408,7 @@ def main() -> int:
     )
     if args.json_out:
         args.json_out.write_text(json.dumps(res, indent=2), encoding="utf-8")
-    return 1 if res["verdict"]["true_local_leaks"] else 0
+    return 1 if res["verdict"]["true_local_leaks"] or res["verdict"]["remote_close_failed"] else 0
 
 
 if __name__ == "__main__":

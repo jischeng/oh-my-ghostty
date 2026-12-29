@@ -4,6 +4,7 @@
 
 import { computed, effect, signal } from "nsh";
 import { Nex } from "nex-native";
+import { rememberSSHHost } from "../state/sshHosts";
 import { share } from "./share";
 import { resolveTarget, type PaneTarget } from "./target";
 import { emptyModel, tabPanes, type Model, type PaneEvent, type PaneInfo, type SessionInfo, type Status, type TabInfo } from "./types";
@@ -103,7 +104,15 @@ export async function startRex(): Promise<void> {
   if (started) return;
   started = true;
   // Observe intermediate focus changes while an inspector awaits a reply.
-  effect(() => { focusedPaneTarget(); });
+  effect(() => {
+    const target = focusedPaneTarget();
+    if (!target || target.location === "Local") return;
+    const host = target.location.Ssh.host;
+    // Persist outside the model effect. Never record a failed connection.
+    void Promise.resolve().then(() => {
+      if (focusedPaneTarget() === target) rememberSSHHost(host);
+    });
+  });
   modelSource.set(await Nex.model());
   statusSource.set(await Nex.status());
   await Nex.onEvent((e) => {

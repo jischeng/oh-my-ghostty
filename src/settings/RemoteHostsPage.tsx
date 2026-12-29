@@ -15,6 +15,7 @@ import {
   type RemoteHostDraft,
   type RemoteHostIcon,
 } from "../state/remoteHosts";
+import { SSHHostsSection } from "./SSHHostsSection";
 import { settings } from "../state/settings";
 import { Button, Card, Icon, PopupSelect, Row, Section, shadow, TextField, type IconName } from "../ui";
 
@@ -208,6 +209,7 @@ export function RemoteHostsPage() {
   };
   return (
     <View testID="page-remote-hosts">
+      <SSHHostsSection />
       {hosts().length === 0 ? (
         <Section>
           <View testID="remote-hosts-empty">
@@ -215,7 +217,7 @@ export function RemoteHostsPage() {
               <View class="items-center gap-2 px-4 py-8">
                 <Icon name="globe" size={36} tone="fg-placeholder" />
                 <Text role="header" class="text-[15px] font-bold text-foreground">
-                  No Remote Hosts
+                  No HTTP Servers
                 </Text>
                 <Text class="text-center text-[15px] text-foreground">Add a server's HTTP or HTTPS address to use its sessions in every window.</Text>
               </View>

@@ -16,6 +16,7 @@ import { directoryChoices, type DirectoryChoices } from "../nex/directories";
 import { activeTheme, appearance, extraThemes, previewTheme } from "../state/appearance";
 import { bindingsOf, openSettings, paletteCommands, type Command } from "../state/commands";
 import { fuzzyFilter } from "../state/fuzzy";
+import { hostKey, readSSHHosts, sshDestinations } from "../state/sshHosts";
 import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { builtInThemes } from "../state/themes";
@@ -57,6 +58,13 @@ export function CommandPalette() {
   });
   const query = signal("");
   const selected = signal(0);
+  const aliases = signal<string[]>([]);
+  effect(() => {
+    if (page().kind !== "omgSSH") return;
+    let active = true;
+    cleanup(() => { active = false; });
+    void readSSHHosts().then((value) => { if (active) aliases.set(value.aliases); });
+  });
   type Lookup = { target: PaneTarget; path: string };
   const dir = signal<{ lookup: Lookup; choices: DirectoryChoices } | null>(null);
 
@@ -110,14 +118,24 @@ export function CommandPalette() {
         return commandRows(q);
       case "omgSSH": {
         const host = q.trim();
-        if (!A.isSSHDestination(host)) return [];
-        return [{
+        if (host && !A.isSSHDestination(host)) return [];
+        const connect = (name: string) => {
+          closeOverlay();
+          void A.newRemoteTab(p.session, name);
+        };
+        const out: Row[] = host ? [{
           key: "omg-ssh-connect", label: `Connect to ${host}`, detail: "omgd", trailingReturn: true,
-          run: () => {
-            closeOverlay();
-            void A.newRemoteTab(p.session, host);
-          },
-        }];
+          run: () => connect(host),
+        }] : [];
+        for (const item of sshDestinations(settings().sshFavorites, settings().sshRecent, aliases(), host)) {
+          if (host && hostKey(host) === hostKey(item.host)) continue;
+          out.push({
+            key: "ssh-host-" + item.host, label: item.host,
+            detail: item.favorite ? "Favorite" : item.recent ? "Recent" : "SSH config",
+            run: () => connect(item.host),
+          });
+        }
+        return out;
       }
       case "renameTab": {
         const tab = currentSession()?.tabs.find((t) => t.id === p.tab);

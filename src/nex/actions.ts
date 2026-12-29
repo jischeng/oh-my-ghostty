@@ -1,6 +1,8 @@
 // Requests to the Rex server, typed. Each runs once; a refusal is reported
 // to the person (a toast), never retried.
 
+import { isSSHDestination } from "../state/sshHosts";
+export { isSSHDestination } from "../state/sshHosts";
 import { Nex } from "nex-native";
 import { currentSession, currentSessionId, currentTab, focusedPaneId, focusedPaneTarget, followedTab, model, paneInfo, sessions, status, tabOfPane } from "./client";
 import { layoutPanes, localDirectory, type DirListing, type Direction, type ServerInfo, type SplitDirection } from "./types";
@@ -52,14 +54,10 @@ export async function newTab(opts: { session?: number; cwd?: string | null; afte
   await send({ NewTab: { session, cwd, after: opts.after ?? currentTab()?.id ?? null, command: opts.command ?? null } });
 }
 
-/** Use one alias as an argv entry. OpenSSH config supplies ports, keys and jumps. */
-export function isSSHDestination(host: string): boolean {
-  return host.length <= 255 && /^[A-Za-z0-9_.][A-Za-z0-9_.-]*(?:@[A-Za-z0-9_.][A-Za-z0-9_.-]*)?$/.test(host);
-}
-
-export async function newRemoteTab(session: number, host: string) {
-  if (!isSSHDestination(host) || currentSession()?.id !== session) return;
-  await send({ NewSshTab: { session, after: currentTab()?.id ?? null, host } });
+export async function newRemoteTab(session: number, host: string): Promise<boolean> {
+  if (!isSSHDestination(host) || currentSession()?.id !== session) return false;
+  const reply = await send<{ Tab: [number, number] }>({ NewSshTab: { session, after: currentTab()?.id ?? null, host } });
+  return !!reply?.Tab;
 }
 
 /** For focus-following tools. Null means the target went away. Errors for

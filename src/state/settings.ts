@@ -144,6 +144,9 @@ export interface Settings {
   terminalAnchoring: "top" | "bottom";
   /** Servers configured under Settings ▸ Remote Hosts. */
   remoteHosts: RemoteHost[];
+  /** Managed OpenSSH destinations, independent of HTTP server records. */
+  sshFavorites: string[];
+  sshRecent: string[];
   // Shortcuts: overrides by command id (null unbinds).
   shortcuts: Record<string, string | null>;
   // Onboarding
@@ -283,6 +286,8 @@ export const defaultSettings: Settings = {
   showFps: false,
   terminalAnchoring: "top",
   remoteHosts: [],
+  sshFavorites: [],
+  sshRecent: [],
   shortcuts: {},
   onboarded: false,
   askFullDiskAccess: true,

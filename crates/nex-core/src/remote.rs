@@ -1,6 +1,8 @@
 //! OMG's private inline viewer handoff. The server picks the destination,
 //! runtime, PTY UUID and socket. Only the viewer updates the active record.
 //! OSC 7/3008, the terminal title and all other PTY bytes are untrusted.
+mod hosts;
+
 use crate::proto::{ConnectionState, PaneLocation};
 use serde_json::{Value, json};
 use std::{
@@ -127,10 +129,7 @@ impl Viewer {
         let bundle = config.runtime()?;
         let version = fs::read_to_string(bundle.join("revision"))?;
         let revision = version.trim();
-        if revision.is_empty()
-            || revision.len() > 128
-            || !revision.bytes().all(|b| b.is_ascii_hexdigit())
-        {
+        if !hosts::valid_revision(revision) {
             return Err(io::Error::other("invalid OMG runtime revision"));
         }
         let mut args = vec!["-T".to_owned(), "-o".to_owned(), "BatchMode=no".to_owned()];

@@ -51,7 +51,7 @@ export const PAGES: PageDef[] = [
   { id: "plugins", title: "Plugins", icon: "plug", tone: "plugins", keywords: "rex lua plugin marketplace actions extensions install diffdeck linear jira homemade" },
   ...builtins.filter(ext => ext.preferences).map(({id, title}) =>
     ({ id, title, icon: "plug", tone: "plugins", parent: "plugins" } as const)),
-  { id: "remote-hosts", title: "Remote Hosts", icon: "globe", tone: "remote", keywords: "server servers host hosts remote pair pairing revoke unpair address" },
+  { id: "remote-hosts", title: "Remote Hosts", icon: "globe", tone: "remote", keywords: "server servers host hosts remote ssh omgd aliases favorites pair pairing revoke unpair address" },
   { id: "developer", title: "Developer", icon: "hammer", tone: "developer", keywords: "diagnostics debug version fps performance frame rate" },
 ];
 

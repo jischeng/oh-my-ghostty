@@ -1,8 +1,8 @@
 // What this window shows besides the server's model: which overlay is
 // open, find state, the terminal refs by pane, and focus bookkeeping.
 
-import { computed, platform, signal } from "nsh";
-import { focusedWindow, type WindowRef } from "nsh/desktop";
+import { computed, platform, signal, untracked } from "nsh";
+import { focusedWindow, Window, type WindowRef } from "nsh/desktop";
 import type { NexTerminalRef } from "nex-native";
 import { settings } from "./settings";
 
@@ -62,6 +62,18 @@ export const panesCovered = computed(() => bottomPanelFocused() || editorOpen() 
 /** The settings window. */
 export const settingsOpen = signal(false);
 export const settingsPage = signal<string>("general");
+
+export function openSettings(page?: string) {
+  closeOverlay();
+  const win = untracked(() => Window.get("settings"));
+  if (win) {
+    if (page) settingsPage.set(page);
+    win.focus();
+    return;
+  }
+  settingsPage.set(page ?? "general");
+  settingsOpen.set(true);
+}
 
 /** The diagnostics window. */
 export const diagnosticsOpen = signal(false);

@@ -2,9 +2,10 @@
 // preferences use its Settings and the same pane target drives every slot.
 import { cleanup, computed, effect, signal, untracked, type JSX } from "nsh";
 import type { Command } from "../state/commands";
+import { aiRename, AiRenameSettings } from "./ai-rename/integration";
 import { settings, setSetting, type Settings } from "../state/settings";
 import { focusedWindow } from "nsh/desktop";
-import { mainWindow } from "../state/ui";
+import { mainWindow, openSettings } from "../state/ui";
 import { renderGitInspector } from "../inspector/git";
 import { inspectorOpen, setInspectorVisible, toggleInspector } from "../inspector/state";
 import { quickInput, QuickInputSettings, renderQuickInput, startQuickInput } from "./quick-input/integration";
@@ -72,6 +73,24 @@ export const builtins: BuiltIn[] = [
         palette: true, keywords: "inspector usage limits subscription codex claude", run: () => toggleInspector("agent-quota") },
       { id: "quota.refresh", title: "Refresh Agent Quota", group: "View", palette: true,
         enabled: canRefreshAgentQuota, run: refreshAgentQuota },
+    ],
+  },
+  {
+    id: "ai-rename", title: "AI Rename", setting: "aiRenameEnabled",
+    description: "Show agent task titles. Manual names always take priority.",
+    activate() {
+      aiRename.enable();
+      cleanup(aiRename.disable);
+    },
+    dispose: aiRename.dispose,
+    preferences: AiRenameSettings,
+    commands: [
+      { id: "aiRename.settings", title: "AI Rename Settings...", group: "View", palette: true,
+        keywords: "agent titles", run: () => openSettings("ai-rename") },
+      { id: "aiRename.regenerate", title: "Regenerate AI Title", group: "Pane", palette: true,
+        keywords: "ai rename", enabled: aiRename.canRegenerate, run: aiRename.regenerate },
+      { id: "aiRename.restore", title: "Restore Auto-Naming", group: "Pane", palette: true,
+        keywords: "ai rename title", enabled: aiRename.canRestore, run: aiRename.restore },
     ],
   },
 ];

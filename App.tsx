@@ -73,7 +73,7 @@ import { SettingsWindow } from "./src/settings/SettingsWindow";
 import { DiagnosticsWindow } from "./src/diagnostics/DiagnosticsWindow";
 import { loadCustomThemes } from "./src/state/customThemes";
 import { followOmarchyTheme } from "./src/state/omarchyTheme";
-import { tabTitle } from "./src/workspace/titles";
+import { sessionTitle, tabTitle } from "./src/workspace/titles";
 import { Onboarding } from "./src/onboarding/Onboarding";
 
 function showPane(pane: number) {
@@ -376,7 +376,10 @@ function App() {
   const title = () => {
     const s = currentSession();
     const t = s?.tabs.find((x) => x.id === s.active_tab);
-    return t && s ? `${tabTitle(t)} - ${s.name}` : "OMG";
+    if (!s || !t) return "OMG";
+    const tab = tabTitle(t);
+    const session = sessionTitle(s);
+    return session === tab ? tab : `${tab} - ${session}`;
   };
 
   return (

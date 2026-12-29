@@ -10,7 +10,7 @@ import { focusedWindow, Window } from "nsh/desktop";
 import * as A from "../nex/actions";
 import { canMoveToSession, currentSession, currentSessionId, currentTab, focusedPaneId, paneInfo, sessions, tabOfPane } from "../nex/client";
 import { layoutPanes } from "../nex/types";
-import { bottomPanelFocused, closeOverlay, diagnosticsOpen, find, hoveredPane, mainWindow, openPalette, overlay, settingsOpen, settingsPage, terminalHasKeyboard, terminalRef } from "./ui";
+import { bottomPanelFocused, closeOverlay, diagnosticsOpen, find, hoveredPane, mainWindow, openPalette, overlay, openSettings, terminalHasKeyboard, terminalRef } from "./ui";
 import { DEFAULT_FONT_SIZE, setSetting, settings, type SuperKey } from "./settings";
 import { showToast } from "./toasts";
 import { appVersion, canInstallUpdate, checkForUpdates, installUpdate } from "./updates";
@@ -243,17 +243,7 @@ export const commands: Command[] = [
   { id: "view.toggleFps", title: "Toggle FPS Monitor", group: "View", palette: true, keywords: "fps performance frame rate", run: () => setSetting("showFps", !settings().showFps) },
 ];
 
-export function openSettings(page?: string) {
-  closeOverlay();
-  const win = untracked(() => Window.get("settings"));
-  if (win) {
-    if (page) settingsPage.set(page);
-    win.focus();
-    return;
-  }
-  settingsPage.set(page ?? "general");
-  settingsOpen.set(true);
-}
+export { openSettings };
 
 export function openDiagnostics() {
   closeOverlay();

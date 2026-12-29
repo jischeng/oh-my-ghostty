@@ -43,6 +43,8 @@ use crate::keys::{self, Binding, MouseGeometry};
 use crate::paint::{Highlights, Theme};
 use crate::store::{PaneTerm, RowSlot, invalidate, store};
 
+mod paths;
+
 /// The props of [`NexTerminal`].
 #[derive(Clone, PartialEq, Props)]
 pub struct NexTerminalProps {
@@ -156,6 +158,9 @@ pub enum NexTerminalEvent {
     /// A link was opened (a click, or Ctrl/Cmd-press): its target.
     #[args(url)]
     OpenLink(SharedString),
+    /// A file reference belongs to the pane and attachment under the press.
+    #[args(path, line, pane, generation, server)]
+    OpenFile(SharedString, f64, f64, SharedString, f64),
     /// The terminal's size in cells, as laid out here.
     #[args(cols, rows)]
     Resize(f64, f64),
@@ -339,6 +344,12 @@ fn hovered_modifiers_changed(mods: &Modifiers) {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+enum Link {
+    Url(String),
+    File { path: String, line: u32, pane: PaneId, generation: String, server: u32 },
+}
+
 /// The view's state.
 #[derive(Clone)]
 struct View_ {
@@ -374,7 +385,7 @@ struct View_ {
     pane_drag_modifier: Memo<Option<SharedString>>,
     open_links: Memo<bool>,
     /// The link under the press, opened if it ends as a click.
-    pressed_link: Rc<RefCell<Option<String>>>,
+    pressed_link: Rc<RefCell<Option<Link>>>,
     key_encoder: Rc<RefCell<gkey::Encoder>>,
     mouse_encoder: Rc<RefCell<mouse::Encoder>>,
     gesture: Rc<RefCell<Gesture>>,
@@ -684,7 +695,7 @@ impl View_ {
             let link = self.link_at(col, row);
             if mods.ctrl || mods.cmd {
                 if let Some(url) = link {
-                    self.cx.emit(NexTerminalEvent::OpenLink(url.into()));
+                    self.open_link(url);
                     return;
                 }
             } else if !mods.shift && !mods.alt {
@@ -864,7 +875,7 @@ impl View_ {
                 } else if let Some(url) = pressed
                     && self.link_at(col, row).as_ref() == Some(&url)
                 {
-                    self.cx.emit(NexTerminalEvent::OpenLink(url.into()));
+                    self.open_link(url);
                 }
             }
             // Ended above.
@@ -949,7 +960,42 @@ impl View_ {
         }
     }
 
-    fn link_at(&self, col: u16, row: u16) -> Option<String> {
+    fn open_link(&self, link: Link) {
+        match link {
+            Link::Url(url) => self.cx.emit(NexTerminalEvent::OpenLink(url.into())),
+            Link::File { path, line, pane, generation, server } => {
+                self.cx.emit(NexTerminalEvent::OpenFile(
+                    path.into(), line as f64, pane as f64, generation.into(), server as f64,
+                ));
+            }
+        }
+    }
+
+    fn file_link(&self, path: String, line: u32) -> Option<Link> {
+        use nex_core::proto::{ConnectionState, PaneLocation};
+        let s = store();
+        let status = s.status.get_untracked();
+        let model = s.raw.borrow();
+        let p = model.pane(self.pane.get())?;
+        if status.state != "connected" || p.context.state != ConnectionState::Ready
+            || p.context.location == PaneLocation::Unknown || p.exited.is_some()
+            || p.context.generation.is_empty() || p.cwd.is_empty()
+        {
+            return None;
+        }
+        Some(Link::File { path, line, pane: p.id, generation: p.context.generation.clone(), server: status.generation })
+    }
+
+    fn uri_link(&self, url: String) -> Option<Link> {
+        // file: must never escape to the OS URL handler on disconnect.
+        if url.trim_start().get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:")) {
+            self.file_link(url, 0)
+        } else {
+            Some(Link::Url(url))
+        }
+    }
+
+    fn link_at(&self, col: u16, row: u16) -> Option<Link> {
         let t = self.term();
         {
             let emu = t.emu.borrow();
@@ -958,7 +1004,8 @@ impl View_ {
                 if let Ok(n) = grid.hyperlink_uri(&mut buf)
                     && n > 0
                 {
-                    return Some(String::from_utf8_lossy(&buf[..n.min(buf.len())]).into_owned());
+                    if n > buf.len() { return None; }
+                    return self.uri_link(std::str::from_utf8(&buf[..n]).ok()?.to_owned());
                 }
             }
         }
@@ -975,36 +1022,19 @@ impl View_ {
             last += 1;
         }
         let mut text = String::new();
-        let mut at = 0;
+        let mut at = None;
+        let cols = t.cols.get_untracked();
         for y in first..=last {
-            let line = self.row_text(y);
-            if y == row {
-                at = text.len() + line.char_indices().nth(col as usize).map(|(i, _)| i).unwrap_or(0);
-            }
-            text.push_str(&line);
+            let paint = t.row(y as usize);
+            let hit = paths::append_row(&mut text, &paint.texts, cols, (y == row).then_some(col));
+            if hit.is_some() { at = hit; }
         }
-        find_url(&text, at)
-    }
-
-    /// The text of a row on screen, one character per column.
-    fn row_text(&self, row: u16) -> String {
-        let t = self.term();
-        let paint = t.row(row as usize);
-        let mut chars: Vec<char> = vec![' '; t.cols.get_untracked() as usize];
-        for r in &paint.texts {
-            if r.centred {
-                if let (Some(slot), Some(c)) = (chars.get_mut(r.col as usize), r.text.chars().next()) {
-                    *slot = c;
-                }
-                continue;
-            }
-            for (i, c) in r.text.chars().enumerate() {
-                if let Some(slot) = chars.get_mut(r.col as usize + i) {
-                    *slot = c;
-                }
-            }
+        let at = at?;
+        if let Some(url) = find_url(&text, at) {
+            return self.uri_link(url);
         }
-        chars.iter().collect()
+        let (path, line) = paths::find(&text, at)?;
+        self.file_link(path, line)
     }
 
     /// Recomputes the search's matches and the highlights on screen.
@@ -1180,7 +1210,7 @@ fn find_url(text: &str, at: usize) -> Option<String> {
         while let Some(i) = text[from..].find(scheme) {
             let start = from + i;
             let end = text[start..]
-                .find(|c: char| c.is_whitespace() || "<>\"'`|“”‘’".contains(c) || is_cjk(c))
+                .find(|c: char| c.is_whitespace() || "<>\"'`|“”‘’".contains(c) || (scheme != "file://" && is_cjk(c)))
                 .map(|e| start + e)
                 .unwrap_or(text.len());
             let mut url = &text[start..end];

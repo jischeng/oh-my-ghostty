@@ -52,7 +52,9 @@ export function registerGitDraftCases(gtk: boolean) {
       await app.waitUntil(() => app.texts("id:pane-title").join(" ").includes("draft."), { timeout: 12000 });
     }
     await app.press("id:git-toggle");
-    await app.waitFor("text:Staged · 2", { timeout: 15000 });
+    await app.waitFor("label:Staged retry.ts", { timeout: 15000 });
+    await app.waitFor("label:Staged .env.local");
+    await app.waitFor("label:Unstaged retry.ts");
     await app.press("id:git-commit");
     await app.waitFor("id:git-message");
   }
@@ -89,7 +91,8 @@ export function registerGitDraftCases(gtk: boolean) {
       expect(app.enabled("id:git-confirm")).toBe(true);
       if (gtk) await app.screenshot(".nsh/draft-result.png");
       await app.press("id:git-cancel");
-      await app.waitFor("text:Staged · 2");
+      await app.waitFor("label:Staged retry.ts");
+      await app.waitFor("label:Staged .env.local");
     } finally { app.dispose(); }
   }, 60000);
 

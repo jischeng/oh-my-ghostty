@@ -8,6 +8,7 @@
 // cleanly via adapter/target state transitions and wrapped command runners.
 
 import { afterAll, beforeAll, describe, expect, test } from "nsh/test";
+import { exitFixtureShell } from "./ssh-fixture-shell";
 import {
   closeTab,
   focusPane,
@@ -84,7 +85,6 @@ async function ensureFocusedRemoteTarget(): Promise<PaneTarget> {
     15_000,
     `focused remote SSH target (${SSH_HOST})`,
   );
-  remoteTarget = target;
   return target;
 }
 
@@ -206,7 +206,8 @@ printf '%s' "$root"
         }
       }
     } finally {
-      if (remoteTabId != null) {
+      await exitFixtureShell(remoteTarget, paneInfo, status());
+      if (remoteTabId != null && currentSession()?.tabs.some(tab => tab.id === remoteTabId)) {
         await closeTab(remoteTabId).catch(() => {});
       }
     }

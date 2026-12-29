@@ -1,0 +1,112 @@
+// Public barrel for OMG 1.0's standalone Files Inspector extension.
+
+export { FilesInspector, type FilesInspectorProps } from "./FilesInspector";
+export { FilesToolbar, type FilesToolbarProps } from "./FilesToolbar";
+export { FileRow, FILE_ROW_HEIGHT, type FileRowProps } from "./FileRow";
+export {
+  FileContextMenu,
+  buildContextMenuItems,
+  type FileContextActionId,
+  type FileContextMenuItem,
+  type FileContextMenuProps,
+  type FileContextMenuTarget,
+} from "./FileContextMenu";
+export { FilesIcon } from "./FilesIcon";
+export {
+  filesGlyphs,
+  resolveEntryIcon,
+  resolveShallowMatchIcon,
+  gitStatusPresentation,
+  type FilesGlyphName,
+  type ResolvedEntryIcon,
+  type GitStatusPresentation,
+} from "./icons";
+
+export { createFilesController } from "./controller";
+export {
+  createNexFilesHostAdapter,
+  createMockFilesHostAdapter,
+  resolveFilesTargetStatus,
+  targetStatusFromTarget,
+  insertQuotedPathIntoNexPane,
+  type NexFilesHostAdapterOptions,
+  type MockFilesHostOptions,
+  type MockFilesHostAdapter,
+} from "./host";
+export {
+  createFilesProvider,
+  LIST_DIR_SCRIPT,
+  GIT_STATUS_SCRIPT,
+  SHALLOW_LOCATE_SCRIPT,
+  parseDirectoryListing,
+  parseBatchedGitStatus,
+  parseShallowLocate,
+  resolveEntryGitStatus,
+  resolveDirectoryGitRollup,
+  gitStatusBadge,
+  classifyTransportError,
+  DEFAULT_COMMAND_TIMEOUT_MS,
+  MAX_COMMAND_TIMEOUT_MS,
+  DEFAULT_MAX_ENTRIES,
+  DEFAULT_MAX_BYTES,
+  DEFAULT_LOCATE_MAX_DIRS,
+  DEFAULT_LOCATE_MAX_RESULTS,
+  type PaneCommandRunner,
+} from "./provider";
+export {
+  normalizePosixPath,
+  joinEntryPath,
+  joinPosixPath,
+  parentPosixPath,
+  baseName,
+  isPathInside,
+  relativePosixPath,
+  buildBreadcrumbs,
+  isHiddenName,
+  containsControlChars,
+  sanitizeDisplayName,
+  shellQuotePosix,
+  shellQuotePath,
+  compareNatural,
+  compareFileEntries,
+  matchFilename,
+  type FilenameMatchResult,
+} from "./paths";
+
+export type {
+  ActionResult,
+  CommandResult,
+  ConnectionState,
+  DirectoryCacheEntry,
+  DirectoryError,
+  DirectoryErrorCode,
+  DirectoryListingResult,
+  FileEntry,
+  FileEntryKind,
+  FilesController,
+  FilesControllerOptions,
+  FilesHostAdapter,
+  FilesProvider,
+  FilesState,
+  FlattenedFileRow,
+  FlattenedRowKind,
+  GitDirectoryRollup,
+  GitFileStatus,
+  GitFileStatusKind,
+  GitStatusBadge,
+  GitStatusOptions,
+  GitStatusSnapshot,
+  ListDirectoryOptions,
+  PaneEvent,
+  PaneInfo,
+  PaneLocation,
+  PaneTarget,
+  PathBreadcrumb,
+  ShallowLocateMatch,
+  ShallowLocateOptions,
+  ShallowLocateResult,
+  ShallowLocateState,
+  SymlinkTargetKind,
+  TargetAvailabilityKind,
+  TargetStatus,
+} from "./types";

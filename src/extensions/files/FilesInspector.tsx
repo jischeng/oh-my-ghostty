@@ -621,11 +621,6 @@ export function FilesInspector(props: FilesInspectorProps) {
   });
   resumeAfterPopup(() => panelFocused() && !searchFocused(), focusPanelRoot);
 
-  // Restore the panel's ownership synchronously, before the pending
-  // terminal focus check runs and before AppKit delivers the focus event.
-  resumeAfterPopup(() => searchFocused(), focusSearchField);
-  resumeAfterPopup(() => panelFocused() && !searchFocused(), focusPanelRoot);
-
   const dismissMenuAndRefocus = () => {
     contextMenu.set(null);
     focusPanelRoot();

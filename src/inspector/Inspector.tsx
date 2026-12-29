@@ -51,7 +51,9 @@ function BottomPanel(props: { ext: BuiltIn }) {
 
 /** The host owns layout and focus. Only mount a provider while visible. */
 export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolean }) {
-  const top = () => props.titleBar ? size.paneHeader : 0;
+  // Comfortable panes have a one-point border (padding under glass)
+  // outside the header. Compact panes start at the window edge.
+  const top = () => props.titleBar ? size.paneHeader + (settings().paneStyle === "compact" ? 0 : 1) : 0;
   const bodyHeight = signal(0);
   const room = signal(0);
   const bottomHeight = signal(0);

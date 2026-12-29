@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, List, signal, Text, untracked, View, type JSX, type ListRef } from "nsh";
+import { cleanup, computed, effect, List, signal, Text, untracked, View, type ListRef } from "nsh";
 import { onPaneEvent, focusedPaneId } from "../../nex/client";
 import { windowFocused } from "../../state/ui";
 import {
@@ -6,7 +6,7 @@ import {
   InspectorRefresh, InspectorRow, InspectorTabs, tooltip,
 } from "../../ui";
 import { gitModel, type GitSource, type GitState } from "./model";
-import type { Change, Commit, PatchLine } from "./repository";
+import type { Change, Commit, PatchLine, Repository } from "./repository";
 
 const areas = { staged: "Staged", working: "Unstaged", untracked: "Untracked", conflict: "Conflicts" };
 const tabs = [{ value: "changes", label: "Changes" }, { value: "history", label: "History" }] as const;
@@ -136,10 +136,10 @@ function Patch(props: { lines: PatchLine[] }) {
 export function GitInspector(props: {
   source: GitSource | null;
   unavailable: string;
-  openEditor?: (title: string, render: () => JSX.Element) => void;
+  openDiff?: (owner: GitSource, repo: Repository, item: Change | Commit) => void;
 }) {
   const page = signal<Page>("changes");
-  const data = signal<GitState>({});
+  const data = signal<GitState & { owner?: GitSource }>({});
   // Keep scroll positions only for this panel and this exact pane target.
   let position = { changes: { y: 0 }, history: { y: 0 } };
   const repoPath = () => readable(data().repo?.root ?? props.source?.cwd ?? "");
@@ -159,7 +159,7 @@ export function GitInspector(props: {
       clearTimeout(refreshTimer);
       position = { changes: { y: 0 }, history: { y: 0 } };
       data.set({});
-      controller = target ? gitModel(target, (s) => data.set(s)) : undefined;
+      controller = target ? gitModel(target, (s) => data.set({ ...s, owner: target })) : undefined;
       void reload();
     });
   });
@@ -221,10 +221,10 @@ export function GitInspector(props: {
           <View class="flex-row items-center h-9 px-2 gap-1 border-b border-separator">
             <IconButton icon="chevronLeft" testID="git-back" label="Back to Git" onPress={() => controller?.back()} />
             <Text class="flex-1 font-medium text-[12px] text-foreground line-clamp-1" style={{ userSelect: "text", textOverflow: "ellipsis-middle" }} tooltip={tooltip(title(), "bottom", "end")}>{title()}</Text>
-            {props.openEditor && data().patch?.length ? (
+            {props.openDiff && data().patch?.length ? (
               <IconButton testID="git-expand" hintAlign="end" icon="maximize" label="Open Diff in Editor" onPress={() => {
-                const lines = data().patch;
-                if (lines) props.openEditor?.(title(), () => <Patch lines={lines} />);
+                const { owner, repo, selection } = data();
+                if (owner && repo && selection) props.openDiff?.(owner, repo, selection);
               }} />
             ) : null}
           </View>

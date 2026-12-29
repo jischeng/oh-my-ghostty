@@ -31,6 +31,8 @@ use crate::paths::{self, Endpoint};
 use crate::status::StatusStore;
 use crate::proto::*;
 
+#[cfg(unix)]
+mod forwarding;
 mod context;
 mod execution;
 mod submission;
@@ -229,6 +231,8 @@ struct Pane {
     /// The title the program set; the info's title falls back to the
     /// program's name.
     program_title: Option<String>,
+    #[cfg(unix)]
+    forwards: Vec<forwarding::Forward>,
     last_output: Instant,
     /// Each client's declared size, so ownership can move back.
     sizes: HashMap<ClientId, Size>,
@@ -410,6 +414,13 @@ impl State {
             return;
         }
         self.dirty = false;
+        #[cfg(unix)]
+        for p in self.panes.values_mut().filter(|p| !p.forwards.is_empty()) {
+            p.forwards.retain(|forward| {
+                p.info.context.state == ConnectionState::Ready
+                    && p.attachment == Some(forward.attachment)
+            });
+        }
         self.version += 1;
         let model = self.model();
         let frame = encode(&ServerMsg::Model(model.clone()));
@@ -568,6 +579,8 @@ impl State {
                 killer,
                 subscribers: BTreeSet::new(),
                 program_title: None,
+                #[cfg(unix)]
+                forwards: Vec::new(),
                 last_output: Instant::now(),
                 sizes: HashMap::new(),
                 cell: None,
@@ -862,8 +875,17 @@ impl State {
         }
     }
 
-    fn handle_inner(&mut self, _client: ClientId, req: Request) -> Result<Reply, String> {
+    fn handle_inner(&mut self, client: ClientId, req: Request) -> Result<Reply, String> {
         Ok(match req {
+            Request::PortForward { pane, generation, action } => {
+                #[cfg(unix)]
+                { self.port_forward(client, pane, &generation, action)? }
+                #[cfg(not(unix))]
+                {
+                    let _ = (client, pane, generation, action);
+                    return Err("SSH forwarding requires a Unix session server".into());
+                }
+            }
             Request::ServerInfo => {
                 let mut info = self.info.clone();
                 info.clients = self.clients.len() as u32;
@@ -1310,6 +1332,8 @@ impl State {
     fn drop_client(&mut self, client: ClientId) {
         self.clients.remove(&client);
         for p in self.panes.values_mut() {
+            #[cfg(unix)]
+            p.forwards.retain(|forward| forward.owner != client);
             if p.subscribers.remove(&client) {
                 let _ = p.emu.send(EmuCmd::Detach { client });
             }

@@ -20,6 +20,23 @@ git fetch --no-tags nex-upstream
 git log --left-right --oneline nex/main...nex-upstream/main
 ```
 
+## 远程终端原型
+
+macOS 开发时使用 NSH 0.11.1，先构建本分支的 `nexd`，再从可信的 0.x 安装包提取本地运行时。默认来源是已安装的 OMG，也可以向脚本传入完整的 `session-runtime` 目录。脚本只写入被 Git 忽略的构建目录，保留已有的不同版本。
+
+```sh
+cargo build --locked --manifest-path crates/nexd/Cargo.toml
+bash scripts/stage-omgd.sh
+OMG_TEST_OMGD="$PWD/crates/nexd/target/Resources/session-runtime/omgd" \
+  cargo test --locked --manifest-path crates/nexd/Cargo.toml --test omg_ssh -- --ignored
+```
+
+在隔离的 macOS 测试环境中启动应用，使用命令面板的 **Connect via OMG SSH...**，输入一个 SSH 配置别名或 `user@host`。端口、密钥和跳板机沿用 OpenSSH 配置。开发时可以通过绝对路径 `OMG_RUNTIME_DIR` 指定受信任的本地运行时。切换路径应重新启动独立测试服务，以免复用已有进程的环境。
+
+- 使用现有 Session 的 `NewTab` 命令，启动 `nexd omg-ssh` 及 `omgd handoff`。Session、Tab、分屏和本地 PTY 归 Nex 管理。远端 PTY 与连接恢复由 OMG 运行时负责。
+- 远端必须已有与本地 `revision` 匹配的运行时。首次接入禁用自动部署。每个远程标签有自己的连接进程。
+- 集成测试走私有本地通道，包含中断和重新连接、第二个客户端接回画面以及远端进程退出。实际 SSH 登录、远端分屏继承、远程 Git 上下文、跨服务重启恢复和打包分发仍待验证或实现。
+
 ## 最先验证的两件事
 
 1. **Git 操作像内置功能一样自然。** 在工作区右侧提供独立 Inspector，复用 Nex 的控件、主题和快捷键。用真实仓库验证状态、历史和 Diff。切换目录和分屏后显示正确的仓库，丢弃过期请求。开关面板保持分屏比例和输入焦点，禁用插件后恢复普通终端布局。

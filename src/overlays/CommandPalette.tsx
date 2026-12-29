@@ -45,6 +45,7 @@ const PAGE_TITLE: Record<string, string> = {
   theme: "Select Theme…",
   moveToTab: "Move to tab…",
   moveToSession: "Move to session…",
+  omgSSH: "SSH alias or user@host",
   newTabShell: "Open a tab with…",
   defaultShell: "New panes start…",
 };
@@ -101,6 +102,17 @@ export function CommandPalette() {
     switch (p.kind) {
       case "commands":
         return commandRows(q);
+      case "omgSSH": {
+        const host = q.trim();
+        if (!A.isSSHDestination(host)) return [];
+        return [{
+          key: "omg-ssh-connect", label: `Connect to ${host}`, detail: "omgd", trailingReturn: true,
+          run: () => {
+            closeOverlay();
+            void A.newRemoteTab(p.session, host);
+          },
+        }];
+      }
       case "renameTab": {
         const tab = currentSession()?.tabs.find((t) => t.id === p.tab);
         const name = q.trim();
@@ -422,7 +434,7 @@ export function CommandPalette() {
             />
             <View class="mt-1.5" style={{ height: empty() ? 28 : listHeight(), overflow: "hidden" }}>
               {empty() ? (
-                <EmptyRow text={page().kind === "renameSession" ? "Type a new name" : "No matches"} />
+                <EmptyRow text={page().kind === "omgSSH" ? "Enter one SSH host with omgd installed" : page().kind === "renameSession" ? "Type a new name" : "No matches"} />
               ) : (
                 <ScrollList
                   rows={rows()}

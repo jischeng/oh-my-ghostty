@@ -21,6 +21,7 @@ export type PalettePage =
   | { kind: "theme" }
   | { kind: "moveToTab"; pane: number }
   | { kind: "moveToSession"; tab: number }
+  | { kind: "omgSSH"; session: number }
   | { kind: "newTabShell" }
   | { kind: "defaultShell" }
   | { kind: "plugin"; id: number };

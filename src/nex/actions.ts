@@ -51,6 +51,22 @@ export async function newTab(opts: { session?: number; cwd?: string | null; afte
   await send({ NewTab: { session, cwd, after: opts.after ?? currentTab()?.id ?? null, command: opts.command ?? null } });
 }
 
+/** Use one alias as an argv entry. OpenSSH config supplies ports, keys and jumps. */
+export function isSSHDestination(host: string): boolean {
+  return host.length <= 255 && /^[A-Za-z0-9_.][A-Za-z0-9_.-]*(?:@[A-Za-z0-9_.][A-Za-z0-9_.-]*)?$/.test(host);
+}
+
+export async function newRemoteTab(session: number, host: string) {
+  if (!isSSHDestination(host) || currentSession()?.id !== session) return;
+  const binary = Nex.serverBinary();
+  if (!binary) {
+    showToast({ kind: "error", title: "Build the OMG session server before connecting" });
+    return;
+  }
+  // A remote cwd must never be interpreted as a local path.
+  await newTab({ session, cwd: null, command: [binary, "omg-ssh", host] });
+}
+
 export async function closeTab(tab: number) {
   await send({ CloseTab: { tab } });
 }

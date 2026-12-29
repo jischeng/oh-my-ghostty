@@ -8,6 +8,7 @@ OMG is a terminal workspace for local and remote development. The 1.x line build
 
 **1.0.0-alpha.1 is a development tree.** No OMG 1.x packages have been published. The development app has its own bundle identity, session store and plugin folder. Upstream updates and usage reporting are disabled.
 
+- [Remote terminal prototype](docs/omg-1.x.md#远程终端原型)
 - [Migration plan and acceptance criteria (Chinese)](docs/omg-1.x.md)
 - [Develop from source](CONTRIBUTING.md#commands)
 - [Design system](docs/DESIGN.md)

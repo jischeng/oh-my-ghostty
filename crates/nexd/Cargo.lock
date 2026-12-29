@@ -610,7 +610,9 @@ name = "nexd"
 version = "0.2.0"
 dependencies = [
  "nex-core",
+ "rand",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

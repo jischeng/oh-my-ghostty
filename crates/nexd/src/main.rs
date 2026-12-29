@@ -5,6 +5,7 @@
 //! nexd --listen ADDR   listen on ADDR (default 127.0.0.1:0, a free port)
 //! nexd --rex-listen EP also accept Rex clients on EP (`unix://PATH` or `HOST:PORT`)
 //! nexd --status        say whether a server runs, and where
+//! nexd omg-ssh HOST    run an omgd viewer in this terminal (Unix)
 //! nexd --stop          ask the running server to stop (its programs end)
 //! nexd rex …           Nex's `rex` command for Rex plugins (see rex.rs)
 //! ```
@@ -18,11 +19,23 @@ use nex_core::proto::Request;
 use nex_core::server::{self, ServerConfig};
 
 mod agent;
+#[cfg(unix)]
+mod omg_ssh;
 mod rex;
 mod rexwire;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(unix)]
+    if args.first().is_some_and(|arg| arg == "omg-ssh") {
+        match omg_ssh::run(&args[1..]) {
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("OMG SSH: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
     // `nexd rex …`: Nex's `rex` command (see rex.rs).
     if args.first().is_some_and(|a| a == "rex") {
         rex::main(args[1..].to_vec());

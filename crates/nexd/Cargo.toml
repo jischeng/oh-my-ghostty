@@ -8,3 +8,7 @@ description = "The Rex NSH server: keeps sessions and their programs running whi
 [dependencies]
 nex-core = { path = "../nex-core" }
 serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+rand = "0.9"
+tempfile = "3"

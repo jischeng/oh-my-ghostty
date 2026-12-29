@@ -7,6 +7,8 @@ import { Editor, type EditorRef, type EditorSearch, type EditorSearchResult, typ
 import { tooltip } from "../../ui";
 import { decideHighlight, detectLanguage } from "./diffModel";
 import { loadFileBounded, resolveViewerSource } from "./source";
+import { MarkdownDocument } from "../../ui/markdown";
+import type { TextViewRef } from "nsh/base";
 import {
   DEFAULT_CHUNK_BYTES,
   DEFAULT_HIGHLIGHT_MAX_BYTES,
@@ -185,6 +187,9 @@ export function CodeViewer(props: CodeViewerProps) {
   const cursorCol = signal(1);
   const hasSelection = signal(false);
   const copied = signal(false);
+  const preview = signal(false);
+  let documentRef: TextViewRef | undefined;
+  let savedCursor: { line: number; column: number } | null = null;
 
   let editorRef: EditorRef | undefined;
   let revision = 0;
@@ -192,6 +197,7 @@ export function CodeViewer(props: CodeViewerProps) {
   let activeAbort: AbortController | undefined;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   let focusTimer: ReturnType<typeof setTimeout> | undefined;
+  let initialLineTimer: ReturnType<typeof setTimeout> | undefined;
   let appliedInitialKey = "";
 
   const focusEditorLater = () => {
@@ -208,6 +214,7 @@ export function CodeViewer(props: CodeViewerProps) {
     activeAbort = undefined;
     clearTimeout(copyTimer);
     clearTimeout(focusTimer);
+    clearTimeout(initialLineTimer);
   });
 
   // Load file whenever target/source, path, or manual reload changes.
@@ -225,6 +232,14 @@ export function CodeViewer(props: CodeViewerProps) {
       const id = ++revision;
       activeAbort?.abort();
       activeAbort = undefined;
+      // A file-backed editor is unmounted while the next target loads.
+      // Don't send a delayed focus or initial-line call to its retired ref.
+      clearTimeout(focusTimer);
+      clearTimeout(initialLineTimer);
+      if (!isInline) editorRef = undefined;
+      preview.set(false);
+      documentRef = undefined;
+      savedCursor = null;
       byteBudget.set(maxBytes);
       highlightOverride.set(null);
       bannerDismissed.set(false);
@@ -346,7 +361,16 @@ export function CodeViewer(props: CodeViewerProps) {
     appliedInitialKey = key;
     const maxLine = Math.max(1, activeLineCount());
     const zeroBased = Math.max(0, Math.min(targetLine - 1, maxLine - 1));
-    editorRef.goToLine(zeroBased);
+    const ref = editorRef;
+    if (inlineMode()) ref.goToLine(zeroBased);
+    else {
+      // For asynchronously loaded files the native editor is installed
+      // after the ref callback. Do not target a retired component.
+      clearTimeout(initialLineTimer);
+      initialLineTimer = setTimeout(() => {
+        if (!disposed && editorRef === ref && appliedInitialKey === key) ref.goToLine(zeroBased);
+      }, 0);
+    }
     cursorLine.set(zeroBased + 1);
     cursorCol.set(1);
   };
@@ -357,7 +381,47 @@ export function CodeViewer(props: CodeViewerProps) {
     untracked(applyInitialLine);
   });
 
+  // TextView lays out the entire document. Keep the virtualized editor
+  // for partial, lossy or unusually large input, without another file read.
+  const markdown = computed(() => /^(md|markdown)$/i.test(resolvedLanguage() ?? ""));
+  const canPreview = computed(() => markdown() && !loading() && !loadingMore() &&
+    !loadError() && !staleNotice() && !loaded()?.truncated && loaded()?.encoding !== "utf-8-lossy" &&
+    activeBytes() > 0 && activeBytes() <= 256 * 1024 && activeMaxLineLength() <= 8192 &&
+    activeLineCount() <= 5000 && !!activeText()?.trim());
+  const previewing = computed(() => preview() && canPreview());
+
+  function showSource() {
+    if (!preview()) return;
+    documentRef = undefined;
+    hasSelection.set(false);
+    preview.set(false);
+  }
+  function toggleMarkdown() {
+    if (!canPreview()) return;
+    if (previewing()) {
+      showSource();
+      focusEditorLater();
+      return;
+    }
+    savedCursor = { line: cursorLine() - 1, column: cursorCol() - 1 };
+    editorRef = undefined;
+    hasSelection.set(false);
+    findOpen.set(false);
+    gotoOpen.set(false);
+    preview.set(true);
+  }
+  effect(() => {
+    if (canPreview()) cleanup(keymap.bind({ "mod+shift+m": toggleMarkdown }, { when: "always", overFocused: true }));
+  });
+  // Editor-only commands reveal the source, including the toolbar toggles.
+  effect(() => {
+    softWrap();
+    showWhitespaces();
+    untracked(showSource);
+  });
+
   const openFind = () => {
+    showSource();
     if (!canRenderEditor()) return;
     gotoOpen.set(false);
     findOpen.set(true);
@@ -372,6 +436,7 @@ export function CodeViewer(props: CodeViewerProps) {
   };
 
   const openGoToLine = () => {
+    showSource();
     if (!canRenderEditor()) return;
     findOpen.set(false);
     gotoOpen.set(true);
@@ -405,13 +470,16 @@ export function CodeViewer(props: CodeViewerProps) {
     const text = activeText();
     if (text == null) return;
     let payload = "";
-    if (hasSelection() && editorRef) {
+    const selection = previewing() ? documentRef : editorRef;
+    const id = revision;
+    if (hasSelection() && selection) {
       try {
-        payload = await editorRef.selectedText();
+        payload = await selection.selectedText();
       } catch {
         payload = "";
       }
     }
+    if (disposed || id !== revision || activeText() !== text) return;
     if (!payload) payload = text;
     await Clipboard.writeText(payload);
     copied.set(true);
@@ -564,6 +632,14 @@ export function CodeViewer(props: CodeViewerProps) {
   const statusRight = computed<ViewerStatusItem[]>(() => {
     const items: ViewerStatusItem[] = [];
     if (canRenderEditor()) {
+      if (canPreview()) {
+        items.push({
+          id: "markdown", icon: previewing() ? "file" : "eye",
+          label: previewing() ? "Source" : "Preview", tone: "accent",
+          onPress: toggleMarkdown, testID: rootId() + "-markdown-toggle",
+        });
+        if (containerWidth() < 510 || previewing()) return items;
+      }
       items.push({
         id: "cursor",
         label: `Ln ${formatCount(cursorLine())}, Col ${formatCount(cursorCol())}`,
@@ -759,11 +835,22 @@ export function CodeViewer(props: CodeViewerProps) {
           title={`Loading ${headerTitle()}…`}
           detail={effectiveSource()?.remote ? `Reading from ${effectiveSource()!.host}` : effectivePath()}
         />
+      ) : previewing() ? (
+        <MarkdownDocument id={rootId() + "-markdown"} text={activeText()!}
+          onRef={ref => { documentRef = ref; }}
+          onSelect={selected => { if (previewing()) hasSelection.set(selected); }} />
       ) : (
         <Editor
           ref={(r) => {
             editorRef = r;
-            applyInitialLine();
+            if (savedCursor) {
+              const pos = savedCursor;
+              savedCursor = null;
+              r.setSelections([{ anchor: pos, head: pos }]);
+              r.revealPosition(pos, true);
+            } else {
+              applyInitialLine();
+            }
           }}
           testID={`${rootId()}-editor`}
           class="flex-1 min-h-0 bg-pane"

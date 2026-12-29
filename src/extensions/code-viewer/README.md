@@ -6,6 +6,14 @@ The Diff layout tabs select **Auto**, **Split** or **Unified**. Auto follows the
 
 ---
 
+## Markdown preview
+
+Open a complete Markdown file and select **Preview** in the status bar. Press **⌘⇧M** on macOS or **Ctrl+Shift+M** on Linux to switch between the rendered document and source. **Source** returns to the saved line and column. Find, Go to Line, Wrap and Whitespace operate on source.
+
+The native NSH `TextView` renders the text already loaded for the current pane, including tables, code fences, alerts and task lists. It never requests external images or follows links. HTML is displayed literally. The preview is available for nonempty UTF-8 documents up to 256 KiB, 5000 lines and 8192 code units per line. Larger, incomplete or lossy documents keep the virtualized source viewer.
+
+Run `omg-dev test-headless tests/markdown-preview.test.tsx tests/code-viewer-code.test.tsx` and `omg-dev test-gui scripts/cloud/markdown-gtk.test.tsx tests/markdown-preview.test.tsx`. Screenshots are written beneath `.nsh/` in the current worktree.
+
 ## Architecture
 
 ```text

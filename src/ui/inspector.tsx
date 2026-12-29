@@ -29,7 +29,7 @@ export function InspectorHeader<T extends string>(props: {
       onLayout={e => width.set(e.bounds.size.width)}>
       {props.options.length > 1 ? (
         <InspectorTabs label="Inspector" testID="inspector-tabs" value={props.value}
-          options={props.options} compact={props.options.length >= 3 && width() < 258} onChange={props.onChange} />
+          options={props.options} compact={props.options.length >= 3 && width() < 268} onChange={props.onChange} />
       ) : (
         <View class="pl-1 flex-row items-center gap-1.5 shrink">
           <Icon name={props.options[0]?.icon ?? "sidebarRight"} size={14} tone="fg-secondary" />
@@ -88,8 +88,8 @@ export function InspectorTabs<T extends string>(props: {
                   ${!active() && !views() ? "hover:bg-toolbar-pressed" : ""}`}
                 style={{ ...colorTransition(), ...(active() && !views() ? { backgroundColor: rowFill(true) } : {}) }}
               >
-                {o().icon ? <Icon name={o().icon!} size={14} tone={active() ? "foreground" : "fg-secondary"} /> : null}
-                <Text class={`${views() ? "text-[12px]" : "text-[13px]"} font-medium ${active() ? "text-foreground" : "text-fg-secondary"}`}>{o().label}</Text>
+                {o().icon ? <Icon name={o().icon!} size={props.compact ? 12 : 14} tone={active() ? "foreground" : "fg-secondary"} /> : null}
+                <Text class={`${views() || props.compact ? "text-[12px]" : "text-[13px]"} font-medium ${active() ? "text-foreground" : "text-fg-secondary"}`}>{o().label}</Text>
                 {views() && active() && !animate() ? <View class="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-foreground" /> : null}
               </Tab>
             );

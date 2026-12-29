@@ -1,0 +1,21 @@
+diff --git a/crates/nex-core/src/server.rs b/crates/nex-core/src/server.rs
+--- a/crates/nex-core/src/server.rs
++++ b/crates/nex-core/src/server.rs
+@@ -1668,13 +1668,16 @@
+     // Ended either way: its process was reaped, and closing it must not
+     // signal the process ID it had.
+     let keep_open = st.panes.get_mut(&pane).is_some_and(|p| {
++        let ssh_connect_failure = matches!(p.info.context.location, PaneLocation::Ssh { .. })
++            && code != 0
++            && p.info.context.state != ConnectionState::Ready;
+         p.info.exited = Some(code);
+         p.info.foreground_pid = None;
+         p.info.password_input = None;
+         p.info.program_status = None;
+         p.info.context.state = ConnectionState::Disconnected;
+         p.info.context.generation = random_token();
+-        p.keep_open
++        p.keep_open || ssh_connect_failure
+     });
+     if keep_open {
+         st.touch();

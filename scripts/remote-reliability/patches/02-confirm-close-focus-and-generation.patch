@@ -1,0 +1,124 @@
+diff --git a/src/state/ui.ts b/src/state/ui.ts
+--- a/src/state/ui.ts
++++ b/src/state/ui.ts
+@@ -54,10 +54,29 @@
+ export const bottomPanelFocused = signal(false);
+ export const editorOpen = signal(false);
+ 
+-/** Something over the panes has the keyboard: an overlay, the find bar, or
+- * the onboarding covering them. The focused pane's terminal takes it back
+- * when none has. */
+-export const panesCovered = computed(() => bottomPanelFocused() || editorOpen() || overlay() != null || find() != null || (!settings().onboarded && !onboardingLeaving()));
++/** How many dialogs are open: the terminals fade behind them, so a
++ * translucent dialog stays legible over busy output. */
++export const dialogsOpen = signal(0);
++
++/** Panes awaiting close confirmation, bound to the server and pane context
++ * generations active when the dialog opened. */
++export interface ConfirmCloseState {
++  title: string;
++  body: string;
++  confirm: string;
++  serverGeneration: number;
++  paneGenerations: Record<number, string>;
++  run: () => void;
++}
++
++export const confirmClose = signal<ConfirmCloseState | null>(null);
++
++/** Something over the panes has the keyboard: an overlay, the find bar, a
++ * modal dialog, or the onboarding covering them. The focused pane's terminal
++ * takes it back when none has. */
++export const panesCovered = computed(
++  () => bottomPanelFocused() || editorOpen() || overlay() != null || find() != null || dialogsOpen() > 0 || confirmClose() != null || (!settings().onboarded && !onboardingLeaving()),
++);
+ 
+ /** The settings window. */
+ export const settingsOpen = signal(false);
+@@ -78,13 +97,6 @@
+ /** The diagnostics window. */
+ export const diagnosticsOpen = signal(false);
+ 
+-/** Panes awaiting close confirmation. */
+-/** How many dialogs are open: the terminals fade behind them, so a
+- * translucent dialog stays legible over busy output. */
+-export const dialogsOpen = signal(0);
+-
+-export const confirmClose = signal<{ title: string; body: string; confirm: string; run: () => void } | null>(null);
+-
+ /** Terminal refs by pane id, so commands reach the focused terminal. */
+ const terminals = new Map<number, NexTerminalRef>();
+ 
+diff --git a/src/state/closing.ts b/src/state/closing.ts
+--- a/src/state/closing.ts
++++ b/src/state/closing.ts
+@@ -4,9 +4,9 @@
+ 
+ import { Nex } from "nex-native";
+ import * as A from "../nex/actions";
+-import { model, paneInfo, sessions } from "../nex/client";
+-import { tabPanes } from "../nex/types";
+-import { isShell, sessionTitle } from "../workspace/titles";
++import { model, paneInfo, sessions, status } from "../nex/client";
++import { sshTarget, tabPanes } from "../nex/types";
++import { isShell, paneTitle, sessionTitle } from "../workspace/titles";
+ import { settings } from "./settings";
+ import { confirmClose } from "./ui";
+ 
+@@ -28,11 +28,27 @@
+     run();
+     return;
+   }
+-  confirmClose.set({ title, body, confirm, run });
++  const serverGeneration = status().generation;
++  const paneGenerations: Record<number, string> = {};
++  for (const id of panes) {
++    const gen = paneInfo(id)?.context.generation;
++    if (gen) paneGenerations[id] = gen;
++  }
++  const guardedRun = () => {
++    const current = status();
++    if (current.state !== "connected" || current.generation !== serverGeneration) return;
++    for (const id of panes) {
++      const expected = paneGenerations[id];
++      if (expected !== undefined && paneInfo(id)?.context.generation !== expected) return;
++    }
++    run();
++  };
++  confirmClose.set({ title, body, confirm, serverGeneration, paneGenerations, run: guardedRun });
+ }
+ 
+ function programName(id: number): string {
+   const p = paneInfo(id);
++  if (p && sshTarget(p)) return paneTitle(p);
+   return p?.name || p?.title || p?.program || "the program";
+ }
+ 
+diff --git a/src/overlays/Notices.tsx b/src/overlays/Notices.tsx
+--- a/src/overlays/Notices.tsx
++++ b/src/overlays/Notices.tsx
+@@ -2,7 +2,8 @@
+ // close confirmation, which names what will end and defaults to keeping
+ // it running, and the launch's Full Disk Access request (macOS).
+ 
+-import { Text, View } from "nsh";
++import { effect, Text, View } from "nsh";
++import { status } from "../nex/client";
+ import { diskAccessPrompt, dismissDiskAccess, openDiskAccessSettings, restartServer } from "../state/diskAccess";
+ import { settings } from "../state/settings";
+ import { dismissToast, toasts, type Toast } from "../state/toasts";
+@@ -88,6 +89,14 @@
+ 
+ /** "Close this tab?" with Cancel as the default (Enter, Escape). */
+ export function ConfirmClose() {
++  // Dismiss any pending close confirmation if the session server disconnects
++  // or restarts so numeric pane/tab/session IDs cannot hit a new daemon's panes.
++  effect(() => {
++    const pending = confirmClose();
++    const current = status();
++    if (!pending) return;
++    if (current.state !== "connected" || current.generation !== pending.serverGeneration) confirmClose.set(null);
++  });
+   return (
+     <If when={confirmClose()}>
+       {(c) => (

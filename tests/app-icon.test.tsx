@@ -32,6 +32,36 @@ test("the picker replaces every legacy colour with OMG and saves an explicit cho
   } finally { app.dispose(); }
 });
 
+test("a real background report replaces the running icon until the pane is visited", async () => {
+  const applied: number[] = [];
+  const app = await open("../App.tsx", {
+    platform: "macos", width: 1200, height: 720,
+    storage: { [key]: JSON.stringify({ onboarded: true, askFullDiskAccess: false, revision: 9,
+      systemNotifications: false, appIcon: "omg-success", status: { blocked: { playSound: false } } }) },
+    // Use the real PTY, assets and activity bridge. Record only the final
+    // native write. The test host passes a byte-indexed object here.
+    modules: { "nex-native": { "Nex.setAppIcon": (png: Uint8Array) => {
+      if (png[0] === 137 && png[1] === 80 && png[2] === 78 && png[3] === 71) applied.push(Object.keys(png).length);
+    } } },
+  });
+  try {
+    await app.waitFor("id:pane-terminal", { timeout: 20000 });
+    await app.waitUntil(() => applied.length > 0);
+    const chosen = applied[0];
+    await app.wait(500);
+    await app.type("id:pane-terminal", "sleep 2; printf '\\033]7501;state=blocked:app=example\\007'; sleep 15");
+    await app.keyboard.press("enter");
+    await app.keyboard.press("cmd+t");
+    await app.waitFor("id:sidebar-tab-activity-0", { timeout: 8000 });
+    await app.waitUntil(() => applied.some(size => size !== chosen));
+    await app.press("id:sidebar-tab-0");
+    await app.waitUntil(() => applied[applied.length - 1] === chosen);
+    await app.press("id:sidebar-tab-1");
+    await app.wait(250);
+    expect(applied[applied.length - 1]).toBe(chosen);
+  } finally { app.dispose(); }
+}, 30000);
+
 test("activity priority, acknowledgement, muting and closed panes", () => {
   for (const old of ["green-gray", "purple-glass", "yellow-black", "green-black", "", null]) {
     expect(validIconId(old)).toBe("omg");

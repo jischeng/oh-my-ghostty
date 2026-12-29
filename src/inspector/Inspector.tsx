@@ -1,7 +1,7 @@
-import { cleanup, computed, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { bottomPanels, builtins, enabled, panels, selectedPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
 import { bottomPanelFocused, editorOpen } from "../state/ui";
-import { IconButton, Segmented } from "../ui";
+import { IconButton, Segmented, size } from "../ui";
 import { EditorHost } from "../extensions/editor";
 import { settings, setSetting } from "../state/settings";
 import { beginInspectorResize, defaultInspectorWidth, endInspectorResize, inspectorWidth, moveInspectorResize, setInspectorVisible, toggleInspector } from "./state";
@@ -50,7 +50,9 @@ function BottomPanel(props: { ext: BuiltIn }) {
 }
 
 /** The host owns layout and focus. Only mount a provider while visible. */
-export function InspectorHost(props: { children?: JSX.Element }) {
+export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolean }) {
+  const top = () => props.titleBar ? size.paneHeader : 0;
+  const bodyHeight = signal(0);
   const room = signal(0);
   const bottomHeight = signal(0);
   // Leave space for the terminal and its title bar. Overlay in narrow windows.
@@ -77,13 +79,19 @@ export function InspectorHost(props: { children?: JSX.Element }) {
       {visiblePanel() ? (
         <View
           testID="inspector"
-          class={`overflow-hidden bg-chrome border-l border-pane-border ${overlay() ? "absolute right-0 top-0" : ""}`}
-          style={{ width: width(), bottom: overlay() ? bottomHeight() : undefined }}
+          class={`overflow-hidden bg-chrome border-l border-pane-border ${overlay() ? "absolute right-0" : ""}`}
+          style={{ width: width(), top: overlay() ? top() : undefined, bottom: overlay() ? bottomHeight() : undefined }}
         >
           <InspectorHeader />
-          {builtins.filter(ext => ext.inspector).map(ext => (
-            <If when={visiblePanel() === ext}>{() => ext.inspector!.render()}</If>
-          ))}
+          {/* Keep the provider mounted while the composer grows. A very
+              short overlay can scroll its controls below the fixed header. */}
+          <Scroll class="flex-1" onLayout={e => bodyHeight.set(e.bounds.size.height)}>
+            <View style={{ height: Math.max(bodyHeight(), 210) }}>
+              {builtins.filter(ext => ext.inspector).map(ext => (
+                <If when={visiblePanel() === ext}>{() => ext.inspector!.render()}</If>
+              ))}
+            </View>
+          </Scroll>
           <View
             testID="inspector-resize"
             focusable={false}
@@ -95,7 +103,7 @@ export function InspectorHost(props: { children?: JSX.Element }) {
           />
         </View>
       ) : null}
-      <EditorHost />
+      <EditorHost top={top()} />
     </View>
   );
 }

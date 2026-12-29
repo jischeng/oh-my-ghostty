@@ -170,7 +170,9 @@ export function GitInspector(props: {
           <Text class="text-[11px] text-fg-secondary line-clamp-1" style={{ userSelect: "text" }}>{middleTruncate(readable(data().repo?.root ?? props.source.cwd), 54)}</Text>
         </View>
       ) : null}
-      {!props.source ? <Note text={props.unavailable} /> : data().selection ? (
+      {!props.source ? <Note text={props.unavailable} /> : !data().repo && data().error ? (
+        <Text testID="git-note" class="px-3 text-[12px] text-fg-secondary line-clamp-5">{data().error!}</Text>
+      ) : data().selection ? (
         <View class="flex-1">
           <View class="flex-row items-center h-9 px-2 gap-1 border-b border-separator">
             <IconButton icon="chevronLeft" testID="git-back" label="Back to Git" onPress={() => controller?.back()} />

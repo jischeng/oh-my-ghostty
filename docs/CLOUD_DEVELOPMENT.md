@@ -183,7 +183,7 @@ omg-dev exec bash scripts/cloud/test-extensions.sh --local
 omg-dev exec bash scripts/cloud/test-extensions.sh
 ```
 
-The last two commands launch the real App under GTK4 + Xvfb and write PNGs to the worktree's `.nsh/extensions/`. The local run uses a temporary foreground executable outside PATH to check one completion against two queued messages. It also exercises Settings and a 560 × 380 window. The SSH run checks Git, expanded diff, pane input, queue confirmation and host-isolated quota. It uses a private ProxyCommand to interrupt only its own SSH traffic. The local percentages are synthetic. Leave the shared test network and both containers running.
+The last two commands launch the real App under GTK4 + Xvfb and write PNGs to the worktree's `.nsh/extensions/`. The local run uses a temporary foreground executable outside PATH to check one completion against two queued messages. It also exercises Settings, a 560 × 380 window and the 520 × 320 minimum with a sidebar. The SSH run checks Git, expanded diff, pane input, queue confirmation and host-isolated quota. It uses a private ProxyCommand to interrupt only its own SSH traffic. The local percentages are synthetic. Leave the shared test network and both containers running.
 
 ---
 

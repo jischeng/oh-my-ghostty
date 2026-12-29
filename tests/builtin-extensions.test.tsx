@@ -282,3 +282,21 @@ test("Inspector selection and resize preserve composer focus, and closing a pane
     expect(app.count("id:quick-input-history-row-0")).toBe(0);
   } finally { app.dispose(); }
 }, 25000);
+
+test("a wide saved sidebar yields space in the minimum window and recovers its preferred width", async () => {
+  const app = await workspace("linux", { toolbarLayout: "left", sidebarWidth: 380 });
+  try {
+    await app.waitUntil(() => app.layout("id:session-sidebar")?.width === 380);
+    await app.setViewport(520, 320);
+    await app.waitUntil(() => (app.layout("id:inspector-content")?.width ?? 0) >= 320);
+    await app.press("id:quick-input-toggle");
+    await app.waitFor(qi);
+    await app.type(qi, "preserve my draft");
+    await app.press("id:git-toggle");
+    await app.waitFor("id:git-inspector");
+    await app.setViewport(1250, 760);
+    await app.waitUntil(() => app.layout("id:session-sidebar")?.width === 380);
+    expect(app.value(qi)).toBe("preserve my draft");
+    expect(app.count(terminal)).toBe(1);
+  } finally { app.dispose(); }
+}, 25000);

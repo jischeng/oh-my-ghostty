@@ -26,7 +26,7 @@ export function openEditor(title: string, render: Editor["render"]) {
   editorOpen.set(true);
 }
 
-function Content(props: { item: Editor }) {
+function Content(props: { item: Editor; top: number }) {
   let ref: ViewRef | undefined;
   effect(() => {
     if (props.item.target !== focusedPaneTarget()) {
@@ -39,7 +39,7 @@ function Content(props: { item: Editor }) {
     cleanup(keymap.bind("escape", closeEditor, { when: "always", overFocused: true }));
   });
   return (
-    <View class="absolute inset-0 bg-pane rounded-(--radius-pane) overflow-hidden" testID="extension-editor"
+    <View class="absolute left-0 right-0 bottom-0 bg-pane rounded-(--radius-pane) overflow-hidden" style={{ top: props.top }} testID="extension-editor"
       focusable ref={r => { ref = r; }}>
       <View class="h-10 pl-3 pr-2 flex-row items-center gap-2 border-b border-pane-border">
         <Text class="flex-1 text-[13px] font-medium text-foreground line-clamp-1">{props.item.title}</Text>
@@ -50,6 +50,6 @@ function Content(props: { item: Editor }) {
   );
 }
 
-export function EditorHost() {
-  return <If when={editor()}>{item => <Content item={item()} />}</If>;
+export function EditorHost(props: { top: number }) {
+  return <If when={editor()}>{item => <Content item={item()} top={props.top} />}</If>;
 }

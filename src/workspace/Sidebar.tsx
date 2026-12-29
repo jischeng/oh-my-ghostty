@@ -21,7 +21,7 @@ import { bindingsOf, commandsById, openSettings } from "../state/commands";
 import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, lifted, liftedTab, measureTabsBar, registerTabsBar, sessionShiftStyle, tabGrab, tabShiftStyle, type TabPlace } from "../state/tabDrag";
 import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
-import { openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
+import { mainWindow, openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
 import { color, colorTransition, duration, glassOn, IconButton, motion, selectedGlass, sidebarBevel, translucent, WindowControls, shortcutLabel, size, StatusDot, TabIconStack } from "../ui";
 import { sessionTitle, tabActivity, tabTitle, tabTitleParts, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
@@ -153,8 +153,13 @@ export function toggleSidebar(): void {
   setSidebarVisible(!(slidingTo ?? sidebarOpen()));
 }
 
-/** The sidebar's width now. */
-export const sidebarWidth = computed(() => liveWidth() ?? clampWidth(settings().sidebarWidth ?? SIDEBAR_WIDTH));
+/** Leave the terminal header and composer enough room at the window's
+ * minimum size. Resizing the window never changes the saved preference. */
+export const sidebarWidth = computed(() => {
+  const preferred = liveWidth() ?? clampWidth(settings().sidebarWidth ?? SIDEBAR_WIDTH);
+  const room = mainWindow()?.state()?.bounds.size.width;
+  return room ? Math.min(preferred, Math.max(MIN_WIDTH, room - 320 - size.paneInset)) : preferred;
+});
 
 /** What the panes lose as the sidebar takes its room: its width, less the
  * margin they had on that side; and what they gain (below 0) in height, the

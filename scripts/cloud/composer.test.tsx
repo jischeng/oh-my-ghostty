@@ -104,3 +104,38 @@ test("a small window keeps the terminal visible, the queue usable and quota in o
     expect(app.value(editor)).toContain("Fourth line");
   } finally { app.dispose(); }
 }, 60000);
+
+test("the minimum window fits history actions and keeps native window controls above the Inspector", async () => {
+  const app = await open("../../App.tsx", {
+    width: 520, height: 320, network, storage: {
+      "nex.settings.v1": JSON.stringify({ onboarded: true, revision: 9, keymap: "default",
+        toolbarLayout: "left", sidebarVisible: true, sidebarWidth: 260 }),
+    },
+  });
+  try {
+    await app.waitFor(terminal, { timeout: 15000 });
+    await app.press("id:quick-input-toggle");
+    await app.press("id:quick-input-pin");
+    for (const text of ["Check the current config", "Verify changes", "Start tests"]) {
+      await app.type(editor, text);
+      await app.press("id:quick-input-enqueue");
+    }
+    await app.press("id:quick-input-queue-toggle");
+    await app.type(editor, "one\ntwo\nthree\nfour\nfive\nsix");
+    await app.wait(250);
+    expect(app.texts("id:quick-input-target").join("")).toContain("zsh");
+    await app.screenshot(".nsh/extensions/14-minimum.png");
+    await app.press("id:quick-input-history-toggle");
+    await app.waitFor("id:quick-input-history-clear");
+    const clear = app.layout("id:quick-input-history-clear")!;
+    expect(clear.x + clear.width).toBeLessThanOrEqual(520);
+    await app.screenshot(".nsh/extensions/15-minimum-history.png");
+    await app.keyboard.press("escape");
+    await app.press("id:git-toggle");
+    await app.waitFor("id:git-note");
+    const header = app.layout("id:pane-header")!;
+    const inspector = app.layout("id:inspector")!;
+    expect(inspector.y).toBeGreaterThanOrEqual(header.y + header.height);
+    await app.screenshot(".nsh/extensions/16-minimum-inspector.png");
+  } finally { app.dispose(); }
+}, 30000);

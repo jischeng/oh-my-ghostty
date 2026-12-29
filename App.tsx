@@ -244,7 +244,7 @@ function Workspace() {
             class={`flex-1 flex-row ${compactPanes() ? "border-b border-pane-border" : ""}`}
             style={compactPanes() ? undefined : { paddingLeft: 8, paddingRight: 8, paddingTop: 8 }}
           >
-            <InspectorHost>
+            <InspectorHost titleBar>
               <PaneArea windowControls={ownWindowControls} leadingInset={trafficLightsInset()} titleBar />
               <Onboarding />
             </InspectorHost>
@@ -290,7 +290,7 @@ function Workspace() {
                     }
               }
             >
-              <InspectorHost>
+              <InspectorHost titleBar={inSidebar()}>
                 {/* Beside the sidebar the panes' headers are the title bar. On
                     the right, the window's buttons are the sidebar's, and on
                     macOS the traffic lights sit over the first pane's header;

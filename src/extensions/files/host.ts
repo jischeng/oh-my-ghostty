@@ -6,7 +6,7 @@
 //   `onPaneEvent`, `Clipboard.writeText`, and terminal paste/sendText.
 // - Disconnected/reconnecting/attention SSH panes report explicit remote
 //   unavailable `TargetStatus` — NEVER falling back to local files or commands.
-// - Reactive bridges drop tracking when all listeners unsubscribe (zero leaks).
+// - The mounted controller owns its target and window-focus subscriptions.
 
 import { Clipboard, effect, signal, untracked } from "nsh";
 import { Nex } from "nex-native";
@@ -178,90 +178,17 @@ export function targetStatusFromTarget(target: PaneTarget | null): TargetStatus 
   };
 }
 
-// ---------------------------------------------------------------------------
-// Leak-Free Shared Reactive Bridges for Default Nex Host Adapter
-// ---------------------------------------------------------------------------
-
-// NSH `effect()` outside a component root returns void; gating on a tracking
-// signal guarantees Nex signals are completely untracked whenever 0 listeners remain.
-const targetListeners = new Set<() => void>();
-const targetTracking = signal(false);
-let targetEffectStarted = false;
-
-function ensureNexTargetBridge() {
-  if (targetEffectStarted) return;
-  targetEffectStarted = true;
+// NSH removes an effect with the component that created it. Each panel
+// mount needs its own subscription, including after switching to Git and
+// back. Disposing a controller early also drops its signal dependencies.
+function observe<T>(read: () => T, listener: (value: T) => void): () => void {
+  const active = signal(true);
   effect(() => {
-    if (!targetTracking()) return;
-    // Subscribe to all signals that affect target or target availability.
-    focusedPaneTarget();
-    const s = status();
-    const id = focusedPaneId();
-    const p = paneInfo(id);
-    void s.state;
-    void s.generation;
-    void p?.cwd;
-    void p?.exited;
-    void p?.context.state;
-    void p?.context.generation;
-    untracked(() => {
-      for (const listener of [...targetListeners]) {
-        try {
-          listener();
-        } catch {
-          // Isolate subscriber errors.
-        }
-      }
-    });
+    if (!active()) return;
+    const value = read();
+    untracked(() => listener(value));
   });
-}
-
-function subscribeNexTarget(listener: () => void): () => void {
-  ensureNexTargetBridge();
-  targetListeners.add(listener);
-  targetTracking.set(true);
-  let active = true;
-  return () => {
-    if (!active) return;
-    active = false;
-    targetListeners.delete(listener);
-    if (targetListeners.size === 0) targetTracking.set(false);
-  };
-}
-
-const focusListeners = new Set<(focused: boolean) => void>();
-const focusTracking = signal(false);
-let focusEffectStarted = false;
-
-function ensureNexFocusBridge() {
-  if (focusEffectStarted) return;
-  focusEffectStarted = true;
-  effect(() => {
-    if (!focusTracking()) return;
-    const focused = windowFocused();
-    untracked(() => {
-      for (const listener of [...focusListeners]) {
-        try {
-          listener(focused);
-        } catch {
-          // Isolate subscriber errors.
-        }
-      }
-    });
-  });
-}
-
-function subscribeNexWindowFocus(listener: (focused: boolean) => void): () => void {
-  ensureNexFocusBridge();
-  focusListeners.add(listener);
-  focusTracking.set(true);
-  let active = true;
-  return () => {
-    if (!active) return;
-    active = false;
-    focusListeners.delete(listener);
-    if (focusListeners.size === 0) focusTracking.set(false);
-  };
+  return () => active.set(false);
 }
 
 // ---------------------------------------------------------------------------
@@ -308,7 +235,14 @@ export function createNexFilesHostAdapter(
     },
 
     onTargetChange(listener: () => void): () => void {
-      return subscribeNexTarget(listener);
+      return observe(() => {
+        // A ready target is stable across terminal output. While unavailable
+        // we also need to follow changes between distinct connection states.
+        if (!focusedPaneTarget()) {
+          status();
+          paneInfo(focusedPaneId());
+        }
+      }, listener);
     },
 
     runPaneCommand(
@@ -342,7 +276,7 @@ export function createNexFilesHostAdapter(
     },
 
     onWindowFocusChange(listener: (focused: boolean) => void): () => void {
-      return subscribeNexWindowFocus(listener);
+      return observe(windowFocused, listener);
     },
   };
 }

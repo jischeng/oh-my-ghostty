@@ -274,6 +274,28 @@ describe("FilesInspector UI", () => {
     }
   }, 30000);
 
+  test("a subfolder search cannot open an old result on a different host", async () => {
+    const app = await openHarness("dark");
+    try {
+      await app.press("id:btn-toggle-delay");
+      await app.type("id:files-search-input", "deep-helper");
+      await app.press("id:files-search-locate");
+      await app.waitFor("id:files-shallow-result-0");
+      await app.press("id:files-shallow-result-0");
+      await app.waitFor("text:Listing paused");
+      await app.press("id:btn-remote");
+      await app.waitFor("label:File deploy.sh");
+      await app.press("id:btn-toggle-delay");
+      await app.waitFor("text:SlowExpand");
+      await app.wait(0);
+      expect(app.texts("id:telemetry-open")).toEqual(["open:none"]);
+      expect(app.value("id:files-search-input")).toBe("");
+      expect(app.shows("label:File deep-helper.ts")).toBe(false);
+    } finally {
+      app.dispose();
+    }
+  });
+
   test("keyboard navigation when focused (Up/Down/Right/Left/Enter/Home/End/slash/Esc) and terminal isolation", async () => {
     const app = await openHarness("dark");
     try {
@@ -429,6 +451,14 @@ describe("FilesInspector UI", () => {
       await app.wait(50);
       assertNoHorizontalOverflow(app);
 
+      const fieldWidth = app.layout("id:files-search-input")!.width;
+      expect(fieldWidth).toBeGreaterThan(116);
+      await app.type("id:files-search-input", "file");
+      await app.waitFor("id:files-search-next");
+      expect(app.layout("id:files-search-input")!.width).toBe(fieldWidth);
+      expect(app.layout("id:files-row-label-0")!.width).toBe(app.layout("id:files-row-label-1")!.width);
+      assertNoHorizontalOverflow(app);
+      await app.press("id:files-search-clear");
       await app.press("id:files-action-parent");
       await app.waitFor("id:files-nav-context");
       assertNoHorizontalOverflow(app);

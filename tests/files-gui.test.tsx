@@ -7,10 +7,11 @@
 // where screenshot assertions gracefully no-op while layout/overflow/behavior
 // assertions still run in full.
 
-import { mkdir } from "fs/promises";
 import { expect, open, test, type App, type LayoutTreeNode } from "nsh/test";
 
-const SHOT_DIR = ".nsh/files-gui-shots";
+// NSH creates .nsh before the first native run. The test sandbox cannot
+// create a directory in the screenshot writer’s working directory.
+const SHOT_PREFIX = ".nsh/files-gui-";
 
 function findTreeNode(
   nodes: readonly LayoutTreeNode[],
@@ -52,12 +53,7 @@ function assertNoHorizontalOverflow(app: App, stageTestID = "gui-inspector-colum
 
 async function captureShot(app: App, name: string): Promise<boolean> {
   try {
-    await mkdir(SHOT_DIR, { recursive: true });
-  } catch {
-    // Directory may already exist or fs/promises may be unavailable in headless mode.
-  }
-  try {
-    const bytes = await app.screenshot(`${SHOT_DIR}/${name}`);
+    const bytes = await app.screenshot(`${SHOT_PREFIX}${name}`);
     if (bytes && bytes.length > 0) {
       expect(bytes.length).toBeGreaterThan(1024);
       expect(bytes[0]).toBe(0x89);

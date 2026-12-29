@@ -12,7 +12,8 @@ import { sanitizeDisplayName } from "./paths";
 import type { FlattenedFileRow } from "./types";
 
 export const FILE_ROW_HEIGHT = 26;
-const MAX_VISUAL_DEPTH = 10;
+// Bound visual indent so deep file extensions and Git status still fit.
+const MAX_VISUAL_DEPTH = 8;
 
 function rowTooltip(row: FlattenedFileRow) {
   if (!row.entry) return tooltip(row.message, "top", "end");
@@ -107,7 +108,7 @@ export interface FileRowProps {
 }
 
 export function FileRow(props: FileRowProps) {
-  const indentStep = () => (props.narrow() ? 11 : 14);
+  const indentStep = () => (props.narrow() ? 8 : 14);
   const clampedDepth = () => Math.min(props.row().depth, MAX_VISUAL_DEPTH);
   const indentPx = () => clampedDepth() * indentStep();
 
@@ -262,8 +263,8 @@ export function FileRow(props: FileRowProps) {
 
               {/* Single-line truncated filename with search highlights */}
               <View
+                testID={`files-row-label-${props.index()}`}
                 class="flex-1 flex-row items-center min-w-0 overflow-hidden"
-                style={{ flexShrink: 1, minWidth: 0 }}
               >
                 <HighlightedFilename
                   text={displayName()}
@@ -290,39 +291,41 @@ export function FileRow(props: FileRowProps) {
               </If>
 
               {/* Right-aligned Git status indicator (M/A/D/U/R/C/! or dirty dot for folders) */}
-              <If when={gitBadge()}>
-                {(status) => {
-                  const pres = () => gitStatusPresentation(status().kind);
-                  return (
-                    <Text
-                      testID={`files-row-git-${props.index()}`}
-                      class={`ml-1.5 w-4 text-center font-mono text-[12px] font-semibold shrink-0 ${pres().badgeClass}`}
-                      style={{ flexShrink: 0, numberOfLines: 1 }}
-                    >
-                      {status().badge}
-                    </Text>
-                  );
-                }}
-              </If>
-              <If when={gitRollup()}>
-                {(rollup) => {
-                  const pres = () => gitStatusPresentation(rollup().status);
-                  return (
-                    <View
-                      testID={`files-row-git-rollup-${props.index()}`}
-                      class="ml-1.5 w-4 items-center justify-center shrink-0"
-                      style={{ flexShrink: 0 }}
-                    >
+              <View class="ml-1.5 w-4 items-center justify-center shrink-0">
+                <If when={gitBadge()}>
+                  {(status) => {
+                    const pres = () => gitStatusPresentation(status().kind);
+                    return (
+                      <Text
+                        testID={`files-row-git-${props.index()}`}
+                        class={`font-mono text-[12px] font-semibold shrink-0 ${pres().badgeClass}`}
+                        style={{ flexShrink: 0, numberOfLines: 1 }}
+                      >
+                        {status().badge}
+                      </Text>
+                    );
+                  }}
+                </If>
+                <If when={gitRollup()}>
+                  {(rollup) => {
+                    const pres = () => gitStatusPresentation(rollup().status);
+                    return (
                       <View
-                        class="w-[6px] h-[6px] rounded-full"
-                        style={{
-                          backgroundColor: color(pres().dotToken),
-                        }}
-                      />
-                    </View>
-                  );
-                }}
-              </If>
+                        testID={`files-row-git-rollup-${props.index()}`}
+                        class="items-center justify-center shrink-0"
+                        style={{ flexShrink: 0 }}
+                      >
+                        <View
+                          class="w-[6px] h-[6px] rounded-full"
+                          style={{
+                            backgroundColor: color(pres().dotToken),
+                          }}
+                        />
+                      </View>
+                    );
+                  }}
+                </If>
+              </View>
             </View>
           );
         }}

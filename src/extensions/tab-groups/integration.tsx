@@ -3,6 +3,7 @@ import type { MenuItem } from "nsh/desktop";
 import type { BuiltIn } from "../builtins";
 import { currentTab } from "../../nex/client";
 import { fuzzyFilter } from "../../state/fuzzy";
+import { settings } from "../../state/settings";
 import { closeOverlay, confirmClose, dialogsOpen, openPalette, type PaletteItem } from "../../state/ui";
 import { IconButton, PickerButton } from "../../ui";
 import { activeGroup, create, moveTo, previousGroup, remove, rename, running, startTabGroups, state, switchTo } from "./controller";
@@ -105,6 +106,7 @@ function GroupHeader(props: { hint: (id: string) => string }) {
   return (
     <View class="flex-row h-8 items-center pl-2 pr-1 gap-0.5" testID="tab-group-header">
       <PickerButton testID="tab-group-picker" icon="folder" value={activeGroup().name}
+        align={settings().toolbarLayout === "right" ? "end" : "start"}
         label={`Tab group: ${activeGroup().name}`} hint={props.hint("tabGroups.switch")} onPress={() => pickGroup()} />
       {previousGroup() ? (
         <IconButton testID="tab-group-last" variant="tab" icon="switchGroup" label={props.hint("tabGroups.last")} onPress={switchBack} />

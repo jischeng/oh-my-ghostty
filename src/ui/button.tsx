@@ -167,13 +167,14 @@ export function PickerButton(props: {
   value: string;
   label: string;
   hint: string;
+  align: "start" | "end";
   testID?: string;
   onPress: () => void;
 }) {
   return (
     <BaseButton testID={props.testID} accessibilityLabel={props.label} onPress={props.onPress}
       tooltip={
-        <Tooltip class="bg-panel border border-panel-border rounded-[8px] px-2 py-1">
+        <Tooltip placement="bottom" align={props.align} class="bg-panel border border-panel-border rounded-[8px] px-2 py-1">
           <Text class="text-[12px] font-medium text-foreground max-w-[320px]">{props.value}</Text>
           <Text class="text-[11px] text-fg-secondary">{props.hint}</Text>
         </Tooltip>

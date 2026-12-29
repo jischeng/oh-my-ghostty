@@ -9,6 +9,8 @@
 //   extract raw user credentials.
 
 import { computed, signal, Storage, type Accessor } from "nsh";
+import { buildRequestUrl, tryValidateBaseUrl } from "./endpoint";
+import { redactContext, redactSecrets } from "./redactor";
 import type {
   AiModelConfig,
   AiProviderConfig,
@@ -80,8 +82,11 @@ export const DEFAULT_AI_RENAME_CONFIG: AiRenameConfig = {
 // Default / Memory Host Factories
 // ---------------------------------------------------------------------------
 
-export function secretKeyForProvider(providerId: string): string {
-  return `${AI_RENAME_SECRET_KEY_PREFIX}${providerId.trim()}`;
+/** An editable provider id alone is not a credential boundary. Include the
+ * protocol and the actual destination, including a reverse proxy's path. */
+export function secretKeyForProvider(provider: Pick<AiProviderConfig, "id" | "kind" | "baseURL">): string {
+  const endpoint = buildRequestUrl(provider.kind, provider.baseURL);
+  return AI_RENAME_SECRET_KEY_PREFIX + JSON.stringify([provider.id, provider.kind, endpoint]);
 }
 
 export function createDefaultStorageHost(): StorageHost {
@@ -244,8 +249,10 @@ export function normalizeProviderConfig(raw: unknown): AiProviderConfig | null {
   const kind = parseProviderKind(obj.kind ?? obj.protocol);
   if (!kind) return null;
   const rawBase = typeof obj.baseURL === "string" ? obj.baseURL : typeof obj.baseUrl === "string" ? obj.baseUrl : "";
-  const baseURL = rawBase.trim();
-  if (baseURL.length > MAX_BASE_URL_LEN || hasControlChars(baseURL)) return null;
+  if (rawBase.length > MAX_BASE_URL_LEN || hasControlChars(rawBase) || redactSecrets(rawBase) !== rawBase) return null;
+  const validated = tryValidateBaseUrl(rawBase);
+  if (!validated.ok) return null;
+  const baseURL = validated.url;
   const rawName = typeof obj.name === "string" ? obj.name.trim() : "";
   const name = (rawName || id).slice(0, MAX_PROVIDER_NAME_LEN);
   const enabled = typeof obj.enabled === "boolean" ? obj.enabled : true;
@@ -739,7 +746,7 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
       alwaysUseAI: cfg.alwaysUseAI,
       language: cfg.language,
       maxWidth: cfg.maxWidth,
-      customPrompt: cfg.customPrompt,
+      customPrompt: redactContext(cfg.customPrompt),
       allowExternalRequests: cfg.allowExternalRequests,
       providers: cfg.providers.map((p) => ({
         id: p.id,
@@ -796,12 +803,17 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
     }, persistDelayMs);
   }
 
+  function keyForId(id: string): string | null {
+    const p = configSig().providers.find((item) => item.id === id);
+    return p ? secretKeyForProvider(p) : null;
+  }
+
   async function refreshSecretPresence(): Promise<Record<string, boolean>> {
     const providers = configSig().providers;
     const entries = await Promise.all(
       providers.map(async (p) => {
         try {
-          const present = await secrets.has(secretKeyForProvider(p.id));
+          const present = await secrets.has(secretKeyForProvider(p));
           return [p.id, Boolean(present)] as const;
         } catch {
           return [p.id, false] as const;
@@ -810,7 +822,7 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
     );
     const map: Record<string, boolean> = {};
     for (const [id, present] of entries) map[id] = present;
-    if (!disposed) secretPresenceSig.set(map);
+    if (!disposed && providers === configSig().providers) secretPresenceSig.set(map);
     return map;
   }
 
@@ -846,8 +858,20 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
 
   function update(patch: Partial<AiRenameConfig>, reason = "update"): AiRenameConfig {
     if (disposed) return configSig();
-    const next = normalizeConfig(patch, configSig());
+    const previous = configSig();
+    const next = normalizeConfig(patch, previous);
+    const oldTarget = resolveActiveProvider(previous);
+    const newTarget = resolveActiveProvider(next);
+    if ((oldTarget && secretKeyForProvider(oldTarget)) !== (newTarget && secretKeyForProvider(newTarget))) {
+      // Explicit consent is specific to a destination. Editing a provider
+      // while the app is running cannot send the old context to a new URL.
+      next.allowExternalRequests = false;
+    }
     configSig.set(next);
+    if (patch.providers) {
+      secretPresenceSig.set({});
+      void refreshSecretPresence();
+    }
     schedulePersist();
     notify(next, { reason });
     return next;
@@ -877,10 +901,10 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
     const nextRoute =
       cur.route && cur.route.providerId.toLowerCase() === target ? null : cur.route;
     update({ providers: nextProviders, route: nextRoute }, "removeProvider");
-    const secretId = existing ? existing.id : providerId.trim();
-    if (secretId) {
+    if (existing) {
+      const secretId = existing.id;
       try {
-        await secrets.delete(secretKeyForProvider(secretId));
+        await secrets.delete(secretKeyForProvider(existing));
       } catch {
         // Ignore secret deletion errors during provider removal.
       }
@@ -899,10 +923,11 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
     const id = providerId.trim();
     if (!id) return;
     const trimmed = apiKey.trim();
-    const key = secretKeyForProvider(id);
+    const key = keyForId(id);
+    if (!key) throw new Error("Save the provider before entering an API key.");
     if (!trimmed) {
       await secrets.delete(key);
-      if (!disposed) {
+      if (!disposed && key === keyForId(id)) {
         secretPresenceSig.update((prev) => ({ ...prev, [id]: false }));
         notify(configSig(), { reason: "secretDeleted", secretChanged: true });
       }
@@ -912,7 +937,7 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
       throw new Error("API key must not contain control characters or line breaks.");
     }
     await secrets.set(key, trimmed);
-    if (!disposed) {
+    if (!disposed && key === keyForId(id)) {
       secretPresenceSig.update((prev) => ({ ...prev, [id]: true }));
       notify(configSig(), { reason: "secretUpdated", secretChanged: true });
     }
@@ -922,8 +947,10 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
     const id = providerId.trim();
     if (!id) return false;
     try {
-      const present = await secrets.has(secretKeyForProvider(id));
-      if (!disposed) {
+      const key = keyForId(id);
+      if (!key || disposed) return false;
+      const present = await secrets.has(key);
+      if (!disposed && key === keyForId(id)) {
         secretPresenceSig.update((prev) => ({ ...prev, [id]: Boolean(present) }));
       }
       return Boolean(present);
@@ -936,8 +963,10 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
     const id = providerId.trim();
     if (!id) return null;
     try {
-      const val = await secrets.get(secretKeyForProvider(id));
-      return val && val.trim() ? val.trim() : null;
+      const key = keyForId(id);
+      if (!key || disposed) return null;
+      const val = await secrets.get(key);
+      return !disposed && key === keyForId(id) && val?.trim() ? val.trim() : null;
     } catch {
       return null;
     }
@@ -953,6 +982,7 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
     const model = cfg.route.model.trim();
     if (!model) return null;
     const apiKey = (await getProviderApiKey(provider.id)) ?? "";
+    if (disposed || cfg !== configSig()) return null;
     return {
       providerId: provider.id,
       providerName: provider.name,

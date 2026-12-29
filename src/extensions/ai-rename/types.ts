@@ -537,7 +537,7 @@ export interface TitleSlotHost {
   getPaneManualTitle(paneId: number): string | null;
   /** Returns whether the pane has an explicit user-set manual title lock. */
   hasPaneManualTitle?(paneId: number): boolean;
-  /** Sets or clears Slot 1 tab manual title (ONLY on explicit user rename / forced clear / restore-auto). */
+  /** Sets or clears Slot 1 tab manual title (ONLY on explicit user rename / restore-auto). */
   setTabManualTitle(tabId: number, title: string | null): Promise<void> | void;
   /** Sets or clears Slot 1 pane manual title. */
   setPaneManualTitle(paneId: number, title: string | null): Promise<void> | void;
@@ -592,6 +592,10 @@ export interface TitleGenerationRequest {
   force?: boolean;
   /** Tab/conversation naming (default) or shorter session-level naming. */
   targetKind?: "tab" | "session";
+  /** Local scheduling metadata. Never included in a provider request. */
+  paneId?: number;
+  /** Revalidate after async key lookup, queuing and before HTTP dispatch. */
+  isCurrent?: () => boolean;
   signal?: AbortSignal;
 }
 

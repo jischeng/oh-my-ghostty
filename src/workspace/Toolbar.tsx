@@ -21,7 +21,7 @@ import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, liftedTab, m
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
 import { color, colorTransition, glassOn, selectedGlass, translucent, Icon, IconButton, ProgressBar, shortcutLabel, TabIconStack, WindowControls } from "../ui";
-import { tabProgress, tabTitle, tabTitleParts, tabTooltip } from "./titles";
+import { sessionTitle, tabProgress, tabTitle, tabTitleParts, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 import { sidebarHidden, sidebarSide, toggleSidebar } from "./Sidebar";
 import { moveToSessionItem, selectedEdge, selectedFill } from "./tabMove";
@@ -42,7 +42,7 @@ function SessionPill() {
     <View
       testID="session-pill"
       role="button"
-      accessibilityLabel={`Sessions: ${currentSession()?.name ?? ""}`}
+      accessibilityLabel={`Sessions: ${sessionTitle(currentSession())}`}
       accessibilityState={{ expanded: open() }}
       tooltip={hint("session.change")}
       class={`h-[30px] flex-row items-center justify-center gap-2 rounded-full ${named() ? "px-2.5" : "w-[30px]"} ${
@@ -52,7 +52,7 @@ function SessionPill() {
       onPress={() => overlay.set(open() ? null : { kind: "switcher" })}
     >
       <Icon name="stack" size={16} tone={open() ? "foreground" : "toolbar-icon"} />
-      {named() ? <Text class={`line-clamp-1 text-[13px] font-semibold ${open() ? "text-foreground" : "text-toolbar-icon"}`} style={{ maxWidth: 160 }}>{currentSession()?.name ?? ""}</Text> : null}
+      {named() ? <Text class={`line-clamp-1 text-[13px] font-semibold ${open() ? "text-foreground" : "text-toolbar-icon"}`} style={{ maxWidth: 160 }}>{sessionTitle(currentSession())}</Text> : null}
     </View>
   );
 }

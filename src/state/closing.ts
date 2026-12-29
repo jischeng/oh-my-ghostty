@@ -6,7 +6,7 @@ import { Nex } from "nex-native";
 import * as A from "../nex/actions";
 import { model, paneInfo, sessions } from "../nex/client";
 import { tabPanes } from "../nex/types";
-import { isShell } from "../workspace/titles";
+import { isShell, sessionTitle } from "../workspace/titles";
 import { settings } from "./settings";
 import { confirmClose } from "./ui";
 
@@ -61,7 +61,7 @@ export function requestCloseSession(session: number) {
   const tabs = s.tabs.length === 0 ? "" : s.tabs.length === 1 ? "tab and " : `${s.tabs.length} tabs and `;
   ask(
     panes,
-    `Close the session “${s.name}”?`,
+    `Close the session “${sessionTitle(s)}”?`,
     `Its ${tabs}${panes.length === 1 ? "program" : `${panes.length} programs`} will end.`,
     "Close Session",
     () => A.closeSession(session),

@@ -45,6 +45,61 @@ fn quoted(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+fn rename_service(id: &str) -> Result<String, String> {
+    if !id.starts_with("omg.ai-rename.provider.") || id.len() > 8192 || id.chars().any(char::is_control) {
+        return Err("invalid AI Rename key id".into());
+    }
+    Ok(format!("com.jischeng.omg.nex.dev.{id}"))
+}
+
+fn rename_command(action: &str, service: &str, keychain: Option<&str>) -> Command {
+    let account = std::env::var("USER").unwrap_or_else(|_| "nex".into());
+    let mut cmd = Command::new(TOOL);
+    cmd.args([action, "-a", &account, "-s", service]);
+    if action == "find-generic-password" {
+        cmd.arg("-w");
+    }
+    if let Some(path) = keychain {
+        cmd.arg(path);
+    }
+    cmd.stdin(Stdio::null()).stderr(Stdio::null());
+    cmd
+}
+
+pub fn rename_key(id: &str, keychain: Option<&str>) -> Result<Option<String>, String> {
+    let service = rename_service(id)?;
+    let err = "Could not read the AI Rename key.";
+    let out = rename_command("find-generic-password", &service, keychain).output().map_err(|_| err)?;
+    match out.status.code() {
+        Some(0) => Ok(Some(String::from_utf8(out.stdout).map_err(|_| err)?.trim_end_matches('\n').to_owned())),
+        Some(44) => Ok(None), // errSecItemNotFound
+        _ => Err(err.into()),
+    }
+}
+
+pub fn set_rename_key(id: &str, key: Option<&str>, keychain: Option<&str>) -> Result<(), String> {
+    let service = rename_service(id)?;
+    if let Some(key) = key {
+        // Never pass through tool stderr, which could include the input.
+        return save(&service, key, keychain).map_err(|_| "Could not save the AI Rename key.".into());
+    }
+    let err = "Could not delete the AI Rename key.";
+    let status = rename_command("delete-generic-password", &service, keychain)
+        .stdout(Stdio::null()).status().map_err(|_| err)?;
+    match status.code() {
+        Some(0 | 44) => Ok(()),
+        _ => Err(err.into()),
+    }
+}
+
+#[test]
+fn rename_keys_are_confined_to_the_development_app() {
+    assert!(rename_service("linear-api-key").is_err());
+    assert!(rename_service("omg.ai-rename.provider.foo\nbar").is_err());
+    assert_eq!(rename_service("omg.ai-rename.provider.demo").unwrap(),
+        "com.jischeng.omg.nex.dev.omg.ai-rename.provider.demo");
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
@@ -58,7 +113,17 @@ mod tests {
         let key = r#"lin_a"b\c $HOME 'd' `e`"#;
         let saved = save("nex-test", "first", Some(path)).and_then(|()| save("nex-test", key, Some(path)));
         let read = tool(&["find-generic-password", "-s", "nex-test", "-w", path]);
+        let id = r#"omg.ai-rename.provider.["demo","openai","https://api.example/v1/chat/completions"]"#;
+        let roundtrip = (|| -> Result<(), String> {
+            set_rename_key(id, Some(key), Some(path))?;
+            assert_eq!(rename_key(id, Some(path))?.as_deref(), Some(key));
+            assert_eq!(rename_key("omg.ai-rename.provider.other", Some(path))?, None);
+            set_rename_key(id, None, Some(path))?;
+            assert_eq!(rename_key(id, Some(path))?, None);
+            Ok(())
+        })();
         tool(&["delete-keychain", path]);
+        roundtrip.unwrap();
         saved.unwrap();
         assert_eq!(String::from_utf8_lossy(&read.stdout).trim_end_matches('\n'), key);
     }

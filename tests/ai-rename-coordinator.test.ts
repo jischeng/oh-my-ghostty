@@ -1222,7 +1222,6 @@ describe("AiRenameCoordinator: manual lock, late AI race, forced regenerate & re
     await flushMicrotasks();
     expect(call).toBe(1);
 
-    h.titleSlots.setTabManualTitle(10, "Old Manual");
     const forcedPromise = h.coordinator.regenerateFocusedTab();
     await flushMicrotasks();
     // Coalesced onto in-flight call #1
@@ -1262,8 +1261,7 @@ describe("AiRenameCoordinator: manual lock, late AI race, forced regenerate & re
     expect(h.coordinator.status().generatingCount).toBe(1);
     expect(h.coordinator.status().manualRenamingTabIds).toEqual([]);
 
-    // Now set a manual override on the tab & trigger manual `regenerateTab(10)` while LLM is in-flight
-    h.titleSlots.setTabManualTitle(10, "Temp Manual");
+    // Trigger manual regeneration while the background call is in flight.
     const regenPromise = h.coordinator.regenerateTab(10);
     await flushMicrotasks();
 
@@ -1271,7 +1269,7 @@ describe("AiRenameCoordinator: manual lock, late AI race, forced regenerate & re
     expect(h.model.requests).toHaveLength(1);
     expect(h.coordinator.status().manualRenamingTabIds).toEqual([10]);
 
-    // Succeed -> clears manual override ONLY after success!
+    // One response updates the display title only.
     llmGate.resolve({ status: "ok", title: "Settings Dark Tokens" });
     const regenResult = await regenPromise;
     expect(regenResult.ok).toBe(true);
@@ -1288,9 +1286,40 @@ describe("AiRenameCoordinator: manual lock, late AI race, forced regenerate & re
 
     const failResult = await h.coordinator.regenerateTab(10);
     expect(failResult.ok).toBe(false);
-    expect(failResult.outcome).toBe("unconfigured");
+    expect(failResult.processedPaneIds).toEqual([]);
+    expect(h.model.requests).toHaveLength(1);
     expect(h.titleSlots.getTabManualTitle(10)).toBe("Keep Tab Manual");
     expect(h.titleSlots.getPaneManualTitle(2)).toBe("Keep Pane Manual");
+  });
+
+  test("regenerate never clears a manual name, including one set while awaiting the model", async () => {
+    const h = createHarness({
+      panes: [makePane({ id: 1, program: "codex", activity: "Idle" })],
+    });
+    const key: AgentConversationKey = { scope: { kind: "local" }, agent: "codex", conversationId: "forced-late" };
+    h.agentSessions.setBinding(1, makeBinding(1, 10, "forced-late", { agent: "codex" }));
+    h.agentSessions.seedHandler = async () => ({ firstPrompt: "Review cache" });
+    const gate = createDeferred<TitleGenerationOutcome>();
+    h.model.handler = async () => gate.promise;
+    h.coordinator.enable();
+    const pending = h.coordinator.regenerateFocusedTab();
+    await flushMicrotasks();
+    expect(h.model.requests).toHaveLength(1);
+    h.titleSlots.setTabManualTitle(10, "Pinned tab");
+    h.titleSlots.setPaneManualTitle(1, "Pinned pane");
+    gate.resolve({ status: "ok", title: "Late model title" });
+    expect((await pending).ok).toBe(false);
+    expect(h.titleStore.get(key)).toBeNull();
+    expect(h.coordinator.resolveTabTitle(10).title).toBe("Pinned tab");
+    expect(h.coordinator.resolvePaneTitle(1).title).toBe("Pinned pane");
+    expect((await h.coordinator.regenerateFocusedTab()).ok).toBe(false);
+    expect(h.model.requests).toHaveLength(1);
+    await h.coordinator.restoreAutoNamingFocusedTab();
+    expect(h.titleSlots.getTabManualTitle(10)).toBeNull();
+    expect(h.titleSlots.getPaneManualTitle(1)).toBe("Pinned pane");
+    await h.coordinator.restoreAutoNamingFocusedTab();
+    expect(h.titleSlots.getPaneManualTitle(1)).toBeNull();
+    h.coordinator.dispose();
   });
 
   test("offline forced rename (seed === null) never feeds existing .generated back to LLM or clobbers it", async () => {
@@ -1794,6 +1823,7 @@ describe("AiRenameCoordinator: scope isolation, error local fallback & clean tea
     });
     const key: AgentConversationKey = { scope: { kind: "local" }, agent: "claude", conversationId: "react-1" };
     h.agentSessions.setBinding(1, makeBinding(1, 10, "react-1"));
+    h.coordinator.enable();
 
     const tabTitleAcc = computed(() => h.coordinator.resolveTabTitle(10));
     const paneTitleAcc = computed(() => h.coordinator.resolvePaneTitle(1));
@@ -1816,7 +1846,10 @@ describe("AiRenameCoordinator: scope isolation, error local fallback & clean tea
     expect(paneTitleAcc().title).toBe("Manual Pane Lock");
     expect(paneTitleAcc().isLocked).toBe(true);
 
-    // Restore automatic naming triggers reactive recomputation back to stored AI title
+    // Restore removes only the visible lock. A nested pane name stays manual.
+    await h.coordinator.restoreAutoNaming(10);
+    expect(tabTitleAcc().title).toBe("Manual Pane Lock");
+    expect(tabTitleAcc().isLocked).toBe(true);
     await h.coordinator.restoreAutoNaming(10);
     expect(tabTitleAcc().title).toBe("Reactive AI Title");
     expect(tabTitleAcc().isLocked).toBe(false);

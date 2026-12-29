@@ -13,7 +13,7 @@
 
 import { effect, signal, untracked } from "nsh";
 import { Nex } from "nex-native";
-import { focusedPaneId, model, modelReceived, onPaneEvent, paneInfo, tabOfPane } from "../../nex/client";
+import { focusedPaneId, model, onPaneEvent, paneInfo, status, tabOfPane } from "../../nex/client";
 import { emptyModel, tabPanes, type Model, type PaneEvent, type PaneInfo, type TabInfo } from "../../nex/types";
 import { showToast } from "../../state/toasts";
 import {
@@ -45,7 +45,8 @@ function ensureNexModelEffect() {
   nexModelEffectStarted = true;
   effect(() => {
     if (!nexModelTracking()) return;
-    if (!modelReceived()) return;
+    // A dropped connection can invalidate a binding before a new model arrives.
+    status();
     const current = model();
     untracked(() => {
       for (const listener of [...nexModelListeners]) {

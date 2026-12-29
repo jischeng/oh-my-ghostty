@@ -23,7 +23,7 @@ import { closeOverlay, overlay, terminalRef, type PalettePage } from "../state/u
 import { answerPrompt, pluginPrompt } from "../state/plugins";
 import { Icon } from "../ui";
 import { EmptyRow, Keycap, PANEL_HEADER, PanelFrame, PanelHeader, PanelRow, PanelSearch, shortcutLabel } from "../ui";
-import { shortPath, tabTitle } from "../workspace/titles";
+import { paneTitle, sessionTitle, shortPath, tabTitle } from "../workspace/titles";
 
 interface Row {
   key: string;
@@ -206,9 +206,9 @@ export function CommandPalette() {
       }
       case "moveToSession": {
         const others = sessions().filter((s) => !s.tabs.some((t) => t.id === p.tab));
-        return fuzzyFilter(q, others, (s) => s.name).map(({ item, match }) => ({
+        return fuzzyFilter(q, others, sessionTitle).map(({ item, match }) => ({
           key: `s${item.id}`,
-          label: item.name,
+          label: sessionTitle(item),
           matches: match.indices,
           icon: "stack" as const,
           run: () => A.moveTabToSession(p.tab, item.id).then(closeOverlay),
@@ -236,10 +236,10 @@ export function CommandPalette() {
     }));
     // Sessions and tabs are found here too.
     if (q.trim()) {
-      for (const { item, match } of fuzzyFilter(q, sessions(), (s) => s.name)) {
+      for (const { item, match } of fuzzyFilter(q, sessions(), sessionTitle)) {
         out.push({
           key: `s${item.id}`,
-          label: item.name,
+          label: sessionTitle(item),
           matches: match.indices,
           icon: "stack",
           detail: "Session",
@@ -256,7 +256,7 @@ export function CommandPalette() {
           label: tabTitle(item.t),
           matches: match.indices,
           icon: "terminal",
-          detail: item.s.name,
+          detail: sessionTitle(item.s),
           run: () => {
             closeOverlay();
             import("../nex/client").then((m) => m.currentSessionId.set(item.s.id));
@@ -394,8 +394,8 @@ export function CommandPalette() {
       const t = currentSession()?.tabs.find((x) => x.id === p.tab);
       return t ? tabTitle(t) : "Tab name";
     }
-    if (p.kind === "renameSession") return sessions().find((s) => s.id === p.session)?.name ?? "Session name";
-    if (p.kind === "renamePane") return paneInfo(p.pane)?.name ?? paneInfo(p.pane)?.title ?? "Pane name";
+    if (p.kind === "renameSession") return sessionTitle(sessions().find((s) => s.id === p.session)) || "Session name";
+    if (p.kind === "renamePane") return paneTitle(paneInfo(p.pane)) || "Pane name";
     if (p.kind === "goToDirectory") return "~/";
     if (p.kind === "plugin") {
       const pr = pluginPrompt();

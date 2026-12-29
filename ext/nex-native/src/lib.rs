@@ -255,6 +255,17 @@ impl Nex {
         blocking(move || plugins::secret::save(&service, &secret, None)).await.map_err(|e| e.to_string())?
     }
 
+    /// Only the built-in AI Rename namespace has a read API. Never expose
+    /// a general Keychain getter to the plugin host.
+    pub async fn ai_rename_key(id: String) -> Result<Option<String>, String> {
+        blocking(move || plugins::secret::rename_key(&id, None)).await.map_err(|e| e.to_string())?
+    }
+
+    /// Null removes this endpoint's key.
+    pub async fn set_ai_rename_key(id: String, key: Option<String>) -> Result<(), String> {
+        blocking(move || plugins::secret::set_rename_key(&id, key.as_deref(), None)).await.map_err(|e| e.to_string())?
+    }
+
     /// Runs plugin action `name` with `ctx` (`{ session_id, window_id,
     /// block_id }`); a failure arrives as an `error` event.
     pub fn run_plugin_action(name: String, ctx: JsonValue) {

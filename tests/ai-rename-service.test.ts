@@ -792,7 +792,7 @@ describe("AiTitleService opt-in gating, queueing, priority, circuit breaker, and
 
   test("configStore secret rotation resets auth_blocked and changing/clearing target while queued aborts safely", async () => {
     const clock = new FakeClock();
-    const secrets = createMemorySecretStoreHost({ "omg.ai-rename.provider.p1": "bad-key" });
+    const secrets = createMemorySecretStoreHost();
     const configStore = createAiRenameConfigStore({
       storage: createMemoryStorageHost(),
       secrets,
@@ -818,6 +818,7 @@ describe("AiTitleService opt-in gating, queueing, priority, circuit breaker, and
       },
     });
 
+    await configStore.setProviderApiKey("p1", "bad-key");
     let gate: (() => void) | null = null;
     let calls = 0;
     const { http } = createMockHttp((_url, init) => {
@@ -851,7 +852,7 @@ describe("AiTitleService opt-in gating, queueing, priority, circuit breaker, and
     expect((await queued).status).toBe("rejected_or_cancelled");
 
     gate!();
-    expect((await active).status).toBe("ok");
+    expect((await active).status).toBe("rejected_or_cancelled");
     expect(calls).toBe(2); // Waiter never fired an HTTP call after opt-in disabled!
     svc.dispose();
     configStore.dispose();
@@ -946,5 +947,101 @@ describe("AiTitleService opt-in gating, queueing, priority, circuit breaker, and
     expect((await p2).status).toBe("rejected_or_cancelled");
     expect(abortedInFlight).toBe(true);
     expect(clock.activeTimerCount()).toBe(0);
+  });
+});
+
+describe("AI Rename live request boundaries", () => {
+  test("a provider edit cannot re-use credentials or consent across origins, paths or protocols", async () => {
+    const provider = {
+      id: "demo", name: "Demo", kind: "openai" as const, enabled: true,
+      baseURL: "https://provider.invalid/team-a", models: [{ id: "model" }],
+    };
+    const config = createAiRenameConfigStore({
+      initialConfig: {
+        providers: [provider], route: { kind: "provider", providerId: provider.id, model: "model" },
+        allowExternalRequests: true,
+      },
+      storage: createMemoryStorageHost(), secrets: createMemorySecretStoreHost(), persistDelayMs: 0,
+    });
+    await config.setProviderApiKey(provider.id, "team-a-credential");
+    expect((await config.resolveEndpoint())?.apiKey).toBe("team-a-credential");
+    const pending = config.resolveEndpoint();
+    config.upsertProvider({ ...provider, baseURL: "https://provider.invalid/team-b" });
+    expect(await pending).toBeNull();
+    expect(config.config().allowExternalRequests).toBe(false);
+    for (const destination of [
+      { ...provider, baseURL: "https://provider.invalid/team-b" },
+      { ...provider, baseURL: "https://other.invalid/team-a" },
+      { ...provider, kind: "anthropic" as const },
+    ]) {
+      config.upsertProvider(destination);
+      expect(config.config().allowExternalRequests).toBe(false);
+      expect(await config.hasProviderApiKey(provider.id)).toBe(false);
+      config.setAllowExternalRequests(true);
+      expect((await config.resolveEndpoint())?.apiKey).toBe("");
+    }
+    config.upsertProvider(provider);
+    expect(config.config().allowExternalRequests).toBe(false);
+    expect(await config.hasProviderApiKey(provider.id)).toBe(true);
+    config.dispose();
+  });
+
+  test("late key lookup and an obsolete target cannot start a request", async () => {
+    let valid = true;
+    let calls = 0;
+    const { http, requests } = createMockHttp(() => makeResponse(200, openAiBody("Unexpected")));
+    const service = createAiTitleService({
+      getConfig: () => makeEnabledConfig(), http, clock: new FakeClock(),
+      resolveEndpoint: async () => {
+        calls++;
+        if (calls === 2) valid = false;
+        return makeEndpoint();
+      },
+    });
+    const result = await service.generateTitle(makeRequest({ isCurrent: () => valid, force: true }));
+    expect(result.status).toBe("rejected_or_cancelled");
+    expect(requests).toHaveLength(0);
+    service.dispose();
+  });
+
+  test("one automatic generation per pane and six per minute, with a separate explicit action limit", async () => {
+    const clock = new FakeClock();
+    const { http, requests } = createMockHttp(() => makeResponse(200, openAiBody("Title")));
+    const service = createAiTitleService({
+      getConfig: () => makeEnabledConfig(), resolveEndpoint: async () => makeEndpoint(), http, clock,
+    });
+    const generate = (paneId: number, force = false) => service.generateTitle(makeRequest({ paneId, force }));
+    expect((await generate(1)).status).toBe("ok");
+    expect((await generate(1)).status).toBe("rejected_or_cancelled");
+    for (let i = 2; i <= 6; i++) expect((await generate(i)).status).toBe("ok");
+    expect((await generate(7)).status).toBe("rejected_or_cancelled");
+    expect((await generate(1, true)).status).toBe("ok");
+    expect((await generate(1, true)).status).toBe("paused");
+    expect(requests).toHaveLength(7);
+    clock.advance(60_001);
+    expect((await generate(1)).status).toBe("ok");
+    expect((await generate(1, true)).status).toBe("ok");
+    service.dispose();
+  });
+
+  test("custom prompts, network errors and provider echoes do not expose the supplied key", async () => {
+    let fail = false;
+    const key = "private-literal-api-value";
+    const { http, requests } = createMockHttp(() => {
+      if (fail) throw new Error("Sensitive " + key);
+      return makeResponse(200, openAiBody("Review " + key));
+    });
+    const service = createAiTitleService({
+      getConfig: () => makeEnabledConfig(), resolveEndpoint: async () => makeEndpoint({ apiKey: key }),
+      http, clock: new FakeClock(),
+    });
+    const first = await service.generateTitle(makeRequest({ customPrompt: "token=supersecret" }));
+    expect(requests[0]?.init?.body).not.toContain("supersecret");
+    expect(JSON.stringify(first)).not.toContain(key);
+    fail = true;
+    const second = await service.generateTitle(makeRequest());
+    expect(JSON.stringify(second)).not.toContain(key);
+    expect(JSON.stringify(service.getCircuitState())).not.toContain(key);
+    service.dispose();
   });
 });

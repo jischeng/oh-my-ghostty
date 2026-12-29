@@ -83,6 +83,7 @@ function TabPill(props: { tab: TabInfo; index: number; step: number }) {
   cleanup(registerTabTarget(dropKey, props.tab.id, () => el));
   const dropLit = () => tabDropKey() === dropKey;
   const summary = computed(() => tabPaneSummary(props.tab));
+  const tooltip = tabIconTooltip(() => tabTooltip(props.tab), summary);
   const active = () => currentTab()?.id === props.tab.id;
   const fill = () => settings().tabsFill;
   const progress = () => tabProgress(props.tab);
@@ -136,7 +137,7 @@ function TabPill(props: { tab: TabInfo; index: number; step: number }) {
         ...(dropLit() ? dropLitStyle() : active() && glassOn() ? { ...selectedGlass(), backgroundColor: selectedFill(), borderColor: selectedEdge() } : {}),
       }}
       accessibilityDescription={summary()}
-      tooltip={tabIconTooltip(tabTooltip(props.tab), summary())}
+      tooltip={tooltip}
       onMouseEnter={() => hoveredTab.set(props.tab.id)}
       onMouseLeave={() => hoveredTab() === props.tab.id && hoveredTab.set(null)}
       // A touch, not a press: its buttons take theirs, but still drag it.

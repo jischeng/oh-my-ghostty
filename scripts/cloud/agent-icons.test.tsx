@@ -1,6 +1,5 @@
 // Run in an isolated profile with omg-dev test-gui scripts/cloud/agent-icons.test.tsx.
 // Only synthetic OSC titles/statuses are written to these PTYs. No agent is launched.
-import { platform } from "nsh";
 import { test, open, expect } from "nsh/test";
 
 test("Agent tab icons on real split panes", async () => {
@@ -27,16 +26,15 @@ test("Agent tab icons on real split panes", async () => {
     await app.keyboard.press("enter");
     await app.wait(370);
   };
-  const split = async (key: string, count: number) => {
-    const mac = key === "d" ? "cmd+d" : "cmd+shift+d";
-    await app.keyboard.press(platform.os === "macos" ? mac : "ctrl+shift+" + key);
+  const split = async (key: "right" | "down", count: number, from = count - 2) => {
+    await app.press("id:pane-header >> nth=" + from + " >> id:pane-split-" + key);
     await app.waitUntil(() => app.count("id:pane-header") === count, { timeout: 5000 });
   };
   await app.waitFor("id:pane-terminal", { timeout: 25000 });
   await demo(0, "Codex", "working");
-  await split("d", 2);
+  await split("right", 2);
   await demo(1, "Claude Code", "blocked");
-  await split("d", 3);
+  await split("right", 3);
   await demo(2, "Antigravity", "idle");
   await app.press("id:toolbar-palette");
   await app.type("id:palette-input", "balance");
@@ -57,14 +55,14 @@ test("Agent tab icons on real split panes", async () => {
   await app.press("id:toolbar-new-tab");
   await app.waitUntil(() => app.count("id:pane-header") === 1);
   await demo(0, "Claude Code", "idle");
-  await split("d", 2);
+  await split("right", 2);
   await demo(1, "Cursor", "working");
-  await split("e", 3);
+  await split("down", 3);
   await demo(2, "Pi", "done");
   await app.hover("id:toolbar-new-tab");
   await shot("nested");
   await app.press("id:pane-header >> nth=0");
-  await split("e", 4);
+  await split("down", 4, 0);
   await app.hover("id:toolbar-new-tab");
   await shot("grid");
   expect(app.count("id:sidebar-tab-1 >> id:tab-icon-map")).toBe(1);
@@ -120,7 +118,7 @@ test("A narrow tab keeps the focused mark and counts the panes that cannot fit",
     await app.waitFor("id:sidebar-tab-" + i);
   }
   const split = async (count: number) => {
-    await app.keyboard.press(platform.os === "macos" ? "cmd+d" : "ctrl+shift+d");
+    await app.press("id:pane-header >> nth=" + (count - 2) + " >> id:pane-split-right");
     await app.waitUntil(() => app.count("id:pane-header") === count);
   };
   await split(2);
@@ -145,4 +143,31 @@ test("A narrow tab keeps the focused mark and counts the panes that cannot fit",
   const icons = app.layout("id:tab-3 >> id:tab-icon-summary")!;
   expect(close.clipped || close.x < icons.x + icons.width || close.x + close.width > tab.x + tab.width).toBe(false);
   await app.screenshot(".nsh/agent-icons-bar-narrow.png");
+}, 60000);
+
+test("tab hover stays open while titles are changing", async () => {
+  const app = await open("../../App.tsx", {
+    width: 1050, height: 600,
+    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, keymap: "default",
+      toolbarLayout: "left", sidebarWidth: 238, askFullDiskAccess: false, revision: 9, animationStyle: "off",
+      systemNotifications: false, playSounds: false }) },
+  });
+  await app.waitFor("id:pane-terminal", { timeout: 25000 });
+  await app.press("id:pane-split-right");
+  await app.waitUntil(() => app.count("id:pane-header") === 2);
+  const cmd = "for n in {1..240}; do printf '\\033]2;Codex job %s\\007%s\\r' $n $n; sleep .10; done";
+  await app.type("id:pane-terminal >> nth=1", cmd);
+  await app.keyboard.press("enter");
+  await app.waitFor("id:sidebar-tab-0 >> id:pane-mark-codex");
+  await app.hover("id:sidebar-tab-0");
+  await app.waitFor("id:sidebar-tab-close-0");
+  await app.waitFor("id:tab-icon-details", {timeout: 3000});
+  const first = app.texts("id:tab-icon-title").join("");
+  expect(first).toContain("Codex job");
+  expect(app.texts("id:tab-icon-details").join("")).toContain("Codex");
+  await app.wait(1200);
+  const last = app.texts("id:tab-icon-title").join("");
+  expect(last !== first).toBe(true);
+  expect(app.shows("id:tab-icon-details")).toBe(true);
+  await app.screenshot(".nsh/agent-icons-stream.png");
 }, 60000);

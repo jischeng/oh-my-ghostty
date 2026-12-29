@@ -226,6 +226,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
   cleanup(registerTabTarget(dropKey, props.tab.id, () => el));
   const dropLit = () => tabDropKey() === dropKey;
   const summary = computed(() => tabPaneSummary(props.tab));
+  const tooltip = tabIconTooltip(() => tabTooltip(props.tab), summary);
   const activity = () => tabActivity(props.tab);
   const menu = () =>
     Menu.popup([
@@ -257,7 +258,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       role="tab"
       accessibilityLabel={tabTitle(props.tab)}
       accessibilityDescription={summary()}
-      tooltip={tabIconTooltip(tabTooltip(props.tab), summary())}
+      tooltip={tooltip}
       accessibilityState={{ selected: lit() }}
       class="h-[30px] flex-row items-center gap-2 pl-1.5 pr-1 rounded-full data-dragging:opacity-0"
       dragValue={{ tab: props.tab.id }}

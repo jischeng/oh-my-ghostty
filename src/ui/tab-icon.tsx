@@ -114,13 +114,13 @@ export function TabIcon(props: TabIconProps) {
   );
 }
 
-/** A tooltip in NSH must be an element. Only the focused pane's existing
- * display title is included verbatim. */
-export function tabIconTooltip(title: string, summary?: string) {
+/** Keep a single overlay per tab. Replacing the element on every title or
+ * status change restarts the hover delay and can hide busy agents forever. */
+export function tabIconTooltip(title: () => string, summary: () => string | undefined) {
   return (
     <Tooltip class="rounded-[6px] border border-panel-border bg-panel px-2 py-1.5 gap-1" style={{ maxWidth: 360 }}>
-      <Text class="text-[12px] font-medium text-popover-foreground">{title}</Text>
-      {summary ? <Text testID="tab-icon-details" class="text-[11px] text-popover-foreground">{summary}</Text> : null}
+      <Text testID="tab-icon-title" class="text-[12px] font-medium text-popover-foreground">{title()}</Text>
+      {summary() ? <Text testID="tab-icon-details" class="text-[11px] text-popover-foreground">{summary()}</Text> : null}
     </Tooltip>
   );
 }

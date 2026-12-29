@@ -274,8 +274,8 @@ function PaneCard(props: {
           {focused() || hovered() ? (
             // No gap: the 24 pt buttons are 24 pt apart (Rex).
             <View class="flex-row items-center">
-              <IconButton variant="pane" icon="splitRight" label={labelWith("Split Right", "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
-              <IconButton variant="pane" icon="splitDown" label={labelWith("Split Down", "pane.splitDown")} onPress={() => A.split(props.id, "Down")} />
+              <IconButton testID="pane-split-right" variant="pane" icon="splitRight" label={labelWith("Split Right", "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
+              <IconButton testID="pane-split-down" variant="pane" icon="splitDown" label={labelWith("Split Down", "pane.splitDown")} onPress={() => A.split(props.id, "Down")} />
               <IconButton
                 variant="pane"
                 icon={zoomed() ? "unzoom" : "zoom"}

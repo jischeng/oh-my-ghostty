@@ -1,6 +1,10 @@
 # Git Inspector
 
-侧栏或工具栏的 Inspector 按钮会打开上次使用的面板。用顶部的 **Git** / **Quota** 切换，也可以从 View 菜单或命令面板选择 **Toggle Git Inspector**。快捷键为 macOS 的 ⌘⌥G 和其他平台的 Ctrl+Alt+G。面板只在有可信执行目标时查询仓库。
+点击右上角的侧栏按钮或按 **⌘⇧B**，打开或收起上次使用的面板。Windows 和 Linux 使用 **Ctrl+Shift+B**。在 **Settings → Interface → Right sidebar** 调整面板顺序、启停面板或恢复默认顺序。面板开关与 **Plugins → Built-in** 同步。
+
+macOS 上 **⌥1、⌥2…** 对应从左到右启用的面板，再按一次收起当前面板。自定义快捷键优先。Omarchy 把 Option 用作 Super 时，数字键仍然切换标签。原来的 **⌘⌥G** 和 **⌘⌥U** 可直接切换 Git 和 Quota。
+
+也可以从 View 菜单或命令面板选择 **Toggle Git Inspector**。Windows 和 Linux 的快捷键为 **Ctrl+Alt+G**。面板只在有可信执行目标时查询仓库。
 
 - **Changes** 将改动按暂存、未暂存、未跟踪和冲突分组。同一文件有两组变更时，分别打开查看。行号对应删除前或添加后的文件。
 - **History** 从本次刷新时的 HEAD 取最近 40 条记录。点一条提交查看 Diff，合并提交与第一父提交比较。未创建首个提交时历史为空。

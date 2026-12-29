@@ -6,7 +6,7 @@ import { IconButton, Pressable, PreserveInputFocus } from "./button";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { Count } from "./marks";
-import { colorTransition, duration, motion, rowFill } from "./tokens";
+import { colorTransition, duration, motion, rowFill, size } from "./tokens";
 import { tooltip } from "./tooltip";
 
 interface InspectorChoice<T> {
@@ -22,14 +22,24 @@ export function InspectorHeader<T extends string>(props: {
   value: T;
   onChange: (value: T) => void;
   onClose: () => void;
+  /** Width reserved for the window toolbar, including its own close toggle. */
+  inset?: number;
 }) {
   const width = signal(0);
+  const inset = () => props.inset ?? 0;
+  const stacked = () => inset() > 0 && width() - inset() < 28 + props.options.length * 64;
+  const remaining = () => width() - (stacked() ? 0 : inset());
   return (
     <View testID="inspector-header" class="h-10 flex-row items-center pl-2 pr-3 gap-1 border-b border-separator"
+      style={{
+        height: inset() && !stacked() ? size.paneHeader + 2 : 40,
+        marginTop: stacked() ? size.paneHeader : 0,
+        paddingRight: stacked() || !inset() ? 12 : 4 + inset(),
+      }}
       onLayout={e => width.set(e.bounds.size.width)}>
       {props.options.length > 1 ? (
         <InspectorTabs label="Inspector" testID="inspector-tabs" value={props.value}
-          options={props.options} compact={props.options.length >= 3 && width() < 268} onChange={props.onChange} />
+          options={props.options} compact={props.options.length >= 3 && remaining() < 268} onChange={props.onChange} />
       ) : (
         <View class="pl-1 flex-row items-center gap-1.5 shrink">
           <Icon name={props.options[0]?.icon ?? "sidebarRight"} size={14} tone="fg-secondary" />
@@ -37,8 +47,10 @@ export function InspectorHeader<T extends string>(props: {
         </View>
       )}
       <View class="flex-1" />
-      <IconButton testID={`${props.value}-close`} variant="pane" hintSide="bottom" hintAlign="end" icon="close"
-        label="Close Inspector" onPress={props.onClose} />
+      {!inset() ? (
+        <IconButton testID={`${props.value}-close`} variant="pane" hintSide="bottom" hintAlign="end" icon="close"
+          label="Close Inspector" onPress={props.onClose} />
+      ) : null}
     </View>
   );
 }

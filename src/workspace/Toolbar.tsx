@@ -10,6 +10,7 @@ import { registerTabTarget, tabDropKey } from "../state/paneDrag";
 import { TitleBar } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import * as A from "../nex/actions";
+import { InspectorButton } from "../inspector/InspectorButton";
 import { ExtensionButtons } from "../inspector/Inspector";
 import { currentSession, currentTab, paneInfo, sessions } from "../nex/client";
 import type { TabInfo } from "../nex/types";
@@ -278,6 +279,7 @@ export function Toolbar(props: { position?: "above" | "below" }) {
               <IconButton variant="menu" hintSide={side()} hintAlign="end" testID="toolbar-new-tab-shell" icon="chevronDown" label="New Tab with Shell" onPress={() => shellMenu()} />
             ) : null}
           </View>
+          {!below() && !hidden() ? <InspectorButton toolbar /> : null}
         </View>
         {/* Off macOS the window draws its own buttons, at the bar's end. */}
         {ownWindowControls && !below() ? <WindowControls class="self-start" maximized={windowMaximized()} height={40} /> : null}

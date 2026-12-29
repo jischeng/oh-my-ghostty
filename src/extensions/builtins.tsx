@@ -107,23 +107,74 @@ export const builtins: BuiltIn[] = [
 
 export const enabled = (ext: BuiltIn) => settings()[ext.setting];
 export const bottomPanels = builtins.filter(ext => ext.bottom);
-export const panels = computed(() => builtins.filter(ext => ext.inspector && enabled(ext)));
+// Persist IDs, not positions. Ignore stale IDs, keep disabled entries in
+// place and append newly installed panels in registration order.
+const registeredPanels = builtins.filter(ext => ext.inspector);
+export const orderedPanels = computed(() => {
+  const saved = settings().inspectorOrder;
+  const remaining = new Map(registeredPanels.map(ext => [ext.id, ext]));
+  const ordered: BuiltIn[] = [];
+  for (const id of saved) {
+    const panel = remaining.get(id);
+    if (panel) {
+      ordered.push(panel);
+      remaining.delete(id);
+    }
+  }
+  return [...ordered, ...remaining.values()];
+});
+export const panels = computed(() => orderedPanels().filter(enabled));
 export const selectedPanel = computed(() => panels().find(ext => ext.id === settings().inspectorTab));
 export const visiblePanel = computed(() => inspectorOpen() ? selectedPanel() : undefined);
+
+export const preferredPanel = computed(() => selectedPanel() ?? panels()[0]);
+
+export function toggleRightSidebar() {
+  const panel = preferredPanel();
+  if (panel) toggleInspector(panel.id);
+}
+
+export function movePanel(id: string, by: -1 | 1) {
+  const ids = orderedPanels().map(ext => ext.id);
+  const i = ids.indexOf(id);
+  const to = i + by;
+  if (i < 0 || to < 0 || to >= ids.length) return;
+  ids.splice(i, 1);
+  ids.splice(to, 0, id);
+  setSetting("inspectorOrder", ids);
+}
 
 export function toggleBuiltIn(ext: BuiltIn, on: boolean) {
   if (!on && visiblePanel() === ext) setInspectorVisible(false);
   setSetting(ext.setting, on);
 }
 
-export const builtinCommands: Command[] = builtins.flatMap(ext => ext.commands.map(c => ({
+function mainWindowActive() {
+  const front = focusedWindow();
+  return !front || !mainWindow() || front.id === mainWindow()?.id;
+}
+
+export const builtinCommands: Command[] = [{
+  id: "view.toggleInspector", title: "Toggle Right Sidebar", group: "View",
+  mac: ["cmd+shift+b"], other: ["ctrl+shift+b"], palette: true, keywords: "inspector panels",
+  available: () => panels().length > 0,
+  enabled: () => panels().length > 0 && mainWindowActive(),
+  run: toggleRightSidebar,
+}, ...builtins.flatMap(ext => ext.commands.map(c => ({
   ...c,
-  available: () => enabled(ext),
-  enabled: () => {
-    const front = focusedWindow();
-    return enabled(ext) && !(ext.bottom && editorOpen()) && (!front || !mainWindow() || front.id === mainWindow()?.id) && (!c.enabled || c.enabled());
+  // Option-number follows the visible order. Keep each panel's original
+  // named shortcut too. Explicit overrides still go through keysOf().
+  get mac() {
+    if (ext.inspector?.command !== c.id) return c.mac;
+    const slot = panels().indexOf(ext) + 1;
+    if (slot < 1 || slot > 9) return c.mac;
+    // Omarchy can already use Option-number for tabs.
+    if (settings().keymap === "omarchy" && settings().superKey === "alt") return c.mac;
+    return [`alt+${slot}`, ...(c.mac ?? [])];
   },
-})));
+  available: () => enabled(ext),
+  enabled: () => enabled(ext) && !(ext.bottom && editorOpen()) && mainWindowActive() && (!c.enabled || c.enabled()),
+})))];
 
 export function startBuiltins(settingsLoaded: Promise<void>) {
   const ready = signal(false);

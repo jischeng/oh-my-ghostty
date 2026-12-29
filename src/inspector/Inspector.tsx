@@ -1,15 +1,14 @@
 import { cleanup, computed, Scroll, signal, View, type JSX } from "nsh";
-import { bottomPanels, builtins, enabled, panels, selectedPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
-import { bottomPanelFocused, editorOpen } from "../state/ui";
-import { IconButton, InspectorGrip, InspectorHeader, PreserveInputFocus, size } from "../ui";
+import { bottomPanels, builtins, enabled, panels, preferredPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
+import { InspectorButton, WorkspaceButtonsInset } from "./InspectorButton";
+import { bottomPanelFocused, editorOpen, windowMaximized } from "../state/ui";
+import { IconButton, InspectorGrip, InspectorHeader, PreserveInputFocus, size, WindowControls } from "../ui";
 import { EditorHost } from "../extensions/editor";
 import { settings, setSetting } from "../state/settings";
-import { beginInspectorResize, defaultInspectorWidth, endInspectorResize, inspectorWidth, moveInspectorResize, setInspectorVisible, toggleInspector } from "./state";
+import { beginInspectorResize, defaultInspectorWidth, endInspectorResize, inspectorWidth, moveInspectorResize, setInspectorVisible } from "./state";
 
-/** One Inspector toggle follows the last choice. Commands can still
- * select Git or Quota directly while another panel is already open. */
+/** Quick Input and other bottom panels live with the session controls. */
 export function ExtensionButtons(props: { hint: (id: string) => string; above?: boolean; right?: boolean }) {
-  const preferred = computed(() => selectedPanel() ?? panels()[0]);
   return (
     <>
       {bottomPanels.map(ext => (
@@ -19,13 +18,6 @@ export function ExtensionButtons(props: { hint: (id: string) => string; above?: 
             disabled={editorOpen()} pressed={ext.bottom!.visible()} onPress={ext.bottom!.toggle} />
         </If>
       ))}
-      <If when={preferred()}>
-        {ext => (
-          <IconButton variant="toolbar" focusable={!bottomPanelFocused()} icon={ext().inspector!.icon} testID={`${ext().id}-toggle`}
-            hintSide={props.above ? "bottom" : "top"} hintAlign={props.right ? "end" : "start"}
-            label={props.hint(ext().inspector!.command)} pressed={!!visiblePanel()} onPress={() => toggleInspector(ext().id)} />
-        )}
-      </If>
     </>
   );
 }
@@ -35,16 +27,25 @@ function BottomPanel(props: { ext: BuiltIn }) {
 }
 
 /** The host owns layout and focus. Only mount a provider while visible. */
-export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolean }) {
+export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolean; windowControls?: boolean }) {
   const options = computed(() => panels().map(p => ({ value: p.id, label: p.inspector!.label, icon: p.inspector!.icon })));
   // Comfortable panes have a one-point border (padding under glass)
   // outside the header. Compact panes start at the window edge.
-  const top = () => props.titleBar ? size.paneHeader + (settings().paneStyle === "compact" ? 0 : 1) : 0;
+  const edge = () => settings().paneStyle === "compact" ? 0 : 1;
+  const titleBar = () => !!props.titleBar || settings().toolbarBehavior === "hidden";
+  const showButton = () => titleBar() && !!preferredPanel() && settings().onboarded &&
+    (props.windowControls || settings().paneHeaderBehavior !== "hidden");
+  const top = () => titleBar() ? size.paneHeader + edge() : 0;
   const bodyHeight = signal(0);
   const room = signal(0);
   const bottomHeight = signal(0);
   // Leave space for the terminal and its title bar. Overlay in narrow windows.
   const overlay = computed(() => room() < 600);
+  // Pin the controls to the workspace, even when the inspector opens.
+  // Reserve their actual width on whichever side is underneath them.
+  const buttonsWidth = signal(0);
+  const docked = () => !!visiblePanel() && !overlay();
+  const paneInset = () => docked() ? 0 : buttonsWidth();
   const maxWidth = () => Math.max(0, room() - (overlay() ? 0 : 320));
   const width = computed(() => Math.min(inspectorWidth(), maxWidth()));
   const compact = computed(() => settings().paneStyle === "compact");
@@ -58,7 +59,7 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
       onMouseUp={() => endInspectorResize()}
     >
       <View class="flex-1" testID="inspector-content">
-        {props.children}
+        <WorkspaceButtonsInset.Provider value={paneInset}>{props.children}</WorkspaceButtonsInset.Provider>
         <View onLayout={e => bottomHeight.set(e.bounds.size.height)}>
           {bottomPanels.map(ext => (
             <If when={enabled(ext)}><BottomPanel ext={ext} /></If>
@@ -77,7 +78,7 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
           <PreserveInputFocus.Provider value={bottomPanelFocused}>
             <View testID="inspector-surface"
               class={`flex-1 overflow-hidden bg-sidebar border-pane-border ${compact() ? "border-l" : "border rounded-(--radius-pane)"}`}>
-              <InspectorHeader options={options()} value={settings().inspectorTab}
+              <InspectorHeader inset={docked() ? buttonsWidth() : 0} options={options()} value={settings().inspectorTab}
                 onChange={id => setSetting("inspectorTab", id)} onClose={() => setInspectorVisible(false)} />
               {/* Keep the provider mounted while the composer grows. A very
                   short overlay can scroll its controls below the fixed header. */}
@@ -104,6 +105,15 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
         </View>
       </If>
       <EditorHost top={top()} />
+      <View class={`absolute right-0 flex-row items-center ${props.windowControls && room() < 600 ? "bg-chrome rounded-(--radius-field)" : ""}`} testID="workspace-buttons"
+        style={{ top: edge() }} onLayout={e => buttonsWidth.set(e.bounds.size.width)}>
+        {showButton() ? (
+          <View class="justify-center pr-2" style={{ height: size.paneHeader }}>
+            <InspectorButton replacesClose={docked()} />
+          </View>
+        ) : null}
+        {props.windowControls ? <WindowControls maximized={windowMaximized()} height={size.paneHeader} /> : null}
+      </View>
     </View>
   );
 }

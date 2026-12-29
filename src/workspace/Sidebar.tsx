@@ -257,7 +257,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       ref={(r) => { el = r; }}
       role="tab"
       accessibilityLabel={tabTitle(props.tab)}
-      tooltip={tooltip(tabTooltip(props.tab), "top", sidebarSide() === "left" ? "start" : "end")}
+      tooltip={tooltip(tabTooltip(props.tab), sidebarSide() === "left" ? "right" : "left", "center")}
       accessibilityState={{ selected: lit() }}
       class="h-[30px] flex-row items-center gap-1 pl-1.5 pr-1 rounded-(--radius-row) border data-dragging:opacity-0"
       dragValue={{ tab: props.tab.id }}

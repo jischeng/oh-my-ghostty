@@ -58,14 +58,14 @@ Native context menus (tab, pane, terminal) use `Menu.popup` from `nsh/desktop`, 
 
 ## Icons
 
-Nex has four icon families. Each has one job; don't borrow one for another.
+OMG has four icon families. Each has one job; don't borrow one for another.
 
 | Family | Where | Look |
 |---|---|---|
 | Glyphs | `Icon`, `src/ui/icons.ts` | Lucide, one stroke family, tinted with a token. Toolbar, panes, menus, rows. |
 | Settings tiles | `AppIcon` (`src/ui/form.tsx`, `src/ui/settings-art.ts`) | A 20 pt full-colour tile per Settings category. The rules below. |
 | Program tiles | `ProgramTile` / `TabIconStack` (`src/ui/program-icon.tsx`) | The program in a pane (Claude, Codex, git…) as a framed card in tabs. |
-| App icon | `assets/icons/*.svg` → `assets/icon` (`scripts/render-macos-icons.ts`) | The pixel prompt in five colours on black, graphite or white. |
+| App icon | `assets/icon/omg*.png` | OMG's original default, success, error and waiting marks. Onboarding uses the default and success marks. |
 
 ### Settings tiles
 
@@ -112,7 +112,8 @@ Durations come from `motion` and pass through `duration()` (Snappy ×1, Natural 
 | Surface | Change | Tool | Tokens |
 |---|---|---|---|
 | Toolbar buttons, session pill, rows, chips | hover / press fill | colour transition | `motion.hover`, `easeOut` |
-| Tabs (tab bar and sidebar) | hover: the title brightens and the close button appears, with no fill | instant (Rex) | — |
+| Tab bar | hover brightens the title and reveals Close | instant | — |
+| Sidebar | a subtle fill and brighter text on hover, fixed 24 pt slot for Close and activity, tooltip towards the terminal | instant, delayed tooltip | `tab-hover` / `glass-hover` |
 | Activity marks (working) | pulse | keyframe `pulse` | 1400 ms loop |
 | Switch | knob slides | transform transition | spring(700, 38) |
 | Popovers (palette, switcher, activity, notices, dialogs) | appear | opacity + scale transition on mount (`PanelFrame`) | `motion.popover` × animation style |

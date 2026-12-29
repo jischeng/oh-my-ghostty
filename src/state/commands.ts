@@ -259,7 +259,9 @@ export function openFind() {
   const p = pane();
   if (p == null) return;
   const f = find();
-  find.set({ pane: p, query: f?.pane === p ? f.query : "", regex: f?.regex ?? false, count: 0, current: -1 });
+  find.set(f?.pane === p
+    ? { ...f, focusRequest: f.focusRequest + 1 }
+    : { pane: p, query: "", regex: false, count: 0, current: -1, focusRequest: 0 });
 }
 
 function findStep(backwards: boolean) {

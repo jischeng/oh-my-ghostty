@@ -140,6 +140,7 @@ function PaneCard(props: {
     });
   });
   cleanup(() => {
+    if (ref) unregisterTerminal(props.id, ref);
     if (hoveredPane() === props.id) hoveredPane.set(null);
     if (terminalFocused() === props.id) terminalFocused.set(null);
   });
@@ -159,14 +160,13 @@ function PaneCard(props: {
     let d = 0;
     if (content && multi() && !focused() && !zoomed()) d = 0.15;
     if (settings().fadeForInactiveWindows && !windowFocused()) d = Math.max(d, 0.18);
-    if (find()?.pane === props.id) d = Math.max(d, 0.35);
+    if (find()?.pane === props.id) d = Math.max(d, 0.15);
     // Behind a dialog the terminals recede: the dialog is see-through, and
     // their text would otherwise read through it.
     if (dialogsOpen() > 0) d = Math.max(d, 0.7);
     return d;
   };
-  // While Find is open the pane's ground darkens, so the bar and the
-  // matches stand out (Rex: #0f1217 → #080a0c).
+  // Dim the ground gently so light themes retain their contrast in Find.
   // Rex: the focused pane stands out as a whole on the theme's own ground
   // (the darkest in a dark theme, the lightest in a light one); the others
   // sit a step toward the text colour (with several panes and Fade inactive
@@ -395,9 +395,6 @@ function PaneCard(props: {
       />
       {/* Where files dragged in will go. */}
       {filesOver() ? <View testID="pane-file-drop" class="pointer-events-none absolute inset-0 rounded-(--radius-pane) border-2 border-ring" /> : null}
-      <If when={find()?.pane === props.id}>
-        <FindBar pane={props.id} />
-      </If>
       {glassOn() && !compact() && !lit() && !props.floating && panesSliding() ? <SlidingEdges ground={paneTheme().background} /> : null}
     </View>
   );
@@ -630,6 +627,14 @@ export function PaneArea(props: { leadingInset?: number; titleBar?: boolean }) {
     return computeRects(l, 0, 0, w, h, gap());
   });
   const floats = computed(() => tab()?.floats ?? []);
+  const searchPane = computed(() => find()?.pane);
+  const searchAnchor = computed(() => {
+    const pane = searchPane();
+    if (pane == null) return null;
+    const b = floats().find(f => f.pane === pane && !f.minimized)?.bounds;
+    const { w, h } = size();
+    return b ? { x: b[0] * w, y: b[1] * h, w: b[2] * w } : ownRect(pane);
+  });
   const paneIds = computed(() => {
     const t = tab();
     return t ? layoutPanes(t.layout) : [];
@@ -740,6 +745,9 @@ export function PaneArea(props: { leadingInset?: number; titleBar?: boolean }) {
           );
         }}
       </Each>
+      <If when={searchAnchor() != null}>
+        <FindBar pane={searchPane()!} anchor={searchAnchor()!} area={size()} />
+      </If>
       {/* Made once per drag, then moved: its frame animates between zones.
           The dragged pane lights as the drag starts, and while the pointer
           stays over it. */}

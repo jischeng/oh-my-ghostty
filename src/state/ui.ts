@@ -1,10 +1,11 @@
 // What this window shows besides the server's model: which overlay is
 // open, find state, the terminal refs by pane, and focus bookkeeping.
 
-import { computed, platform, signal, untracked } from "nsh";
+import { computed, linkedSignal, platform, signal, untracked } from "nsh";
 import { focusedWindow, Window, type WindowRef } from "nsh/desktop";
 import type { NexTerminalRef } from "nex-native";
 import { settings } from "./settings";
+import { focusedPaneId } from "../nex/client";
 
 export type Overlay =
   | { kind: "palette"; page?: PalettePage }
@@ -43,9 +44,14 @@ export interface FindState {
   regex: boolean;
   count: number;
   current: number;
+  focusRequest: number;
 }
 
-export const find = signal<FindState | null>(null);
+// A hidden search in a previous tab must never hold the keyboard.
+export const find = linkedSignal<FindState | null>(() => {
+  focusedPaneId();
+  return null;
+});
 
 /** The onboarding is fading out: the panes behind it are in use again. */
 export const onboardingLeaving = signal(false);

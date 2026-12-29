@@ -101,3 +101,47 @@ test("native file clicks open the owning pane at the requested line with no fall
     throw e;
   } finally { app.dispose(); }
 }, 135000);
+
+test("link preferences protect local files and preserve the non-file URL prompt", async () => {
+  for (const linkHandling of ["neverOpen", "askFirst"]) {
+    const app = await open("../../App.tsx", {
+      width: 1100, height: 700, platform: "linux",
+      storage: { "nex.settings.v1": JSON.stringify({
+        onboarded: true, revision: 9, keymap: "default", toolbarLayout: "above", linkHandling,
+      }) },
+    });
+    const hit = async (url: string) => {
+      await app.type("id:pane-terminal", "printf '\\033[2J\\033[H%s\\n' \"" + url + "\"");
+      await app.keyboard.press("enter");
+      await app.wait(400);
+      const head = app.layout("id:pane-title")!;
+      const body = app.layout("id:pane-terminal")!;
+      await app.keyboard.down("ctrl");
+      await app.press("id:pane-title", { position: { x: body.x - head.x + 50, y: body.y - head.y + 13 } });
+      await app.keyboard.up("ctrl");
+      await app.wait(300);
+    };
+    try {
+      await app.waitFor("id:pane-terminal", { timeout: 25000 });
+      await hit("file://$OMG_E2E_ROOT/中文%20file.txt#L9");
+      if (linkHandling === "askFirst") {
+        await app.waitFor("text:Open file?");
+        expect(app.count("id:extension-editor")).toBe(0);
+        await app.press("label:Open");
+        await app.waitFor("id:code-viewer-editor");
+        await app.waitUntil(() => app.texts("id:code-viewer-status-cursor").join("") === "Ln 9, Col 1");
+        await app.keyboard.press("escape");
+        await app.waitUntil(() => app.count("id:extension-editor") === 0);
+      } else {
+        expect(app.count("id:toast")).toBe(0);
+        expect(app.count("id:extension-editor")).toBe(0);
+      }
+      await hit("mailto:test@example.invalid");
+      if (linkHandling === "askFirst") await app.waitFor("text:Open link?");
+      else expect(app.count("id:toast")).toBe(0);
+      expect(app.count("id:extension-editor")).toBe(0);
+    } finally {
+      app.dispose();
+    }
+  }
+}, 75000);

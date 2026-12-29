@@ -91,6 +91,15 @@ impl Nex {
         }
     }
 
+    /// Read only literal aliases and the packaged runtime revision. Never launch SSH.
+    pub async fn ssh_host_catalog() -> Result<JsonValue, String> {
+        #[cfg(unix)]
+        return blocking(|| nex_core::remote::Config::from_env().host_catalog())
+            .await.map_err(|e| e.to_string());
+        #[cfg(not(unix))]
+        Ok(serde_json::json!({ "aliases": [], "status": "unsupported", "revision": null }))
+    }
+
     /// Calls `listener` with each terminal event: `{ type: "bell" |
     /// "notify" | "activity" | "clipboard" | "exited", pane, ... }`.
     pub fn on_event(#[args(event)] listener: Callback<JsonValue>, _cx: &mut ModuleCx) -> Stop {

@@ -15,7 +15,8 @@ const setup = [
   'printf "SECRET=never_include_me\\n" > .env.local',
   'git add retry.ts .env.local',
   'printf "unstaged_only\\n" >> retry.ts',
-  'printf "private_screen\\n"',
+  'printf "\\033[2J\\033[Hprivate_screen\\n"',
+  'git --no-pager diff --cached -- retry.ts',
   'exec /bin/sh',
 ].join("; ");
 
@@ -47,7 +48,10 @@ export function registerGitDraftCases(gtk: boolean) {
     await app.waitFor("id:pane-terminal", { timeout: 15000 });
     if (gtk) {
       await app.wait(450);
-      await app.type("id:pane-terminal", setup);
+      // AppKit synthesizes each scripted keystroke for type(). Send the
+      // multi-command fixture as one real terminal paste instead.
+      await app.drag("id:pane-terminal", { x: 0, y: 0 });
+      await app.paste("id:pane-terminal", { text: setup });
       await app.keyboard.press("enter");
       await app.waitUntil(() => app.texts("id:pane-title").join(" ").includes("draft."), { timeout: 12000 });
     }

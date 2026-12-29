@@ -10,8 +10,9 @@
 import { cleanup, computed, effect, keymap, List, signal, Text, untracked, View, type ListRef } from "nsh";
 import { Nex } from "nex-native";
 import * as A from "../nex/actions";
-import { currentSession, model, paneInfo, sessions } from "../nex/client";
-import type { DirEntry } from "../nex/types";
+import { currentSession, focusedPaneTarget, model, paneInfo, sessions } from "../nex/client";
+import type { PaneTarget } from "../nex/target";
+import { directoryChoices, type DirectoryChoices } from "../nex/directories";
 import { activeTheme, appearance, extraThemes, previewTheme } from "../state/appearance";
 import { bindingsOf, openSettings, paletteCommands, type Command } from "../state/commands";
 import { fuzzyFilter } from "../state/fuzzy";
@@ -57,7 +58,8 @@ export function CommandPalette() {
   });
   const query = signal("");
   const selected = signal(0);
-  const dir = signal<{ path: string; entries: DirEntry[] } | null>(null);
+  type Lookup = { target: PaneTarget; path: string };
+  const dir = signal<{ lookup: Lookup; choices: DirectoryChoices } | null>(null);
 
   // A fresh query for each page; rename pages start with the current name.
   effect(() => {
@@ -70,29 +72,34 @@ export function CommandPalette() {
         query.set(pr?.value ?? "");
       }
       else if (p.kind === "goToDirectory") {
-        query.set(p.insert ? "" : withSlash(shortPath(paneInfo(p.pane)?.cwd ?? "")));
-        loadDir(p.pane, paneInfo(p.pane)?.cwd ?? null);
+        const target = focusedPaneTarget();
+        const cwd = target?.pane === p.pane ? target.cwd : "";
+        query.set(p.insert ? "" : withSlash(target?.location === "Local" ? shortPath(cwd) : cwd));
       } else query.set("");
     });
   });
 
-  async function loadDir(pane: number, path: string | null) {
-    const listing = await A.listDir(pane, path);
-    if (listing) dir.set({ path: listing.path, entries: listing.entries });
-  }
-
-  // Directory pages list the directory the query names, filtered by its
-  // last part.
-  effect(() => {
+  // Only changes to the parent directory need I/O. Keep the exact lookup
+  // object across filtering, and drop late replies even after A → B → A.
+  const lookup = computed<Lookup | null>((last) => {
     const p = page();
-    if (p.kind !== "goToDirectory") return;
+    if (p.kind !== "goToDirectory") return null;
+    const target = focusedPaneTarget();
+    if (!target || target.pane !== p.pane) return null;
     const q = query();
-    const slash = Math.max(q.lastIndexOf("/"), q.lastIndexOf("\\"));
-    const parent = slash >= 0 ? q.slice(0, slash + 1) : "";
-    untracked(() => {
-      const base = parent ? expand(parent) : (paneInfo(p.pane)?.cwd ?? null);
-      const cur = dir()?.path.replace(/\\/g, "/");
-      if (base && norm(base) !== norm(cur ?? "")) loadDir(p.pane, base);
+    const local = target.location === "Local";
+    const slash = local ? Math.max(q.lastIndexOf("/"), q.lastIndexOf("\\")) : q.lastIndexOf("/");
+    const parent = q.slice(0, slash + 1);
+    const path = parent ? (local ? expand(parent) : parent) : target.cwd;
+    return last?.target === target && last.path === path ? last : { target, path };
+  });
+  effect(() => {
+    const request = lookup();
+    if (!request) return;
+    void directoryChoices(request.target, request.path).then((choices) => {
+      if (choices && lookup() === request) dir.set({ lookup: request, choices });
+    }).catch(() => {
+      if (lookup() === request) dir.set(null);
     });
   });
 
@@ -136,7 +143,7 @@ export function CommandPalette() {
         return out;
       }
       case "goToDirectory":
-        return dirRows(p.pane, p.insert, q);
+        return dirRows(p.insert, q);
       case "plugin": {
         // A plugin's rex.ui.pick or rex.ui.input.
         const pr = pluginPrompt();
@@ -261,19 +268,22 @@ export function CommandPalette() {
     return out;
   }
 
-  function dirRows(pane: number, insert: boolean, q: string): Row[] {
-    const d = dir();
-    if (!d) return [];
-    const slash = Math.max(q.lastIndexOf("/"), q.lastIndexOf("\\"));
+  function dirRows(insert: boolean, q: string): Row[] {
+    const loaded = dir();
+    if (!loaded || loaded.lookup !== lookup()) return [];
+    const d = loaded.choices;
+    const local = loaded.lookup.target.location === "Local";
+    const display = (path: string) => local ? shortPath(path) : path;
+    const slash = local ? Math.max(q.lastIndexOf("/"), q.lastIndexOf("\\")) : q.lastIndexOf("/");
     const filter = q.slice(slash + 1);
-    const base = d.path.replace(/\\/g, "/").replace(/\/$/, "");
+    const base = (local ? d.path.replace(/\\/g, "/") : d.path).replace(/\/$/, "");
     const here: Row = {
       key: "here",
       header: "Go to",
-      label: baseNameOf(base) || base,
+      label: baseNameOf(base) || base || "/",
       icon: "folder",
-      detail: shortPath(base),
-      run: () => choosePath(pane, insert, base),
+      detail: display(base || "/"),
+      run: () => choosePath(loaded.lookup, insert, base || "/"),
     };
     const entries = (d.entries ?? []).filter((e) => e.is_dir || insert);
     const filtered = fuzzyFilter(filter, entries, (e) => e.name)
@@ -285,9 +295,9 @@ export function CommandPalette() {
       matches: match.indices,
       icon: (item.is_dir ? "folder" : "file") as "folder" | "file",
       chevron: item.is_dir,
-      run: () => choosePath(pane, insert, `${base}/${item.name}`),
+      run: () => choosePath(loaded.lookup, insert, `${base}/${item.name}`),
       // Tab or → descends.
-      onSelect: item.is_dir ? () => query.set(withSlash(shortPath(`${base}/${item.name}`))) : undefined,
+      onSelect: item.is_dir ? () => query.set(withSlash(display(`${base}/${item.name}`))) : undefined,
     }));
     return filter ? list : [here, ...list];
   }
@@ -322,10 +332,12 @@ export function CommandPalette() {
   });
   cleanup(() => previewTheme.set(null));
 
-  function choosePath(pane: number, insert: boolean, path: string) {
+  function choosePath(request: Lookup, insert: boolean, path: string) {
+    if (lookup() !== request || /[\x00-\x1f\x7f]/.test(path)) return;
+    const { pane, location } = request.target;
     closeOverlay();
-    const native = path.match(/^\/[A-Za-z]:\//) ? path.slice(1) : path;
-    const quoted = quotePath(native);
+    const native = location === "Local" && path.match(/^\/[A-Za-z]:\//) ? path.slice(1) : path;
+    const quoted = location === "Local" ? quotePath(native) : "'" + native.replace(/'/g, "'\\''") + "'";
     // Typed without Enter: the person sees it and decides.
     if (insert) Nex.sendText(pane, quoted);
     else Nex.sendText(pane, `cd ${quoted}`);
@@ -573,10 +585,6 @@ function withSlash(p: string): string {
 function baseNameOf(p: string): string {
   const parts = p.split("/").filter(Boolean);
   return parts[parts.length - 1] ?? p;
-}
-
-function norm(p: string): string {
-  return p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
 import { homedir } from "os";

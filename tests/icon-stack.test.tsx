@@ -26,6 +26,7 @@ function fakePane(id: number, overrides: Partial<PaneInfo> = {}): PaneInfo {
     owner: null,
     last_output_ms: 0,
     at_prompt: true,
+    context: { location: "Local", state: "Ready", generation: "test" },
     ...overrides,
   };
 }

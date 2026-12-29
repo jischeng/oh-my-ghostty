@@ -98,6 +98,7 @@ export function appMenuItems(): Item[] {
         cmd("pane.splitLeft"),
         cmd("pane.splitUp"),
         cmd("pane.splitBestFit"),
+        cmd("pane.splitLocal"),
         sep,
         cmd("window.close"),
         cmd("tab.close"),

@@ -2,9 +2,10 @@
 // owned by Rust and mirrored here as accessors), the session this window
 // shows, and the terminal events.
 
-import { computed, signal } from "nsh";
+import { computed, effect, signal } from "nsh";
 import { Nex } from "nex-native";
 import { share } from "./share";
+import { resolveTarget, type PaneTarget } from "./target";
 import { emptyModel, tabPanes, type Model, type PaneEvent, type PaneInfo, type SessionInfo, type Status, type TabInfo } from "./types";
 
 const modelSource = signal<(() => unknown) | null>(null);
@@ -67,6 +68,12 @@ export function paneInfo(id: number | null | undefined): PaneInfo | undefined {
   return model().panes.find((p) => p.id === id);
 }
 
+/** A focused target is stable across title/output changes. Switching away
+ * and back creates a new target even when both panes have the same cwd. */
+export const focusedPaneTarget = computed<PaneTarget | null>((last) =>
+  resolveTarget(last, paneInfo(focusedPaneId()), status()),
+);
+
 export function sessionOfTab(tabId: number): SessionInfo | undefined {
   return model().sessions.find((s) => s.tabs.some((t) => t.id === tabId));
 }
@@ -95,6 +102,8 @@ let started = false;
 export async function startRex(): Promise<void> {
   if (started) return;
   started = true;
+  // Observe intermediate focus changes while an inspector awaits a reply.
+  effect(() => { focusedPaneTarget(); });
   modelSource.set(await Nex.model());
   statusSource.set(await Nex.status());
   await Nex.onEvent((e) => {

@@ -6,7 +6,7 @@
 
 import { Clipboard, Notifications } from "nsh";
 import { currentSessionId, focusedPaneId, onPaneEvent, paneInfo, tabOfPane } from "../nex/client";
-import type { PaneEvent } from "../nex/types";
+import { sshTarget, type PaneEvent } from "../nex/types";
 import { settings, type StatusKind } from "./settings";
 import { playSound, willPlay } from "./sounds";
 import { showToast } from "./toasts";
@@ -77,8 +77,15 @@ export function startNotifications(showPane: (pane: number) => void) {
         playSound(failed ? "error" : s.commandSound);
         return;
       }
-      case "exited":
+      case "exited": {
+        const p = paneInfo(e.pane);
+        const ssh = sshTarget(p);
+        if (ssh && e.code !== 0 && p?.context.state !== "Ready" && !muted) {
+          showToast({ kind: "error", title: "SSH connection ended",
+            body: "Check SSH access and the installed omgd revision on " + ssh.host + "." }, 8000);
+        }
         return;
+      }
     }
   });
   void showPane;

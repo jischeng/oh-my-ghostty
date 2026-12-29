@@ -11,7 +11,7 @@ import { homedir } from "os";
 import { Nex } from "nex-native";
 import * as A from "../nex/actions";
 import { currentSession, currentSessionId, currentTab, focusedPaneId, model, modelReceived, paneInfo, tabOfPane } from "../nex/client";
-import { layoutPanes, type SplitDirection, type TabInfo } from "../nex/types";
+import { layoutPanes, localDirectory, type SplitDirection, type TabInfo } from "../nex/types";
 import { catalogPlugin, type CatalogPlugin } from "./plugin-catalog";
 import { closeOverlay, openPalette, overlay } from "./ui";
 import { showToast } from "./toasts";
@@ -114,7 +114,7 @@ function watchEvents() {
     const m = model();
     const next = new Map<number, { title: string; cwd: string; program: string; pid: number | null }>();
     for (const p of m.panes) {
-      const now = { title: p.title, cwd: p.cwd, program: p.program, pid: p.pid };
+      const now = { title: p.title, cwd: localDirectory(p) ?? "", program: p.program, pid: p.pid };
       next.set(p.id, now);
       const was = panes.get(p.id);
       if (!was) continue;
@@ -250,7 +250,9 @@ function context() {
     client_id: 1,
     // Rex's ctx.origin: run by a person (a key or the palette), not a script.
     origin: "palette",
-    cwd: paneInfo(pane)?.cwd ?? null,
+    // Existing Lua plugins run their commands locally.
+    cwd: localDirectory(paneInfo(pane)),
+    pane_context: paneInfo(pane)?.context ?? null,
   };
 }
 
@@ -383,7 +385,7 @@ function programStatus(id: number) {
 
 function foreground(id: number) {
   const info = paneInfo(id);
-  return info && { cwd: info.cwd, command: info.program, name: baseName(info.program ?? ""), pid: info.pid };
+  return info && { cwd: localDirectory(info), context: info.context, command: info.program, name: baseName(info.program ?? ""), pid: info.pid };
 }
 
 /** `session.view`: the session's windows and their layers. */
@@ -466,6 +468,9 @@ async function answer(id: number, kind: string, params: any) {
         // Rex's ratio is what the anchor keeps; Nex's share is the new pane's.
         const share = typeof params.ratio === "number" ? Math.min(0.9, Math.max(0.1, 1 - params.ratio)) : null;
         const layout = block(params.layout);
+        if (paneInfo(anchor)?.context.location !== "Local" && typedInput(layout)) {
+          return fail(id, "Cannot inject a startup command into an SSH split");
+        }
         const r = (await Nex.request({ Split: { pane: anchor, direction, share, cwd: layout.options?.cwd ?? null } })) as { Pane?: number };
         if (r?.Pane == null) return fail(id, "could not split the pane");
         if (layout.label) await A.renamePane(r.Pane, String(layout.label));
@@ -597,7 +602,10 @@ async function answer(id: number, kind: string, params: any) {
         const info = paneInfo(pane);
         if (!info || pane == null) return fail(id, "there is no such pane");
         if (params.method === "process") return reply(id, { foreground: foreground(pane) });
-        if (params.method === "pwd") return reply(id, { path: info.cwd, pwd: info.cwd });
+        if (params.method === "pwd") {
+          const cwd = localDirectory(info);
+          return cwd ? reply(id, { path: cwd, pwd: cwd }) : fail(id, "No local working directory");
+        }
         if (params.method === "title") return reply(id, { title: info.title ?? "" });
         if (params.method === "program_status") return reply(id, programStatus(pane));
         if (params.method === "list_dir") {

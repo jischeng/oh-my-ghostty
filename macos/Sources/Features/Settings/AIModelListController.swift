@@ -21,6 +21,9 @@ final class AIModelListController: NSViewController, NSTableViewDataSource, NSTa
     private let strings: SettingsStrings
     private(set) var models: [AIProviderModel] = []
     private var query = ""
+    private lazy var header = columnHeader()
+    private lazy var headerSize = header.heightAnchor.constraint(equalToConstant: 0)
+    private let empty = NSTextField(labelWithString: "")
     /// A model's limits were edited.
     var onChange: ((AIProviderModel) -> Void)?
     var onRemove: ((String) -> Void)?
@@ -45,7 +48,7 @@ final class AIModelListController: NSViewController, NSTableViewDataSource, NSTa
     /// Height for the rows on show, capped so a long list scrolls inside the page.
     var preferredHeight: CGFloat {
         let rows = min(visibleModels.count, Self.maxVisibleRows)
-        guard rows > 0 else { return 0 }
+        guard rows > 0 else { return models.isEmpty ? 0 : Self.rowHeight }
         return CGFloat(rows) * Self.rowHeight + (editable ? Self.headerHeight : 0)
     }
 
@@ -85,19 +88,27 @@ final class AIModelListController: NSViewController, NSTableViewDataSource, NSTa
 
         let root = NSView()
         root.addSubview(scroll)
+        empty.stringValue = strings.t("No matching models. Clear the filter to see all.", "没有匹配的模型。清空筛选可查看全部。")
+        empty.textColor = .secondaryLabelColor
+        empty.setAccessibilityIdentifier("settings.ai.models.no-results")
+        empty.translatesAutoresizingMaskIntoConstraints = false
+        empty.isHidden = true
+        root.addSubview(empty)
         var constraints = [
+            empty.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: SettingsFormStyle.inset),
+            empty.centerYAnchor.constraint(equalTo: root.centerYAnchor),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ]
         if editable {
-            let header = columnHeader()
             root.addSubview(header)
+            header.isHidden = true
             constraints += [
                 header.leadingAnchor.constraint(equalTo: root.leadingAnchor),
                 header.trailingAnchor.constraint(equalTo: root.trailingAnchor),
                 header.topAnchor.constraint(equalTo: root.topAnchor),
-                header.heightAnchor.constraint(equalToConstant: Self.headerHeight),
+                headerSize,
                 scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
             ]
         } else {
@@ -147,6 +158,10 @@ final class AIModelListController: NSViewController, NSTableViewDataSource, NSTa
     func setModels(_ models: [AIProviderModel]) {
         guard models != self.models else { return }
         self.models = models
+        if models.count <= Self.filterThreshold {
+            query = ""
+            filterField.stringValue = ""
+        }
         reload()
     }
 
@@ -163,6 +178,12 @@ final class AIModelListController: NSViewController, NSTableViewDataSource, NSTa
 
     private func reload() {
         _ = view
+        let hasRows = !visibleModels.isEmpty
+        if editable {
+            headerSize.constant = hasRows ? Self.headerHeight : 0
+            header.isHidden = !hasRows
+        }
+        empty.isHidden = hasRows || models.isEmpty
         table.reloadData()
         onHeightChange?(preferredHeight)
     }

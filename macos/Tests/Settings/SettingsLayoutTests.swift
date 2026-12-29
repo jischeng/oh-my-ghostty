@@ -107,7 +107,7 @@ struct SettingsLayoutTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let settings = OhMyGhosttySettings(fileURL: root.appendingPathComponent("settings.json"))
         settings.language = .simplifiedChinese
-        let tabs: [OhMyGhosttySettingsTab] = [.general, .terminal, .controls, .editor, .tabs, .appearance, .keyboard, .git, .advanced]
+        let tabs: [OhMyGhosttySettingsTab] = [.general, .appearance, .notifications, .keyboard, .tabs, .terminal, .quickInput, .controls, .editor, .git, .advanced]
         for language in [OhMyGhosttyLanguage.simplifiedChinese, .english] {
             settings.language = language
             for tab in tabs {
@@ -186,6 +186,80 @@ struct SettingsLayoutTests {
             #expect(abs(pixel.redComponent - expected.redComponent) < 0.005)
             #expect(abs(pixel.greenComponent - expected.greenComponent) < 0.005)
             #expect(abs(pixel.blueComponent - expected.blueComponent) < 0.005)
+        }
+    }
+
+    @Test func searchAndThemeActionsStayReachableAtMinimumSize() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for language in [OhMyGhosttyLanguage.english, .simplifiedChinese] {
+            let suffix = language.rawValue
+            let settings = OhMyGhosttySettings(fileURL: root.appendingPathComponent(suffix + ".json"))
+            settings.language = language
+            let controller = NativeSettingsController(settings: settings, initialSelection: .general)
+            let window = SettingsWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 680),
+                                        styleMask: [.titled, .resizable, .fullSizeContentView],
+                                        backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.contentViewController = controller
+            window.appearance = NSAppearance(named: language == .english ? .aqua : .darkAqua)
+            window.setContentSize(.init(width: 900, height: 680))
+            controller.view.layoutSubtreeIfNeeded()
+            try capture(controller.view, name: "launch-" + suffix)
+            window.setContentSize(.init(width: 760, height: 560))
+
+            func verify(_ identifier: String) throws {
+                controller.view.layoutSubtreeIfNeeded()
+                let control = try #require(descendants(of: NSButton.self, in: controller.view)
+                    .first { $0.accessibilityIdentifier() == identifier })
+                #expect(control.bounds.width > 20 && control.bounds.height > 14)
+                let button = control.convert(control.alignmentRect(forFrame: control.frame), from: control.superview)
+                #expect(!control.isHiddenOrHasHiddenAncestor)
+                #expect(control.visibleRect.insetBy(dx: -1, dy: -1).contains(button),
+                        "\(identifier) visible: \(control.visibleRect), button: \(button)")
+            }
+
+            controller.searchFor("not-a-setting-123456")
+            try verify("settings.search.clear")
+            let sidebar = try #require(descendants(of: NSTableView.self, in: controller.view)
+                .first { $0.accessibilityIdentifier() == "settings.navigation" })
+            #expect(sidebar.visibleRect.contains(sidebar.rect(ofRow: sidebar.numberOfRows - 1)),
+                    "Row height \(sidebar.rowHeight), viewport \(sidebar.enclosingScrollView?.bounds.height ?? 0)")
+            try capture(controller.view, name: "no-settings-" + suffix)
+            controller.searchFor("sidebar width")
+            controller.view.layoutSubtreeIfNeeded()
+            try capture(controller.view, name: "sidebar-search-" + suffix)
+            let matches = try #require(controller.children.compactMap { $0 as? SettingsResultsController }.first)
+            matches.openSelected()
+            controller.view.layoutSubtreeIfNeeded()
+            let heading = try #require(descendants(of: NSTextField.self, in: controller.view)
+                .first { $0.stringValue == controller.strings.layoutSection })
+            #expect(heading.visibleRect.height >= heading.bounds.height - 1 && heading.bounds.height > 0)
+            try capture(controller.view, name: "sidebar-destination-" + suffix)
+            controller.select(.appearance)
+            controller.openThemes(light: language == .english)
+            let gallery = try #require(controller.children.compactMap { $0 as? NativeThemeGallery }.first)
+            try await Task.sleep(for: .milliseconds(80))
+            try verify("settings.theme.apply")
+            try capture(controller.view, name: "browse-themes-" + suffix)
+            let grid = try #require(descendants(of: NSCollectionView.self, in: gallery.view).first)
+            let layout = try #require(grid.collectionViewLayout)
+            let tiles = try (0..<4).map { index in
+                try #require(layout.layoutAttributesForItem(at: IndexPath(item: index, section: 0))).frame
+            }
+            #expect(tiles[0].minY == tiles[2].minY && tiles[3].minY > tiles[0].minY)
+            #expect((7...9).contains(tiles[1].minX - tiles[0].maxX))
+            gallery.searchField.stringValue = "not-a-theme-123456"
+            gallery.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: gallery.searchField))
+            try verify("settings.theme.apply")
+            try capture(controller.view, name: "no-themes-" + suffix)
+            #expect(controller.goBack() && controller.isShowing("appearance"))
+            window.setContentSize(.init(width: 1_200, height: 800))
+            controller.view.layoutSubtreeIfNeeded()
+            let form = try #require(controller.children.compactMap { $0 as? NativeSettingsForm }.first)
+            #expect(controller.view.bounds.width == 1_200)
+            #expect(form.stack.bounds.width == 880)
         }
     }
 

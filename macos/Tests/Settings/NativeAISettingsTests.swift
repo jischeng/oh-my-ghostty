@@ -89,7 +89,7 @@ struct NativeAISettingsTests {
 
             #expect(strings.tabTitle(.agents) == "AI")
             let form = try #require(fixture.controller.children.compactMap { $0 as? NativeSettingsForm }.first)
-            let labels = descendants(view).compactMap { ($0 as? NSTextField)?.stringValue }
+            let labels = descendants(form.view).compactMap { ($0 as? NSTextField)?.stringValue }
             for title in [strings.aiProvidersSection, strings.aiInstalledGroup,
                           strings.terminalCodingAgentsSection, strings.agentHistorySection,
                           strings.aiProviderSummary(fixture.settings.aiProviders[0])] {
@@ -482,6 +482,26 @@ struct NativeAISettingsTests {
         #expect(fixture.settings.aiTitleRoute == nil)
     }
 
+    @Test func filteredModelListExplainsNoMatchesAndNeverHidesTheLastRows() throws {
+        let list = AIModelListController(editable: true, strings: .init(language: .english))
+        let form = NativeSettingsForm()
+        form.section("Service")
+        let height = try #require(form.embed(list.view, height: 0))
+        list.onHeightChange = { height.constant = $0 }
+        let models = (1...10).map { AIProviderModel(id: "model-\($0)") }
+        list.setModels(models)
+        list.filterField.stringValue = "not-in-catalog"
+        list.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: list.filterField))
+        let empty = try find(NSTextField.self, "settings.ai.models.no-results", in: list.view)
+        #expect(!empty.isHidden && height.constant == AIModelListController.rowHeight)
+        list.setModels(Array(models.prefix(2)))
+        #expect(empty.isHidden && list.filterField.stringValue.isEmpty)
+        #expect(list.table.numberOfRows == 2)
+        #expect(height.constant == AIModelListController.headerHeight + 2 * AIModelListController.rowHeight)
+        list.setModels([])
+        #expect(height.constant == 0)
+    }
+
     @Test func commitRoutesAndPromptSheetLiveOnGitPage() throws {
         let fixture = Fixture()
         defer { fixture.close() }
@@ -494,6 +514,7 @@ struct NativeAISettingsTests {
         #expect(table.numberOfRows == 2)
         let agentCell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
         #expect(agentCell.accessibilityLabel() == "Claude Code · sonnet")
+        #expect(agentCell.bounds.width >= table.tableColumns[0].minWidth)
         let apiCell = try #require(table.view(atColumn: 0, row: 1, makeIfNecessary: true))
         #expect(apiCell.accessibilityLabel() == "Work proxy · alpha")
         let apiLabels = descendants(apiCell).compactMap { ($0 as? NSTextField)?.stringValue }

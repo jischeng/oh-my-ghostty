@@ -1095,7 +1095,7 @@ struct OMGShortcutRecorder: NSViewRepresentable {
 
 final class ShortcutRecorderButton: NSButton {
     var onCapture: ((OMGKeyboardShortcut) -> Void)?
-    private var isRecording = false
+    private(set) var isRecording = false
     private var currentStorageValue = OMGKeyboardShortcut.defaultQuickInput.storageValue
 
     override init(frame frameRect: NSRect) {

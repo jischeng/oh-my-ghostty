@@ -31,10 +31,17 @@ final class SettingsSwitch: NSSwitch {
 final class SettingsPopup: NSPopUpButton {
     var change: ((Int) -> Void)?
     /// Choices shown but not selectable, e.g. ones another setting already uses.
-    var disabledIndices: Set<Int> = []
+    var disabledIndices: Set<Int> = [] {
+        didSet {
+            for (index, item) in itemArray.enumerated() {
+                item.isEnabled = !disabledIndices.contains(index)
+            }
+        }
+    }
     init(titles: [String], selected: Int, change: @escaping (Int) -> Void) {
         super.init(frame: .zero, pullsDown: false)
         let choices = NSMenu()
+        choices.autoenablesItems = false
         for title in titles { choices.addItem(withTitle: title, action: nil, keyEquivalent: "") }
         menu = choices
         selectItem(at: selected)
@@ -44,7 +51,10 @@ final class SettingsPopup: NSPopUpButton {
         widthAnchor.constraint(equalToConstant: 200).isActive = true
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    @objc private func changed() { change?(indexOfSelectedItem) }
+    @objc private func changed() {
+        guard indexOfSelectedItem >= 0, !disabledIndices.contains(indexOfSelectedItem) else { return }
+        change?(indexOfSelectedItem)
+    }
 
     /// Open the choices below the control, as wide as it, instead of the stock
     /// pop-up that covers the control and its neighbouring rows.
@@ -166,7 +176,6 @@ final class SettingsSlider: NSStackView {
         slider.target = self
         slider.action = #selector(changed)
         label.stringValue = "\(Int(value * 100))%"
-        slider.widthAnchor.constraint(equalToConstant: 180).isActive = true
         label.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         label.widthAnchor.constraint(equalToConstant: 42).isActive = true
         label.alignment = .right
@@ -174,6 +183,9 @@ final class SettingsSlider: NSStackView {
         addArrangedSubview(label)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func fit(in row: NSView) {
+        slider.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: 0.2, constant: SettingsFormStyle.inset).isActive = true
+    }
     @objc private func changed() {
         slider.doubleValue = (slider.doubleValue / 5).rounded() * 5
         label.stringValue = "\(Int(slider.doubleValue))%"
@@ -222,29 +234,6 @@ final class SettingsNestedScrollView: NSScrollView {
     }
 }
 
-/// Small outlined capsule for status words such as "BETA".
-final class SettingsBadge: NSView {
-    var text = "" { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
-    var emphasized = false { didSet { needsDisplay = true } }
-    private var attributes: [NSAttributedString.Key: Any] {
-        [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .kern: 0.2,
-         .foregroundColor: emphasized ? NSColor.alternateSelectedControlTextColor : NSColor.secondaryLabelColor]
-    }
-    override var intrinsicContentSize: NSSize {
-        let size = (text as NSString).size(withAttributes: attributes)
-        return NSSize(width: ceil(size.width) + 10, height: 15)
-    }
-    override func draw(_ dirtyRect: NSRect) {
-        let color = emphasized ? NSColor.alternateSelectedControlTextColor : NSColor.secondaryLabelColor
-        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
-        color.withAlphaComponent(0.12).setFill()
-        outline.fill()
-        let size = (text as NSString).size(withAttributes: attributes)
-        (text as NSString).draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2),
-                                withAttributes: attributes)
-    }
-}
-
 /// Hosts a navigation row and shows that the whole row is clickable.
 final class SettingsLinkRowView: NSView {
     private var hovering = false { didSet { needsDisplay = true } }
@@ -264,8 +253,23 @@ final class SettingsLinkRowView: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
 
-private enum SettingsFormStyle {
+enum SettingsFormStyle {
     static let inset: CGFloat = 16
+    static let pageInsets = NSEdgeInsets(top: 12, left: 28, bottom: 28, right: 32)
+    static let pageWidth: CGFloat = 880
+
+    @MainActor static func constrainPageWidth(
+        _ page: NSView, in container: NSView, insets: NSEdgeInsets = pageInsets, bleed: CGFloat = 0
+    ) {
+        let fill = page.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: bleed - insets.right)
+        fill.priority = .dragThatCannotResizeWindow
+        NSLayoutConstraint.activate([
+            page.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: insets.left - bleed),
+            page.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: bleed - insets.right),
+            page.widthAnchor.constraint(lessThanOrEqualToConstant: pageWidth + 2 * bleed),
+            fill
+        ])
+    }
 
     @MainActor static func explanation(_ text: String) -> NSTextField {
         let field = NSTextField(wrappingLabelWithString: text)
@@ -317,13 +321,16 @@ final class NativeSettingsForm: NSViewController {
     private(set) var controls: [NSView] = []
     var retained: [AnyObject] = []
     var refreshers: [() -> Void] = []
-    private var anchors: [String: NSView] = [:]
+    private var anchors: [String: (view: NSView, heading: NSTextField)] = [:]
+    private var headings: [NSTextField] = []
+    var sectionTitles: [String] { headings.map(\.stringValue) }
+    private weak var highlighted: NSView?
     private var boxes: [NSBox] = []
     private var palette: OMGThemePalette?
     /// Divider above the most recent `embed`, for callers that hide an empty embed.
     private(set) var embedSeparator: NSView?
 
-    init(contentInsets: NSEdgeInsets = NSEdgeInsets(top: 12, left: 28, bottom: 28, right: 32)) {
+    init(contentInsets: NSEdgeInsets = SettingsFormStyle.pageInsets) {
         self.contentInsets = contentInsets
         super.init(nibName: nil, bundle: nil)
     }
@@ -355,14 +362,9 @@ final class NativeSettingsForm: NSViewController {
         scroll.documentView = document
         view = scroll
         // Fill the window up to a readable width instead of stretching rows on wide windows.
-        let fill = stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -contentInsets.right)
-        fill.priority = .defaultHigh
+        SettingsFormStyle.constrainPageWidth(stack, in: document, insets: contentInsets)
         NSLayoutConstraint.activate([
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: contentInsets.left),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: document.trailingAnchor, constant: -contentInsets.right),
-            fill,
-            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 880),
             stack.topAnchor.constraint(equalTo: document.topAnchor, constant: contentInsets.top),
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -contentInsets.bottom)
         ])
@@ -374,7 +376,8 @@ final class NativeSettingsForm: NSViewController {
         label.font = .systemFont(ofSize: 14, weight: .semibold)
         if let previous = stack.arrangedSubviews.last { stack.setCustomSpacing(24, after: previous) }
         stack.addArrangedSubview(label)
-        anchors[title] = label
+        anchors[title] = (label, label)
+        headings.append(label)
         let box = NSBox()
         box.boxType = .custom
         box.borderWidth = 0
@@ -422,7 +425,7 @@ final class NativeSettingsForm: NSViewController {
 
     @discardableResult
     func row(_ title: String, subtitle: String? = nil, control: NSView, help: String? = nil) -> NativeSettingsRow? {
-        guard let group else { return nil }
+        guard let group, let heading = headings.last else { return nil }
         // Explanations stay visible in the row; a tooltip alone is undiscoverable.
         let subtitle = subtitle ?? help
         rowTitles.append(title)
@@ -469,7 +472,12 @@ final class NativeSettingsForm: NSViewController {
         row.addArrangedSubview(labels)
         row.addArrangedSubview(control)
         group.addArrangedSubview(row)
-        anchors[title] = row
+        if let buttons = control as? NSStackView {
+            for slider in buttons.arrangedSubviews.compactMap({ $0 as? SettingsSlider }) {
+                slider.fit(in: row)
+            }
+        }
+        anchors[title] = (row, heading)
         NSLayoutConstraint.activate([
             row.widthAnchor.constraint(equalTo: group.widthAnchor),
             row.heightAnchor.constraint(greaterThanOrEqualTo: labels.heightAnchor, constant: 24),
@@ -489,6 +497,7 @@ final class NativeSettingsForm: NSViewController {
         let button = SettingsActionButton("", action: action)
         button.isTransparent = true
         button.setAccessibilityLabel(title)
+        if let subtitle { button.setAccessibilityHelp(subtitle) }
         button.translatesAutoresizingMaskIntoConstraints = false
         guard let group else { return nil }
         // Keep the hit target outside NSStackView's arranged layout.
@@ -524,8 +533,27 @@ final class NativeSettingsForm: NSViewController {
 
     func scrollTo(_ title: String) {
         view.layoutSubtreeIfNeeded()
-        guard let anchor = anchors[title] else { return }
-        anchor.scrollToVisible(anchor.bounds)
+        guard let (anchor, heading) = anchors[title], let scroll = view as? NSScrollView,
+              let document = scroll.documentView else { return }
+        let frame = anchor.convert(anchor.bounds, to: document)
+        let height = scroll.contentView.bounds.height
+        let sectionTop = heading.convert(heading.bounds, to: document).minY - contentInsets.top
+        let fitsWithHeading = frame.maxY + contentInsets.bottom <= sectionTop + height
+        let target = fitsWithHeading ? sectionTop : frame.minY - contentInsets.top
+        let top = min(target, document.bounds.height - height)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, top)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        let key = "settings.destination"
+        highlighted?.layer?.removeAnimation(forKey: key)
+        highlighted = anchor
+        guard view.window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        anchor.wantsLayer = true
+        let pulse = CABasicAnimation(keyPath: "backgroundColor")
+        pulse.fromValue = NSColor.controlAccentColor.withAlphaComponent(0.2).cgColor
+        pulse.toValue = NSColor.clear.cgColor
+        pulse.duration = 1.2
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        anchor.layer?.add(pulse, forKey: key)
     }
 
     @discardableResult

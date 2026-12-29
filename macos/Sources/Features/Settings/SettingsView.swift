@@ -9,6 +9,8 @@ enum OhMyGhosttySettingsTab: String, CaseIterable, Identifiable {
     case tabs
     case terminal
     case controls
+    case notifications
+    case quickInput
     case editor
     case keyboard
     case git
@@ -17,10 +19,27 @@ enum OhMyGhosttySettingsTab: String, CaseIterable, Identifiable {
     case agents
     case advanced
 
-    static let navigationOrder: [Self] = [
-        .general, .appearance, .tabs, .terminal, .controls, .editor,
-        .keyboard, .agents, .git, .mobile, .ssh, .advanced
-    ]
+    enum Group: CaseIterable {
+        case application, terminal, tools
+
+        var tabs: [OhMyGhosttySettingsTab] {
+            switch self {
+            case .application: [.general, .appearance, .notifications, .keyboard]
+            case .terminal: [.tabs, .terminal, .quickInput, .controls]
+            case .tools: [.editor, .agents, .git, .ssh, .mobile, .advanced]
+            }
+        }
+
+        func title(_ strings: SettingsStrings) -> String {
+            switch self {
+            case .application: strings.t("Application", "应用")
+            case .terminal: strings.t("Terminal", "终端")
+            case .tools: strings.t("Tools & Connections", "工具与连接")
+            }
+        }
+    }
+
+    static let navigationOrder = Group.allCases.flatMap(\.tabs)
 
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
@@ -31,6 +50,8 @@ enum OhMyGhosttySettingsTab: String, CaseIterable, Identifiable {
         case .tabs: "rectangle.split.3x1"
         case .terminal: "terminal"
         case .controls: "cursorarrow"
+        case .notifications: "bell"
+        case .quickInput: "text.cursor"
         case .editor: "curlybraces.square"
         case .keyboard: "keyboard"
         case .git: "point.3.connected.trianglepath.dotted"
@@ -51,8 +72,9 @@ final class OhMyGhosttySettingsWindowController: NSWindowController {
         initialSelection: OhMyGhosttySettingsTab = .general
     ) {
         let root = NativeSettingsController(settings: settings, initialSelection: initialSelection)
+        let defaultSize = NSSize(width: 900, height: 680)
         let window = SettingsWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 680),
+            contentRect: NSRect(origin: .zero, size: defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -63,13 +85,14 @@ final class OhMyGhosttySettingsWindowController: NSWindowController {
         window.isMovableByWindowBackground = true
         window.isOpaque = true
         window.contentViewController = root
-        window.minSize = NSSize(width: 820, height: 540)
+        window.setContentSize(defaultSize)
         window.contentMinSize = NSSize(width: 760, height: 560)
         window.setFrameAutosaveName("OhMyGhosttySettingsWindow")
         // The autosave restore can carry a frame from before a minimum-size
         // change. Clamp it after restore so every page keeps usable columns.
-        if window.frame.width < 820 || window.frame.height < 540 {
-            window.setContentSize(NSSize(width: 900, height: 680))
+        let restored = window.contentRect(forFrameRect: window.frame)
+        if restored.width < window.contentMinSize.width || restored.height < window.contentMinSize.height {
+            window.setContentSize(defaultSize)
         }
         root.updateChromeInsets()
         super.init(window: window)
@@ -187,11 +210,19 @@ final class OhMyGhosttySettingsWindowController: NSWindowController {
 
 final class SettingsWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.type == .keyDown,
-           event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
-           event.charactersIgnoringModifiers?.lowercased() == "w" {
-            performClose(nil)
+        if event.type == .keyDown, attachedSheet == nil, let recorder = firstResponder as? ShortcutRecorderButton, recorder.isRecording {
+            recorder.keyDown(with: event)
             return true
+        }
+        if event.type == .keyDown, attachedSheet == nil,
+           event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+           let controller = contentViewController as? NativeSettingsController {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "w": performClose(nil); return true
+            case "f": controller.focusSearch(); return true
+            case "[": if controller.goBack() { return true }
+            default: break
+            }
         }
         return super.performKeyEquivalent(with: event)
     }

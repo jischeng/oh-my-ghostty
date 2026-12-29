@@ -37,6 +37,8 @@ struct GitCommitAIRoutesTable: NSViewRepresentable {
         table.setAccessibilityIdentifier("git.commit-ai.routes")
 
         let column = NSTableColumn(identifier: .init("route"))
+        column.minWidth = 280
+        column.width = column.minWidth
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
         table.dataSource = coordinator

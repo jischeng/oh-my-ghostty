@@ -21,9 +21,11 @@ struct CoreSetting: Identifiable, Sendable {
 
         var tab: OhMyGhosttySettingsTab {
             switch self {
-            case .lifecycle, .notifications: .general
+            case .lifecycle: .general
+            case .notifications: .notifications
             case .shell: .terminal
-            case .selection, .clipboard, .mouse, .keyboard: .controls
+            case .selection, .clipboard, .mouse: .controls
+            case .keyboard: .keyboard
             case .cursor: .appearance
             }
         }

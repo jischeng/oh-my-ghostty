@@ -197,8 +197,10 @@ struct NativeSettingsTests {
         let registry = SSHHostRegistry(defaults: defaults, live: { [] })
         let agents = AgentIntegrationManager(defaults: defaults, connectionTargets: { [] }, registry: registry)
         let controller = NativeSettingsController(settings: settings, initialSelection: .general, registry: registry, agents: agents)
-        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 680),
-                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let window = SettingsWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 680),
+                                    styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         window.title = "OMG Native Settings Test"
         window.isReleasedWhenClosed = false
         window.contentViewController = controller
@@ -217,8 +219,12 @@ struct NativeSettingsTests {
             .first { $0.accessibilityIdentifier() == "settings.navigation" })
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
-            for tab in [OhMyGhosttySettingsTab.ssh, .appearance] {
-                let row = try #require(OhMyGhosttySettingsTab.navigationOrder.firstIndex(of: tab))
+            for tab in [OhMyGhosttySettingsTab.ssh, .appearance, .appearance] {
+                if controller.isShowing(tab.rawValue) && tab == .appearance {
+                    controller.openThemes(light: true)
+                    try #require(controller.isShowing("themes"))
+                }
+                let row = try #require(SettingsSidebarItem.items.firstIndex(of: .page(tab)))
                 window.makeKeyAndOrderFront(nil)
                 try await waitForAppKit { NSApp.isActive && window.isKeyWindow }
                 table.scrollRowToVisible(row)
@@ -234,10 +240,42 @@ struct NativeSettingsTests {
                 NSApp.sendEvent(try event(.leftMouseDown))
                 try await Task.sleep(for: .milliseconds(150))
                 #expect(controller.selection == tab)
+                #expect(controller.isShowing(tab.rawValue))
                 window.displayIfNeeded()
                 try capture(controller.view, name: "\(tab.rawValue)-\(appearance.rawValue)-foreground")
             }
+            try await exerciseSearchKeys(controller, in: window)
         }
+    }
+
+    private func exerciseSearchKeys(_ controller: NativeSettingsController, in window: SettingsWindow) async throws {
+        func send(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+                NSApp.sendEvent(event)
+            }
+        }
+        try send("f", 3, .command)
+        let field = controller.searchField
+        try #require(field.currentEditor() != nil)
+        for (character, code) in [("i", 34), ("n", 45), ("b", 11), ("o", 31), ("x", 7)] {
+            try send(character, UInt16(code))
+        }
+        try await waitForAppKit { controller.isShowing("search") && field.stringValue == "inbox" }
+        let matches = try #require(controller.children.compactMap { $0 as? SettingsResultsController }.first)
+        let table = try #require(descendants(matches.view).compactMap { $0 as? NSTableView }.first)
+        try send("\u{f701}", 125, [.function, .numericPad])
+        #expect(table.selectedRow == 1)
+        try send("\r", 36)
+        try await waitForAppKit { controller.isShowing("tabs") }
+        try send("[", 33, .command)
+        try await waitForAppKit { controller.isShowing("search") }
+        #expect(field.stringValue == "inbox" && table.selectedRow == 1)
+        try send("\u{1b}", 53)
+        try await waitForAppKit { controller.isShowing("appearance") }
+        #expect(field.stringValue.isEmpty)
     }
 
     @Test func nativeEditorShortcutsAndGitActionsPreserveSettings() async throws {
@@ -342,7 +380,7 @@ struct NativeSettingsTests {
             #expect(hosting.isEmpty, "\(hosting)")
             let table = try #require(descendants(controller.view).compactMap { $0 as? NSTableView }
                 .first { $0.accessibilityIdentifier() == "settings.navigation" })
-            #expect(table.numberOfRows == OhMyGhosttySettingsTab.allCases.count)
+            #expect(table.numberOfRows == OhMyGhosttySettingsTab.allCases.count + OhMyGhosttySettingsTab.Group.allCases.count)
             #expect(controller.selection == tab)
             for row in 0..<table.numberOfRows {
                 let cell = try #require(table.view(atColumn: 0, row: row, makeIfNecessary: true))
@@ -388,8 +426,8 @@ struct NativeSettingsTests {
         #expect(settings.quitWithoutConfirmation == !before)
         controller.searchFor("剪贴板")
         #expect(controller.isShowing("search"))
-        let result = try #require(controller.children.compactMap { $0 as? NativeSettingsForm }.first)
-        #expect(!result.rowTitles.isEmpty)
+        let result = try #require(controller.children.compactMap { $0 as? SettingsResultsController }.first)
+        #expect(!result.results.isEmpty)
         let clipboard = try #require(SettingsSearchCatalog.entries(strings: .init(language: .simplifiedChinese)).first { $0.id == "core:clipboard" })
         controller.navigate(to: clipboard)
         let destination = try #require(controller.children.compactMap { $0 as? NativeSettingsForm }.first)
@@ -523,7 +561,7 @@ struct NativeSettingsTests {
         let url = root.appendingPathComponent("settings.json")
         let settings = OhMyGhosttySettings(fileURL: url)
         settings.language = .english
-        let controller = NativeSettingsController(settings: settings, initialSelection: .controls)
+        let controller = NativeSettingsController(settings: settings, initialSelection: .quickInput)
         _ = controller.view
         let form = try #require(controller.children.compactMap { $0 as? NativeSettingsForm }.first)
         let strings = SettingsStrings(language: .english)
@@ -556,6 +594,7 @@ struct NativeSettingsTests {
         let window = try #require(windowController.window)
         #expect(window.styleMask.contains(.fullSizeContentView))
         #expect(window.titleVisibility == .hidden)
+        #expect(window.contentMinSize == NSSize(width: 760, height: 560))
         let rootController = try #require(window.contentViewController as? NativeSettingsController)
         #expect(rootController.selection == .general)
         rootController.view.layoutSubtreeIfNeeded()

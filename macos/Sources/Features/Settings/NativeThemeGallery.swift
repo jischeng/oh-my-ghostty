@@ -124,6 +124,7 @@ private final class SettingsThemeItem: NSCollectionViewItem {
     func configure(name: String, sample: SettingsThemeSample?) {
         _ = view
         self.name.stringValue = name
+        view.toolTip = name
         preview.sample = sample
         view.setAccessibilityLabel(name)
         updateBorder()
@@ -143,24 +144,28 @@ final class NativeThemeGallery: NSViewController, NSCollectionViewDataSource, NS
     private var cache: [String: SettingsThemeSample] = [:]
     private let collection = NSCollectionView()
     private let search = NSSearchField()
+    var searchField: NSSearchField { search }
+    private let opensLight: Bool
+    private let empty = NSStackView()
+    private let reset = SettingsActionButton("") {}
     private let scope = NSSegmentedControl()
     private let preview = SettingsTerminalPreview()
     private let caption = NSTextField(labelWithString: "")
     private let apply = SettingsActionButton("") {}
     private var token: AnyCancellable?
     private(set) var previewedTheme: String?
-    /// Room for three full rows plus a partial fourth, so the grid reads as scrollable.
-    static let height: CGFloat = 600
     var strings: SettingsStrings { .init(language: settings.language) }
 
-    init(settings: OhMyGhosttySettings) {
+    init(settings: OhMyGhosttySettings, light: Bool? = nil) {
         self.settings = settings
+        self.opensLight = light ?? (settings.windowThemeOverride == .light)
         let available = GhosttyThemeCatalog.availableThemes()
+        let known = Set(available)
         let featured = [settings.darkThemeOverride, settings.lightThemeOverride,
                         "Atom One Dark", "Nord", "Dracula", "Solarized Dark",
                         "Solarized Light", "GitHub Light"].compactMap { $0 }
         var seen = Set<String>()
-        names = (featured + available).filter { available.contains($0) && seen.insert($0).inserted }
+        names = (featured + available).filter { known.contains($0) && seen.insert($0).inserted }
         super.init(nibName: nil, bundle: nil)
         filtered = names
     }
@@ -170,29 +175,38 @@ final class NativeThemeGallery: NSViewController, NSCollectionViewDataSource, NS
         scope.segmentCount = 2
         scope.setLabel(strings.t("Light theme", "浅色主题"), forSegment: 0)
         scope.setLabel(strings.t("Dark theme", "深色主题"), forSegment: 1)
-        scope.selectedSegment = settings.windowThemeOverride == .light ? 0 : 1
+        scope.selectedSegment = opensLight ? 0 : 1
+        scope.setAccessibilityLabel(strings.terminalThemeSection)
         scope.target = self
         scope.action = #selector(changeScope)
         search.placeholderString = strings.t("Find a theme", "搜索主题")
+        search.setAccessibilityIdentifier("settings.theme.search")
+        search.setAccessibilityLabel(search.placeholderString)
         search.delegate = self
         search.sendsSearchStringImmediately = true
         let header = NSStackView(views: [scope, NSView(), search])
-        let layout = NSCollectionViewFlowLayout()
-        layout.itemSize = .init(width: 130, height: 88)
-        layout.minimumInteritemSpacing = 8
-        layout.minimumLineSpacing = 8
-        collection.collectionViewLayout = layout
+        collection.collectionViewLayout = NSCollectionViewCompositionalLayout { _, environment in
+            let gap: CGFloat = 8
+            let width = environment.container.effectiveContentSize.width
+            let columns = max(1, Int((width + gap) / (130 + gap)))
+            let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(90))
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: size, subitem: NSCollectionLayoutItem(layoutSize: size), count: columns)
+            group.interItemSpacing = .fixed(gap)
+            let section = NSCollectionLayoutSection(group: group)
+            section.interGroupSpacing = 10
+            return section
+        }
         collection.isSelectable = true
         collection.backgroundColors = [.clear]
         collection.dataSource = self
         collection.delegate = self
         collection.register(SettingsThemeItem.self, forItemWithIdentifier: .init("theme"))
         collection.setAccessibilityIdentifier("settings.theme.gallery")
-        let doubleClick = NSClickGestureRecognizer(target: self, action: #selector(applyDoubleClicked))
+        let doubleClick = NSClickGestureRecognizer(target: self, action: #selector(applyDoubleClicked(_:)))
         doubleClick.numberOfClicksRequired = 2
         doubleClick.delaysPrimaryMouseButtonEvents = false
         collection.addGestureRecognizer(doubleClick)
-        let scroll = SettingsNestedScrollView()
+        let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.documentView = collection
         scroll.hasVerticalScroller = true
@@ -203,11 +217,14 @@ final class NativeThemeGallery: NSViewController, NSCollectionViewDataSource, NS
         apply.invoke = { [weak self] in self?.applyPreview() }
         caption.font = .systemFont(ofSize: 12)
         caption.lineBreakMode = .byTruncatingMiddle
-        let reset = SettingsActionButton(strings.t("Default", "默认")) { [weak self] in
+        reset.title = strings.t("Use Default", "恢复默认")
+        reset.invoke = { [weak self] in
             guard let self else { return }
             if self.scope.selectedSegment == 0 { self.settings.lightThemeOverride = nil } else { self.settings.darkThemeOverride = nil }
-            self.changeScope()
+            self.search.stringValue = ""
+            self.filterThemes()
         }
+        caption.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let footer = NSStackView(views: [caption, NSView(), reset, apply])
         let stack = NSStackView(views: [header, scroll, preview, footer])
         stack.orientation = .vertical
@@ -215,15 +232,28 @@ final class NativeThemeGallery: NSViewController, NSCollectionViewDataSource, NS
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
+        empty.orientation = .vertical
+        empty.alignment = .centerX
+        empty.spacing = 12
+        empty.addArrangedSubview(NSTextField(labelWithString: strings.t("No matching themes", "没有找到匹配的主题")))
+        empty.addArrangedSubview(SettingsActionButton(strings.clearSettingsSearch) { [weak self] in
+            self?.search.stringValue = ""
+            self?.filterThemes()
+        })
+        empty.isHidden = true
+        empty.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(empty)
+        let insets = SettingsFormStyle.pageInsets
+        SettingsFormStyle.constrainPageWidth(stack, in: view)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 14),
-            stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14),
+            empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+            empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+            stack.topAnchor.constraint(equalTo: view.topAnchor, constant: insets.top),
+            stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -insets.bottom),
             header.widthAnchor.constraint(equalTo: stack.widthAnchor),
             search.widthAnchor.constraint(equalToConstant: 180),
             scroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            scroll.heightAnchor.constraint(equalToConstant: 316),
+            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 120),
             preview.widthAnchor.constraint(equalTo: stack.widthAnchor),
             preview.heightAnchor.constraint(equalToConstant: 160),
             footer.widthAnchor.constraint(equalTo: stack.widthAnchor)
@@ -244,16 +274,30 @@ final class NativeThemeGallery: NSViewController, NSCollectionViewDataSource, NS
         previewTheme(filtered[index])
     }
     func controlTextDidChange(_ obj: Notification) {
+        guard (search.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
+        filterThemes()
+    }
+    private func filterThemes() {
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         filtered = names.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
         collection.reloadData()
+        empty.isHidden = !filtered.isEmpty
+        selectTheme(query.isEmpty ? currentTheme : filtered.first)
+    }
+    private var currentTheme: String? {
+        scope.selectedSegment == 0 ? settings.lightThemeOverride : settings.darkThemeOverride
     }
     @objc private func changeScope() {
-        let name = scope.selectedSegment == 0 ? settings.lightThemeOverride : settings.darkThemeOverride
+        selectTheme(currentTheme.flatMap { filtered.contains($0) ? $0 : nil } ??
+                    (search.stringValue.isEmpty ? nil : filtered.first))
+    }
+    private func selectTheme(_ name: String?) {
         previewedTheme = name
         collection.selectionIndexPaths = name.flatMap { filtered.firstIndex(of: $0) }.map { [.init(item: $0, section: 0)] } ?? []
         if let index = collection.selectionIndexPaths.first {
             collection.scrollToItems(at: [index], scrollPosition: .top)
+        } else {
+            collection.scroll(.zero)
         }
         refreshPreview()
     }
@@ -261,9 +305,14 @@ final class NativeThemeGallery: NSViewController, NSCollectionViewDataSource, NS
         previewedTheme = name
         refreshPreview()
     }
-    @objc private func applyDoubleClicked() { applyPreview() }
+    @objc private func applyDoubleClicked(_ recognizer: NSClickGestureRecognizer) {
+        guard let path = collection.indexPathForItem(at: recognizer.location(in: collection)),
+              filtered.indices.contains(path.item) else { return }
+        previewTheme(filtered[path.item])
+        applyPreview()
+    }
     func applyPreview() {
-        guard let name = previewedTheme, sample(name) != nil else { return }
+        guard let name = previewedTheme, filtered.contains(name), sample(name) != nil else { return }
         if scope.selectedSegment == 0 { settings.lightThemeOverride = name } else { settings.darkThemeOverride = name }
         refreshPreview()
     }
@@ -274,16 +323,17 @@ final class NativeThemeGallery: NSViewController, NSCollectionViewDataSource, NS
         return value
     }
     private func refreshPreview() {
-        let current = scope.selectedSegment == 0 ? settings.lightThemeOverride : settings.darkThemeOverride
-        preview.sample = previewedTheme.flatMap(sample) ??
+        let current = currentTheme
+        reset.isEnabled = current != nil
+        preview.sample = (previewedTheme ?? current).flatMap(sample) ??
             SettingsThemeSample(config: (NSApp.delegate as? AppDelegate)?.ghostty.inheritedConfig.config)
         preview.font = settings.fontFamilyOverride.flatMap { NSFont(name: $0, size: settings.fontSizeOverride ?? 13) } ??
             .monospacedSystemFont(ofSize: settings.fontSizeOverride ?? 13, weight: .regular)
         preview.opacity = settings.backgroundOpacityOverride ?? 1
         preview.cursorStyle = settings.cursorStyleOverride ?? .block
-        caption.stringValue = (previewedTheme ?? strings.t("Terminal default", "终端默认")) +
-            (previewedTheme == current ? strings.t(" · Current", " · 当前使用")
-                : strings.t(" · Preview — double-click or Use theme to apply", " · 预览中，双击或点“使用此主题”应用"))
+        let name = previewedTheme ?? current ?? strings.t("Terminal default", "终端默认")
+        caption.stringValue = name + (previewedTheme == nil || previewedTheme == current
+            ? strings.t(" · Current", " · 当前使用") : strings.t(" · Preview", " · 预览中"))
         apply.isEnabled = previewedTheme != nil && previewedTheme != current && previewedTheme.flatMap(sample) != nil
         // A pending preview is the page's one primary action.
         apply.bezelColor = apply.isEnabled ? .controlAccentColor : nil

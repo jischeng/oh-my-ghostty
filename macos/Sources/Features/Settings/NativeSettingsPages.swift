@@ -6,6 +6,8 @@ extension NativeSettingsController {
     func build(_ tab: OhMyGhosttySettingsTab, into form: NativeSettingsForm) {
         switch tab {
         case .general: general(form)
+        case .notifications: notifications(form)
+        case .quickInput: quickInput(form)
         case .appearance: appearance(form)
         case .tabs: tabsPage(form)
         case .terminal: terminal(form)
@@ -56,25 +58,31 @@ extension NativeSettingsController {
     }
 
     private func general(_ form: NativeSettingsForm) {
+        form.section(strings.languageSection)
+        segments(form, strings.languageLabel, \.language, [
+            (.system, strings.languageSystem), (.english, "English"), (.simplifiedChinese, "简体中文")
+        ])
+        startupOptions(form)
+        form.link(strings.quitRetention, subtitle: text(
+            "Choose which local and SSH sessions keep running.", "选择哪些本地和 SSH 会话在退出后继续运行。"
+        )) { [weak self] in
+            guard let self else { return }
+            self.openSection(.terminal, anchor: self.strings.quitRetention)
+        }
         form.section(CoreSetting.Group.lifecycle.title(strings))
-        picker(
-            form,
-            strings.languageLabel,
-            \.language,
-            [(.system, strings.languageSystem), (.english, "English"), (.simplifiedChinese, "简体中文")]
-        )
+        for field in CoreSetting.all where field.group == .lifecycle { core(field.key, in: form) }
         toggle(form, strings.quitWithoutConfirmationLabel, \.quitWithoutConfirmation, help: strings.quitWithoutConfirmationCaption)
-        for field in CoreSetting.all where field.group == .lifecycle {
-            core(field.key, in: form)
-        }
+    }
 
-        form.section(strings.notificationsSection)
+    private func notifications(_ form: NativeSettingsForm) {
+        form.section(text("System Permissions", "系统权限"))
         addSystemNotificationPermissionRow(to: form)
-        for field in CoreSetting.all where field.group == .notifications {
-            core(field.key, in: form)
-        }
+        form.section(strings.notificationTasks)
         toggle(form, strings.notifyTaskCompleteLabel, \.notifyTaskComplete)
         toggle(form, strings.notifyAttentionLabel, \.notifyAttention)
+        toggle(form, strings.notificationAgentStatusIconLabel, \.notificationAgentStatusIcon)
+
+        form.section(strings.notificationDelivery)
         toggle(form, strings.notificationSoundLabel, \.notificationSound)
         let tones = AgentNotificationSoundTone.allCases
         let tonePopup = SettingsPopup(
@@ -87,10 +95,12 @@ extension NativeSettingsController {
             AgentActivityNotification.previewSound(tone)
         }
         tonePopup.isEnabled = settings.notificationSound
-        form.row(strings.notificationSoundToneLabel, control: tonePopup)
+        let muted = text("Turn on Play Sound to choose a tone.", "开启“播放提示音”后可选择音色。")
+        let toneRow = form.row(strings.notificationSoundToneLabel, subtitle: settings.notificationSound ? "" : muted, control: tonePopup)
         let syncToneControl = { [weak settings, weak tonePopup] in
             guard let settings, let tonePopup else { return }
             tonePopup.isEnabled = settings.notificationSound
+            toneRow?.setSubtitle(settings.notificationSound ? "" : muted)
             tonePopup.selectItem(at: tones.firstIndex(of: settings.notificationSoundTone) ?? 0)
         }
         form.refreshers.append(syncToneControl)
@@ -100,13 +110,15 @@ extension NativeSettingsController {
                 .sink { _ in syncToneControl() }
         )
         toggle(form, strings.notificationDockBounceLabel, \.notificationDockBounce)
-        toggle(form, strings.notificationAgentStatusIconLabel, \.notificationAgentStatusIcon)
+        core(.notifications, in: form)
     }
 
     private func addSystemNotificationPermissionRow(to form: NativeSettingsForm) {
         let copy = strings
         let statusLabel = NSTextField(wrappingLabelWithString: copy.systemNotificationStatusNotRequested)
-        statusLabel.font = .systemFont(ofSize: 11)
+        statusLabel.font = .systemFont(ofSize: 12)
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        statusLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         statusLabel.textColor = .secondaryLabelColor
 
         let requestButton = SettingsActionButton(copy.systemNotificationRequestButton) {}
@@ -115,26 +127,28 @@ extension NativeSettingsController {
             OMGSystemNotifications.openSystemNotificationSettings()
         }
 
-        let applyStatus: @MainActor (UNAuthorizationStatus, String?) -> Void = { [weak statusLabel, weak requestButton] status, feedback in
+        testButton.isHidden = true
+        openSettingsButton.isHidden = true
+        let applyStatus: @MainActor (UNAuthorizationStatus, String?) -> Void = { [weak statusLabel, weak requestButton, weak testButton, weak openSettingsButton] status, feedback in
+            let allowed = status == .authorized || status == .provisional
+            requestButton?.isHidden = allowed || status == .denied
+            testButton?.isHidden = !allowed
+            openSettingsButton?.isHidden = !allowed && status != .denied
             let statusText: String
             let color: NSColor
             switch status {
             case .authorized, .provisional:
                 statusText = copy.systemNotificationStatusAllowed
                 color = .systemGreen
-                requestButton?.isHidden = true
             case .denied:
                 statusText = copy.systemNotificationStatusDenied
                 color = .systemOrange
-                requestButton?.isHidden = true
             case .notDetermined:
                 statusText = copy.systemNotificationStatusNotRequested
                 color = .secondaryLabelColor
-                requestButton?.isHidden = false
             @unknown default:
                 statusText = copy.systemNotificationStatusNotRequested
                 color = .secondaryLabelColor
-                requestButton?.isHidden = false
             }
             if let feedback, !feedback.isEmpty {
                 statusLabel?.stringValue = "\(statusText) · \(feedback)"
@@ -181,12 +195,11 @@ extension NativeSettingsController {
 
         let controls = NSStackView(views: [requestButton, testButton, openSettingsButton])
         controls.orientation = .horizontal
-        controls.spacing = 6
+        controls.spacing = 8
         if let row = form.row(copy.systemNotificationPermissionLabel, control: controls) {
             row.labels.addArrangedSubview(statusLabel)
             statusLabel.widthAnchor.constraint(equalTo: row.labels.widthAnchor).isActive = true
         }
-        form.refreshers.append { refreshStatus(nil) }
         form.retained.append(
             NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
                 .receive(on: RunLoop.main)
@@ -197,21 +210,24 @@ extension NativeSettingsController {
 
     private func tabsPage(_ form: NativeSettingsForm) {
         form.section(strings.layoutSection)
-        picker(
+        segments(
             form,
             strings.tabLayoutLabel,
             \.tabLayout,
             [(.vertical, strings.verticalOption), (.horizontal, strings.horizontalOption)]
         )
-        picker(
+        segments(
             form,
             strings.sidebarViewModeLabel,
             \.tabSidebarViewMode,
             GhosttyTabSidebarViewMode.allCases.map { ($0, strings.sidebarViewModeTitle($0)) }
         )
         toggle(form, strings.showSidebarLabel, \.sidebarVisible)
-        number(form, strings.sidebarWidthLabel, \.defaultSidebarWidth, range: 176...480)
-        toggle(form, strings.rememberSidebarWidthLabel, \.rememberSidebarWidth)
+        number(form, strings.sidebarWidthLabel, \.defaultSidebarWidth, range: 176...480,
+               help: text("All workspaces in a window share one width. A manual resize takes priority.",
+                          "同一窗口内的工作区共用宽度。手动调整后，该窗口优先使用调整后的宽度。"))
+        toggle(form, strings.rememberSidebarWidthLabel, \.rememberSidebarWidth,
+               help: text("Restore the last width when reopening the window.", "下次打开窗口时沿用上次调整的宽度。"))
 
         form.section(strings.organizationSection)
         picker(form, strings.groupingLabel, \.groupingMode, GhosttyTabGroupingMode.allCases.map { ($0, strings.groupingTitle($0)) })
@@ -226,32 +242,73 @@ extension NativeSettingsController {
         picker(form, strings.inboxContinueMinutesLabel, \.tabInboxContinueMinutes,
                OhMyGhosttySettings.inboxContinueMinuteOptions.map { ($0, strings.inboxContinueMinutesTitle($0)) })
 
-        aiTitleSection(form)
-
         form.section(strings.tabsDisplaySection)
-        picker(form, strings.rowDensityLabel, \.tabRowDensity, OhMyGhosttyTabRowDensity.allCases.map { ($0, strings.densityTitle($0)) })
+        segments(form, strings.rowDensityLabel, \.tabRowDensity, OhMyGhosttyTabRowDensity.allCases.map { ($0, strings.densityTitle($0)) })
         number(form, strings.tabIconSizeLabel, \.tabIconSize, range: 12...20)
         toggle(form, strings.showShortcutLabelsLabel, \.showShortcutLabels)
+        aiTitleSection(form)
+        form.section(text("Reset", "重置"))
         form.row(strings.resetTabsButton, control: SettingsActionButton(text("Reset", "重置")) { [weak self] in
             self?.settings.resetTabs(); self?.select(.tabs)
         })
     }
 
     private func terminal(_ form: NativeSettingsForm) {
-        form.section(strings.sessionRecoverySection)
-        picker(form, strings.startupModeLabel, \.startupMode, OMGStartupMode.allCases.map { ($0, strings.startupModeTitle($0)) })
+        form.section(strings.newSessionInheritanceSection)
+        let choices = NewSessionInheritance.allCases.map { ($0, strings.newSessionInheritanceTitle($0)) }
+        let tabRow = picker(form, strings.newTabInheritanceLabel, \.newTabInheritance, choices)
+        let splitRow = picker(form, strings.newSplitInheritanceLabel, \.newSplitInheritance, choices)
+        let warning = strings.newSessionInheritanceResumeWarning
+        let refreshInheritance = { [weak settings] in
+            guard let settings else { return }
+            tabRow?.setSubtitle(settings.newTabInheritance == .agentResume ? warning : "")
+            splitRow?.setSubtitle(settings.newSplitInheritance == .agentResume ? warning : "")
+        }
+        form.refreshers.append(refreshInheritance)
+        refreshInheritance()
+        form.note(strings.newSessionInheritanceCaption)
 
-        form.section(strings.newSessionInheritanceSection, caption: strings.newSessionInheritanceCaption)
-        picker(form, strings.newTabInheritanceLabel, \.newTabInheritance,
-               NewSessionInheritance.allCases.map { ($0, strings.newSessionInheritanceTitle($0)) })
-        picker(form, strings.newSplitInheritanceLabel, \.newSplitInheritance,
-               NewSessionInheritance.allCases.map { ($0, strings.newSessionInheritanceTitle($0)) })
-        form.note(strings.newSessionInheritanceResumeWarning)
+        form.section(strings.runtimeTitle)
+        toggle(form, strings.localRuntimeLabel, \.localRuntimeEnabled,
+               help: text("Keeps up to 4 MiB of history. Turn off for native PTYs. Only affects new terminals.",
+                          "最多保留 4 MiB 滚屏记录。关闭后使用原生 PTY，仅影响新终端。"))
+        toggle(form, strings.quickTerminalRuntimeLabel, \.quickTerminalRuntimeEnabled,
+               help: strings.runtimeQuickTerminalCaption)
 
-        form.section(strings.runtimeTitle, caption: strings.runtimeKeepOnQuitCaption)
+        form.section(strings.quitRetention)
+        toggle(form, strings.runtimeKeepLocalOnQuit, \.keepLocalSessionsOnQuit)
+        toggle(form, strings.runtimeKeepSSHOnQuit, \.keepSSHSessionsOnQuit)
+        form.note(strings.runtimeKeepOnQuitCaption)
+        form.link(strings.startupModeLabel, subtitle: strings.startupModeTitle(settings.startupMode)) { [weak self] in
+            guard let self else { return }
+            self.openSection(.general, anchor: self.strings.startupModeLabel)
+        }
+
+        form.section(strings.sessionLifetime)
+        number(form, strings.detachedHoursLabel, \.runtimeDetachedHours, range: 0...8760,
+               help: text("Applies to new sessions. Set to 0 to remove this time limit.", "仅对新会话生效。设为 0 可取消这项时限。"))
+        number(form, strings.closeUndoLabel, \.closeUndoRetentionMinutes, range: 0...1440,
+               help: text("Within this time, Undo reconnects the same session. Later it opens a new terminal in that folder. 0 closes immediately.",
+                          "期限内撤销可接回原会话，超时后只在原目录打开新终端。设为 0 时立即关闭。"))
+        let formatter = ISO8601DateFormatter()
+        let date = SettingsDatePicker(value: formatter.date(from: settings.runtimeExpiration) ?? Date().addingTimeInterval(86_400)) { [weak settings] in
+            settings?.runtimeExpiration = formatter.string(from: $0)
+        }
+        date.isEnabled = !settings.runtimeExpiration.isEmpty
+        let enabled = SettingsSwitch(value: date.isEnabled) { [weak settings, weak date] value in
+            date?.isEnabled = value
+            settings?.runtimeExpiration = value ? formatter.string(from: date?.dateValue ?? Date()) : ""
+        }
+        form.row(strings.expirationLabel, control: NSStackView(views: [enabled, date]))
+        toggle(form, strings.runtimeCloseOnDone, \.runtimeCloseOnAgentDone,
+               help: strings.runtimeCloseOnDoneCaption)
+        number(form, strings.runtimeDoneGrace, \.runtimeDoneGraceSeconds, range: 1...86400,
+               enabledBy: \.runtimeCloseOnAgentDone)
+
+        form.section(strings.runtimeActions)
         form.row(text("Local and SSH sessions", "本地与 SSH 会话"),
                  control: SettingsActionButton(text("View all sessions…", "查看所有会话…")) { SessionRuntimeOverview.show() },
-                 help: "omg +sessions list · omg +sessions close --all --yes")
+                 help: text("View, reconnect or close a running session.", "查看、重新连接或关闭运行中的会话。"))
         form.row(strings.runtimeLocalOpen, control: SettingsActionButton(text("Open…", "打开…")) { [weak self] in
             guard let self, let window = self.view.window else { return }
             let panel = NSOpenPanel()
@@ -273,31 +330,6 @@ extension NativeSettingsController {
         }
         form.retained.append(pendingToken)
 
-        toggle(form, text("Use background sessions for new terminals", "新终端使用后台会话"), \.localRuntimeEnabled,
-               help: strings.runtimeLocalRuntimeCaption)
-        toggle(form, text("Persist Quick Terminal in background session", "快捷终端启用持久化后台会话"), \.quickTerminalRuntimeEnabled,
-               help: strings.runtimeQuickTerminalCaption)
-        toggle(form, strings.runtimeKeepLocalOnQuit, \.keepLocalSessionsOnQuit)
-        toggle(form, strings.runtimeKeepSSHOnQuit, \.keepSSHSessionsOnQuit)
-        number(form, text("Disconnected lifetime (hours)", "断开后保留时长（小时）"), \.runtimeDetachedHours, range: 0...8760,
-               help: text("0 means no time limit.", "0 表示不限时长。"))
-        number(form, text("Close undo retention (minutes)", "关闭后延迟销毁时长（分钟）"), \.closeUndoRetentionMinutes, range: 0...1440,
-               help: text("Default 3 minutes. Undo within this window restores the original session; after expiration, undo opens a new terminal in the same directory. 0 closes immediately.",
-                          "默认 3 分钟。此时间内撤销可无损接回原会话；超时后销毁原会话，再次撤销会在对应目录新开终端。0 表示关闭时立即销毁。"))
-        let formatter = ISO8601DateFormatter()
-        let date = SettingsDatePicker(value: formatter.date(from: settings.runtimeExpiration) ?? Date().addingTimeInterval(86_400)) { [weak settings] in
-            settings?.runtimeExpiration = formatter.string(from: $0)
-        }
-        date.isEnabled = !settings.runtimeExpiration.isEmpty
-        let enabled = SettingsSwitch(value: date.isEnabled) { [weak settings, weak date] value in
-            date?.isEnabled = value
-            settings?.runtimeExpiration = value ? formatter.string(from: date?.dateValue ?? Date()) : ""
-        }
-        form.row(text("Expiration date", "截止时间"), control: NSStackView(views: [enabled, date]))
-        toggle(form, text("Clean up completed Agent sessions", "回收已完成的 Agent 会话"), \.runtimeCloseOnAgentDone,
-               help: strings.runtimeCloseOnDoneCaption)
-        number(form, strings.runtimeDoneGrace, \.runtimeDoneGraceSeconds, range: 1...86400)
-
         core(.shell, in: form)
     }
 
@@ -306,9 +338,14 @@ extension NativeSettingsController {
         picker(form, strings.appearancePickerLabel, \.windowThemeOverride, [
             (nil, text("Follow terminal", "跟随终端")), (.system, text("System", "系统")), (.light, text("Light", "浅色")), (.dark, text("Dark", "深色"))
         ])
-        let gallery = NativeThemeGallery(settings: settings)
-        form.addChild(gallery)
-        form.embed(gallery.view, height: NativeThemeGallery.height)
+        let inherited = text("Terminal default", "沿用终端主题")
+        form.link(strings.lightThemeLabel, subtitle: settings.lightThemeOverride ?? inherited) { [weak self] in
+            self?.openThemes(light: true)
+        }?.setAccessibilityIdentifier("settings.theme.light")
+        form.link(strings.darkThemeLabel, subtitle: settings.darkThemeOverride ?? inherited) { [weak self] in
+            self?.openThemes(light: false)
+        }?.setAccessibilityIdentifier("settings.theme.dark")
+
         form.section(strings.fontSection)
         picker(form, strings.fontFamilyLabel, \.fontFamilyOverride,
                [(nil, text("Default", "默认"))] + Array(Set(NSFontManager.shared.availableFontFamilies +
@@ -326,14 +363,7 @@ extension NativeSettingsController {
         form.section(strings.transparencySection)
         picker(form, strings.backgroundBlurLabel, \.backgroundBlurOverride,
                [(nil, text("Default", "默认"))] + OhMyGhosttyBackgroundBlur.allCases.map { (Optional($0), strings.blurTitle($0)) })
-        form.section(strings.focusedSplitBorderSection)
-        toggle(form, strings.focusedSplitBorderLabel, \.focusedSplitBorder)
-        picker(form, text("Marker position", "标记线位置"), \.focusedSplitBorderPosition, [
-            (.top, text("Top", "顶部")), (.bottom, text("Bottom", "底部")),
-            (.left, text("Left", "左侧")), (.right, text("Right", "右侧"))
-        ])
-        number(form, text("Marker thickness (pt)", "标记线粗细（pt）"), \.focusedSplitBorderWidth, range: 1...6, step: 0.5)
-        optionalNumber(form, text("Focused pane background opacity", "聚焦 Pane 背景不透明度"), \.backgroundOpacityOverride, fallback: { [weak self] in
+        optionalNumber(form, strings.focusedOpacityLabel, \.backgroundOpacityOverride, fallback: { [weak self] in
             guard let self else { return 1 }
             return self.settings.effectiveAppearance(using: self.inheritedConfig).backgroundOpacity.inheritedValue ?? 1
         }, range: 0.05...1, step: 0.05)
@@ -343,7 +373,7 @@ extension NativeSettingsController {
         let resetOpacity = SettingsActionButton(text("Default", "默认")) { [weak settings] in
             settings?.unfocusedSplitOpacity = 0.9
         }
-        form.row(text("Unfocused pane opacity", "非聚焦 Pane 不透明度"), control: NSStackView(views: [unfocusedOpacity, resetOpacity]))
+        form.row(strings.unfocusedOpacityLabel, control: NSStackView(views: [unfocusedOpacity, resetOpacity]))
         form.refreshers.append { [weak settings, weak unfocusedOpacity] in
             if let settings { unfocusedOpacity?.setValue(settings.unfocusedSplitOpacity) }
         }
@@ -351,6 +381,13 @@ extension NativeSettingsController {
             "Background opacity also affects sidebars. Unfocused opacity controls native split dimming; 100% disables dimming.",
             "背景不透明度也影响侧栏等界面。非聚焦不透明度控制原生分屏淡化，100% 表示不淡化。"
         ))
+        form.section(strings.focusedSplitBorderSection)
+        toggle(form, strings.focusedSplitBorderLabel, \.focusedSplitBorder)
+        picker(form, strings.markerPositionLabel, \.focusedSplitBorderPosition, [
+            (.top, text("Top", "顶部")), (.bottom, text("Bottom", "底部")),
+            (.left, text("Left", "左侧")), (.right, text("Right", "右侧"))
+        ], enabledBy: \.focusedSplitBorder)
+        number(form, strings.markerWidthLabel, \.focusedSplitBorderWidth, range: 1...6, step: 0.5, enabledBy: \.focusedSplitBorder)
         form.section(strings.resizeRenderingSection)
         let resizeModes = TerminalResizeRenderingMode.allCases
         let resizePopup = SettingsPopup(
@@ -417,7 +454,7 @@ extension NativeSettingsController {
         picker(form, strings.editorFileOpenDestinationLabel, \.editorFileOpenDestination, EditorOpenDestination.allCases.map { ($0, strings.editorOpenDestinationTitle($0)) })
         picker(form, strings.editorDirectoryOpenDestinationLabel, \.editorDirectoryOpenDestination, EditorOpenDestination.allCases.map { ($0, strings.editorOpenDestinationTitle($0)) })
         form.section(strings.editorBehaviorSection)
-        picker(form, strings.editorKeymapPresetLabel, \.editorKeymapPreset, EditorKeymapPreset.allCases.map { ($0, strings.editorKeymapPresetTitle($0)) })
+        segments(form, strings.editorKeymapPresetLabel, \.editorKeymapPreset, EditorKeymapPreset.allCases.map { ($0, strings.editorKeymapPresetTitle($0)) })
         toggle(form, strings.editorWordWrapLabel, \.editorWordWrap)
         toggle(form, strings.editorAutoClosePairsLabel, \.editorAutoClosePairs)
         form.section(strings.editorTypographySection)
@@ -511,8 +548,8 @@ extension NativeSettingsController {
         })
     }
 
-    private func controls(_ form: NativeSettingsForm) {
-        form.section(strings.quickInputSection)
+    private func quickInput(_ form: NativeSettingsForm) {
+        form.section(strings.composerSection)
         number(form, strings.quickInputHeightLabel, \.quickInputHeight,
                range: Double(AgentQuickInputMetrics.minimumHeight)...Double(AgentQuickInputMetrics.maximumHeight))
         let quickInputOpacity = SettingsSlider(
@@ -533,12 +570,20 @@ extension NativeSettingsController {
         form.refreshers.append { [weak settings, weak quickInputOpacity] in
             if let settings { quickInputOpacity?.setValue(settings.quickInputOpacity) }
         }
+        let shortcut = OMGKeyboardShortcut(storageValue: settings.quickInputShortcut)?.displayValue ?? settings.quickInputShortcut
+        form.link(text("Quick Input Shortcut", "快速输入快捷键"),
+                  subtitle: shortcut + text(" · Edit in Shortcuts", " · 前往快捷键设置修改")) { [weak self] in
+            guard let self else { return }
+            self.openSection(.keyboard, anchor: self.strings.quickInputShortcutLabel)
+        }
+
+        form.section(strings.quickInputBehavior)
         toggle(form, strings.openQuickInputOnAgentStartLabel, \.openQuickInputOnAgentStart,
                help: strings.openQuickInputOnAgentStartCaption)
         toggle(form, strings.openQuickInputOnAgentCompleteLabel, \.openQuickInputOnAgentComplete,
                help: strings.openQuickInputOnAgentCompleteCaption)
         toggle(form, strings.quickInputControlJNewlineLabel, \.quickInputControlJNewline)
-        form.toggle(strings.quickInputImportLabel, value: !settings.quickInputImportShortcut.isEmpty) { [weak settings] in
+        form.toggle(strings.quickInputImportLabel, value: !settings.quickInputImportShortcut.isEmpty, help: strings.quickInputImportCaption) { [weak settings] in
             settings?.quickInputImportShortcut = $0 ? "auto" : ""
         }
         if !settings.quickInputImportShortcut.isEmpty, settings.quickInputImportShortcut != "auto",
@@ -562,7 +607,7 @@ extension NativeSettingsController {
             shareByDirectory?.state = settings.quickInputHistoryShareByDirectory ? .on : .off
             shareByDirectory?.isEnabled = settings.quickInputHistoryScope != .global
         }
-        picker(form, strings.quickInputHistoryInsertionLabel, \.quickInputHistoryInsertionMode, QuickInputHistoryInsertionMode.allCases.map { ($0, strings.quickInputHistoryInsertionName($0)) })
+        segments(form, strings.quickInputHistoryInsertionLabel, \.quickInputHistoryInsertionMode, QuickInputHistoryInsertionMode.allCases.map { ($0, strings.quickInputHistoryInsertionName($0)) })
         number(form, strings.quickInputHistoryRetentionLabel, \.quickInputHistoryRetentionDays, range: 1...365)
         toggle(form, strings.quickInputHistoryKeepLabel, \.quickInputHistoryKeepAfterQuit, help: strings.quickInputHistoryPrivacyCaption)
         form.row(strings.quickInputHistoryClearButton, control: SettingsActionButton(text("Clear…", "清除…")) { [weak self] in
@@ -571,34 +616,35 @@ extension NativeSettingsController {
                          actionTitle: self.strings.quickInputHistoryClearConfirm) { QuickInputHistoryStore.shared.clear() }
         })
         if QuickInputHistoryStore.shared.storageError != nil { form.note(strings.quickInputHistoryStorageError) }
+    }
 
+    private func controls(_ form: NativeSettingsForm) {
+        core(.mouse, in: form)
         core(.selection, in: form)
         core(.clipboard, in: form)
-        core(.mouse, in: form)
-        core(.keyboard, in: form)
     }
 
     private func keyboard(_ form: NativeSettingsForm) {
-        form.section(text("Windows & Panels", "窗口与面板"),
+        form.section(strings.windowShortcutsSection,
                      caption: text("Click a shortcut, then press the new key combination. Press Esc to cancel.",
                                    "点击快捷键后按下新的组合键即可修改，按 Esc 取消。"))
         shortcut(form, strings.quickInputShortcutLabel, value: settings.quickInputShortcut,
                  fallback: OMGKeyboardShortcut.defaultQuickInput.storageValue) { [weak settings] in settings?.quickInputShortcut = $0 }
-        shortcut(form, text("Show or Hide Left Sidebar", "显示或隐藏左侧边栏"), value: settings.toggleSidebarShortcut,
+        shortcut(form, strings.toggleSidebarLabel, value: settings.toggleSidebarShortcut,
                  fallback: OMGKeyboardShortcut.defaultToggleSidebar.storageValue,
                  menuAction: #selector(AppDelegate.toggleSidebar(_:))) { [weak settings] in settings?.toggleSidebarShortcut = $0 }
         shortcut(form, strings.toggleInboxShortcutLabel, value: settings.toggleInboxShortcut,
                  fallback: OMGKeyboardShortcut.defaultToggleInbox.storageValue,
                  menuAction: #selector(AppDelegate.toggleInbox(_:))) { [weak settings] in settings?.toggleInboxShortcut = $0 }
-        shortcut(form, text("Show or Hide Right Sidebar", "显示或隐藏右侧边栏"), value: settings.toggleInspectorShortcut,
+        shortcut(form, strings.toggleInspectorLabel, value: settings.toggleInspectorShortcut,
                  fallback: OMGKeyboardShortcut.defaultToggleInspector.storageValue,
                  menuAction: #selector(AppDelegate.toggleInspector(_:))) { [weak settings] in settings?.toggleInspectorShortcut = $0 }
-        shortcut(form, text("Workspace switcher", "工作区切换器"), value: TerminalWorkspaceStore.shared.shortcut(slot: 0),
+        shortcut(form, strings.workspaceShortcutLabel, value: TerminalWorkspaceStore.shared.shortcut(slot: 0),
                  fallback: TerminalWorkspaceStore.defaultShortcut(slot: 0), workspaceSlot: 0) {
             TerminalWorkspaceStore.shared.setShortcut(slot: 0, value: $0)
         }
         numberShortcuts(form)
-        form.section(text("Terminal", "终端"))
+        core(.keyboard, in: form)
         toggle(
             form,
             strings.disableGhosttyCmdEnterLabel,
@@ -622,50 +668,53 @@ extension NativeSettingsController {
         func title(_ value: Modifiers) -> String { value.symbols + " + " + digits }
         struct Family {
             let options: [Modifiers?]
-            let current: () -> Modifiers?
-            let popup: SettingsPopup
+            let mixed: Bool
+            let bindings: () -> [String]
+            weak var popup: SettingsPopup?
         }
         var families: [Family] = []
         let refresh = { (families: [Family]) in
+            let bindings = families.map { $0.bindings() }
             for (index, family) in families.enumerated() {
-                let taken = families.enumerated().filter { $0.offset != index }.compactMap { $0.element.current() }
-                family.popup.disabledIndices = Set(family.options.indices.filter { index in
-                    family.options[index].map(taken.contains) ?? false
+                let taken = Set(bindings.indices.filter { $0 != index }.flatMap { bindings[$0] })
+                family.popup?.disabledIndices = Set(family.options.indices.filter { option in
+                    if family.mixed && option == 0 { return true }
+                    let modifiers = family.options[option] ?? .command
+                    return (1...bindings[index].count).contains { taken.contains(modifiers.shortcut(digit: $0)) }
                 })
             }
         }
         func family(_ label: String, range: String, options: [Modifiers], defaultTitle: String? = nil,
-                    mixed: Bool = false, current: @escaping () -> Modifiers?, apply: @escaping (Modifiers?) -> Void) {
-            // A leading nil entry is the inherited Ghostty default.
-            let leading: [Modifiers?] = defaultTitle != nil ? [nil] : []
-            let all = leading + options.map(Optional.init)
-            let titles = all.map { $0.map(title) ?? defaultTitle ?? "" }
-            let selected = defaultTitle != nil && settings.tabNumberModifiers == nil ? 0 : all.firstIndex(of: current()) ?? 0
+                    bindings: @escaping () -> [String], apply: @escaping (Modifiers?) -> Void) {
+            let current = Modifiers.shared(by: bindings())
+            let mixed = current == nil
+            let leading = mixed ? text("Custom", "自定义") : defaultTitle
+            let all: [Modifiers?] = (leading == nil ? [] : [nil]) + options.map(Optional.init)
+            let titles = all.map { $0.map(title) ?? leading ?? "" }
+            let selected = all.firstIndex(of: current) ?? 0
             let popup = SettingsPopup(titles: titles, selected: selected) { index in
                 guard all.indices.contains(index), all[index] != nil || defaultTitle != nil else { return }
                 apply(all[index])
                 refresh(families)
             }
             form.row(label, subtitle: range, control: popup)
-            families.append(.init(options: all, current: current, popup: popup))
-            if mixed, let shown = all[selected] { apply(shown) }
+            families.append(.init(options: all, mixed: mixed, bindings: bindings, popup: popup))
         }
-        family(text("Left Sidebar Tabs", "左侧标签页"), range: text("Tabs 1–9", "标签页 1–9"),
+        family(strings.tabNumbers, range: text("Tabs 1–9", "标签页 1–9"),
                options: Modifiers.allCases.filter { $0 != .command },
-               defaultTitle: title(.command) + text(" (Ghostty default)", "（Ghostty 默认）"),
-               current: { settings.tabNumberModifiers ?? .command }, apply: { settings.tabNumberModifiers = $0 })
-        family(text("Right Sidebar Panels", "右侧面板"), range: text("Panels 1–4", "面板 1–4"), options: Modifiers.allCases,
-               mixed: Modifiers.shared(by: (1...4).map { settings.inspectorPanelShortcut(slot: $0) }) == nil,
-               current: { Modifiers.shared(by: (1...4).map { settings.inspectorPanelShortcut(slot: $0) }) ?? .option },
+               defaultTitle: title(.command) + text(" (Default)", "（默认）"),
+               bindings: { (1...9).map { (settings.tabNumberModifiers ?? .command).shortcut(digit: $0) } },
+               apply: { settings.tabNumberModifiers = $0 })
+        family(strings.panelNumbers, range: text("Panels 1–4", "面板 1–4"), options: Modifiers.allCases,
+               bindings: { (1...4).map { settings.inspectorPanelShortcut(slot: $0) } },
                apply: { value in
                    guard let value else { return }
                    for slot in 1...4 { settings.setInspectorPanelShortcut(slot: slot, value: value.shortcut(digit: slot)) }
                })
         // Workspace shortcuts are matched only for Command chords.
-        family(text("Workspaces", "工作区"), range: text("Workspaces 1–9", "工作区 1–9"),
+        family(strings.workspaceNumbers, range: text("Workspaces 1–9", "工作区 1–9"),
                options: Modifiers.allCases.filter { $0.flags.contains(.command) },
-               mixed: Modifiers.shared(by: (1...9).map { store.shortcut(slot: $0) }) == nil,
-               current: { Modifiers.shared(by: (1...9).map { store.shortcut(slot: $0) }) ?? .controlCommand },
+               bindings: { (1...9).map { store.shortcut(slot: $0) } },
                apply: { value in
                    guard let value else { return }
                    for slot in 1...9 { store.setShortcut(slot: slot, value: value.shortcut(digit: slot)) }

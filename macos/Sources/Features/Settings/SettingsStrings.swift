@@ -53,9 +53,11 @@ struct SettingsStrings: Equatable, Sendable {
         switch tab {
         case .general: t("General", "通用")
         case .appearance: t("Appearance", "外观")
-        case .tabs: t("Views & Tabs", "视图与标签")
+        case .tabs: t("Tabs & Sidebar", "标签与侧边栏")
         case .terminal: t("Shell & Sessions", "Shell 与会话")
-        case .controls: t("Input & Controls", "输入与控制")
+        case .controls: t("Mouse & Clipboard", "鼠标与剪贴板")
+        case .notifications: notificationsSection
+        case .quickInput: quickInputSection
         case .editor: t("Editor", "编辑器")
         case .keyboard: t("Shortcuts", "快捷键")
         case .git: "Git"
@@ -70,6 +72,45 @@ struct SettingsStrings: Equatable, Sendable {
 
     var settingsSearch: String { t("Search Settings", "搜索设置") }
     var settingsNoResults: String { t("No matching settings", "没有找到匹配的设置") }
+    var clearSettingsSearch: String { t("Clear Search", "清空搜索") }
+    var settingsResults: String { t("Search Results", "搜索结果") }
+    var jumpToSection: String { t("Jump to…", "跳到分组…") }
+    var notificationDelivery: String { t("Sound & Dock", "声音与程序坞") }
+    var notificationTasks: String { t("Agent Tasks", "Agent 任务") }
+    var sessionLifetime: String { t("Session Cleanup", "会话清理") }
+    var quitRetention: String { t("After Quitting OMG", "退出 OMG 后") }
+    var runtimeActions: String { t("Manage Sessions", "管理会话") }
+    var quickInputBehavior: String { t("Typing & Drafts", "输入与草稿") }
+    var workspaceShortcutLabel: String { t("Workspace Switcher", "工作区切换器") }
+    var toggleSidebarLabel: String { t("Show or Hide Left Sidebar", "显示或隐藏左侧边栏") }
+    var toggleInspectorLabel: String { t("Show or Hide Right Sidebar", "显示或隐藏右侧边栏") }
+    var localRuntimeLabel: String { t("Run new terminals in the background", "新终端使用后台会话") }
+    var quickTerminalRuntimeLabel: String { t("Keep Quick Terminal running in the background", "快捷终端使用后台会话") }
+    var detachedHoursLabel: String { t("Keep disconnected sessions (hours)", "断开后保留时长（小时）") }
+    var closeUndoLabel: String { t("Time to undo a close (minutes)", "关闭后可撤销时长（分钟）") }
+    var expirationLabel: String { t("Expiration date", "截止时间") }
+    var composerSection: String { t("Composer", "输入框") }
+    var windowShortcutsSection: String { t("Windows & Panels", "窗口与面板") }
+    var tabNumbers: String { t("Left Sidebar Tabs", "左侧标签页") }
+    var panelNumbers: String { t("Right Sidebar Panels", "右侧面板") }
+    var workspaceNumbers: String { t("Workspaces", "工作区") }
+    var quotaRefreshLabel: String { t("Manual quota refresh for Antigravity", "Antigravity 仅手动刷新额度") }
+    var markerPositionLabel: String { t("Marker position", "标记线位置") }
+    var markerWidthLabel: String { t("Marker thickness (pt)", "标记线粗细（pt）") }
+    var focusedOpacityLabel: String { t("Focused pane background opacity", "聚焦窗格背景不透明度") }
+    var unfocusedOpacityLabel: String { t("Unfocused pane opacity", "非聚焦窗格不透明度") }
+
+    func startupDescription(_ mode: OMGStartupMode) -> String {
+        switch mode {
+        case .newTerminal:
+            t("Start fresh without restoring any tabs or splits.", "不还原上次的标签页和分屏。")
+        case .restoreTabs:
+            t("Restore windows, splits and folders with new local shells.", "保留窗口、分屏和目录，每个窗格打开新的本地终端。")
+        case .restoreSessions:
+            t("Also restore output and reconnect available background sessions and Agents.",
+              "同时恢复终端输出，重连仍在运行的后台会话和可恢复的 Agent 对话。")
+        }
+    }
     var gitAISettingsTitle: String { t("AI Commit Messages", "AI 提交信息") }
     var sshSettingsTitle: String { t("Remote Machines", "远程机器") }
     var mobileAccessTitle: String { t("Mobile Devices", "移动设备") }
@@ -80,24 +121,11 @@ struct SettingsStrings: Equatable, Sendable {
           "未覆盖的选项跟随 Ghostty 配置。修改保存为 OMG 覆盖项，不改写原配置文件。")
     }
     var agentHistorySection: String { t("Agent History", "Agent 历史") }
-    var agentBehaviorSection: String { t("Agent Behavior", "Agent 行为") }
-    var sessionRecoverySection: String { t("Session Recovery", "会话恢复") }
-    var sessionRecoveryCaption: String {
-        t("Restore layout only, or restore terminal scrollback and supported Agent sessions at launch. This does not rerun arbitrary commands.",
-          "启动时可只恢复布局，或恢复终端滚屏内容及受支持的 Agent 会话；不会重新运行任意命令。")
-    }
     var settingsLocationsSection: String { t("Configuration Files", "配置文件") }
     var languageSection: String { t("Language", "语言") }
     var languageLabel: String { t("Display Language", "显示语言") }
     var languageSystem: String { t("Follow System", "跟随系统") }
-    var languageCaption: String {
-        t(
-            "Follow System uses the macOS preferred language. Changes apply immediately.",
-            "“跟随系统”使用 macOS 首选语言，更改后立即生效。"
-        )
-    }
 
-    var sessionsSection: String { t("Sessions", "会话") }
     var agentHistoryLimitLabel: String { t("Historical Sessions Limit", "历史会话保留上限") }
     var agentHistoryLimitCaption: String {
         t(
@@ -122,12 +150,6 @@ struct SettingsStrings: Equatable, Sendable {
         case .restoreSessions: t("Restore All Sessions", "恢复所有会话")
         }
     }
-    var startupModeCaption: String {
-        t(
-            "New Terminal opens a fresh Shell. Tabs restores windows, tabs, splits and directories with fresh local Shells. Sessions also restores saved output, reconnects retained runtime sessions and resumes eligible Agent conversations. Background execution follows the local and SSH quit settings below; ordinary PTYs stop when OMG quits. Applies on next launch.",
-            "新终端不保留旧标签；恢复标签页会还原窗口、标签、分屏和目录，但每个窗格都是新的本地 Shell；恢复会话还会回放旧输出、重连保留的后台会话，并恢复可用的 Agent 对话。后台运行由下方的本地与 SSH 退出设置控制；普通 PTY 在退出时结束。下次启动生效。"
-        )
-    }
     var quitSection: String { t("Quit", "退出") }
     var quitWithoutConfirmationLabel: String {
         t("Quit Without Confirmation", "退出时无需确认")
@@ -141,7 +163,7 @@ struct SettingsStrings: Equatable, Sendable {
 
     // MARK: Git
 
-    var gitSection: String { t("Git", "Git") }
+    var gitSection: String { t("Repository Updates", "仓库更新") }
     var gitAutoFetchLabel: String { t("Auto-Fetch Interval", "定时自动 Fetch 间隔") }
     var gitAutoFetchCaption: String {
         t(
@@ -217,7 +239,7 @@ struct SettingsStrings: Equatable, Sendable {
     var inheritGhosttyPlaceholder: String { t("Inherit Ghostty config", "继承 Ghostty 配置") }
     var fontSizeLabel: String { t("Font Size", "字号") }
 
-    var transparencySection: String { t("Transparency", "透明度") }
+    var transparencySection: String { t("Background & Opacity", "背景与不透明度") }
     var backgroundOpacityLabel: String { t("Background Opacity", "背景不透明度") }
     var backgroundBlurLabel: String { t("Background Blur", "背景模糊") }
 
@@ -281,7 +303,7 @@ struct SettingsStrings: Equatable, Sendable {
         case .inbox: t("Inbox", "收件箱")
         }
     }
-    var sidebarWidthLabel: String { t("Sidebar Width", "侧边栏宽度") }
+    var sidebarWidthLabel: String { t("Default Sidebar Width (pt)", "默认侧边栏宽度（pt）") }
     var rememberSidebarWidthLabel: String {
         t("Remember Resized Width", "记住调整后的宽度")
     }
@@ -478,12 +500,12 @@ struct SettingsStrings: Equatable, Sendable {
     var quickInputOpacityLabel: String { t("Composer Opacity", "输入框不透明度") }
     var quickInputOpacityCaption: String {
         t(
-            "Controls frosted-glass opacity for Quick Input and its floating capsules.",
-            "控制快速输入框及悬浮胶囊的毛玻璃不透明度。"
+            "Also applies to floating controls.",
+            "同时影响悬浮控件。"
         )
     }
     var quickInputControlJNewlineLabel: String { t("Control-J Inserts Newline", "Control-J 换行") }
-    var focusedSplitBorderSection: String { t("Focus", "聚焦") }
+    var focusedSplitBorderSection: String { t("Focused Pane Marker", "聚焦窗格标记") }
     var focusedSplitBorderLabel: String { t("Mark focused pane", "标记聚焦窗格") }
     var quickInputHeightCaption: String {
         t(
@@ -539,12 +561,12 @@ struct SettingsStrings: Equatable, Sendable {
     }
     var newSessionInheritanceSection: String { t("New tabs and splits", "新建标签与分屏") }
     var newSessionInheritanceCaption: String {
-        t("Choose what a new tab or split carries over from the focused pane. Agent options also keep its SSH connection. Turning off Ghostty's tab/split-inherit-working-directory still starts from the default directory.",
-          "选择新建标签或分屏从当前 pane 继承什么。Agent 选项会同时沿用它的 SSH 连接。关闭 Ghostty 的 tab/split-inherit-working-directory 后，仍从默认目录启动。")
+        t("Agent options also keep the SSH connection. If directory inheritance is off in Ghostty, new shells start in the default directory.",
+          "选择 Agent 时会同时保留 SSH 连接。在 Ghostty 中关闭目录继承后，新终端仍从默认目录启动。")
     }
     var newSessionInheritanceResumeWarning: String {
-        t("\"Same Agent session\" resumes the conversation by ID in a second live process. Both panes append to one transcript without seeing each other's new turns, so a later resume may show only one branch or a mixed history.",
-          "“同一 Agent 会话”会在第二个进程里按 ID resume 同一对话。两个 pane 会追加写入同一份 transcript，但互相看不到对方的新轮次；之后再 resume 时可能只看到其中一支，或得到混杂的历史。")
+        t("Two processes will write to the same conversation. Messages may be missing or interleaved when you resume it.",
+          "两个进程会同时写入同一份对话记录。再次恢复时，消息可能缺失或交错。")
     }
     var newTabInheritanceLabel: String { t("New tab", "新建标签") }
     var newSplitInheritanceLabel: String { t("New split", "新建分屏") }
@@ -553,15 +575,15 @@ struct SettingsStrings: Equatable, Sendable {
         case .defaultDirectory: t("Default directory", "默认目录")
         case .workingDirectory: t("Inherit working directory", "继承工作目录")
         case .ssh: t("Inherit SSH session", "继承 SSH 会话")
-        case .agentNewSession: t("Start the same Agent (new session)", "启动同一 Agent（新会话）")
-        case .agentResume: t("Resume the same Agent session", "恢复同一 Agent 会话")
+        case .agentNewSession: t("Same Agent, new chat", "同一 Agent，新对话")
+        case .agentResume: t("Resume Agent chat", "继续当前 Agent 对话")
         }
     }
     var quickInputHistoryScopeLabel: String { t("History Visibility", "历史可见范围") }
     func quickInputHistoryScopeName(_ scope: QuickInputHistoryScope) -> String {
         switch scope {
-        case .pane: t("Current Pane", "当前 Pane")
-        case .tab: t("Current Tab", "当前 Tab")
+        case .pane: t("Current Pane", "当前窗格")
+        case .tab: t("Current Tab", "当前标签页")
         case .global: t("All Windows", "所有窗口")
         }
     }
@@ -571,7 +593,7 @@ struct SettingsStrings: Equatable, Sendable {
     var quickInputHistoryShareByDirectoryCaption: String {
         t(
             "Sessions in the same directory share history; each pane keeps its own history after changing directories.",
-            "同一目录下的会话共享历史；切换目录后，当前 Pane 原有历史仍对其可见。"
+            "同一目录中的会话共享历史。切换目录后，仍可查看当前窗格的原有历史。"
         )
     }
     func quickInputHistoryShareByDirectoryHelp(enabled: Bool) -> String {
@@ -1040,15 +1062,15 @@ struct SettingsStrings: Equatable, Sendable {
         t("Persist Quick Terminal in local session runtime", "快捷终端接入本地持久会话运行时")
     }
     var runtimeQuickTerminalCaption: String {
-        t("Attaches Quick Terminal to a dedicated background omgd session so shells survive hiding, relaunching, or window resets.",
-          "将快捷终端绑定到专属后台 omgd 会话，隐藏或重启后仍可恢复原终端进程。")
+        t("Reconnect to the same shell after hiding or reopening Quick Terminal.",
+          "隐藏并重新打开快捷终端时，可以接回原来的进程。")
     }
     var runtimeLibrary: String { t("Browse Sessions…", "浏览后台会话…") }
-    var runtimeKeepLocalOnQuit: String { t("Keep local sessions running after quitting OMG", "退出 OMG 后，本地会话继续运行") }
-    var runtimeKeepSSHOnQuit: String { t("Keep SSH sessions running after quitting OMG", "退出 OMG 后，SSH 会话继续运行") }
+    var runtimeKeepLocalOnQuit: String { t("Keep local sessions running", "保留本地后台会话") }
+    var runtimeKeepSSHOnQuit: String { t("Keep SSH sessions running", "保留 SSH 后台会话") }
     var runtimeKeepOnQuitCaption: String {
-        t("Applies to runtime sessions open in this app, including hidden workspaces. Turn off to request session termination on quit; closing a tab keeps its existing behavior. Unconfirmed SSH closes are retained and retried on reconnect. Ordinary PTYs cannot keep running after OMG quits.",
-          "适用于本应用中打开的后台会话，包括隐藏工作区。关闭后，退出时请求结束对应会话；单独关闭标签页的行为不变。未确认的 SSH 关闭请求会保留并在重连后重试。普通 PTY 无法在退出 OMG 后继续运行。")
+        t("Includes hidden workspaces. Turning this off ends those sessions on quit. Pending SSH requests retry on reconnect. Ordinary PTYs always stop.",
+          "包括隐藏工作区。关闭后，退出时会结束相应会话；未完成的 SSH 关闭请求会在重连后重试。普通终端进程始终随应用退出。")
     }
     var runtimeLocalCaption: String {
         t("Runs a background session on this Mac beside your existing tabs. Agent completion cleanup requires enabled local Agent integrations.",

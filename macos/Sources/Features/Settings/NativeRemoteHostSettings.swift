@@ -117,7 +117,13 @@ extension NativeSettingsController {
             })
             self.observeTarget(id, form: form)
         }
-        if push { self.push(host.name, route: "host:" + id, previous: { [weak self] in self?.select(.ssh) }, build: build) } else { let form = NativeSettingsForm(); build(form); present(form, title: host.name) }
+        if push {
+            self.push(host.name, route: "host:" + id, previous: { [weak self] in self?.show(.ssh) }, build: build)
+        } else {
+            let form = NativeSettingsForm()
+            build(form)
+            present(form, title: host.name)
+        }
     }
 
     private func addHost() {
@@ -192,7 +198,7 @@ extension NativeSettingsController {
         toggle(form, strings.agentStatusHooksLabel, \.agentStatusHooksEnabled, help: strings.agentStatusHooksHelp)
         toggle(
             form,
-            text("Manual quota refresh for Antigravity", "Antigravity 仅手动刷新额度"),
+            strings.quotaRefreshLabel,
             \.antigravityManualQuota,
             help: text(
                 "Only run `agy usage` when you click Check Quota or Refresh in the Info pane. Turn off to auto-refresh every 15 minutes from cache like Codex.",

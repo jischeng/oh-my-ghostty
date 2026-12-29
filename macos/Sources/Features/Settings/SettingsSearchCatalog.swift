@@ -8,6 +8,7 @@ struct SettingsSearchEntry: Identifiable {
     var keywords: String
     var settingIDs: [String] = []
     var prefixes: [String] = []
+    var section: String?
 
     func matches(_ query: String) -> Bool {
         let text = (title + " " + keywords + " " + settingIDs.joined(separator: " "))
@@ -46,9 +47,13 @@ enum SettingsSearchCatalog {
                  anchor: strings.languageLabel),
             item(.general, \.quitSection, ["general.quitWithoutConfirmation"], "exit quit confirmation 退出 确认",
                  anchor: strings.quitWithoutConfirmationLabel),
-            item(.general, \.notificationsSection, ["notifications."],
-                 "notification sound tone permission task complete attention dock bounce agent status logo app icon 通知 声音 提示音 音色 任务 完成 等待 弹跳 程序坞 状态 图标"),
-            item(.terminal, \.sessionRecoverySection, ["sessions.startup"], "startup restore scrollback 启动 恢复 滚屏"),
+            item(.notifications, \.systemNotificationPermissionLabel, [], "system permission macOS 系统权限"),
+            item(.notifications, \.notificationTasks, ["notifications.task", "notifications.attention", "notifications.agent"],
+                 "notification complete attention agent status logo app icon 通知 任务 完成 等待 状态 图标"),
+            item(.notifications, \.notificationDelivery, ["notifications.sound", "notifications.dock"],
+                 "bell sound tone dock bounce 响铃 声音 提示音 音色 弹跳 程序坞"),
+            item(.general, \.startupModeLabel, ["sessions.startup"],
+                 "startup launch restore session recovery tabs scrollback 启动 会话恢复 恢复会话 恢复标签页 重启 滚屏 布局"),
             item(.terminal, \.newSessionInheritanceSection, ["sessions.newTab", "sessions.newSplit"],
                  "inherit directory ssh agent resume 继承 目录 会话 新建标签 新建分屏"),
             .init(
@@ -57,13 +62,17 @@ enum SettingsSearchCatalog {
                 title: strings.runtimeTitle,
                 anchor: strings.runtimeTitle,
                 keywords: "SSH background lifetime deadline TTL Agent completion resume quit exit keep quick terminal undo close retention 后台 会话 存活 截止 完成 恢复 退出 继续 快捷终端 撤销 关闭 延迟销毁",
-                prefixes: ["sessions.runtime", "sessions.localRuntime", "sessions.quickTerminalRuntime", "sessions.keep", "sessions.closeUndo"]
+                prefixes: ["sessions.runtime", "sessions.localRuntime", "sessions.quickTerminalRuntime", "sessions.closeUndo"]
             ),
-            item(.controls, \.quickInputSection,
-                 ["keyboard.quickInputHeight", "keyboard.quickInputOpacity", "keyboard.quickInputControlJ",
-                  "keyboard.quickInputImport", "agents.openQuickInput"],
-                 "newline control-j opacity transparency glass draft import start complete composer 快捷输入 换行 透明度 不透明度 透明 毛玻璃 草稿 导入 开始 完成 输入框"),
-            item(.controls, \.quickInputHistoryTitle,
+            item(.terminal, \.quitRetention, ["sessions.keep"],
+                 "quit keep background alive SSH local exit 退出 保留 后台 保活 本地"),
+            item(.terminal, \.sessionLifetime, [], "session cleanup timeout retention 会话清理 保留时间 超时"),
+            item(.terminal, \.runtimeActions, [], "reconnect retry manage running sessions 重连 重试 会话管理 后台"),
+            item(.quickInput, \.composerSection, ["keyboard.quickInputHeight", "keyboard.quickInputOpacity"],
+                 "opacity transparency glass composer 快捷输入 透明度 不透明度 毛玻璃 输入框"),
+            item(.quickInput, \.quickInputBehavior, ["keyboard.quickInputControlJ", "keyboard.quickInputImport", "agents.openQuickInput"],
+                 "newline control-j draft import start complete 换行 草稿 导入 开始 完成"),
+            item(.quickInput, \.quickInputHistoryTitle,
                  ["keyboard.quickInputHistory"],
                  "history retention scope directory append replace keep quit clear 发送历史 历史 保留 范围 目录 回填 退出 清空"),
             item(.editor, \.editorOpeningSection, ["editor.fileOpen", "editor.directoryOpen"], "files folders 打开 文件 目录"),
@@ -90,16 +99,22 @@ enum SettingsSearchCatalog {
             item(.appearance, \.terminalThemeSection, ["appearance.window", "appearance.light", "appearance.dark"],
                  "theme light dark system 主题 深色 浅色 系统"),
             item(.appearance, \.focusedSplitBorderSection,
-                 ["terminal.focusedSplitBorder", "appearance.backgroundOpacity", "appearance.unfocusedSplitOpacity"],
-                 "outline border focus pane width position opacity dimming background-opacity unfocused-split-opacity 分屏 聚焦 焦点 描边 宽度 厚度 位置 透明度 淡化"),
-            item(.appearance, \.fontSection, ["appearance.font"], "字体 字号 font size"),
-            item(.appearance, \.transparencySection, ["appearance.background"], "opacity blur 透明 模糊 毛玻璃"),
+                 ["terminal.focusedSplitBorder"],
+                 "outline border focus pane width position 分屏 聚焦 焦点 描边 宽度 厚度 位置"),
+            item(.appearance, \.fontSection, ["appearance.font", "core.window-inherit-font-size"], "字体 字号 font size"),
+            item(.appearance, \.transparencySection, ["appearance.background", "appearance.unfocusedSplitOpacity"],
+                 "opacity blur dimming background-opacity unfocused-split-opacity 透明 模糊 毛玻璃 淡化"),
             item(.appearance, \.cursorSection, ["appearance.cursor"], "cursor 光标"),
             item(.appearance, \.resizeRenderingSection, ["terminal.resize"],
                  "resize rendering reflow drag release 尺寸调整 调整窗口 渲染 重排 重绘"),
             item(.keyboard, \.quickInputShortcutLabel, ["keyboard.quickInput"], "shortcut 快捷键 快捷输入"),
-            item(.keyboard, \.numberShortcutsSection, ["keyboard.inspector", "keyboard.tabNumber", "keyboard.toggle"],
-                 "inspector sidebar inbox toggle tab workspace panel number modifier 快捷键 检查器 面板 侧边栏 收件箱 标签 工作区 数字 修饰键"),
+            item(.keyboard, \.workspaceShortcutLabel, [], "workspace switcher 工作区 切换"),
+            item(.keyboard, \.toggleSidebarLabel, ["keyboard.toggleSidebar"], "sidebar shortcut 侧栏 快捷键"),
+            item(.keyboard, \.toggleInboxShortcutLabel, ["keyboard.toggleInbox"], "inbox shortcut 收件箱"),
+            item(.keyboard, \.toggleInspectorLabel, ["keyboard.toggleInspector"], "inspector panel 检查器 面板"),
+            item(.keyboard, \.workspaceNumbers, [], "workspace numbers 工作区 数字"),
+            item(.keyboard, \.numberShortcutsSection, ["keyboard.inspector", "keyboard.tabNumber"],
+                 "inspector tab workspace panel number modifier 快捷键 检查器 面板 标签 工作区 数字 修饰键"),
             item(.keyboard, \.disableGhosttyCmdEnterLabel, ["keyboard.disableGhosttyCmdEnter"],
                  "cmd enter command return fullscreen unbind ban disable ghostty 禁用 屏蔽 回车 全屏 快捷键"),
             item(.keyboard, \.keybindingsSection, [], "keybind terminal shortcut 键位 终端 快捷键"),
@@ -117,15 +132,12 @@ enum SettingsSearchCatalog {
             item(.advanced, \.settingsLocationsSection, [""], "config settings.json reload 配置文件 重载 来源"),
         ]
         for group in CoreSetting.Group.allCases {
-            let fields = CoreSetting.all.filter { $0.group == group }
-            let anchor = (group == .notifications || group == .cursor)
-                ? (fields.first?.title(strings) ?? group.title(strings))
-                : group.title(strings)
+            let fields = CoreSetting.all.filter { $0.group == group && $0.key != "window-inherit-font-size" }
             result.append(.init(
                 id: "core:" + group.rawValue,
                 tab: group.tab,
                 title: group.title(strings),
-                anchor: anchor,
+                anchor: group.title(strings),
                 keywords: fields.map {
                     $0.english + " " + $0.chinese + " " + $0.helpEnglish + " " + $0.helpChinese + " " + $0.key
                 }.joined(separator: " "),
@@ -133,17 +145,14 @@ enum SettingsSearchCatalog {
             ))
         }
         // Every persisted descriptor routes to one group, by its most specific prefix.
+        let destinations = result.indices.flatMap { index in
+            result[index].prefixes.map { (prefix: $0, index: index) }
+        }.sorted { $0.prefix.count > $1.prefix.count }
         for descriptor in OhMyGhosttySettings.descriptors {
-            guard let index = result.indices.max(by: { lhs, rhs in
-                matchLength(descriptor.id, result[lhs].prefixes) < matchLength(descriptor.id, result[rhs].prefixes)
-            }) else { continue }
+            guard let index = destinations.first(where: { descriptor.id.hasPrefix($0.prefix) })?.index else { continue }
             result[index].settingIDs.append(descriptor.id)
             result[index].keywords += " " + descriptor.description
         }
         return result
-    }
-
-    private static func matchLength(_ id: String, _ prefixes: [String]) -> Int {
-        prefixes.filter { id.hasPrefix($0) }.map(\.count).max() ?? -1
     }
 }

@@ -31,11 +31,16 @@ for line in sys.stdin:
   emit(id=i,result=dict(sessionId=sid,configOptions=config()))
  elif method=='session/list':
   assert p['cwd']==os.getcwd()
-  emit(id=i,result=dict(sessions=[dict(cwd=p['cwd'],sessionId='old',title='Release checklist'),dict(cwd='/different',sessionId='foreign',title='Wrong folder')]))
+  assert not set(p).difference({'cwd','cursor'})
+  if p.get('cursor')=='next':
+   time.sleep(.18)
+   emit(id=i,result=dict(sessions=[dict(cwd=p['cwd'],sessionId='second',title='发布记录',updatedAt='2026-12-30T06:00:00Z'),dict(cwd=p['cwd'],sessionId='old',title='Duplicate')]))
+  else:
+   emit(id=i,result=dict(sessions=[dict(cwd=p['cwd'],sessionId='old',title='Release checklist'),dict(cwd='/different',sessionId='foreign',title='Wrong folder')],nextCursor='next'))
  elif method=='session/load':
-  assert p['sessionId']=='old' and p['cwd']==os.getcwd()
+  assert p['sessionId'] in ('old','second') and p['cwd']==os.getcwd()
   sid=p['sessionId']
-  text('What should we test?', 'user_message_chunk')
+  text('What should we test?' if sid=='old' else 'Review the release', 'user_message_chunk')
   text('Check the **window layout**.')
   emit(id=i,result=dict(configOptions=config()))
  elif method=='session/set_config_option':

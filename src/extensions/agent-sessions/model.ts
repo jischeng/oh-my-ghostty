@@ -21,6 +21,18 @@ export interface Config extends Choice {
   legacy?: "mode" | "model";
 }
 export interface HistoryItem { id: string; title: string; updated: string }
+
+// Only the metadata already returned for this folder enters the filter.
+// Preserve the adapter's order and object identity: load() checks membership.
+export function filterHistory(items: HistoryItem[], query: string): HistoryItem[] {
+  const fold = (s: string) => s.normalize("NFKC").toLowerCase();
+  const words = fold(query).trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return items;
+  return items.filter(item => {
+    const haystack = fold([item.title, item.id, item.updated].join(" "));
+    return words.every(word => haystack.includes(word));
+  });
+}
 export interface Edit { path: string; before: string; after: string }
 export interface Tool {
   id: string;

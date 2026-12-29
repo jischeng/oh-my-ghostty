@@ -44,6 +44,7 @@ export class Session {
   private client?: Protocol;
   private sessionId = "";
   private canResume = false;
+  private historyRequest = 0;
   private early: ObjectValue[] = [];
   private buffered: ObjectValue[] = [];
   private flushTimer?: number;
@@ -221,32 +222,41 @@ export class Session {
 
   async history(more = false) {
     if (!this.canBrowse()) return;
+    const request = ++this.historyRequest;
     const cursor = more ? this.state().cursor : "";
     this.patch({ phase: "listing", error: "" });
     try {
       const rpc = await this.connect();
-      if (rpc !== this.client) return;
+      if (rpc !== this.client || request !== this.historyRequest) return;
       if (!this.canResume) {
         this.patch({ phase: this.sessionId ? "ready" : "draft", error: "This agent does not support both session listing and replay." });
         return;
       }
       const page = await rpc.request("session/list", { cwd: this.target.cwd, ...(cursor ? { cursor } : {}) });
-      if (rpc !== this.client) return;
+      if (rpc !== this.client || request !== this.historyRequest) return;
       const history = cursor ? [...(this.state().history ?? [])] : [];
+      const seen = new Set(history.map(item => item.id));
       for (const h of objects(page.sessions)) {
         const id = string(h.sessionId);
-        if (id && h.cwd === this.target.cwd && !history.some(item => item.id === id)) {
+        if (id && h.cwd === this.target.cwd && !seen.has(id)) {
+          seen.add(id);
           history.push({ id, title: caption(string(h.title) || id), updated: string(h.updatedAt) });
         }
       }
-      this.patch({ phase: this.sessionId ? "ready" : "draft", history, cursor: string(page.nextCursor) });
+      this.patch({ phase: this.sessionId ? "ready" : "draft", history, cursor: page.nextCursor === cursor ? "" : string(page.nextCursor) });
     } catch (e) {
+      if (request !== this.historyRequest) return;
       if (!this.sessionId) this.fail(messageOf(e));
       else if (this.client) this.patch({ phase: "ready", error: messageOf(e) });
     }
   }
 
-  closeHistory() { this.patch({ history: null }); }
+  closeHistory() {
+    // Dismissing a paged search must also retire any late response.
+    ++this.historyRequest;
+    const phase = this.state().phase;
+    this.patch({ history: null, cursor: "", phase: phase === "listing" ? (this.sessionId ? "ready" : "draft") : phase });
+  }
 
   async load(item: HistoryItem) {
     const rpc = this.client;

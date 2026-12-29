@@ -199,3 +199,59 @@ fn submit_auto_requires_the_actual_foreground_executable_and_process_group() {
     assert_eq!(f.submit(&req), Sent);
     f.capture(&path, b"\x1b[200~interactive-only\x1b[201~\r");
 }
+
+#[test]
+fn submit_revalidates_after_the_mode_query_before_writing_any_bytes() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("received");
+    let f = Fixture::start(&format!(
+        "printf FIXTURE_READY; exec /bin/cat > '{}'",
+        path.display()
+    ));
+    let pane = f.request.pane;
+    // Hold the writer at an actual asynchronous boundary. The reader must
+    // still process a new focus, and a duplicate cannot enter the queue.
+    let (tx, rx) = channel();
+    let real = {
+        let mut st = f.server.state.lock();
+        std::mem::replace(&mut st.panes.get_mut(&pane).unwrap().emu, tx)
+    };
+    let first = f
+        .client
+        .request(Request::SubmitPaneInput(f.request.clone()));
+    let EmuCmd::BracketedPaste { reply: mode } = rx.recv_timeout(Duration::from_secs(2)).unwrap()
+    else {
+        panic!()
+    };
+    f.server.state.lock().panes.get_mut(&pane).unwrap().emu = real;
+    assert_eq!(f.submit(&f.request), DeliveryFailed);
+    let split = f.client.request(Request::SplitLocal {
+        pane,
+        direction: SplitDirection::Right,
+        share: None,
+    });
+    assert!(matches!(reply(&f.rx, split), Reply::Pane(_)));
+    mode.send(true).unwrap();
+    assert_eq!(reply(&f.rx, first), Reply::PaneInput(TargetMismatch));
+    assert_eq!(
+        reply(&f.rx, f.client.request(Request::FocusPane { pane })),
+        Reply::Ok
+    );
+    f.client.send(ClientMsg::Input {
+        pane,
+        data: b"only-this\r".to_vec(),
+    });
+    f.capture(&path, b"only-this\n");
+}
+
+#[test]
+fn submit_honors_reported_authentication_in_a_raw_mode_program() {
+    let f = Fixture::start(
+        r#"stty raw -echo; printf '\033[?2004h\033]7501;state=blocked:kind=auth:app=agent\007FIXTURE_READY'; exec /bin/cat"#,
+    );
+    model_where(&f.rx, "auth prompt", |m| {
+        m.pane(f.request.pane)
+            .is_some_and(|p| p.password_input == Some(true))
+    });
+    assert_eq!(f.submit(&f.request), PasswordInput);
+}

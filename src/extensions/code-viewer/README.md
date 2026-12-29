@@ -51,7 +51,7 @@ Protocol 9's `ExecPane` (`runPaneCommand`) enforces a strict **1 MiB combined st
 
 | Shortcut | `CodeViewer` | `DiffViewer` |
 | --- | --- | --- |
-| `Cmd/Ctrl + F` | Open Find bar | Open Find-in-Diff bar |
+| `Cmd/Ctrl + F` | Open Find or reselect the current query | Open Find in Diff or reselect the current query |
 | `Enter` / `Shift + Enter` (in Find) | Next / Previous match | Next / Previous match |
 | `F3` / `Shift + F3` | Next / Previous match | Next / Previous match |
 | `Cmd/Ctrl + G` / `Ctrl + G` | Open Go to Line (`line` or `line:col`) | — |
@@ -60,7 +60,7 @@ Protocol 9's `ExecPane` (`runPaneCommand`) enforces a strict **1 MiB combined st
 | `Cmd/Ctrl + C` | Copy selection (native `Editor`) | Copy selected code / gutter lines |
 | `Escape` | Closes Find / Go-to-Line first; next Escape passes to `EditorHost` | Closes Find / file picker first; next Escape passes to `EditorHost` |
 
-> **Escape coordination with `EditorHost`:** `EditorHost` binds `escape` with `{ when: "always", overFocused: true }`. `ViewerFindBar` and `GoToLineBar` register their own `escape` bindings with `{ when: "always", overFocused: true }` when mounted, so NSH's newest-binding-wins rule closes the bar first without dismissing `EditorHost`.
+The editor host binds Escape once before the viewer mounts. This lets the command palette, Find and Go to Line close in the reverse order they opened. Cancelling the palette returns to the active field. Below 380 pt, the code viewer moves the view controls below the filename and keeps Copy, Reload and Close on the title row.
 
 ---
 

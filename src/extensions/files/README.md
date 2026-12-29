@@ -49,6 +49,7 @@ src/extensions/files/
 | `adapter` | `FilesHostAdapter` | `createNexFilesHostAdapter(...)` | Injectable host adapter providing target tracking, `runPaneCommand`, clipboard write, and pane events. |
 | `controller` | `FilesController` | owned internally | Optional pre-created controller (caller retains disposal ownership if supplied). |
 | `onFocusChange` | `(focused: boolean) => void` | — | Notifies the host when the tree or filter takes or releases keyboard focus. |
+| `keyboardSuspended` | `boolean` | `false` | Releases the tree, filter and menu shortcuts while the host covers Files. The filter and scroll position stay mounted. |
 | `onClose` | `() => void` | `adapter.onClose` | Called when the header Close button is pressed. When both `onClose` and `adapter.onClose` are omitted, the Close button is hidden. |
 | `initialShowHidden` | `boolean` | `false` | Initial visibility of dotfiles. |
 | `width` | `number` | measured via `onLayout` | Explicit width override for responsive testing or fixed-width containers. |
@@ -75,7 +76,7 @@ All keyboard bindings are strictly scoped to when the Files Inspector panel (or 
 
 The [built-in registry](../builtins.tsx) mounts [the Files adapter](../../inspector/files.tsx) only while Files is visible. The shared Inspector owns its close button. A file opens in [CodeViewer](../code-viewer/README.md) using the exact target from the listing. Losing that target closes the preview. Escape closes Find or Go to Line before closing the preview.
 
-The tree and filter report keyboard ownership to the workspace. Pointer actions such as Refresh and Show Hidden Files preserve typing in Quick Input. A focused search retains its width while the result count changes.
+The tree and filter report keyboard ownership to the workspace. When the file preview opens, Cmd/Ctrl+F searches its contents. Escape dismisses search before the preview. Cancelling a command palette returns to the interrupted filter or preview search. Pointer actions such as Refresh and Show Hidden Files preserve typing in Quick Input. A focused search retains its width while the result count changes.
 
 ### Custom Host Adapter (Tests & Isolated Harnesses)
 

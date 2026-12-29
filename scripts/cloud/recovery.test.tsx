@@ -7,7 +7,7 @@ test("the workspace reconnects to a restarted daemon without replaying the remot
     width: 1020, height: 680, platform: "linux",
     storage: { "nex.settings.v1": JSON.stringify({
       onboarded: true, revision: 9, keymap: "default", colorScheme: "dark",
-      quickInputEnabled: true, closeConfirm: "never", toolbarLayout: "above",
+      quickInputEnabled: true, closeConfirm: "never", sidebarVisible: true,
     }) },
     network: {
       "GET https://bedirhangull.github.io/rex-plugin-registry/registry.json": { error: "offline" },
@@ -23,6 +23,16 @@ test("the workspace reconnects to a restarted daemon without replaying the remot
   };
   try {
     await app.waitUntil(isRemote, { timeout: 20000 });
+    await app.waitFor("id:tab-group-picker");
+    await app.keyboard.press("ctrl+shift+p");
+    await app.waitFor("id:palette-input");
+    await app.type("id:palette-input", "move tab to group");
+    await app.press("id:palette-row-tabGroups.move");
+    await app.type("id:palette-input", "Release");
+    await app.press("id:palette-row-group-new");
+    const group = () => JSON.parse(app.storage()["omg.tab-groups.v1"] ?? "{}");
+    await app.waitUntil(() => group().active === 1);
+    const previous = group().server;
     await app.press("id:quick-input-toggle");
     await app.waitFor(editor);
     await app.press("id:quick-input-pin");
@@ -41,6 +51,9 @@ test("the workspace reconnects to a restarted daemon without replaying the remot
     await app.type(term + " >> nth=1", 'test -n "$OMG_RECOVERY_TEST" && touch "$OMG_RECOVERY_TEST/restart"');
     await app.keyboard.press("enter");
     await app.waitUntil(() => app.count(term) === 1 && isRemote(), { timeout: 35000 });
+    await app.waitUntil(() => group().server !== previous && group().active === 1);
+    expect(app.texts("id:tab-group-picker").join(" ")).toContain("Release");
+    expect(app.count("role:tab")).toBe(1);
     if (!app.shows(editor)) await app.press("id:quick-input-toggle");
     await app.waitFor("id:quick-input-queue-confirm", { timeout: 12000 });
     expect(app.value(editor)).toBe("keep this draft");

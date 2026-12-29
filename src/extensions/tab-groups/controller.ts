@@ -1,10 +1,10 @@
 import { batch, cleanup, computed, effect, signal, Storage, untracked } from "nsh";
 import { selectTab } from "../../nex/actions";
-import { currentSessionId, currentTab, modelReceived, serverSessions, sessionOfTab, status, tabView } from "../../nex/client";
+import { currentSessionId, currentTab, model, modelReceived, serverSessions, sessionOfTab, status, tabView } from "../../nex/client";
 import type { SessionInfo } from "../../nex/types";
 import { showToast } from "../../state/toasts";
 import { closeOverlay, find, overlay } from "../../state/ui";
-import { initialGroups, project, readGroups, reconcile, removeGroup, selectGroup, validName, type Groups } from "./model";
+import { initialGroups, project, readGroups, reconcile, remoteTabs, removeGroup, selectGroup, validName, type Groups } from "./model";
 
 const KEY = "omg.tab-groups.v1";
 export const state = signal(initialGroups());
@@ -120,13 +120,19 @@ export function startTabGroups() {
     cleanup(() => { live = false; });
   }
   let attached = false;
+  let lastModel: ReturnType<typeof model> | null = null;
   effect(() => {
     const st = status();
     if (!loaded() || st.state !== "connected" || !st.server || !modelReceived()) return;
     const server = JSON.stringify([st.server.host_name, st.server.pid, st.server.started_at, st.address]);
     const all = serverSessions();
+    const snapshot = model();
     untracked(() => {
-      const next = reconcile(state(), all, server, !attached);
+      // A new connection can be announced before its first model arrives.
+      // Never relabel the previous daemon's numeric IDs with the new server.
+      if (snapshot === lastModel && state().server !== server) return;
+      lastModel = snapshot;
+      const next = reconcile(state(), all, server, !attached, remoteTabs(all, snapshot.panes));
       if (attached) return save(next);
       attached = true;
       const tab = currentTab()?.id;

@@ -1,4 +1,4 @@
-import type { SessionInfo } from "../../nex/types";
+import { tabPanes, type PaneInfo, type SessionInfo } from "../../nex/types";
 
 // Group 0 is the permanent home for existing tabs. Names are presentation
 // only. A tab keeps its membership when it moves between Nex sessions.
@@ -14,6 +14,7 @@ export interface Groups {
   previous: number;
   server: string;
   membership: Record<number, number>;
+  remote?: Record<number, string>;
 }
 
 export function initialGroups(): Groups {
@@ -41,29 +42,81 @@ export function readGroups(raw: string | null): Groups {
       groups, active: known(saved.active), previous: known(saved.previous),
       server: typeof saved.server === "string" ? saved.server : "",
       membership: saved.membership ?? {},
+      remote: Object.fromEntries(Object.entries(saved.remote ?? {}).filter(([id, key]) =>
+        /^[1-9]\d*$/.test(id) && typeof key === "string" && key.length > 0 && key.length <= 64 * 1024)) as Record<number, string>,
     };
   } catch {
     return initialGroups();
   }
 }
 
-/** IDs are local to a running server. Only a live, complete model may
- * retire IDs. A new server keeps folder names but never inherits old IDs. */
-export function reconcile(s: Groups, all: SessionInfo[], server: string, attaching: boolean): Groups {
+/** A tab can outlive the server only through its managed remote PTYs.
+ * Compare the complete set, including floats, independently of split order.
+ * Local leaves disappear on restart and cannot establish identity. */
+export function remoteTabs(all: SessionInfo[], panes: PaneInfo[]): Record<number, string> {
+  const keys: Record<number, string> = {};
+  const byPane = new Map(panes.map(p => [p.id, p]));
+  for (const row of all) for (const t of row.tabs) {
+    const remotes: string[] = [];
+    for (const id of tabPanes(t)) {
+      const p = byPane.get(id);
+      const ctx = p?.context;
+      const location = ctx?.location;
+      if (!p || p.exited != null || !ctx || ctx.state === "SessionGone" ||
+          !location || typeof location !== "object" || !location.Ssh) continue;
+      const { host, session } = location.Ssh;
+      if (host && /^[\w.@-]{1,255}$/.test(host) &&
+          /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(session)) {
+        remotes.push(host + ":" + session);
+      }
+    }
+    if (remotes.length && new Set(remotes).size === remotes.length) keys[t.id] = remotes.sort().join("|");
+  }
+  return keys;
+}
+
+function uniqueTabs(remote: Record<number, string>) {
+  const byRoute = new Map<string, number | null>();
+  for (const [id, key] of Object.entries(remote)) {
+    byRoute.set(key, byRoute.has(key) ? null : Number(id));
+  }
+  return byRoute;
+}
+
+/** A reused numeric id never carries a group across servers. Only an
+ * unambiguous one-to-one SSH route match may recover the old membership. */
+export function reconcile(
+  s: Groups, all: SessionInfo[], server: string, attaching: boolean, remote: Record<number, string> = {},
+): Groups {
   const same = server === s.server;
   const known = new Set(s.groups.map(g => g.id));
   const membership: Record<number, number> = {};
+  const matched = new Map<number, number>();
+  if (!same) {
+    const old = uniqueTabs(s.remote ?? {});
+    for (const [route, nextId] of uniqueTabs(remote)) {
+      const priorId = old.get(route);
+      if (nextId != null && priorId != null && known.has(s.membership[priorId])) matched.set(nextId, priorId);
+    }
+  }
   let count = 0;
-  let changed = !same;
+  let changed = !same || Object.keys(remote).length !== Object.keys(s.remote ?? {}).length;
   for (const session of all) for (const { id } of session.tabs) {
     const old = s.membership[id];
-    membership[id] = !same ? 0 : known.has(old) ? old : attaching ? 0 : s.active;
-    if (membership[id] !== old) changed = true;
+    const prior = matched.get(id);
+    membership[id] = same ? (known.has(old) ? old : attaching ? 0 : s.active)
+      : prior == null ? 0 : s.membership[prior];
+    if (membership[id] !== old || remote[id] !== s.remote?.[id]) changed = true;
     count++;
   }
   if (!changed && count === Object.keys(s.membership).length) return s;
-  const groups = s.groups.map(g => same && g.last != null && membership[g.last] === g.id ? g : { id: g.id, name: g.name });
-  return { groups, membership, server, active: same ? s.active : 0, previous: same ? s.previous : 0 };
+  const restored = new Map([...matched].map(([next, prior]) => [prior, next]));
+  const groups = s.groups.map(g => {
+    const last = same || g.last == null ? g.last : restored.get(g.last);
+    return last != null && membership[last] === g.id ? { ...g, last } : { id: g.id, name: g.name };
+  });
+  const active = same || Object.values(membership).includes(s.active) ? s.active : 0;
+  return { groups, membership, server, remote, active, previous: same || matched.size ? s.previous : 0 };
 }
 
 export function selectGroup(s: Groups, id: number): Groups {

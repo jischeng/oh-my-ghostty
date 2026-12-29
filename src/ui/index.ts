@@ -5,6 +5,7 @@
 // here first.
 
 export * from "./tokens";
+export { tooltip } from "./tooltip";
 export { icons, iconUri, type IconName } from "./icons";
 export { Icon, type IconTone } from "./icon";
 export { Button, IconButton, Pressable, type ButtonVariant, type ButtonSize, type IconButtonVariant } from "./button";
@@ -39,4 +40,3 @@ export { AppMark, type AppMarkBadge } from "./app-mark";
 export { TERMINAL_FONT, terminalFamilies } from "./fonts";
 export { WindowControls } from "./window-controls";
 export { WheelScroll } from "./scroll";
-export { sidebarHint } from "./sidebar";

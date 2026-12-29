@@ -15,7 +15,7 @@ export function InspectorButton(props: { toolbar?: boolean }) {
     <If when={preferredPanel()}>
       {ext => (
         <IconButton variant={props.toolbar ? "toolbar" : "pane"} focusable={!bottomPanelFocused()}
-          icon="sidebarRight" size={16} testID={`${ext().id}-toggle`}
+          icon="sidebarRight" hintSide="bottom" hintAlign="end" size={16} testID={`${ext().id}-toggle`}
           label={label()} pressed={!!visiblePanel()} onPress={toggleRightSidebar} />
       )}
     </If>

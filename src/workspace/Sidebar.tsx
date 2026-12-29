@@ -22,7 +22,7 @@ import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, lifted, lift
 import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { mainWindow, openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
-import { color, colorTransition, duration, glassOn, IconButton, motion, selectedGlass, sidebarBevel, sidebarHint, translucent, WindowControls, shortcutLabel, size, StatusDot, TabIconStack } from "../ui";
+import { color, colorTransition, duration, glassOn, IconButton, motion, selectedGlass, sidebarBevel, tooltip, translucent, WindowControls, shortcutLabel, size, StatusDot, TabIconStack } from "../ui";
 import { sessionTitle, tabActivity, tabTitle, tabTitleParts, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 import { moveToSessionItem, selectedEdge, selectedFill } from "./tabMove";
@@ -256,7 +256,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       ref={(r: any) => (el = r)}
       role="tab"
       accessibilityLabel={tabTitle(props.tab)}
-      tooltip={sidebarHint(tabTooltip(props.tab), sidebarSide())}
+      tooltip={tooltip(tabTooltip(props.tab), sidebarSide() === "left" ? "right" : "left", "center")}
       accessibilityState={{ selected: lit() }}
       class="h-[30px] flex-row items-center gap-1 pl-1.5 pr-1 rounded-full data-dragging:opacity-0"
       dragValue={{ tab: props.tab.id }}

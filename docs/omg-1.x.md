@@ -1,7 +1,7 @@
 # OMG 1.x 开发路线
 
 2026 年 12 月 29 日建立 `nex/main`，首个稳定版目标为 **OMG 1.0.0**。
-源码标识为 `1.0.0-alpha.2`。沿用 OMG 的 1024 像素应用图标。开发 Bundle ID 为 `com.jischeng.omg.nex.dev`，避免和 0.x、OMG Dev、原版 Nex 冲突。默认数据目录和插件目录名为 `omg-nex-dev`。显式的 `NEX_HOME` 和 `NEX_SERVER_BIN` 会覆盖默认路径，请给测试使用单独的目录和二进制。上游更新与统计已停用。仓库内的上游安装脚本仍指向 Nex。
+源码标识为 `1.0.0-alpha.2`。沿用 OMG 的普通、成功、错误和等待确认四套图标。首次引导使用普通和成功图标。Settings → General 可选默认图标。macOS 和 Windows 默认根据未读状态临时切换图标，优先显示等待确认，其次是错误和成功。开发 Bundle ID 为 `com.jischeng.omg.nex.dev`，避免和 0.x、OMG Dev、原版 Nex 冲突。默认数据目录和插件目录名为 `omg-nex-dev`。显式的 `NEX_HOME` 和 `NEX_SERVER_BIN` 会覆盖默认路径，请给测试使用单独的目录和二进制。上游更新与统计已停用。仓库内的上游安装脚本仍指向 Nex。
 
 ## 为什么继续做 OMG
 
@@ -82,7 +82,7 @@ python3 scripts/test-omg-ssh.py "$PWD/target/omgd/session-runtime"
 | P1 | 文件浏览、Agent 状态、额度、AI 命名和提交信息 |
 | P2 | Workspace 分组与切换、Markdown、轻量编辑、端口转发、移动端兼容性评估 |
 
-分屏布局归 Tab，草稿与队列归 Pane。Git 仓库状态按主机和工作树隔离。当前 Inspector 的选择、宽度与开关保存在应用设置。后续 Workspace 组织 Nex Session 时再按工作区保存显示偏好。
+分屏布局归 Tab，草稿与队列归 Pane。Git 仓库状态按主机和工作树隔离。当前 Inspector 的选择、顺序、宽度与开关保存在应用设置。后续 Workspace 组织 Nex Session 时再按工作区保存显示偏好。
 
 ## 开发与发布
 

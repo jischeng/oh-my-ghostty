@@ -308,7 +308,9 @@ function PaneCard(props: {
                 disabled={!multi()}
                 onPress={() => A.zoom(props.id)}
               />
-              <IconButton testID="pane-close" variant="pane" hintSide="bottom" hintAlign="end" icon="close" label={labelWith("Close Pane", "pane.close")} disabled={!multi()} onPress={() => requestClosePane(props.id)} />
+              {/* The close glyph should not replace the editor or terminal as
+                  the native alert's return-focus target. */}
+              <IconButton testID="pane-close" focusable={false} variant="pane" hintSide="bottom" hintAlign="end" icon="close" label={labelWith("Close Pane", "pane.close")} disabled={!multi()} onPress={() => requestClosePane(props.id)} />
             </View>
           ) : null}
           {/* A narrow split can fit a menu but not four pane actions. */}

@@ -27,6 +27,7 @@ OMG uses NSH controls, shared components in `src/ui` and the semantic tokens in 
 ### 焦点和验收
 
 - 终端、快速输入、筛选框和预览各自管理输入。刷新、固定、队列和导航等辅助操作使用 `PreserveInputFocus` 保持草稿焦点。取消浮层时只恢复原窗格中仍存在的输入，执行命令后由命令决定焦点。
+- 双击标签或用快捷键直接打开重命名时，Esc 直接退出。从命令面板进入子页时，Esc 先恢复搜索词和所选命令，第二次再退出。验证见[命令返回测试](../tests/palette-return.test.tsx)。
 - 弹出列表通过 `PanelResults` 限制高度，`PanelItem` 负责选中标记和键盘滚入。查询和固定操作留在列表外。虚拟化的命令面板自行管理滚动位置。关闭确认使用原生 `Dialog`，Esc 和 Return 均取消，包括 Tab 移动到危险操作之后。
 - 在明暗外观、520 × 320 最小窗口、分屏和多会话下检查输入、长标题、同名文件及路径、刷新和返回。用按键验证焦点，避免直接对目标输入框调用 `app.type` 掩盖焦点丢失。测试入口包括 [三插件布局](../tests/inspector.test.tsx)、[预览](../tests/inspector-preview.test.tsx)、[终端查找](../tests/terminal-find.test.tsx)、[浮层](../tests/overlay-panels.test.tsx) 和 [关闭确认](../tests/dialog-focus.test.tsx)。
 

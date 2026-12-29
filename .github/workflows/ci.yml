@@ -1,10 +1,10 @@
 # Runs type checking, Rust tests and headless behavior tests on pull requests
-# and pushes to main across macOS, Linux and Windows.
+# and pushes to nex/main across macOS, Linux and Windows.
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [nex/main]
     paths-ignore:
       - "website/**"
       - "docs/**"
@@ -12,7 +12,7 @@ on:
       - "install.*"
       - ".github/workflows/website.yml"
   pull_request:
-    branches: [main]
+    branches: [nex/main]
     paths-ignore:
       - "website/**"
       - "docs/**"
@@ -68,10 +68,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.platform }}-nsh-${{ steps.nsh.outputs.cachekey }}
-          # Save from main only (a PR restores main's): one entry per platform is
-          # 1-2.6 GB against the repo's 10 GB. Save after failures too, so a red
-          # main still leaves a warm cache.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Only the 1.x integration branch saves shared caches.
+          save-if: ${{ github.ref == 'refs/heads/nex/main' }}
           cache-on-failure: true
           workspaces: |
             crates/nex-core

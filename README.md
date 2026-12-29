@@ -1,3 +1,6 @@
+> **OMG 1.x development · `nex/main`** — See the [migration plan](docs/omg-1.x.md).
+> The instructions and packages below belong to upstream Nex. There is no OMG 1.0 build yet.
+
 <p align="center"><img src="assets/icons/nex-icon-green-graphite.svg" alt="Nex" width="128"></p>
 
 <h1 align="center">Nex</h1>

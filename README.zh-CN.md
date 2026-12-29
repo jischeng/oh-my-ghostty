@@ -1,3 +1,7 @@
+> **OMG 1.x 开发分支 `nex/main`** · [迁移计划与验收标准](docs/omg-1.x.md)
+>
+> 下面保留的是 Nex 上游说明。安装脚本会安装 Nex。OMG 1.0 尚未发布。
+
 <p align="center"><img src="assets/icons/nex-icon-green-graphite.svg" alt="Nex" width="128"></p>
 
 <h1 align="center">Nex</h1>

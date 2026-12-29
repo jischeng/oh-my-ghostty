@@ -42,6 +42,7 @@ defaults:
 
 jobs:
   package:
+    if: github.repository == 'huacnlee/nex'
     strategy:
       fail-fast: false
       matrix:
@@ -173,7 +174,7 @@ jobs:
 
   release:
     needs: package
-    if: github.ref_type == 'tag'
+    if: github.repository == 'huacnlee/nex' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

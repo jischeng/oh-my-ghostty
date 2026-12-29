@@ -17,7 +17,8 @@
 
 | 功能 | 本轮完成 | 仍需验证或实现 |
 | --- | --- | --- |
-| [内置扩展](../src/extensions/builtins.tsx) | 统一登记 Inspector、底部面板、命令、快捷键、设置和生命周期。Git Diff 使用[只读编辑区](../src/extensions/editor.tsx)。四项可在 Settings → Plugins → Built-in 独立启停 | 新面板继续使用现有入口，按实际需求扩展 |
+| [内置扩展](../src/extensions/builtins.tsx) | 统一登记 Inspector、底部面板、命令、快捷键、设置和生命周期。Git Diff 使用[只读编辑区](../src/extensions/editor.tsx)。各项可在 Settings → Plugins → Built-in 独立启停 | 新面板继续使用现有入口，按实际需求扩展 |
+| [智能体会话](../src/extensions/agent-sessions/README.md) | 在本地窗格切换终端和 ACP 会话。原生呈现流式 Markdown、计划、工具、Diff 与审批。支持选区引用、历史恢复和适配器配置 | 远端尚无双向管道，SSH 窗格禁止启动本地适配器。真实账号和模型需要单独验收 |
 | [Quick Input](../src/extensions/quick-input/README.md) | 原生多行输入、按 Pane 隔离的草稿和队列、历史搜索、固定、拖高、中文组词保护。协议 10 在写入交互 PTY 前核对目标、代次、前台和密码态 | SSH 缺少可信前台进程组，仅允许手动发送和手动出队。自动出队限明确开启且能通过系统核验的本地 Agent |
 | [Git Inspector](git-inspector.md) | Git 与 Quota 共用右侧面板，拖宽、窄窗覆盖、切换和收起保留终端及分屏。变更与历史 Diff 可展开，Escape 返回 | 继续只读。暂存、提交等写入操作仍需目标复核 |
 | [Agent Quota](../src/extensions/agent-quota/README.md) | 按目标主机查询 Codex、Claude、Antigravity，只挂载当前服务，支持账号来源、缓存、刷新及断线清空。远端不读取本机报告 | 登录账号在缓存有效期内改变时需要手动刷新。已登录厂商 CLI 的实际数据仍需验收 |
@@ -70,7 +71,7 @@ python3 scripts/test-omg-ssh.py "$PWD/target/omgd/session-runtime"
 | OMG 宿主与 Rust 服务 | 管理 Inspector、底部输入区、编辑区、生命周期和焦点恢复。提供可信的主机与目录信息，统一执行 Git 和文件操作。远端失败时禁止转到本地执行 |
 | 可信功能插件 | 用 NSH / TSX 实现 Git、文件、快速输入等界面并注册命令。插件停用后，基础终端仍可完整使用 |
 
-注册入口为 [builtins.tsx](../src/extensions/builtins.tsx)。按需提供 `inspector`、`bottom`、`preferences` 和 `commands`。仅面板可见时才需要的资源随组件挂载并用 NSH `cleanup` 释放。常驻监听放入 `activate`，关闭时撤销，应用退出时 `dispose`。新增 Files 等模块无须修改 `App.tsx` 的窗口布局。编辑区与当前目标绑定，目标改变或所属面板卸载时释放。现有 Lua 插件继续用于命令、快捷键与自动化，暂缓第三方市场和公开 SDK。
+注册入口为 [builtins.tsx](../src/extensions/builtins.tsx)。按需提供 `pane`、`inspector`、`bottom`、`preferences` 和 `commands`。窗格视图临时接管内容和键盘，既有 PTY 继续存活。仅面板可见时才需要的资源随组件挂载并用 NSH `cleanup` 释放。常驻监听放入 `activate`，关闭时撤销，应用退出时 `dispose`。新增 Files 等模块无须修改 `App.tsx` 的窗口布局。编辑区与当前目标绑定，目标改变或所属面板卸载时释放。现有 Lua 插件继续用于命令、快捷键与自动化，暂缓第三方市场和公开 SDK。
 
 所有扩展沿用 [Nex Pane 上下文](../src/nex/client.ts)。只读工具捕获一次 `focusedPaneTarget()`，将同一目标传入 `runPaneCommand`，失效时丢弃旧结果。交互输入只走 `submitPaneInput`，不以后台 Shell 命令替代输入。标题展示与用户手动名称分开，任何终端标题或路径都不能决定 SSH 身份。
 

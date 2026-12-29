@@ -4,6 +4,7 @@
 import { computed, platform, signal, untracked } from "nsh";
 import { focusedWindow, Window, type WindowRef } from "nsh/desktop";
 import type { NexTerminalRef } from "nex-native";
+import { inPaneView, visibleView } from "../extensions/pane";
 import { settings } from "./settings";
 
 export type Overlay =
@@ -57,7 +58,7 @@ export const editorOpen = signal(false);
 /** Something over the panes has the keyboard: an overlay, the find bar, or
  * the onboarding covering them. The focused pane's terminal takes it back
  * when none has. */
-export const panesCovered = computed(() => bottomPanelFocused() || editorOpen() || overlay() != null || find() != null || (!settings().onboarded && !onboardingLeaving()));
+export const panesCovered = computed(() => inPaneView() || bottomPanelFocused() || editorOpen() || overlay() != null || find() != null || (!settings().onboarded && !onboardingLeaving()));
 
 /** The settings window. */
 export const settingsOpen = signal(false);
@@ -97,7 +98,7 @@ export function unregisterTerminal(pane: number, ref: NexTerminalRef) {
 }
 
 export function terminalRef(pane: number | null | undefined): NexTerminalRef | undefined {
-  return pane == null ? undefined : terminals.get(pane);
+  return pane == null || visibleView(pane) ? undefined : terminals.get(pane);
 }
 
 /** The pane under the pointer, if any: Super+Enter splits it rather than
@@ -127,7 +128,7 @@ export const terminalFocused = signal<number | null>(null);
  * select all) belong to the focused text field, in Settings or the palette. */
 export const terminalHasKeyboard = computed(() => {
   const front = focusedWindow();
-  return !bottomPanelFocused() && !editorOpen() && terminalFocused() != null && (front == null || front.id === mainWindow()?.id);
+  return !inPaneView() && !bottomPanelFocused() && !editorOpen() && terminalFocused() != null && (front == null || front.id === mainWindow()?.id);
 });
 
 /** Whether the main window is maximized (its Maximize button restores). */

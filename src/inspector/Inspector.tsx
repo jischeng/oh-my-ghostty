@@ -1,5 +1,6 @@
 import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
-import { bottomPanels, builtins, enabled, panels, selectedPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
+import { inPaneView } from "../extensions/pane";
+import { panePanels, bottomPanels, builtins, enabled, panels, selectedPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
 import { bottomPanelFocused, editorOpen } from "../state/ui";
 import { IconButton, Segmented, size } from "../ui";
 import { EditorHost } from "../extensions/editor";
@@ -12,10 +13,16 @@ export function ExtensionButtons(props: { hint: (id: string) => string }) {
   const preferred = computed(() => selectedPanel() ?? panels()[0]);
   return (
     <>
+      {panePanels.map(ext => (
+        <If when={enabled(ext)}>
+          <IconButton variant="toolbar" icon={ext.pane!.icon} testID={ext.id + "-toggle"} label={props.hint(ext.pane!.command)}
+            disabled={editorOpen()} pressed={ext.pane!.visible()} onPress={ext.pane!.toggle} />
+        </If>
+      ))}
       {bottomPanels.map(ext => (
         <If when={enabled(ext)}>
           <IconButton variant="toolbar" icon={ext.bottom!.icon} testID={`${ext.id}-toggle`} label={props.hint(ext.bottom!.command)}
-            disabled={editorOpen()} pressed={ext.bottom!.visible()} onPress={ext.bottom!.toggle} />
+            disabled={editorOpen() || inPaneView()} pressed={ext.bottom!.visible()} onPress={ext.bottom!.toggle} />
         </If>
       ))}
       <If when={preferred()}>
@@ -74,7 +81,7 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
         {props.children}
         <View onLayout={e => bottomHeight.set(e.bounds.size.height)}>
           {bottomPanels.map(ext => (
-            <If when={enabled(ext)}><BottomPanel ext={ext} /></If>
+            <If when={enabled(ext) && !inPaneView()}><BottomPanel ext={ext} /></If>
           ))}
         </View>
       </View>

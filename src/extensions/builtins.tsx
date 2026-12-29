@@ -1,6 +1,8 @@
 // Trusted, statically linked extensions. Commands use Nex's command table,
 // preferences use its Settings and the same pane target drives every slot.
 import { cleanup, computed, effect, signal, untracked, type JSX } from "nsh";
+import { inPaneView } from "./pane";
+import { agentSessions } from "./agent-sessions/integration";
 import type { Command } from "../state/commands";
 import { aiRename, AiRenameSettings } from "./ai-rename/integration";
 import { settings, setSetting, type Settings } from "../state/settings";
@@ -25,6 +27,7 @@ export interface BuiltIn {
   activate?: () => void;
   dispose?: () => void;
   inspector?: { label: string; icon: IconName; command: string; render: () => JSX.Element };
+  pane?: { icon: IconName; command: string; visible: () => boolean; toggle: () => void };
   bottom?: {
     icon: IconName;
     command: string;
@@ -37,6 +40,7 @@ export interface BuiltIn {
 }
 
 export const builtins: BuiltIn[] = [
+  agentSessions,
   {
     id: "git", title: "Git Inspector", setting: "gitInspectorEnabled",
     description: "View changes, diffs and recent commits beside the focused terminal.",
@@ -106,6 +110,7 @@ export const builtins: BuiltIn[] = [
 ];
 
 export const enabled = (ext: BuiltIn) => settings()[ext.setting];
+export const panePanels = builtins.filter(ext => ext.pane);
 export const bottomPanels = builtins.filter(ext => ext.bottom);
 export const panels = computed(() => builtins.filter(ext => ext.inspector && enabled(ext)));
 export const selectedPanel = computed(() => panels().find(ext => ext.id === settings().inspectorTab));
@@ -121,7 +126,8 @@ export const builtinCommands: Command[] = builtins.flatMap(ext => ext.commands.m
   available: () => enabled(ext),
   enabled: () => {
     const front = focusedWindow();
-    return enabled(ext) && !(ext.bottom && editorOpen()) && (!front || !mainWindow() || front.id === mainWindow()?.id) && (!c.enabled || c.enabled());
+    if (!enabled(ext) || (ext.bottom && inPaneView()) || ((ext.bottom || ext.pane) && editorOpen())) return false;
+    return (!front || !mainWindow() || front.id === mainWindow()?.id) && (!c.enabled || c.enabled());
   },
 })));
 

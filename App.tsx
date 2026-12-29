@@ -3,6 +3,7 @@
 // runs). Closing the window detaches; programs keep running in `nexd`.
 
 import { InspectorHost } from "./src/inspector/Inspector";
+import { inPaneView } from "./src/extensions/pane";
 import { startBuiltins } from "./src/extensions/builtins";
 import { startShellSync } from "./src/state/shell";
 import { cleanup, computed, effect, keymap, mount, platform, setFpsEnabled, signal, untracked, View } from "nsh";
@@ -90,6 +91,7 @@ function bindShortcuts() {
   effect(() => {
     settings().shortcuts;
     bottomPanelFocused();
+    inPaneView();
     // Rex plugins' keys come after Nex's: a key Nex has stays Nex's.
     const fromPlugins = pluginCommands();
     const loose = pluginOnlyBinds();

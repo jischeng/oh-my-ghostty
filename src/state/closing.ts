@@ -2,6 +2,7 @@
 // front or in the background, it asks first, naming what will end.
 // Settings ▸ Interface ▸ Closing can make it ask always, or never.
 
+import { paneView } from "../extensions/pane";
 import { Nex } from "nex-native";
 import * as A from "../nex/actions";
 import { model, paneInfo, sessions } from "../nex/client";
@@ -24,10 +25,12 @@ function busy(panes: number[]): boolean {
 
 function ask(panes: number[], title: string, body: string, confirm: string, run: () => void) {
   const mode = settings().closeConfirm;
-  if (mode === "never" || (mode === "ifRunning" && !busy(panes))) {
+  const views = panes.map(paneView).filter(v => v?.active());
+  if (mode === "never" || (mode === "ifRunning" && !views.length && !busy(panes))) {
     run();
     return;
   }
+  if (views.length) body += " This will also end " + views.map(v => v!.name).join(", ") + ".";
   confirmClose.set({ title, body, confirm, run });
 }
 

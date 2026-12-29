@@ -165,6 +165,10 @@ export interface Settings {
   agentQuotaEnabled: boolean;
   antigravityManualQuota: boolean;
   aiRenameEnabled: boolean;
+  agentSessionsEnabled: boolean;
+  agentDefault: string;
+  agentCustomCommand: string;
+  agentExpandTools: boolean;
   inspectorTab: string;
   inspectorVisible: boolean;
   inspectorWidth: number;
@@ -291,6 +295,10 @@ export const defaultSettings: Settings = {
   agentQuotaEnabled: true,
   antigravityManualQuota: true,
   aiRenameEnabled: false,
+  agentSessionsEnabled: true,
+  agentDefault: "codex",
+  agentCustomCommand: "",
+  agentExpandTools: false,
   inspectorTab: "git",
   inspectorVisible: false,
   inspectorWidth: 348,

@@ -10,6 +10,9 @@ export interface GitSource {
 }
 
 export interface GitState {
+  /** Identity of one published state. Inspector hosts may add presentation
+   * fields by shallow copy. Never use the outer wrapper as the capability. */
+  readonly publication?: object;
   repo?: CheckedRepository;
   review?: { proof: string; hunks: string[] };
   readOnly?: string;
@@ -32,8 +35,8 @@ export function gitModel(source: GitSource, publish: (value: GitState) => void) 
   let wantsHistory = false;
   function update(next: GitState) {
     if (closed) return;
-    state = next;
-    publish(next);
+    state = { ...next, publication: {} };
+    publish(state);
   }
   function queries(id: number) {
     return repository((argv) => !closed && id === revision ? source.run(argv) : Promise.resolve(null));
@@ -103,7 +106,8 @@ export function gitModel(source: GitSource, publish: (value: GitState) => void) 
   }
 
   async function write(expected: GitState, action: Write) {
-    if (closed || state !== expected || state.loading || state.error || !state.repo || !source.operate) return;
+    if (closed || !state.publication || expected.publication !== state.publication ||
+        state.loading || state.error || !state.repo || !source.operate) return;
     const item = state.selection;
     if (item && !("area" in item)) return;
     const request = writeRequest(state.repo, item, state.review, action);

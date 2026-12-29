@@ -90,3 +90,17 @@ test("confirmed writes reload, an explicit refusal disarms the old guard", async
   expect(state().repo).toBe(undefined);
   expect(calls.map((c) => c.kind)).toEqual(["snapshot", "amend", "snapshot", "commit"]);
 });
+
+test("a host may decorate a published snapshot without arming an old callback", async () => {
+  const { controller, state, calls, finish } = setup();
+  await controller.refresh();
+  await controller.select(state().repo!.changes[1]!);
+  const decorated = { ...state(), owner: "inspector" };
+  const pending = controller.write(decorated, { kind: "stage" });
+  expect(calls.map((c) => c.kind)).toEqual(["snapshot", "review", "stage"]);
+  finish({ applied: true });
+  await pending;
+  await controller.select(state().repo!.changes[1]!);
+  await controller.write(decorated, { kind: "stage" });
+  expect(calls.filter((c) => c.kind === "stage").length).toBe(1);
+});

@@ -1,38 +1,59 @@
 //! Pane routing and SSH attachment lifetime. Only server-created viewers can
 //! represent a remote target. Ordinary ssh programs remain usable as terminals.
+use super::submission::CheckedInput;
 use super::*;
 use std::sync::atomic::AtomicU64;
+
+enum Packet {
+    Raw(Vec<u8>),
+    Checked(Box<CheckedInput>),
+}
 
 /// All writers (keyboard, paste, Rex, terminal replies) share this gate.
 /// Even epochs are offline. Never drain an old queue into a new attachment.
 #[derive(Clone)]
 pub(super) struct PaneInput {
-    tx: Sender<(u64, Vec<u8>)>,
+    tx: Sender<(u64, Packet)>,
+    pending: Arc<AtomicBool>,
     epoch: Arc<AtomicU64>,
 }
 
 impl PaneInput {
     pub(super) fn start(id: PaneId, mut writer: Box<dyn Write + Send>) -> Result<Self, String> {
-        let (tx, rx) = channel::<(u64, Vec<u8>)>();
+        let (tx, rx) = channel::<(u64, Packet)>();
         let epoch = Arc::new(AtomicU64::new(1));
         let active = epoch.clone();
+        let pending = Arc::new(AtomicBool::new(false));
+        let busy = pending.clone();
         thread::Builder::new()
             .name(format!("pane-{id}-in"))
             .spawn(move || {
-                while let Ok((generation, data)) = rx.recv() {
-                    for part in data.chunks(4096) {
-                        if generation != active.load(Ordering::Acquire) {
-                            break;
+                while let Ok((generation, packet)) = rx.recv() {
+                    let current = || generation == active.load(Ordering::Acquire);
+                    match packet {
+                        Packet::Raw(data) => {
+                            for part in data.chunks(4096) {
+                                if !current() {
+                                    break;
+                                }
+                                if writer.write_all(part).is_err() {
+                                    // Invalidate queued submissions before replying to them.
+                                    active.store(0, Ordering::Release);
+                                    break;
+                                }
+                            }
+                            let _ = writer.flush();
                         }
-                        if writer.write_all(part).is_err() {
-                            return;
+                        Packet::Checked(job) => {
+                            let result = job.write(writer.as_mut(), current);
+                            busy.store(false, Ordering::Release);
+                            job.reply(result);
                         }
                     }
-                    let _ = writer.flush();
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { tx, epoch })
+        Ok(Self { tx, epoch, pending })
     }
 
     pub(super) fn epoch(&self) -> u64 {
@@ -44,14 +65,33 @@ impl PaneInput {
     }
 
     pub(super) fn send_at(&self, epoch: u64, data: Vec<u8>) -> bool {
-        epoch & 1 != 0 && epoch == self.epoch() && self.tx.send((epoch, data)).is_ok()
+        epoch & 1 != 0 && epoch == self.epoch() && self.tx.send((epoch, Packet::Raw(data))).is_ok()
+    }
+
+    pub(super) fn submit(&self, job: CheckedInput) -> bool {
+        let epoch = self.epoch();
+        if epoch & 1 == 0 || self.pending.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        if self
+            .tx
+            .send((epoch, Packet::Checked(Box::new(job))))
+            .is_err()
+        {
+            self.pending.store(false, Ordering::Release);
+            return false;
+        }
+        true
     }
 
     #[cfg(unix)]
     pub(super) fn transition(&self, enabled: bool) {
-        let old = self.epoch.load(Ordering::Relaxed);
-        self.epoch
-            .store((old + 2) & !1 | u64::from(enabled), Ordering::Release);
+        // Epoch zero denotes a permanently failed PTY writer.
+        let _ = self
+            .epoch
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+                (old != 0).then(|| (old + 2) & !1 | u64::from(enabled))
+            });
     }
 }
 
@@ -128,7 +168,10 @@ pub(super) fn local_input(
             let flags = t.local_flags.bits();
             flags & libc::ICANON != 0 && flags & libc::ECHO == 0
         });
-        let pid = master.process_group_leader().and_then(|pid| u32::try_from(pid).ok()).filter(|pid| *pid > 0);
+        let pid = master
+            .process_group_leader()
+            .and_then(|pid| u32::try_from(pid).ok())
+            .filter(|pid| *pid > 0);
         return (password, pid);
     }
     #[cfg(not(unix))]
@@ -201,7 +244,8 @@ impl Pane {
     }
 
     /// Fail closed between a transport change and the next model update.
-    pub(super) fn check_target(&self) -> Result<(), String> {
+    /// For SSH return the echo guard from this exact attachment record.
+    pub(super) fn check_target(&self) -> Result<Option<bool>, String> {
         if self.info.exited.is_some()
             || self.info.context.state != ConnectionState::Ready
             || self.info.cwd.is_empty()
@@ -231,10 +275,11 @@ impl Pane {
                 {
                     return Err("SSH attachment or directory changed".into());
                 }
+                return Ok(view.password_input);
             }
             _ => return Err("Unknown pane location".into()),
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -367,6 +412,7 @@ mod tests {
         let input = PaneInput {
             tx,
             epoch: Arc::new(AtomicU64::new(1)),
+            pending: Arc::new(AtomicBool::new(false)),
         };
         let first = input.epoch();
         assert!(input.send(vec![1]));
@@ -378,7 +424,10 @@ mod tests {
         let delivered: Vec<_> = rx
             .try_iter()
             .filter(|(generation, _)| *generation == input.epoch())
-            .flat_map(|(_, data)| data)
+            .flat_map(|(_, packet)| match packet {
+                Packet::Raw(data) => data,
+                _ => unreachable!(),
+            })
             .collect();
         assert_eq!(delivered, vec![4]);
     }

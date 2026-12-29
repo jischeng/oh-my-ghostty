@@ -2,7 +2,7 @@
 // to the person (a toast), never retried.
 
 import { Nex } from "nex-native";
-import { currentSession, currentSessionId, currentTab, focusedPaneId, focusedPaneTarget, followedTab, model, paneInfo, sessions, tabOfPane } from "./client";
+import { currentSession, currentSessionId, currentTab, focusedPaneId, focusedPaneTarget, followedTab, model, paneInfo, sessions, status, tabOfPane } from "./client";
 import { layoutPanes, localDirectory, type DirListing, type Direction, type ServerInfo, type SplitDirection } from "./types";
 import { executeTarget, type PaneTarget } from "./target";
 import { showToast } from "../state/toasts";
@@ -66,6 +66,46 @@ export async function newRemoteTab(session: number, host: string) {
  * the active target are returned to the caller, never retried elsewhere. */
 export function runPaneCommand(target: PaneTarget, argv: string[], timeoutMs = 10_000) {
   return executeTarget(target, argv, timeoutMs, focusedPaneTarget, (op) => Nex.request(op));
+}
+
+export type PaneInputResult =
+  | "sent"
+  | "password-input"
+  | "agent-not-foreground"
+  | "target-mismatch"
+  | "unsafe-payload"
+  | "delivery-failed";
+
+/** Submit exactly once. The server checks again at the PTY writer and
+ * acknowledges the write, not command execution. Never retry an unknown result. */
+export async function submitPaneInput(
+  target: PaneTarget,
+  text: string,
+  autoAgent?: string,
+  expectedForegroundPid?: number,
+): Promise<PaneInputResult> {
+  const connection = status();
+  const pane = paneInfo(target.pane);
+  if (focusedPaneTarget() !== target || !pane || connection.clientId == null ||
+      (connection.server?.protocol ?? 0) < 10 || connection.generation !== target.serverGeneration) {
+    return "target-mismatch";
+  }
+  if (pane.password_input !== false) return "password-input";
+  if (autoAgent !== undefined && (!expectedForegroundPid || expectedForegroundPid !== pane.foreground_pid ||
+      autoAgent !== pane.program || target.location !== "Local")) return "agent-not-foreground";
+  try {
+    const reply = await Nex.request({
+      SubmitPaneInput: {
+        pane: target.pane, client: connection.clientId, generation: target.generation,
+        foreground_pid: pane.foreground_pid ?? null, auto_agent: autoAgent ?? null,
+        text: text.replace(/\r\n/g, "\n"),
+      },
+    }) as { PaneInput: PaneInputResult };
+    return reply.PaneInput ?? "delivery-failed";
+  } catch {
+    // No fallback to raw input, a newly focused pane or a replacement server.
+    return "delivery-failed";
+  }
 }
 
 export async function closeTab(tab: number) {

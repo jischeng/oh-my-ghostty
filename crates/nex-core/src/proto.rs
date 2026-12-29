@@ -358,6 +358,38 @@ pub struct DirListing {
     pub entries: Vec<DirEntry>,
 }
 
+/// An interactive paste and Return, bound to a particular client and
+/// pane context. A transport failure leaves the outcome uncertain. Never retry.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct PaneSubmission {
+    pub pane: PaneId,
+    pub client: ClientId,
+    pub generation: String,
+    pub foreground_pid: Option<u32>,
+    pub auto_agent: Option<String>,
+    pub text: String,
+}
+
+impl std::fmt::Debug for PaneSubmission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PaneSubmission")
+            .field("pane", &self.pane)
+            .field("bytes", &self.text.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InputResult {
+    Sent,
+    PasswordInput,
+    AgentNotForeground,
+    TargetMismatch,
+    UnsafePayload,
+    DeliveryFailed,
+}
+
 /// Something a client asks the server to do. Every request is answered
 /// once with a [`Reply`]; none is retried by either side.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -457,6 +489,8 @@ pub enum Request {
     ExecPane { pane: PaneId, generation: String, argv: Vec<String>, timeout_ms: u32 },
     /// Ask this pane's relay to reconnect now. Never resubmit a command.
     RetrySsh { pane: PaneId, generation: String },
+    /// Protocol 10. Type into the existing interactive PTY, never start a command.
+    SubmitPaneInput(PaneSubmission),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -475,6 +509,7 @@ pub enum Reply {
         #[serde(with = "bytes")]
         stderr: Vec<u8>,
     },
+    PaneInput(InputResult),
 }
 
 /// What a terminal said besides its output.

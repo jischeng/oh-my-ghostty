@@ -22,7 +22,7 @@ import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, lifted, lift
 import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { mainWindow, openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
-import { color, colorTransition, duration, glassOn, IconButton, motion, selectedGlass, sidebarBevel, translucent, WindowControls, shortcutLabel, size, StatusDot, TabIconStack } from "../ui";
+import { color, colorTransition, duration, glassOn, IconButton, motion, selectedGlass, sidebarBevel, sidebarHint, translucent, WindowControls, shortcutLabel, size, StatusDot, TabIconStack } from "../ui";
 import { sessionTitle, tabActivity, tabTitle, tabTitleParts, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 import { moveToSessionItem, selectedEdge, selectedFill } from "./tabMove";
@@ -220,6 +220,7 @@ function hint(id: string, fallback?: string): string {
 function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
   const lit = computed(() => currentSessionId() === props.session.id && currentTab()?.id === props.tab.id);
   const hovered = signal(false);
+  const hot = () => hovered() && liftedTab() == null;
   // A pane dragged here moves into this tab.
   let el: any;
   const dropKey = `sidebar-tab-${props.tab.id}`;
@@ -243,7 +244,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       { label: "Close Tab", onSelect: () => requestCloseTab(props.tab.id) },
     ]);
   // Lit: Rex's pill of glass; else the same 1 pt rim, clear, so the row
-  // doesn't shift when lit. Hovered, only its title brightens (Rex).
+  // doesn't shift when lit. The close button shares a slot with activity.
   const shift = () => tabShiftStyle(props.tab.id, "Y", ROW_STEP);
   const select = () => {
     currentSessionId.set(props.session.id);
@@ -255,16 +256,17 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       ref={(r: any) => (el = r)}
       role="tab"
       accessibilityLabel={tabTitle(props.tab)}
-      tooltip={tabTooltip(props.tab)}
+      tooltip={sidebarHint(tabTooltip(props.tab), sidebarSide())}
       accessibilityState={{ selected: lit() }}
-      class="h-[30px] flex-row items-center gap-2 pl-1.5 pr-1 rounded-full data-dragging:opacity-0"
+      class="h-[30px] flex-row items-center gap-1 pl-1.5 pr-1 rounded-full data-dragging:opacity-0"
       dragValue={{ tab: props.tab.id }}
       style={
         dropLit()
           ? { ...shift(), borderWidth: 1, borderColor: color("ring"), backgroundColor: translucent(color("ring"), 0.18) }
           : lit()
             ? { ...shift(), ...selectedGlass(), ...(glassOn() ? { backgroundColor: selectedFill(), borderWidth: 1, borderColor: selectedEdge() } : { borderColor: "transparent", paddingLeft: 7, paddingRight: 5 }) }
-            : { ...shift(), borderWidth: 1, borderColor: "transparent" }
+            : { ...shift(), borderWidth: 1, borderColor: "transparent",
+                backgroundColor: hot() ? color(glassOn() ? "glass-hover" : "tab-hover") : "transparent" }
       }
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
@@ -281,14 +283,18 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       onContextMenu={() => void menu()}
     >
       <TabIconStack tab={props.tab} active={lit()} size={22} />
-      <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} mainClass={lit() ? "font-medium text-foreground" : hovered() && liftedTab() == null ? "text-foreground" : "text-tab-foreground-inactive"} />
-      {hovered() && liftedTab() == null ? (
-        <IconButton testID={`sidebar-tab-close-${props.index}`} variant="tab" icon="close" label={hint("tab.close", "Close Tab")} onPress={() => requestCloseTab(props.tab.id)} />
-      ) : !lit() && settings().activityInTabs && activity() !== "Idle" ? (
-        <View testID={`sidebar-tab-activity-${props.index}`} class="w-6 items-center">
-          <StatusDot activity={activity()} />
-        </View>
-      ) : null}
+      <TitleLabel class="flex-1 ml-1" parts={tabTitleParts(props.tab)}
+        mainClass={lit() ? "font-medium text-foreground" : hot() ? "text-foreground" : "text-tab-foreground-inactive"}
+        secondary={lit() || hot()} />
+      <View class="w-6 h-6 items-center justify-center">
+        {hot() ? (
+          <IconButton testID={`sidebar-tab-close-${props.index}`} variant="tab" icon="close" label={hint("tab.close", "Close Tab")} onPress={() => requestCloseTab(props.tab.id)} />
+        ) : !lit() && settings().activityInTabs && activity() !== "Idle" ? (
+          <View testID={`sidebar-tab-activity-${props.index}`} accessibilityLabel={activity()}>
+            <StatusDot activity={activity()} />
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 }

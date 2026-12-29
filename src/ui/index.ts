@@ -39,3 +39,4 @@ export { AppMark, type AppMarkBadge } from "./app-mark";
 export { TERMINAL_FONT, terminalFamilies } from "./fonts";
 export { WindowControls } from "./window-controls";
 export { WheelScroll } from "./scroll";
+export { sidebarHint } from "./sidebar";

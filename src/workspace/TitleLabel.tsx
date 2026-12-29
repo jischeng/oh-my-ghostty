@@ -6,15 +6,15 @@ import type { TitleParts } from "./titles";
 
 /** `fit`: as wide as the title (in a box that hugs it), clipping only when
  * out of room; else it fills its row and the path gives way first. */
-export function TitleLabel(props: { parts: TitleParts; size?: number; strong?: boolean; class?: string; mainClass?: string; fit?: boolean }) {
+export function TitleLabel(props: { parts: TitleParts; size?: number; strong?: boolean; class?: string; mainClass?: string; secondary?: boolean; fit?: boolean }) {
   const size = () => props.size ?? 13;
   return (
     <View class={`flex-row items-baseline gap-1.5 overflow-hidden ${props.class ?? ""}`}>
-      <Text class={`line-clamp-1 ${props.mainClass ?? "text-foreground"} ${props.strong ? "font-medium" : ""}`} style={props.fit ? { fontSize: size(), flexShrink: 1 } : { fontSize: size(), flexShrink: 0, maxWidth: "70%" }}>
+      <Text class={`line-clamp-1 ${props.mainClass ?? "text-foreground"} ${props.strong ? "font-medium" : ""}`} style={props.fit ? { fontSize: size(), flexShrink: 1 } : { fontSize: size(), flexShrink: 0, maxWidth: props.parts.detail ? "70%" : "100%" }}>
         {props.parts.main}
       </Text>
       {props.parts.detail ? (
-        <Text class={`line-clamp-1 text-fg-muted ${props.fit ? "" : "flex-1"}`} style={props.fit ? { fontSize: size(), flexShrink: 1 } : { fontSize: size() }}>
+        <Text class={`line-clamp-1 ${props.secondary ? "text-fg-secondary" : "text-fg-muted"} ${props.fit ? "" : "flex-1"}`} style={props.fit ? { fontSize: size(), flexShrink: 1 } : { fontSize: size() }}>
           {props.parts.detail}
         </Text>
       ) : null}

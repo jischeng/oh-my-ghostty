@@ -112,7 +112,8 @@ Durations come from `motion` and pass through `duration()` (Snappy ×1, Natural 
 | Surface | Change | Tool | Tokens |
 |---|---|---|---|
 | Toolbar buttons, session pill, rows, chips | hover / press fill | colour transition | `motion.hover`, `easeOut` |
-| Tabs (tab bar and sidebar) | hover: the title brightens and the close button appears, with no fill | instant (Rex) | — |
+| Tab bar | hover brightens the title and reveals Close | instant | — |
+| Sidebar | a subtle fill and brighter text on hover, fixed 24 pt slot for Close and activity, tooltip towards the terminal | instant, delayed tooltip | `tab-hover` / `glass-hover` |
 | Activity marks (working) | pulse | keyframe `pulse` | 1400 ms loop |
 | Switch | knob slides | transform transition | spring(700, 38) |
 | Popovers (palette, switcher, activity, notices, dialogs) | appear | opacity + scale transition on mount (`PanelFrame`) | `motion.popover` × animation style |

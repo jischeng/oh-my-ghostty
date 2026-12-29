@@ -6,6 +6,7 @@ import { aiRename, AiRenameSettings } from "./ai-rename/integration";
 import { settings, setSetting, type Settings } from "../state/settings";
 import { focusedWindow } from "nsh/desktop";
 import { mainWindow, openSettings, editorOpen } from "../state/ui";
+import { renderFilesInspector } from "../inspector/files";
 import { renderGitInspector } from "../inspector/git";
 import { inspectorOpen, setInspectorVisible, toggleInspector } from "../inspector/state";
 import { quickInput, QuickInputSettings, renderQuickInput, startQuickInput } from "./quick-input/integration";
@@ -44,6 +45,15 @@ export const builtins: BuiltIn[] = [
     commands: [
       { id: "view.toggleGit", title: "Toggle Git Inspector", group: "View", mac: ["cmd+alt+g"], other: ["ctrl+alt+g"],
         palette: true, keywords: "diff history status changes", run: () => toggleInspector("git") },
+    ],
+  },
+  {
+    id: "files", title: "Files Inspector", setting: "filesInspectorEnabled",
+    description: "Browse the focused terminal’s directory and preview files on its host.",
+    inspector: { label: "Files", icon: "folder", command: "view.toggleFiles", render: renderFilesInspector },
+    commands: [
+      { id: "view.toggleFiles", title: "Toggle Files Inspector", group: "View", mac: ["cmd+alt+f"], other: ["ctrl+alt+f"],
+        palette: true, keywords: "files directory browse tree explorer preview", run: () => toggleInspector("files") },
     ],
   },
   {

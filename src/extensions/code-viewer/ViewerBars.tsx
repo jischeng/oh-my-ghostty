@@ -2,9 +2,11 @@
 // Styled strictly with `src/ui` primitives and `theme.json` semantic tokens
 // (Dark & Light safe, zero raw hex colors).
 
-import { cleanup, keymap, signal, Text, View, type InputRef, type JSX } from "nsh";
-import { Input } from "nsh/base";
-import { Button, color, Icon, IconButton, Pressable, ProgressBar, type ColorToken, type IconName } from "../../ui";
+import { cleanup, keymap, signal, Scroll, Text, View, type InputRef, type JSX } from "nsh";
+import {
+  Button, Icon, IconButton, InspectorHostLabel, InspectorRefresh, Pressable, PreserveInputFocus, ProgressBar, SearchField, TextField,
+  ToolbarToggle, tooltip, type ColorToken, type IconName,
+} from "../../ui";
 import type {
   GoToLineBarProps,
   ViewerBannerProps,
@@ -46,33 +48,62 @@ export function ViewerDivider() {
   return <View class="w-px h-3.5 bg-separator mx-0.5" />;
 }
 
-/** Compact icon/text toggle button matching Zed/Nex toolbar density. */
-export function ViewerToolbarToggle(props: ViewerToolbarButtonProps) {
+/** Keep the document identity and the close button on one line. At small
+ * widths the view controls have their own row instead of hiding actions. */
+export function ViewerToolbar(props: {
+  id: string;
+  title: string;
+  path?: string;
+  icon: IconName;
+  detail?: JSX.Element;
+  tools?: () => JSX.Element;
+  stacked?: boolean;
+  actions?: JSX.Element;
+  reloadLabel: string;
+  onReload?: () => void;
+  loading?: boolean;
+  onClose?: () => void;
+}) {
   return (
-    <Pressable
-      testID={props.testID}
-      label={props.label}
-      selected={props.active}
-      onPress={props.disabled ? undefined : props.onPress}
-      class={`h-6 px-1.5 flex-row items-center gap-1 rounded-[5px] ${
-        props.disabled
-          ? "opacity-40"
-          : props.active
-            ? "bg-button-tinted border border-ring/40"
-            : "hover:bg-tab-hover active:bg-toolbar-pressed"
-      }`}
-    >
-      <Icon
-        name={props.icon}
-        size={13}
-        tone={props.disabled ? "pane-icon-disabled" : props.active ? "link" : "fg-secondary"}
-      />
-      {props.children}
-    </Pressable>
+    <View testID={`${props.id}-toolbar`} class="bg-sidebar border-b border-separator px-3">
+      <View class="h-[39px] flex-row items-center min-w-0 gap-2">
+        <Icon name={props.icon} size={14} tone="fg-secondary" />
+        <View class="flex-1 min-w-0 flex-row items-center gap-1.5 overflow-hidden">
+          <Text testID={`${props.id}-title`} role="header" class="shrink min-w-0 text-[13px] font-semibold text-foreground line-clamp-1"
+            style={{ textOverflow: "ellipsis-middle" }} tooltip={tooltip(props.path || props.title, "bottom")}>
+            {props.title}
+          </Text>
+          {props.detail}
+        </View>
+        {props.stacked ? null : props.tools?.()}
+        <View class="flex-row items-center gap-0.5 shrink-0">
+          {props.actions}
+          {props.onReload ? (
+            <InspectorRefresh testID={`${props.id}-reload`} buttonTestID={`${props.id}-reload-btn`}
+              label={props.reloadLabel} isRefreshing={props.loading} onPress={props.onReload} />
+          ) : null}
+          {props.onClose ? (
+            <IconButton testID={`${props.id}-close-btn`} icon="close" variant="pane" hintSide="bottom" hintAlign="end"
+              label="Close Viewer" tooltip="Close Viewer (Esc)" onPress={props.onClose} />
+          ) : null}
+        </View>
+      </View>
+      {props.stacked ? props.tools?.() : null}
+    </View>
   );
 }
 
-/** Small text toggle chip inside the find bar (`Aa`, `W`, `.*`). */
+export function ViewerToolbarToggle(props: ViewerToolbarButtonProps) {
+  return (
+    <ToolbarToggle testID={props.testID} label={props.label} icon={props.icon} selected={props.active}
+      width={props.width} disabled={props.disabled} onPress={props.onPress}>
+      {props.caption ? <Text class={`text-[12px] line-clamp-1 ${props.active ? "text-foreground" : "text-fg-secondary"}`}>
+        {props.caption}
+      </Text> : props.children}
+    </ToolbarToggle>
+  );
+}
+
 function FindOptionChip(props: {
   label: string;
   title: string;
@@ -81,21 +112,11 @@ function FindOptionChip(props: {
   testID?: string;
 }) {
   return (
-    <Pressable
-      testID={props.testID}
-      label={props.title}
-      selected={props.active}
-      onPress={props.onPress}
-      class={`h-[22px] min-w-[24px] px-1.5 items-center justify-center rounded-[5px] border ${
-        props.active
-          ? "bg-button-tinted border-ring/50"
-          : "border-transparent hover:bg-tab-hover active:bg-toolbar-pressed"
-      }`}
-    >
-      <Text class={`font-mono text-[11px] font-medium ${props.active ? "text-link" : "text-fg-secondary"}`}>
+    <ToolbarToggle testID={props.testID} label={props.title} selected={props.active} onPress={props.onPress}>
+      <Text class={`font-mono text-[12px] font-medium ${props.active ? "text-foreground" : "text-fg-secondary"}`}>
         {props.label}
       </Text>
-    </Pressable>
+    </ToolbarToggle>
   );
 }
 
@@ -125,111 +146,46 @@ export function ViewerFindBar(props: ViewerFindBarProps) {
     if (!hasQuery()) return "";
     if (props.matchCount === 0) return "No results";
     const total = props.truncated ? `${formatCount(props.matchCount)}+` : formatCount(props.matchCount);
-    const current = props.currentMatch != null ? formatCount(props.currentMatch + 1) : "–";
-    return `${current}/${total}`;
+    if (props.currentMatch == null) return `${total} ${props.matchCount === 1 ? "match" : "matches"}`;
+    return `${formatCount(props.currentMatch + 1)}/${total}`;
   };
 
+  const stacked = signal(false);
+  const focused = signal(false);
+  const noMatch = () => !hasQuery() || props.matchCount === 0 || !!props.error;
   return (
-    <View
-      testID={props.testID ?? "viewer-find-bar"}
-      class="min-h-9 px-2.5 py-1 flex-row items-center gap-1.5 bg-panel border-b border-pane-border"
-    >
-      <View
-        class={`flex-1 h-7 flex-row items-center gap-1.5 px-2 rounded-(--radius-field) bg-field border ${
-          props.error ? "border-destructive" : "border-field-border"
-        }`}
-      >
-        <Icon name="search" size={13} tone="fg-placeholder" />
-        <Input
-          ref={(r) => {
-            inputRef = r;
-          }}
-          testID="viewer-find-input"
-          accessibilityLabel={props.placeholder ?? "Find in file"}
-          class="flex-1 text-[12px] text-foreground placeholder:text-fg-placeholder"
-          style={{ backgroundColor: "transparent", borderWidth: 0, padding: 0, caretColor: color("link") }}
-          placeholder={props.placeholder ?? "Find…"}
-          value={props.query}
-          autoFocus
-          autoCorrect={false}
-          autoCapitalize="none"
-          submitBehavior="submit"
-          onChange={(e) => props.onQueryChange(e.value)}
-          onSubmit={() => props.onNext()}
-        />
-        {hasQuery() ? (
-          <IconButton
-            testID="viewer-find-clear"
-            icon="errorCircle"
-            size={12}
-            label="Clear search"
-            onPress={() => {
-              props.onQueryChange("");
-              inputRef?.focus();
-            }}
-          />
-        ) : null}
+    <View testID={props.testID ?? "viewer-find-bar"} onLayout={e => stacked.set(e.bounds.size.width < 420)}
+      class={`px-3 py-1 gap-1.5 bg-sidebar border-b border-separator ${stacked() ? "" : "flex-row items-center"}`}>
+      <View class={stacked() ? "min-w-0" : "flex-1 min-w-0"}>
+        <SearchField variant="toolbar" inputRef={r => { inputRef = r; }} autoFocus invalid={!!props.error}
+          testID="viewer-find-input" label={props.placeholder ?? "Find in file"} placeholder={props.placeholder ?? "Find…"}
+          value={props.query} onChange={props.onQueryChange} onSubmit={props.onNext} clearTestID="viewer-find-clear"
+          onFocus={() => focused.set(true)} onBlur={() => focused.set(false)}
+          onClear={() => { props.onQueryChange(""); inputRef?.focus(); }} />
       </View>
-
-      <View class="flex-row items-center gap-0.5">
-        <FindOptionChip
-          testID="viewer-find-case"
-          label="Aa"
-          title="Match Case"
-          active={props.caseSensitive}
-          onPress={() => props.onCaseSensitiveChange(!props.caseSensitive)}
-        />
-        <FindOptionChip
-          testID="viewer-find-word"
-          label="W"
-          title="Match Whole Word"
-          active={props.wholeWord}
-          onPress={() => props.onWholeWordChange(!props.wholeWord)}
-        />
-        <FindOptionChip
-          testID="viewer-find-regex"
-          label=".*"
-          title="Use Regular Expression"
-          active={props.regex}
-          onPress={() => props.onRegexChange(!props.regex)}
-        />
-      </View>
-
-      {counter() ? (
-        <Text
-          testID="viewer-find-count"
-          class={`font-mono text-[11px] px-1 ${
-            props.error || (hasQuery() && props.matchCount === 0) ? "text-destructive" : "text-fg-secondary"
-          }`}
-        >
-          {counter()}
-        </Text>
-      ) : null}
-
-      <ViewerDivider />
-
-      <IconButton
-        testID="viewer-find-prev"
-        icon="chevronUp"
-        label="Previous Match"
-        dim={!hasQuery() || props.matchCount === 0}
-        disabled={!hasQuery() || props.matchCount === 0}
-        onPress={props.onPrevious}
-      />
-      <IconButton
-        testID="viewer-find-next"
-        icon="chevronDown"
-        label="Next Match"
-        dim={!hasQuery() || props.matchCount === 0}
-        disabled={!hasQuery() || props.matchCount === 0}
-        onPress={props.onNext}
-      />
-      <IconButton
-        testID="viewer-find-close"
-        icon="close"
-        label="Close Find"
-        onPress={props.onClose}
-      />
+      <PreserveInputFocus.Provider value={focused}>
+        <View class="flex-row items-center gap-0.5 min-w-0">
+          <FindOptionChip testID="viewer-find-case" label="Aa" title="Match Case"
+            active={props.caseSensitive} onPress={() => props.onCaseSensitiveChange(!props.caseSensitive)} />
+          <FindOptionChip testID="viewer-find-word" label="W" title="Match Whole Word"
+            active={props.wholeWord} onPress={() => props.onWholeWordChange(!props.wholeWord)} />
+          <FindOptionChip testID="viewer-find-regex" label=".*" title="Use Regular Expression"
+            active={props.regex} onPress={() => props.onRegexChange(!props.regex)} />
+          <View class={`min-w-0 items-end pr-1 ${stacked() ? "flex-1" : "w-[100px]"}`}>
+            {counter() ? (
+              <Text testID="viewer-find-count" role="status" tooltip={tooltip(props.error || counter(), "bottom", "end")}
+                class={`text-[11px] line-clamp-1 ${noMatch() ? "text-destructive" : "text-fg-secondary"}`}
+                style={{ fontVariant: ["tabular-nums"] }}>{counter()}</Text>
+            ) : null}
+          </View>
+          <IconButton testID="viewer-find-prev" icon="chevronUp" label="Previous Match" variant="pane" hintAlign="end"
+            disabled={noMatch()} onPress={props.onPrevious} />
+          <IconButton testID="viewer-find-next" icon="chevronDown" label="Next Match" variant="pane" hintAlign="end"
+            disabled={noMatch()} onPress={props.onNext} />
+          <IconButton testID="viewer-find-close" icon="close" label="Close Find" variant="pane" hintAlign="end"
+            onPress={props.onClose} />
+        </View>
+      </PreserveInputFocus.Provider>
     </View>
   );
 }
@@ -277,48 +233,24 @@ export function GoToLineBar(props: GoToLineBarProps) {
     props.onSubmit(clampedLine, parsed.column);
   };
 
+  const compact = signal(false);
   return (
-    <View
-      testID={props.testID ?? "viewer-goto-bar"}
-      class="min-h-9 px-2.5 py-1 flex-row items-center gap-2 bg-panel border-b border-pane-border"
-    >
-      <Text class="text-[12px] font-medium text-fg-secondary">Go to Line</Text>
-      <View
-        class={`w-48 h-7 flex-row items-center px-2 rounded-(--radius-field) bg-field border ${
-          invalid() ? "border-destructive" : "border-field-border"
-        }`}
-      >
-        <Input
-          testID="viewer-goto-input"
-          accessibilityLabel="Go to line number"
-          class="flex-1 font-mono text-[12px] text-foreground placeholder:text-fg-placeholder"
-          style={{ backgroundColor: "transparent", borderWidth: 0, padding: 0, caretColor: color("link") }}
-          placeholder={`1–${formatCount(Math.max(1, props.maxLine))} (line:col)`}
-          value={raw()}
-          autoFocus
-          selectTextOnFocus
-          autoCorrect={false}
-          autoCapitalize="none"
-          submitBehavior="submit"
-          onChange={(e) => {
-            raw.set(e.value);
-            if (invalid()) invalid.set(null);
-          }}
-          onSubmit={submit}
-        />
-      </View>
-      <Button testID="viewer-goto-submit" label="Go" size="sm" variant="tinted" onPress={submit} />
-      {invalid() ? (
-        <Text testID="viewer-goto-error" class="text-[11px] text-destructive">
-          {invalid()}
-        </Text>
-      ) : (
-        <Text class="text-[11px] text-fg-muted">
+    <View testID={props.testID ?? "viewer-goto-bar"} class="px-3 py-1 bg-sidebar border-b border-separator"
+      onLayout={e => compact.set(e.bounds.size.width < 500)}>
+      <View class="h-7 flex-row items-center gap-2">
+        {compact() ? null : <Text class="text-[12px] font-medium text-fg-secondary">Go to Line</Text>}
+        <View class={compact() ? "flex-1 min-w-0" : "w-44"}>
+          <TextField testID="viewer-goto-input" label="Go to line number" mono autoFocus selectTextOnFocus
+            placeholder={`1–${formatCount(Math.max(1, props.maxLine))} (line:col)`} value={raw()}
+            onChange={v => { raw.set(v); invalid.set(null); }} onSubmit={submit} />
+        </View>
+        <Button testID="viewer-goto-submit" label="Go" size="sm" variant="tinted" onPress={submit} />
+        {compact() ? null : <Text class="flex-1 text-[11px] text-fg-secondary line-clamp-1">
           Max {formatCount(Math.max(1, props.maxLine))}
-        </Text>
-      )}
-      <View class="flex-1" />
-      <IconButton testID="viewer-goto-close" icon="close" label="Close Go to Line" onPress={props.onClose} />
+        </Text>}
+        <IconButton testID="viewer-goto-close" icon="close" variant="pane" hintAlign="end" label="Close Go to Line" onPress={props.onClose} />
+      </View>
+      {invalid() ? <Text testID="viewer-goto-error" class="py-1 text-[11px] text-destructive">{invalid()}</Text> : null}
     </View>
   );
 }
@@ -345,7 +277,7 @@ export function ViewerBanner(props: ViewerBannerProps) {
       class={`min-h-8 px-3 py-1 flex-row items-center gap-2 ${boxClass()}`}
     >
       <Icon name={iconName()} size={13} tone={iconTone()} />
-      <Text class={`flex-1 text-[12px] line-clamp-2 ${textClass()}`}>{props.text}</Text>
+      <Text tooltip={tooltip(props.text, "bottom")} class={`flex-1 text-[12px] line-clamp-2 ${textClass()}`}>{props.text}</Text>
       {props.secondaryActionLabel && props.onSecondaryAction ? (
         <Button
           testID={props.testID ? `${props.testID}-secondary` : "viewer-banner-secondary"}
@@ -388,12 +320,12 @@ export function ViewerNotice(props: ViewerNoticeProps) {
   return (
     <View
       testID={props.testID ?? "viewer-notice"}
-      class="flex-1 items-center justify-center gap-2.5 px-6 py-8 bg-pane"
+      class="flex-1 items-center justify-center gap-2 px-4 py-3 bg-pane"
     >
       <Icon name={iconName()} size={22} tone={iconTone()} />
-      <Text class="text-[13px] font-medium text-foreground text-center">{props.title}</Text>
+      <Text class="text-[13px] font-medium text-foreground text-center line-clamp-2">{props.title}</Text>
       {props.detail ? (
-        <Text class="text-[12px] text-fg-secondary text-center max-w-[440px] line-clamp-5">
+        <Text class="text-[12px] text-fg-secondary text-center max-w-[440px] line-clamp-5" tooltip={tooltip(props.detail)}>
           {props.detail}
         </Text>
       ) : null}
@@ -479,6 +411,8 @@ function StatusChip(props: { item: ViewerStatusItem }) {
       <Pressable
         testID={props.item.testID}
         label={props.item.label}
+        tooltip={props.item.label}
+        hintAlign="end"
         onPress={props.item.onPress}
         class="h-5 px-1.5 rounded-[4px] justify-center hover:bg-tab-hover active:bg-toolbar-pressed"
       >
@@ -493,23 +427,20 @@ function StatusChip(props: { item: ViewerStatusItem }) {
   );
 }
 
-/** Compact bottom status bar (host, line/col, stats, language, encoding, size). */
+/** Keep host identity in sight. Stats scroll together, even when a very
+ * narrow editor cannot fit all the metadata on one line. */
 export function ViewerStatusBar(props: ViewerStatusBarProps) {
   return (
-    <View
-      testID={props.testID ?? "viewer-status-bar"}
-      class="h-6 px-2.5 flex-row items-center justify-between gap-2 bg-chrome border-t border-pane-border overflow-hidden"
-    >
-      <View class="flex-row items-center gap-2 overflow-hidden" style={{ flexShrink: 1 }}>
-        {props.left.map((item) => (
-          <StatusChip item={item} />
-        ))}
+    <If when={!!props.host || props.left.length > 0 || props.right.length > 0}>
+      <View testID={props.testID ?? "viewer-status-bar"}
+        class="h-6 px-2 flex-row items-center gap-1.5 bg-sidebar border-t border-separator min-w-0">
+        {props.host ? <InspectorHostLabel testID={props.hostTestID} host={props.host.host} remote={props.host.remote} /> : null}
+        <Scroll horizontal scrollbar={false} class="flex-1 min-w-0" contentClass="grow flex-row items-center gap-1">
+          {props.left.map(item => <StatusChip item={item} />)}
+          <View class="flex-1" />
+          {props.right.map(item => <StatusChip item={item} />)}
+        </Scroll>
       </View>
-      <View class="flex-row items-center gap-2 shrink-0">
-        {props.right.map((item) => (
-          <StatusChip item={item} />
-        ))}
-      </View>
-    </View>
+    </If>
   );
 }

@@ -144,6 +144,39 @@ test("pinning, inspecting and expanding the queue keep keystrokes in Quick Input
   } finally { app.dispose(); }
 }, 30000);
 
+test("Files preserves the draft for toolbar actions and accepts typing only after a deliberate focus change", async () => {
+  const app = await workspace();
+  try {
+    await app.press("id:quick-input-toggle");
+    await app.waitFor(qi);
+    await app.type(qi, "a");
+    await app.press("id:quick-input-pin");
+    await app.keyboard.press("cmd+alt+f");
+    await app.waitFor("id:files-action-refresh");
+    expect(app.accessibility("id:inspector-tabs-files")?.selected).toBe(true);
+    await app.press("id:files-action-hidden");
+    await app.keyboard.press("b");
+    expect(app.value(qi)).toBe("ab");
+    await app.press("id:files-action-refresh");
+    await app.waitFor("id:files-action-refresh");
+    await app.keyboard.press("c");
+    expect(app.value(qi)).toBe("abc");
+    await app.type("id:files-search-input", "s");
+    await app.wait(100);
+    await app.keyboard.press("x");
+    expect(app.value("id:files-search-input")).toBe("sx");
+    expect(app.value(qi)).toBe("abc");
+    await app.keyboard.press("escape");
+    expect(app.value("id:files-search-input")).toBe("");
+    await app.press("id:files-close");
+    await app.waitUntil(() => !app.shows("id:inspector"));
+    await command(app, "view.toggleFiles", "files inspector");
+    await app.waitFor("id:files-inspector");
+    expect(app.count(terminal)).toBe(1);
+    expect(app.value(qi)).toBe("abc");
+  } finally { app.dispose(); }
+}, 30000);
+
 test("all built-ins coexist, release their resources independently and re-enable through Settings", async () => {
   const app = await workspace();
   try {
@@ -168,6 +201,7 @@ test("all built-ins coexist, release their resources independently and re-enable
     await app.keyboard.press("cmd+,");
     await app.waitFor("id:settings-nav-plugins");
     await app.press("id:settings-nav-plugins");
+    await app.press("id:files-enabled");
     await app.press("id:git-enabled");
     expect(app.count("id:agent-quota-inspector")).toBe(1);
     expect(app.count("id:git-toggle")).toBe(0);
@@ -183,12 +217,13 @@ test("all built-ins coexist, release their resources independently and re-enable
     await app.waitUntil(() => app.count("id:settings-window") === 0);
     await app.keyboard.press("cmd+shift+e");
     await app.keyboard.press("cmd+alt+u");
+    await app.keyboard.press("cmd+alt+f");
     expect(app.count(qi)).toBe(0);
     expect(app.count("id:inspector")).toBe(0);
     await app.keyboard.press("cmd+,");
     await app.waitFor("id:settings-nav-plugins");
     await app.press("id:settings-nav-plugins");
-    for (const id of ["quick-input", "agent-quota", "git", "ai-rename"]) await app.press(`id:${id}-enabled`);
+    for (const id of ["quick-input", "agent-quota", "git", "files", "ai-rename"]) await app.press(`id:${id}-enabled`);
     await app.press("id:ai-rename-settings");
     await app.waitFor("id:page-ai-rename");
     await app.keyboard.press("cmd+w");

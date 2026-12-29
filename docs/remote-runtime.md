@@ -31,21 +31,23 @@ python3 scripts/build-omgd.py --source-tar /tmp/omgd-source.tar --output target/
 
 构建目录内有独立的 `session-runtime/`、压缩包和 SHA-256 校验文件。版本号 `22abe423807aa35a05a7` 与快照版本 `7abe5365444c63ee8df6` 分别由原始构建脚本计算，并与固定值比对。更换来源时必须核对 ABI 和快照兼容性。Nex 渲染器使用的 VT 库与 omgd 的库分进程加载。
 
-开发时可以直接指定运行时。每次测试使用独立的数据目录，避免连入已运行的服务。
+交互试用时只隔离 OMG 服务和插件目录，保留用户的 Shell 配置。Fish 通过 `$XDG_CONFIG_HOME/fish/config.fish` 加载 Starship 等初始化命令。把 `XDG_CONFIG_HOME` 指到空目录会让所有新窗格跳过日常配置。自动化测试仍按 [Cloud 指南](CLOUD_DEVELOPMENT.md) 隔离整个配置目录。
 
 ```sh
 test_root="$(mktemp -d /tmp/omg-nex.XXXXXX)"
-export NEX_HOME="$test_root/nex" XDG_CONFIG_HOME="$test_root/config"
-export NEX_SERVER_BIN="$PWD/crates/nexd/target/debug/nexd"
-export OMG_RUNTIME_DIR="$PWD/target/omgd/session-runtime"
-nsh run
+NEX_HOME="$test_root/nex" OMG_CONFIG_DIR="$test_root/config" \
+  NEX_SERVER_BIN="$PWD/crates/nexd/target/debug/nexd" \
+  OMG_RUNTIME_DIR="$PWD/target/omgd/session-runtime" nsh run
 ```
 
 需要固定 OpenSSH 配置时可给启动服务的环境设置绝对路径 `OMG_SSH_CONFIG`。这两个 OMG 环境变量由服务端读取。已经运行的服务不会接收后来设置的变量。也可用 `bash scripts/stage-omgd.sh` 将本机资源复制到 Cargo 输出旁，遇到不同版本时保留原目录。
 
 ```sh
 scripts/package-omg-macos.sh
+scripts/run-omg-macos.sh target/omg-macos/OMG.app
 ```
+
+试用脚本默认复用 `~/Library/Application Support/omg-nex-dev/preview` 的服务和插件，界面偏好仍按开发版 Bundle ID 共享。可用 `OMG_PREVIEW_HOME="$(mktemp -d /tmp/omg-preview.XXXXXX)" scripts/run-omg-macos.sh` 启动全新的服务，保留已有会话。普通打开应用沿用开发版默认目录。
 
 开发包默认输出到 `target/omg-macos/`。应用内的 `Contents/MacOS/nexd` 会找到 `Contents/Resources/session-runtime/`。脚本检查签名和清单后生成压缩包，不安装、不替换已有应用、不发布。重复构建传入新的输出目录。开发包使用 ad hoc 签名，正式发行签名和公证另行处理。
 

@@ -23,7 +23,7 @@
 | [Git Inspector](git-inspector.md) | Git 与 Quota 共用右侧面板，拖宽、窄窗覆盖、切换和收起保留终端及分屏。变更与历史 Diff 可展开，Escape 返回 | 继续只读。暂存、提交等写入操作仍需目标复核 |
 | [Agent Quota](../src/extensions/agent-quota/README.md) | 按目标主机查询 Codex、Claude、Antigravity，只挂载当前服务，支持账号来源、缓存、刷新及断线清空。远端不读取本机报告 | 登录账号在缓存有效期内改变时需要手动刷新。已登录厂商 CLI 的实际数据仍需验收 |
 | [AI Rename](../src/extensions/ai-rename/README.md) | Session、Tab、Pane 使用独立展示名。手动命名优先，显式恢复才清除。默认停用扩展与外部请求。支持命令、设置、受限上下文、冷却、过期结果丢弃 | 需有可识别的 Agent 元数据。未使用真实计费服务 |
-| [远端运行时](remote-runtime.md) | 复用受管 SSH、omgd 和 relay。服务端新增检查式交互输入，保留协议 4–9 的兼容布局。Linux 命令面板可连接受管主机 | 尚未支持跨 nexd 重启恢复、自动安装远端运行时和嵌套 SSH 的受管身份 |
+| [远端运行时](remote-runtime.md) | 复用受管 SSH、omgd 和 relay。服务端新增检查式交互输入，保留协议 4–9 的兼容布局。Linux 命令面板可连接受管主机 | [重启恢复](ssh-recovery.md)仅限原 PTY 仍在的受管 SSH 窗格。尚未支持自动安装远端运行时和嵌套 SSH 的受管身份 |
 
 ### 如何验收
 

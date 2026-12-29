@@ -1067,6 +1067,13 @@ fn safety_stale_target_after_nexd_restart_rejected_despite_pane_id_reuse() {
     let d1 = ChildDaemon::spawn(dir.path().join("nex"), dir.path().join("xdg"), &ssh.config);
     let (c1, r1, old) = open(&d1);
     cleanup.track_pane(&old);
+    // Force the collision precondition: a retained SSH pane reserves its
+    // numeric id on restart. Explicit removal must release that id and the
+    // following fresh PTY must reject *all* of the previous generation.
+    assert!(matches!(
+        request_reply(&c1, &r1, Request::ClosePane { pane: old.id }),
+        Reply::Ok
+    ));
     drop((c1, r1));
     d1.stop_gracefully();
 

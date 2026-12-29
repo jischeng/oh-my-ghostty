@@ -4,6 +4,8 @@
 > 工作树与分支：`/home/chengjisheng/omg-dev/worktrees/remote-reliability`（分支 `nex/remote-reliability`，基线 `origin/nex/main` @ `315455b`）
 > 演进说明：初始审计于 Protocol 9 基线 `95d60f3` 完成，随后变基至合入 `nex/alpha2`（Protocol 10 @ `f161352`）及 `files-inspector`/`code-viewer` 的最新 `origin/nex/main` (`315455b`)，将 4 项已修复 P1 转为严格回归测试并完成全量门禁复验
 > 实测日期：2026-12-29
+>
+> 本文记录审计当时的结果。后续 [SSH 重启恢复](ssh-recovery.md)已将 RR-P1-03 的两条复现用例转为默认回归，新的验收命令见恢复说明。
 
 ---
 

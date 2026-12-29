@@ -13,7 +13,7 @@ mod common;
 fn pipeline(total: usize, chunk: usize, subscribers: usize) -> (f64, usize) {
     let data = common::workload(total, 0xbee);
     let (emu_tx, emu_rx) = channel::<EmuCmd>();
-    let input_tx = PaneInput::start(1, Box::new(io::sink())).unwrap();
+    let input_tx = PaneInput::start(1, Box::new(io::sink()), None).unwrap();
     let emu_thread = thread::spawn(move || pane_emulator(std::sync::Weak::new(), 1, 200, 60, 10_000, emu_rx, input_tx));
     let mut readers = Vec::new();
     for c in 0..subscribers {

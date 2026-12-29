@@ -2,7 +2,7 @@
 // live in the host. The components here know nothing about sessions or Git.
 import { computed, effect, reduceMotion, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
 import { Tab, Tabs } from "nsh/base";
-import { IconButton, Pressable } from "./button";
+import { IconButton, Pressable, PreserveInputFocus } from "./button";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { Count } from "./marks";
@@ -24,8 +24,8 @@ export function InspectorTabs<T extends string>(props: {
   value: T;
   onChange: (value: T) => void;
   level?: "panel" | "view";
-  preserveFocus?: boolean;
 }) {
+  const preserve = PreserveInputFocus();
   const views = () => props.level === "view";
   const animate = computed(() => !reduceMotion() && duration(motion.popover) > 0);
   return (
@@ -51,7 +51,7 @@ export function InspectorTabs<T extends string>(props: {
                 ref={r => { ref = r; }}
                 accessibilityLabel={o().label}
                 selected={active()}
-                focusable={props.preserveFocus ? false : undefined}
+                focusable={preserve() ? false : undefined}
                 onPress={() => { if (!active()) props.onChange(o().value); }}
                 class={`flex-row items-center justify-center gap-1.5 focus-visible:outline-2 focus-visible:outline-ring ${views()
                   ? "h-8" : "h-7 px-2 rounded-(--radius-row)"} ${!active() && !views() ? "hover:bg-toolbar-pressed" : ""}`}

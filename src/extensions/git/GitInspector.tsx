@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, List, signal, Text, untracked, View, type JSX, type ListRef } from "nsh";
 import { onPaneEvent, focusedPaneId } from "../../nex/client";
-import { bottomPanelFocused, windowFocused } from "../../state/ui";
+import { windowFocused } from "../../state/ui";
 import {
   Icon, IconButton, InspectorContext, InspectorHeading, InspectorHostLabel, InspectorNote,
   InspectorRefresh, InspectorRow, InspectorTabs, tooltip,
@@ -235,7 +235,7 @@ export function GitInspector(props: {
         <View class="flex-1">
           <View class="px-3 border-b border-separator flex-row">
             <InspectorTabs level="view" testID="git-tabs" value={page()} options={tabs} label="Git view"
-              preserveFocus={bottomPanelFocused()} onChange={switchPage} />
+              onChange={switchPage} />
           </View>
           {data().error ? <Note error text={data().error!} /> : !data().repo ? <Note text="Reading repository…" /> :
             page() === "history" ? (

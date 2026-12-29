@@ -111,6 +111,39 @@ test("pinned drafts and queues follow the focused split, mode changes and IME ne
   } finally { app.dispose(); }
 }, 30000);
 
+test("pinning, inspecting and expanding the queue keep keystrokes in Quick Input", async () => {
+  const app = await workspace();
+  try {
+    await app.press("id:quick-input-toggle");
+    await app.waitFor(qi);
+    await app.type(qi, "a");
+    await app.press("id:quick-input-pin");
+    await app.keyboard.press("b");
+    expect(app.value(qi)).toBe("ab");
+    await app.press("id:git-toggle");
+    await app.waitFor("id:git-inspector");
+    await app.keyboard.press("c");
+    expect(app.value(qi)).toBe("abc");
+    await app.press("id:git-close");
+    await app.waitUntil(() => !app.shows("id:inspector"));
+    await app.keyboard.press("d");
+    expect(app.value(qi)).toBe("abcd");
+    await app.press("id:quick-input-enqueue");
+    await app.waitFor("id:quick-input-queue-toggle");
+    await app.keyboard.press("x");
+    await app.press("id:quick-input-queue-toggle");
+    await app.waitFor("id:quick-input-queue-item-0");
+    await app.keyboard.press("y");
+    expect(app.value(qi)).toBe("xy");
+    await app.press("id:quick-input-history-toggle");
+    await app.waitFor("id:quick-input-history-search");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:quick-input-history"));
+    await app.keyboard.press("z");
+    expect(app.value(qi)).toBe("xyz");
+  } finally { app.dispose(); }
+}, 30000);
+
 test("all built-ins coexist, release their resources independently and re-enable through Settings", async () => {
   const app = await workspace();
   try {

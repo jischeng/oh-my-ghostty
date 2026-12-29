@@ -1,7 +1,7 @@
 import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { bottomPanels, builtins, enabled, panels, selectedPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
 import { bottomPanelFocused, editorOpen } from "../state/ui";
-import { Icon, IconButton, InspectorGrip, InspectorTabs, size } from "../ui";
+import { Icon, IconButton, InspectorGrip, InspectorTabs, PreserveInputFocus, size } from "../ui";
 import { EditorHost } from "../extensions/editor";
 import { settings, setSetting } from "../state/settings";
 import { beginInspectorResize, defaultInspectorWidth, endInspectorResize, inspectorWidth, moveInspectorResize, setInspectorVisible, toggleInspector } from "./state";
@@ -35,7 +35,7 @@ function InspectorHeader() {
   return (
     <View class="h-10 flex-row items-center px-2 gap-1 border-b border-separator">
       {options().length > 1 ? (
-        <InspectorTabs label="Inspector" testID="inspector-tabs" value={settings().inspectorTab} preserveFocus={bottomPanelFocused()}
+        <InspectorTabs label="Inspector" testID="inspector-tabs" value={settings().inspectorTab}
           options={options()} onChange={id => setSetting("inspectorTab", id)} />
       ) : (
         <View class="pl-1 flex-row items-center gap-1.5">
@@ -44,7 +44,7 @@ function InspectorHeader() {
         </View>
       )}
       <View class="flex-1" />
-      <IconButton testID={`${settings().inspectorTab}-close`} variant="pane" hintSide="bottom" hintAlign="end" focusable={!bottomPanelFocused()} icon="close" label="Close Inspector"
+      <IconButton testID={`${settings().inspectorTab}-close`} variant="pane" hintSide="bottom" hintAlign="end" icon="close" label="Close Inspector"
         onPress={() => setInspectorVisible(false)} />
     </View>
   );
@@ -93,19 +93,21 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
             paddingLeft: compact() || overlay() ? 0 : size.paneInset,
           }}
         >
-          <View testID="inspector-surface"
-            class={`flex-1 overflow-hidden bg-sidebar border-pane-border ${compact() ? "border-l" : "border rounded-(--radius-pane)"}`}>
-            <InspectorHeader />
-            {/* Keep the provider mounted while the composer grows. A very
-                short overlay can scroll its controls below the fixed header. */}
-            <Scroll class="flex-1" onLayout={e => bodyHeight.set(e.bounds.size.height)}>
-              <View style={{ height: Math.max(bodyHeight(), 210) }}>
-                {builtins.filter(ext => ext.inspector).map(ext => (
-                  <If when={visiblePanel() === ext}>{() => ext.inspector!.render()}</If>
-                ))}
-              </View>
-            </Scroll>
-          </View>
+          <PreserveInputFocus.Provider value={bottomPanelFocused}>
+            <View testID="inspector-surface"
+              class={`flex-1 overflow-hidden bg-sidebar border-pane-border ${compact() ? "border-l" : "border rounded-(--radius-pane)"}`}>
+              <InspectorHeader />
+              {/* Keep the provider mounted while the composer grows. A very
+                  short overlay can scroll its controls below the fixed header. */}
+              <Scroll class="flex-1" onLayout={e => bodyHeight.set(e.bounds.size.height)}>
+                <View style={{ height: Math.max(bodyHeight(), 210) }}>
+                  {builtins.filter(ext => ext.inspector).map(ext => (
+                    <If when={visiblePanel() === ext}>{() => ext.inspector!.render()}</If>
+                  ))}
+                </View>
+              </Scroll>
+            </View>
+          </PreserveInputFocus.Provider>
           <View
             testID="inspector-resize"
             focusable={false}

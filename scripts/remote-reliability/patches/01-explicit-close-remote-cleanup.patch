@@ -1,0 +1,147 @@
+diff --git a/crates/nex-core/src/remote.rs b/crates/nex-core/src/remote.rs
+--- a/crates/nex-core/src/remote.rs
++++ b/crates/nex-core/src/remote.rs
+@@ -8,7 +8,7 @@
+     io::{self, IsTerminal, Read, Write},
+     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+     path::{Path, PathBuf},
+-    process::Command,
++    process::{Command, Stdio},
+     time::{Duration, Instant},
+ };
+ use tempfile::TempDir;
+@@ -333,6 +333,40 @@
+             .arg(limit.to_string())
+             .arg(shell_command(cwd, argv));
+         cmd
++    }
++
++    pub fn has_socket(&self) -> bool {
++        self.socket().exists()
++    }
++
++    /// Ask the local relay to close the remote omgd PTY session on explicit
++    /// user close so unreachable shells do not linger for the 72h detached TTL
++    /// or exhaust the remote host's active session quota.
++    pub fn close_session(&self, timeout: Duration) {
++        let mut child = match Command::new(&self.helper)
++            .arg("close-local")
++            .arg(self.socket())
++            .arg(&self.session)
++            .stdin(Stdio::null())
++            .stdout(Stdio::null())
++            .stderr(Stdio::null())
++            .spawn()
++        {
++            Ok(child) => child,
++            Err(_) => return,
++        };
++        let deadline = Instant::now() + timeout;
++        loop {
++            match child.try_wait() {
++                Ok(Some(_)) | Err(_) => return,
++                Ok(None) if Instant::now() >= deadline => {
++                    let _ = child.kill();
++                    let _ = child.wait();
++                    return;
++                }
++                Ok(None) => std::thread::sleep(Duration::from_millis(15)),
++            }
++        }
+     }
+ }
+ 
+diff --git a/crates/nex-core/src/server.rs b/crates/nex-core/src/server.rs
+--- a/crates/nex-core/src/server.rs
++++ b/crates/nex-core/src/server.rs
+@@ -264,6 +264,35 @@
+         if self.info.exited.is_none() {
+             let _ = self.killer.kill();
+         }
++    }
++
++    /// Explicitly closes a pane requested by the user (`ClosePane`/`CloseTab`/
++    /// `CloseSession`). Unlike `stop()` (used on daemon shutdown to preserve
++    /// remote sessions for future reattach), this issues a bounded async
++    /// `omgd close-local` before killing the local viewer and removing its
++    /// relay socket directory.
++    fn close(mut self) {
++        #[cfg(unix)]
++        if self.info.exited.is_none()
++            && let Some(viewer) = self.viewer.take()
++            && viewer.has_socket()
++        {
++            self.input.transition(false);
++            let Self { master, mut killer, .. } = self;
++            if let Err(e) = thread::Builder::new()
++                .name("pane-ssh-close".into())
++                .spawn(move || {
++                    viewer.close_session(Duration::from_secs(2));
++                    let _ = killer.kill();
++                    drop(master);
++                    drop(viewer);
++                })
++            {
++                log::warn!("OMG remote close thread: {e}");
++            }
++            return;
++        }
++        self.stop();
+     }
+ }
+ 
+@@ -672,8 +701,8 @@
+         for s in &mut self.sessions {
+             s.hidden.retain(|p| *p != pane);
+         }
+-        if let Some(mut p) = self.panes.remove(&pane) {
+-            p.stop();
++        if let Some(p) = self.panes.remove(&pane) {
++            p.close();
+         }
+         self.touch();
+     }
+@@ -722,8 +751,8 @@
+         let removed = s.tabs.remove(ti);
+         self.last_tiled.remove(&removed.id);
+         for f in &removed.floats {
+-            if let Some(mut p) = self.panes.remove(&f.pane) {
+-                p.stop();
++            if let Some(p) = self.panes.remove(&f.pane) {
++                p.close();
+             }
+         }
+         let s = &mut self.sessions[si];
+@@ -731,8 +760,8 @@
+             // Its hidden panes go with it.
+             let s = self.sessions.remove(si);
+             for p in s.hidden {
+-                if let Some(mut pane) = self.panes.remove(&p) {
+-                    pane.stop();
++                if let Some(pane) = self.panes.remove(&p) {
++                    pane.close();
+                 }
+             }
+         } else if s.active_tab == removed.id {
+@@ -771,8 +800,8 @@
+         let panes = self.sessions[si].tabs[ti].panes();
+         self.remove_tab(si, ti);
+         for p in panes {
+-            if let Some(mut pane) = self.panes.remove(&p) {
+-                pane.stop();
++            if let Some(pane) = self.panes.remove(&p) {
++                pane.close();
+             }
+         }
+         Ok(())
+@@ -782,8 +811,8 @@
+         let si = self.sessions.iter().position(|s| s.id == session).ok_or("no such session")?;
+         let s = self.sessions.remove(si);
+         for p in s.tabs.iter().flat_map(|t| t.panes()).chain(s.hidden) {
+-            if let Some(mut pane) = self.panes.remove(&p) {
+-                pane.stop();
++            if let Some(pane) = self.panes.remove(&p) {
++                pane.close();
+             }
+         }
+         self.touch();

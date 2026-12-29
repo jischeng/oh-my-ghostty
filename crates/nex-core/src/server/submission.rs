@@ -7,6 +7,7 @@ use std::sync::Weak;
 
 const MAX_BYTES: usize = 1024 * 1024;
 const START_TIMEOUT: Duration = Duration::from_secs(2);
+const WRITE_STALL: Duration = Duration::from_secs(2);
 
 pub(super) struct CheckedInput {
     state: Weak<Mutex<State>>,
@@ -117,19 +118,35 @@ impl CheckedInput {
         }
 
         let mut remaining = bytes.as_slice();
+        let mut progress = Instant::now();
         while !remaining.is_empty() {
             // Recheck the private viewer record and live tty state even
             // during a long paste. Never finish a stale write with Return.
-            state.lock().submission_target(&self.request)?;
             if !current() {
                 return Err(TargetMismatch);
             }
-            let chunk = &remaining[..remaining.len().min(4096)];
+            // A suspended reader can fill the tty queue. Never toggle
+            // O_NONBLOCK on the fd shared with the terminal's reader.
+            let ready = {
+                let st = state.lock();
+                writable(st.submission_target(&self.request)?)?
+            };
+            if !ready {
+                if progress.elapsed() >= WRITE_STALL {
+                    return Err(DeliveryFailed);
+                }
+                thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            // Keep writes small relative to the kernel's PTY buffer. The
+            // server owns the only master writer.
+            let chunk = &remaining[..remaining.len().min(256)];
             let count = writer.write(chunk).map_err(|_| DeliveryFailed)?;
             if count == 0 {
                 return Err(DeliveryFailed);
             }
             remaining = &remaining[count..];
+            progress = Instant::now();
         }
         writer.flush().map_err(|_| DeliveryFailed)
     }
@@ -145,6 +162,27 @@ impl CheckedInput {
             );
         }
     }
+}
+
+#[cfg(unix)]
+fn writable(pane: &Pane) -> Result<bool, InputResult> {
+    let mut fd = libc::pollfd {
+        fd: pane.master.as_raw_fd().ok_or(DeliveryFailed)?,
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: the pane owns this open master for the duration of the
+    // nonblocking poll and fd refers to one initialized pollfd.
+    let n = unsafe { libc::poll(&mut fd, 1, 0) };
+    if n < 0 || fd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+        return Err(DeliveryFailed);
+    }
+    Ok(fd.revents & libc::POLLOUT != 0)
+}
+
+#[cfg(not(unix))]
+fn writable(_pane: &Pane) -> Result<bool, InputResult> {
+    Err(DeliveryFailed)
 }
 
 fn paste(text: &str, bracketed: bool, automatic: bool) -> Result<Vec<u8>, InputResult> {

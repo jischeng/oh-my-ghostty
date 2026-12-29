@@ -134,7 +134,7 @@ pub fn invoke(name: String, ctx: Json, args: Json) -> Result<Json, String> {
             send(Msg::Do { name, ctx, args, reply });
         }
     }
-    rx.recv().unwrap_or_else(|_| Err("Nex's plugins are not running".into()))
+    rx.recv().unwrap_or_else(|_| Err("OMG's plugins are not running".into()))
 }
 
 /// Scripts (`rex do`) waiting for events, each with its own Lua.

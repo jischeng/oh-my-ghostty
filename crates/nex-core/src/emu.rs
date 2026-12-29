@@ -148,7 +148,9 @@ impl Emulator {
     fn configure(&mut self) {
         let _ = self.term.set_title_report(false);
         let _ = self.term.set_terminfo_name(Some("xterm-256color"));
-        self.term.set_xtversion(Some(format!("Nex {}", crate::server::VERSION)));
+        self.term.set_xtversion(Some(format!(
+            "{} {}", crate::server::TERM_PROGRAM, crate::server::TERM_PROGRAM_VERSION
+        )));
         self.term.set_clipboard_write_policy(ghostty_vt::terminal::ClipboardWritePolicy::Allow);
         self.term.set_size_reports(true);
         // Size queries go unanswered until the terminal is given a cell size.
@@ -351,6 +353,17 @@ mod tests {
         let mut e = Emulator::new(20, 4, 100);
         e.feed(b"\x1b[6n");
         assert_eq!(e.take_events(), vec![EmuEvent::Reply(b"\x1b[1;1R".to_vec())]);
+    }
+
+    #[test]
+    fn new_and_restored_terminals_identify_as_omg() {
+        let term = Emulator::new(80, 24, 100);
+        let restored = Emulator::from_snapshot(&term.snapshot(), 100).unwrap();
+        let expected = format!("\x1bP>|OMG {}\x1b\\", crate::server::TERM_PROGRAM_VERSION);
+        for mut emulator in [term, restored] {
+            emulator.feed(b"\x1b[>0q");
+            assert_eq!(emulator.take_events(), [EmuEvent::Reply(expected.as_bytes().to_vec())]);
+        }
     }
 
     #[test]

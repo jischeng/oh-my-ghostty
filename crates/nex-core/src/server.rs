@@ -41,6 +41,14 @@ pub const VERSION: &str = match option_env!("NEX_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+// Shells and programs that query the terminal directly should see the
+// same product and version. The server crate has its own version.
+pub(crate) const TERM_PROGRAM: &str = "OMG";
+pub(crate) const TERM_PROGRAM_VERSION: &str = match option_env!("OMG_VERSION") {
+    Some(version) => version,
+    None => "1.0.0-alpha.2",
+};
+
 /// How the server starts.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -481,8 +489,8 @@ impl State {
         cmd.cwd(&cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        cmd.env("TERM_PROGRAM", "OMG");
-        cmd.env("TERM_PROGRAM_VERSION", option_env!("OMG_VERSION").unwrap_or("1.0.0-alpha.2"));
+        cmd.env("TERM_PROGRAM", TERM_PROGRAM);
+        cmd.env("TERM_PROGRAM_VERSION", TERM_PROGRAM_VERSION);
         #[cfg(target_os = "macos")]
         if let Some(lang) = default_lang() {
             cmd.env("LANG", lang);

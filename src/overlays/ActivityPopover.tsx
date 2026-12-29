@@ -6,7 +6,7 @@
 
 import { cleanup, computed, keymap, platform, signal, Text, View } from "nsh";
 import * as A from "../nex/actions";
-import { currentSessionId, model, tabOfPane } from "../nex/client";
+import { currentSessionId, model, sessions, tabOfPane } from "../nex/client";
 import type { Activity, PaneInfo } from "../nex/types";
 import { fuzzyFilter } from "../state/fuzzy";
 import { settings } from "../state/settings";
@@ -112,18 +112,26 @@ export function ActivityPopover() {
 }
 
 function ActivityRow(props: { pane: PaneInfo; selected: boolean; onPress: () => void }) {
-  const where = () => tabOfPane(props.pane.id);
+  const session = computed(() => sessionTitle(tabOfPane(props.pane.id)?.session));
+  const title = computed(() => paneTitle(props.pane));
+  const showSession = () => sessions().length > 1 && !!props.pane.activity_message && session() && session() !== title();
   const tone = () => ACTIVITY_TONE[props.pane.activity];
   return (
     <PanelItem testID={`activity-pane-${props.pane.id}`} role="button" height={size.activityRow}
-      label={`${paneTitle(props.pane)}, ${props.pane.activity === "Idle" ? "Bell" : props.pane.activity}`}
+      label={`${title()}, ${props.pane.activity === "Idle" ? "Bell" : props.pane.activity}, ${session()}`}
+      hint={[title(), session(), props.pane.activity_message].filter(Boolean).join("\n")}
       selected={props.selected} onPress={props.onPress}>
       <ProgramTile pane={props.pane} size={22} />
       <View class="flex-1 min-w-0 gap-0.5">
-        <Text class="line-clamp-1 text-[13px] font-medium text-foreground">{paneTitle(props.pane)}</Text>
-        <Text class="line-clamp-1 text-[11px] text-fg-secondary">
-          {props.pane.activity_message || sessionTitle(where()?.session)}
-        </Text>
+        <View class="flex-row items-baseline gap-1.5 min-w-0">
+          <Text class="flex-1 line-clamp-1 text-[13px] font-medium text-foreground">{title()}</Text>
+          {showSession() ? (
+            <Text class="max-w-[42%] line-clamp-1 text-[11px] text-fg-secondary" style={{ textOverflow: "ellipsis-middle" }}>
+              {session()}
+            </Text>
+          ) : null}
+        </View>
+        <Text class="line-clamp-1 text-[11px] text-fg-secondary">{props.pane.activity_message || session()}</Text>
       </View>
       <View class="items-end gap-1 shrink-0">
         {props.pane.activity === "Idle" ? <Icon name="bell" size={12} tone="fg-secondary" /> : props.pane.activity === "Working" ? (

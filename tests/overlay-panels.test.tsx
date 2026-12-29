@@ -77,10 +77,12 @@ test("eleven sessions fit the minimum window and Activity follows the filtered r
   try {
     await app.waitFor("id:sidebar-session-0");
     const first = sessionName(0);
+    let source = "";
     for (let i = 1; i <= 10; i++) {
       await press(mac(app) ? "cmd+shift+n" : "ctrl+shift+n");
       await app.waitUntil(() => app.accessibility("id:sidebar-session-" + i)?.selected === true);
       // Seven real OSC 7501 reports, one with a unique brief.
+      if (i === 1) source = sessionName(i);
       if (i > 7) continue;
       const message = i === 1 ? "UmV2aWV3IGRpZmY=" : "UnVuIHRlc3Rz"; // Review diff / Run tests
       await app.type(term, `printf '\\033]7501;state=working:app=codex:msg=${message}\\007'; sleep 90`);
@@ -105,6 +107,7 @@ test("eleven sessions fit the minimum window and Activity follows the filtered r
     for (const ch of "diff") await press(ch);
     await app.waitFor("text:Review diff");
     expect(app.value("id:activity-filter")).toBe("diff");
+    expect(app.texts("id:activity-list").join("")).toContain(source);
     expect(app.shows("text:Run tests")).toBe(false);
     await press("enter");
     await app.waitUntil(() => !app.shows("id:activity-popover"));

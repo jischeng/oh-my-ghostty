@@ -6,6 +6,7 @@ import { Input } from "nsh/base";
 import type { InputRef } from "nsh";
 import { Icon, type IconTone } from "./icon";
 import { IconButton } from "./button";
+import { tooltip } from "./tooltip";
 import { color, duration, motion, paneGlassEdge, popTransition, rowFill, shadow, size } from "./tokens";
 import { frosted, glassOn, translucent } from "./glass";
 export { Keycap } from "./marks";
@@ -85,6 +86,7 @@ export function PanelSearch(props: {
    * over it; the glass or panel shows through. */
   header?: boolean;
   testID?: string;
+  trailing?: JSX.Element;
 }) {
   let field: InputRef | undefined;
   const input = (size: string) => (
@@ -116,7 +118,7 @@ export function PanelSearch(props: {
       <View class="-mx-1.5 -mt-1.5 h-[42px] flex-row items-center gap-2 px-4 border-b border-panel-separator">
         <Icon name={props.icon ?? "search"} size={15} tone="panel-glyph" />
         {input("text-[14px]")}
-        {clear()}
+        {props.trailing ?? clear()}
       </View>
     );
   }
@@ -127,7 +129,7 @@ export function PanelSearch(props: {
     >
       <Icon name={props.icon ?? "search"} size={14} tone="panel-glyph" />
       {input("text-[13px]")}
-      <View class="w-6 h-6 shrink-0">{clear()}</View>
+      {props.trailing ?? <View class="w-6 h-6 shrink-0">{clear()}</View>}
     </View>
   );
 }
@@ -173,6 +175,7 @@ export function PanelItem(props: {
   height?: number;
   testID?: string;
   role?: "button" | "menuitem";
+  hint?: string;
   children?: JSX.Element;
 }) {
   const selected = computed(() => !!props.selected);
@@ -183,7 +186,7 @@ export function PanelItem(props: {
   });
   return (
     <View ref={r => { row = r; }} testID={props.testID} role={props.role ?? "menuitem"}
-      accessibilityLabel={props.label} accessibilityState={{ selected: selected() }}
+      accessibilityLabel={props.label} accessibilityState={{ selected: selected() }} tooltip={tooltip(props.hint)}
       class={`flex-row items-center rounded-(--radius-row) px-2.5 gap-2 ${selected() ? "" : "hover:bg-panel-hover"}`}
       style={{ height: props.height ?? size.panelRow, backgroundColor: selected() ? rowFill(true) : undefined }}
       onPress={props.onPress} onMouseEnter={props.onHover}>

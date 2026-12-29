@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::osc::{StatusReport, StatusState};
-use crate::proto::Activity;
+use crate::osc::{StatusKind, StatusReport, StatusState};
+use crate::proto::{Activity, ProgramStatusTitle};
 
 /// Most records one terminal keeps. The protocol requires at least 64 and
 /// allows up to 256.
@@ -15,6 +15,7 @@ const MAX_RECORDS: usize = 256;
 #[derive(Debug, Clone)]
 struct Record {
     state: StatusState,
+    auth: bool,
     app: Option<String>,
     title: Option<String>,
     message: Option<String>,
@@ -56,6 +57,7 @@ impl StatusStore {
             id,
             Record {
                 state: report.state,
+                auth: report.kind == Some(StatusKind::Auth),
                 app: report.app,
                 title: report.title,
                 message: report.message,
@@ -99,6 +101,21 @@ impl StatusStore {
             .max_by_key(|(seq, _)| *seq)
             .map(|(_, text)| text);
         (best, brief)
+    }
+
+    /// A program can request protection even if it reads in raw mode.
+    /// Clearing a report never overrides the underlying tty's own guard.
+    pub fn auth_prompt(&self) -> bool {
+        self.records.values().any(|r| r.auth)
+    }
+
+    /// Only a top-level program's explicit title may be used for naming.
+    /// A child's title and the activity brief may contain task details.
+    pub fn program_title(&self) -> Option<ProgramStatusTitle> {
+        let (_, record) = self.records.iter()
+            .filter(|(id, r)| !id.contains('/') && r.app.is_some() && r.title.is_some())
+            .max_by_key(|(_, r)| r.seq)?;
+        Some(ProgramStatusTitle { app: record.app.clone()?, title: record.title.clone()? })
     }
 
     /// The program a record belongs to: its own app, else the nearest
@@ -176,6 +193,25 @@ mod tests {
         assert_eq!(s.summary(), (Activity::Working, Some("deploying".into())));
         s.apply(report(StatusState::Clear, None, None, None));
         assert_eq!(s.summary(), (Activity::Idle, None));
+    }
+
+    #[test]
+    fn explicit_program_titles_and_auth_never_come_from_messages_or_children() {
+        let mut s = StatusStore::new();
+        let mut parent = report(StatusState::Working, Some("turn"), Some("Name"), Some("Brief"));
+        parent.app = Some("codex".into());
+        s.apply(parent.clone());
+        let mut child = report(StatusState::Blocked, Some("turn/worker"), Some("Task"), None);
+        child.kind = Some(StatusKind::Auth);
+        child.app = Some("worker".into());
+        s.apply(child);
+        assert!(s.auth_prompt());
+        assert_eq!(s.program_title(), Some(ProgramStatusTitle { app: "codex".into(), title: "Name".into() }));
+        parent.title = None;
+        s.apply(parent);
+        assert_eq!(s.program_title(), None);
+        s.apply(report(StatusState::Clear, Some("turn"), None, None));
+        assert!(!s.auth_prompt());
     }
 
     #[test]

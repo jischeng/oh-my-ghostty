@@ -29,7 +29,8 @@ pub struct Connection {
     pub info: ServerInfo,
     pub address: String,
     /// The protocol the server speaks: below [`PROTOCOL_VERSION`] for an
-    /// older server still running (8: no pane context, 7: no moving a tab to another session, 6:
+    /// older server still running (9: no checked PTY submissions, 8: no pane
+    /// context, 7: no moving a tab to another session, 6:
     /// no cell size, 5: no hidden panes, 4: no floating panes either).
     pub protocol: u32,
 }

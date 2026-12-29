@@ -110,6 +110,7 @@ pub(crate) struct View {
     pub state: ConnectionState,
     pub attachment: Option<u64>,
     pub cwd: String,
+    pub password_input: Option<bool>,
 }
 
 impl Viewer {
@@ -306,11 +307,12 @@ impl Viewer {
             .filter(|s| state == ConnectionState::Ready && valid_cwd(s))
             .unwrap_or_default()
             .to_owned();
-        View {
-            state,
-            attachment,
-            cwd,
-        }
+        // The local viewer is in raw mode. Only omgd can report echo at
+        // the remote PTY. Never infer this flag from terminal output.
+        let password_input = record["passwordInput"]
+            .as_bool()
+            .filter(|_| state == ConnectionState::Ready);
+        View { state, attachment, cwd, password_input }
     }
 
     pub fn retry(&self, interactive: bool) -> Command {
@@ -426,9 +428,16 @@ mod tests {
             View {
                 state: ConnectionState::Ready,
                 attachment: Some(u64::MAX),
-                cwd: "/work".into()
+                cwd: "/work".into(),
+                password_input: None,
             }
         );
+        for password in [json!(false), json!(true), json!("false"), Value::Null] {
+            let mut record = read_private(&path).unwrap();
+            record["passwordInput"] = password.clone();
+            fs::write(&path, record.to_string()).unwrap();
+            assert_eq!(v.view().password_input, password.as_bool());
+        }
         for phase in [
             "connecting",
             "reconnecting",

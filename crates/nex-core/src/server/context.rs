@@ -116,7 +116,38 @@ pub(super) fn initial(program: &str, command: &[String]) -> PaneContext {
     }
 }
 
+/// The local PTY master exposes its slave's termios. Shell line editors
+/// also disable echo, but do so in noncanonical mode.
+pub(super) fn local_input(
+    master: &(dyn MasterPty + Send),
+    context: &PaneContext,
+) -> (Option<bool>, Option<u32>) {
+    #[cfg(unix)]
+    if context.is_local() && context.state == ConnectionState::Ready {
+        let password = master.get_termios().map(|t| {
+            let flags = t.local_flags.bits();
+            flags & libc::ICANON != 0 && flags & libc::ECHO == 0
+        });
+        let pid = master.process_group_leader().and_then(|pid| u32::try_from(pid).ok()).filter(|pid| *pid > 0);
+        return (password, pid);
+    }
+    #[cfg(not(unix))]
+    let _ = (master, context);
+    (None, None)
+}
+
 impl Pane {
+    pub(super) fn refresh_input(&mut self) -> bool {
+        if matches!(self.info.context.location, PaneLocation::Ssh { .. }) {
+            return false;
+        }
+        let (password, pid) = local_input(self.master.as_ref(), &self.info.context);
+        let changed = (self.info.password_input, self.info.foreground_pid) != (password, pid);
+        self.info.password_input = password;
+        self.info.foreground_pid = pid;
+        changed
+    }
+
     /// Foreground inspection may revoke local access, never authorize SSH.
     pub(super) fn observe_program(&mut self, program: &str) -> bool {
         if matches!(self.info.context.location, PaneLocation::Ssh { .. })
@@ -273,6 +304,7 @@ impl State {
                     if let Some(view) = change {
                         let Some(state) = weak.upgrade() else { break };
                         let mut st = state.lock();
+                        let st = &mut *st;
                         let Some(p) = st.panes.get_mut(&id) else {
                             break;
                         };
@@ -310,7 +342,11 @@ impl State {
                             p.info.context.state = state;
                             p.info.context.generation = random_token();
                             p.info.cwd = view.cwd;
-                            st.touch();
+                            st.dirty = true;
+                        }
+                        if p.info.password_input != view.password_input {
+                            p.info.password_input = view.password_input;
+                            st.dirty = true;
                         }
                     }
                     thread::sleep(Duration::from_millis(80));

@@ -37,6 +37,12 @@ export interface PaneInfo {
   owner: number | null;
   last_output_ms: number;
   at_prompt: boolean;
+  /** Protocol 10. Unknown is never proof of safe input. */
+  password_input?: boolean | null;
+  /** OS-derived local foreground process group, absent over SSH. */
+  foreground_pid?: number | null;
+  /** OSC 7501 explicit title only. Display data, never trusted identity. */
+  program_status?: { app: string; title: string } | null;
 }
 
 export function sshTarget(p: PaneInfo | undefined) {
@@ -71,6 +77,7 @@ export interface Float {
 export interface SessionInfo {
   id: number;
   name: string;
+  auto_name?: boolean;
   tabs: TabInfo[];
   active_tab: number;
   created_at: number;

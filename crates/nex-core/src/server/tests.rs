@@ -585,7 +585,7 @@ fn a_new_app_speaks_5_to_a_server_of_protocol_5() {
     let address = listener.local_addr().unwrap().to_string();
     let old = thread::spawn(move || {
         let mut tried = Vec::new();
-        for stream in listener.incoming().take(5) {
+        for stream in listener.incoming().take(6) {
             let stream = stream.unwrap();
             let mut r = BufReader::new(stream.try_clone().unwrap());
             let mut w = BufWriter::new(stream);
@@ -599,7 +599,7 @@ fn a_new_app_speaks_5_to_a_server_of_protocol_5() {
             let tab = TabInfo::new(2, 3);
             let model = Model {
                 version: 1,
-                sessions: vec![SessionInfo { id: 1, name: "s".into(), tabs: vec![tab], active_tab: 2, created_at: 0, last_active_at: 0, hidden: Vec::new() }],
+                sessions: vec![SessionInfo { id: 1, name: "s".into(), auto_name: false, tabs: vec![tab], active_tab: 2, created_at: 0, last_active_at: 0, hidden: Vec::new() }],
                 panes: Vec::new(),
             };
             w.write_all(&legacy::model_frame(&model, 5).unwrap()).unwrap();
@@ -622,7 +622,7 @@ fn a_new_app_speaks_5_to_a_server_of_protocol_5() {
     });
     assert_eq!(m.session(1).unwrap().tabs[0].layout, Layout::Pane(3));
     assert!(m.session(1).unwrap().hidden.is_empty());
-    assert_eq!(old.join().unwrap(), vec![PROTOCOL_VERSION, 8, 7, 6, 5]);
+    assert_eq!(old.join().unwrap(), vec![PROTOCOL_VERSION, 9, 8, 7, 6, 5]);
 }
 
 #[cfg(unix)]
@@ -764,6 +764,38 @@ fn protocol_8_keeps_hidden_panes_but_cannot_authorize_execution() {
         assert_eq!(old.pane(hidden).unwrap().cwd, m.pane(hidden).unwrap().cwd);
         assert_eq!(old.session(sid).unwrap().hidden.contains(&hidden), protocol >= 6);
     }
+    h.shutdown();
+}
+
+#[test]
+fn protocol_9_retains_context_but_never_infers_input_or_title_provenance() {
+    let h = server();
+    let (c, rx) = connect(&h);
+    let create = |name| reply(&rx, c.request(Request::CreateSession { name, cwd: None, command: None }));
+    let Reply::Session(auto, _, pane) = create(None) else { panic!() };
+    let Reply::Session(manual, _, _) = create(Some("lunar-basin".into())) else { panic!() };
+    let mut current = h.state.lock().model();
+    let name = current.session(auto).unwrap().name.clone();
+    assert!(current.session(auto).unwrap().auto_name);
+    assert!(!current.session(manual).unwrap().auto_name);
+    // Renaming to the exact same two-word name still establishes user intent.
+    assert_eq!(reply(&rx, c.request(Request::RenameSession { session: auto, name })), Reply::Ok);
+    assert!(!h.state.lock().model().session(auto).unwrap().auto_name);
+    current.panes[0].context.location = PaneLocation::Ssh { host: "alias".into(), session: "uuid".into() };
+    current.panes[0].cwd = "/remote/private".into();
+    current.panes[0].password_input = Some(true);
+    current.panes[0].program_status = Some(ProgramStatusTitle { app: "codex".into(), title: "report".into() });
+    let frame = legacy::model_frame(&current, 9).unwrap();
+    let ServerMsg::Model(old) = legacy::decode(&frame[4..], 9).unwrap() else { panic!() };
+    assert_eq!(old.sessions.len(), 2);
+    assert_eq!(old.panes.len(), 2);
+    assert!(!old.session(auto).unwrap().auto_name);
+    assert_eq!(old.session(manual).unwrap().name, "lunar-basin");
+    let p = old.pane(pane).unwrap();
+    assert_eq!(p.context, current.panes[0].context);
+    assert_eq!(p.cwd, "/remote/private");
+    assert_eq!(p.program_status, None);
+    assert_eq!((p.password_input, p.foreground_pid), (None, None));
     h.shutdown();
 }
 

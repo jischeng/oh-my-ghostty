@@ -33,7 +33,9 @@ function RuntimeCheck(props: { target: PaneTarget; revision: string }) {
     // (even a config probe could run Match exec). No runtime is executed.
     try {
       const reply = await runPaneCommand(target, [
-        "/bin/sh", "-c", 'test -x "$HOME/.local/share/oh-my-ghostty/session-runtime/versions/$1/omgd"', "omg-check", revision,
+        "/bin/sh", "-c",
+        'file="$HOME/.local/share/oh-my-ghostty/session-runtime/versions/$1/omgd"; test -f "$file" && test -x "$file"',
+        "omg-check", revision,
       ], 5000);
       if (reply) result.set({ target, revision, text: reply.code === 0
         ? "Matching omgd installed" : "Matching omgd not found at the default path" });
@@ -65,7 +67,7 @@ export function SSHHostsSection() {
   const query = () => search().trim();
   const rows = computed(() => sshDestinations(settings().sshFavorites, settings().sshRecent, catalog()?.aliases ?? [], query()));
   const manual = () => isSSHDestination(query()) && !rows().some((r) => hostKey(r.host) === hostKey(query()));
-  const available = () => currentSession() != null && status().state === "connected" && (status().server?.protocol ?? 0) >= 9;
+  const available = () => catalog()?.status !== "unsupported" && currentSession() != null && status().state === "connected" && (status().server?.protocol ?? 0) >= 9;
   async function connect(host: string) {
     const session = currentSession();
     if (!session || !available() || connecting() || !isSSHDestination(host)) return;

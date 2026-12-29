@@ -3,6 +3,7 @@ import { GitInspector } from "../extensions/git/GitInspector";
 import { closeEditor, openEditor } from "../extensions/editor";
 import { focusedPaneId, focusedPaneTarget, paneInfo, status } from "../nex/client";
 import { runPaneCommand } from "../nex/actions";
+import { gitOperations } from "./gitActions";
 import type { GitSource } from "../extensions/git/model";
 
 // Capture the target once. The runtime rejects requests that outlive the
@@ -14,6 +15,7 @@ const source = computed<GitSource | null>(() => {
   return {
     cwd: target.cwd, host, remote: target.location !== "Local",
     run: (argv: string[]) => runPaneCommand(target, argv),
+    operate: gitOperations(target),
   };
 });
 

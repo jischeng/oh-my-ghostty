@@ -1,0 +1,130 @@
+import { cleanup, signal, Text, View } from "nsh";
+import { Button, PopupSelect, TextArea } from "../../ui";
+import type { GitSource, GitState } from "./model";
+import type { Write } from "./actions";
+
+interface Props {
+  state: GitState;
+  source: GitSource;
+  editing: (value: boolean) => void;
+  write: (expected: GitState, action: Write) => void;
+}
+
+type Draft = {
+  owner: GitSource;
+  state: GitState;
+  kind: "commit" | "amend";
+  pending?: boolean;
+  error?: string;
+};
+
+function CommitActions(props: Props) {
+  const draft = signal<Draft | null>(null);
+  cleanup(() => props.editing(false));
+  // Keep the native multiline input mounted throughout editing and IME.
+  const text = signal("");
+  const count = () => props.state.repo!.changes.filter((c) => c.area === "staged").length;
+  const active = () => {
+    const d = draft();
+    return d && d.owner === props.source && d.state.repo?.guard === props.state.repo?.guard ? d : null;
+  };
+  async function begin(kind: Draft["kind"]) {
+    const state = props.state;
+    const owner = props.source;
+    const guard = state.repo?.guard;
+    if (!owner.operate || !guard || state.loading) return;
+    const start: Draft = { owner, state, kind, pending: kind === "amend" };
+    text.set("");
+    props.editing(true);
+    draft.set(start);
+    if (kind === "amend") {
+      try {
+        const result = await owner.operate({ kind: "message", guard });
+        if (active() === start) {
+          text.set(result.message ?? "");
+          draft.set({ ...start, pending: false, error: result.error });
+        }
+      } catch {
+        if (active() === start) draft.set({ ...start, pending: false, error: "Could not read the last commit." });
+      }
+    }
+  }
+  function submit() {
+    const d = active();
+    if (!d || d.pending || d.error || !text().trim() || props.state.loading) return;
+    // A background refresh is acceptable only for exactly the same guard.
+    props.write(props.state, { kind: d.kind, message: text() });
+  }
+  return (
+    <View class="gap-2 px-3 py-2 border-t border-separator" testID="git-commit-actions">
+      {active() ? (
+        <>
+          <Text class="text-[12px] font-semibold text-foreground line-clamp-2">
+            {active()!.kind === "amend" ? "Replace " + props.state.repo!.oid.slice(0, 8) + " · " : "Commit · "}
+            {count() + " staged · " + props.source.host + " / " + props.state.repo!.branch}
+          </Text>
+          {active()!.kind === "amend" ? <Text class="text-[11px] text-status-blocked">Amend rewrites the last commit.</Text> : null}
+          {active()!.error || active()!.pending
+            ? <Text class="text-[12px] text-fg-secondary">{active()!.error ?? "Reading commit…"}</Text>
+            : <TextArea testID="git-message" label="Commit message" placeholder="Commit message" height={64} mono={false}
+                value={text()} onChange={(value) => text.set(value)} />}
+          <View class="flex-row justify-end gap-2">
+            <Button testID="git-cancel" label="Cancel" onPress={() => { draft.set(null); props.editing(false); }} />
+            <Button testID="git-confirm" label={active()!.kind === "amend" ? "Amend" : "Commit"}
+              variant={active()!.kind === "amend" ? "destructive" : "primary"}
+              disabled={!!active()!.error || !text().trim() || !!active()!.pending} onPress={submit} />
+          </View>
+        </>
+      ) : (
+        <View class="flex-row items-center justify-end gap-2">
+          {props.state.repo!.oid !== "(initial)" ? (
+            <Button testID="git-amend" label="Amend…" size="sm" onPress={() => void begin("amend")} />
+          ) : null}
+          <Button testID="git-commit" label={"Commit (" + count() + ")…"} size="sm" variant="primary"
+            disabled={!count()} onPress={() => void begin("commit")} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+function FileActions(props: Props) {
+  const choice = signal<{ state: GitState; index: number } | null>(null);
+  const selected = () => choice()?.state === props.state ? choice()!.index : 0;
+  const staged = () => {
+    const item = props.state.selection;
+    return item && "area" in item && item.area === "staged";
+  };
+  const ranges = () => props.state.review?.hunks ?? [];
+  return (
+    <View class="px-3 py-2 gap-1 border-t border-separator" testID="git-file-actions">
+      {ranges().length ? (
+        <View class="flex-row items-center justify-between gap-1">
+          <View class="flex-1 overflow-hidden">
+            <PopupSelect testID="git-hunk-choice" label="Hunk range" value={String(selected())}
+              options={ranges().map((range, i) => ({ value: String(i), label: range }))}
+              onChange={(i) => choice.set({ state: props.state, index: Number(i) })} />
+          </View>
+          <Button testID="git-stage-hunk" label="Stage hunk" size="sm"
+            onPress={() => props.write(props.state, { kind: "hunk", hunk: selected() })} />
+        </View>
+      ) : null}
+      <Button testID="git-stage-file" label={staged() ? "Unstage file" : "Stage file"} variant="tinted"
+        onPress={() => props.write(props.state, { kind: staged() ? "unstage" : "stage" })} />
+    </View>
+  );
+}
+
+export function GitActions(props: Props) {
+  const reason = () => props.state.loading === "write" ? "Applying Git change…" : props.state.notice ?? props.state.readOnly;
+  return (
+    <>
+      {reason() ? (
+        <Text class="px-3 py-2 text-[11px] text-fg-secondary line-clamp-3" testID="git-write-note">{reason()}</Text>
+      ) : props.state.loading || !props.state.repo?.guard || props.state.error ? null
+        : props.state.review ? <FileActions state={props.state} source={props.source} editing={props.editing} write={props.write} />
+        : !props.state.selection && !props.state.repo.changes.some((c) => c.area === "conflict")
+          ? <CommitActions state={props.state} source={props.source} editing={props.editing} write={props.write} /> : null}
+    </>
+  );
+}

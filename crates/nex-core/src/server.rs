@@ -31,6 +31,10 @@ use crate::paths::{self, Endpoint};
 use crate::status::StatusStore;
 use crate::proto::*;
 
+mod context;
+mod execution;
+use context::PaneInput;
+
 pub const VERSION: &str = match option_env!("NEX_VERSION") {
     Some(v) => v,
     None => env!("CARGO_PKG_VERSION"),
@@ -54,6 +58,8 @@ pub struct ServerConfig {
     pub rex_listen: Vec<String>,
     /// Allow Rex control on non-loopback TCP listeners.
     pub rex_allow_anonymous: bool,
+    #[cfg(unix)]
+    pub remote: crate::remote::Config,
 }
 
 impl Default for ServerConfig {
@@ -67,6 +73,8 @@ impl Default for ServerConfig {
             initial_session: true,
             rex_listen: Vec::new(),
             rex_allow_anonymous: false,
+            #[cfg(unix)]
+            remote: crate::remote::Config::from_env(),
         }
     }
 }
@@ -211,7 +219,7 @@ enum EmuCmd {
 struct Pane {
     info: PaneInfo,
     emu: Sender<EmuCmd>,
-    input: Sender<Vec<u8>>,
+    input: PaneInput,
     master: Box<dyn MasterPty + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     /// Clients subscribed to its output (the emulator thread keeps their
@@ -231,6 +239,10 @@ struct Pane {
     /// fallback when live foreground process inspection returns nothing.
     start_program: String,
     start_cwd: String,
+    #[cfg(unix)]
+    viewer: Option<Arc<crate::remote::Viewer>>,
+    #[cfg(unix)]
+    attachment: Option<u64>,
     /// When the running shell command started (OSC 133 B/C).
     command_started: Option<Instant>,
     /// The records OSC 7501 reports leave, and the brief they derive.
@@ -244,6 +256,10 @@ impl Pane {
     /// Ends its program, if it still runs: one that ended (a pane kept open)
     /// was reaped, and its process ID may be another program's by now.
     fn stop(&mut self) {
+        #[cfg(unix)]
+        if self.viewer.is_some() {
+            self.input.transition(false);
+        }
         if self.info.exited.is_none() {
             let _ = self.killer.kill();
         }
@@ -285,6 +301,7 @@ pub struct State {
     /// The exit codes of programs that ended lately, so `rex wait` can
     /// report one after its pane has closed. Oldest first, bounded.
     exit_codes: std::collections::VecDeque<(PaneId, i32)>,
+    executions: usize,
 }
 
 impl State {
@@ -363,7 +380,8 @@ impl State {
             if p.info.exited.is_some() {
                 continue;
             }
-            let current = foreground_program(p.master.as_ref()).unwrap_or_else(|| p.start_program.clone());
+            let Some(current) = foreground_program(p.master.as_ref()) else { continue };
+            changed |= p.observe_program(&current);
             if p.info.program != current {
                 p.info.program = current;
                 if p.program_title.is_none() {
@@ -415,6 +433,10 @@ impl State {
     }
 
     fn spawn_pane(&mut self, cwd: Option<String>, command: Option<Vec<String>>) -> Result<PaneId, String> {
+        self.launch(cwd, command, None)
+    }
+
+    fn launch(&mut self, cwd: Option<String>, command: Option<Vec<String>>, ssh: Option<(String, Option<String>)>) -> Result<PaneId, String> {
         let id = self.id();
         let command = command
             .filter(|c| !c.is_empty())
@@ -424,6 +446,21 @@ impl State {
         let cwd = cwd
             .filter(|c| Path::new(c).is_dir())
             .unwrap_or_else(home_dir);
+        // The outer PTY always starts in a local directory. Only omgd sees
+        // an inherited SSH directory, even if that path also exists here.
+        #[cfg(not(unix))]
+        if ssh.is_some() {
+            return Err("OMG SSH requires a Unix session server".into());
+        }
+        #[cfg(unix)]
+        let viewer = ssh.map(|(host, remote_cwd)| {
+            crate::remote::Viewer::new(&self.config.remote, host, remote_cwd, Path::new(&cwd)).map(Arc::new)
+        }).transpose().map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        let command = match &viewer {
+            Some(viewer) => viewer.command().map_err(|e| e.to_string())?,
+            None => command,
+        };
         let (cols, rows) = (80u16, 24u16);
         let pty = native_pty_system();
         let pair = pty
@@ -458,6 +495,12 @@ impl State {
             Some(server) => cmd.env("REX_SERVER", server),
             None => cmd.env_remove("REX_SERVER"),
         }
+        #[cfg(unix)]
+        if let Some(viewer) = &viewer {
+            for (key, value) in viewer.environment() {
+                cmd.env(key, value);
+            }
+        }
         let child = pair
             .slave
             .spawn_command(cmd)
@@ -468,23 +511,26 @@ impl State {
         let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
 
-        let (input_tx, input_rx) = channel::<Vec<u8>>();
+        let input_tx = PaneInput::start(id, writer)?;
         let (emu_tx, emu_rx) = channel::<EmuCmd>();
         let (drained_tx, drained_rx) = channel::<()>();
-        thread::Builder::new()
-            .name(format!("pane-{id}-in"))
-            .spawn(move || pane_writer(writer, input_rx))
-            .map_err(|e| e.to_string())?;
 
         let program = Path::new(&command[0])
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| command[0].clone());
+        let context = context::initial(&program, &command);
+        #[cfg(unix)]
+        let context = match &viewer {
+            Some(v) => PaneContext { location: v.location(), state: ConnectionState::Connecting, generation: random_token() },
+            None => context,
+        };
         let info = PaneInfo {
             id,
             name: None,
             title: program.clone(),
-            cwd: cwd.clone(),
+            cwd: if context.is_local() { cwd.clone() } else { String::new() },
+            context,
             program: program.clone(),
             pid,
             cols,
@@ -513,7 +559,11 @@ impl State {
                 cell: None,
                 command,
                 start_program: program,
-                start_cwd: cwd,
+                start_cwd: cwd.clone(),
+                #[cfg(unix)]
+                viewer: viewer.clone(),
+                #[cfg(unix)]
+                attachment: None,
                 command_started: None,
                 status: StatusStore::new(),
                 keep_open: false,
@@ -544,6 +594,17 @@ impl State {
                 }
             })
             .map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        if let Some(viewer) = viewer {
+            let result = pid.ok_or("missing omgd process ID".to_owned())
+                .and_then(|pid| self.watch_viewer(id, pid, viewer, PathBuf::from(cwd)));
+            if let Err(e) = result {
+                if let Some(mut pane) = self.panes.remove(&id) {
+                    pane.stop();
+                }
+                return Err(e);
+            }
+        }
         self.touch();
         Ok(id)
     }
@@ -713,7 +774,7 @@ impl State {
     }
 
     fn pane_cwd(&self, pane: PaneId) -> Option<String> {
-        self.panes.get(&pane).map(|p| p.info.cwd.clone())
+        self.panes.get(&pane).filter(|p| p.info.context.is_local()).map(|p| p.info.cwd.clone())
     }
 
     fn focus(&mut self, pane: PaneId) {
@@ -736,6 +797,45 @@ impl State {
             }
             self.touch();
         }
+    }
+
+    fn new_tab(&mut self, session: SessionId, after: Option<TabId>, cwd: Option<String>, command: Option<Vec<String>>, host: Option<String>) -> Result<Reply, String> {
+        let si = self.sessions.iter().position(|s| s.id == session).ok_or("no such session")?;
+        let pane = self.launch(cwd, command, host.map(|h| (h, None)))?;
+        let tid = self.id();
+        let s = &mut self.sessions[si];
+        let at = after
+            .and_then(|a| s.tabs.iter().position(|t| t.id == a))
+            .map(|i| i + 1)
+            .unwrap_or(s.tabs.len());
+        s.tabs.insert(at, TabInfo::new(tid, pane));
+        s.active_tab = tid;
+        s.last_active_at = now_secs();
+        self.touch();
+        Ok(Reply::Tab(tid, pane))
+    }
+
+    fn split(&mut self, pane: PaneId, direction: SplitDirection, share: Option<f32>, cwd: Option<String>, local: bool) -> Result<Reply, String> {
+        let (si, ti) = self.find_pane_tab(pane).ok_or("no such pane")?;
+        if self.sessions[si].tabs[ti].float(pane).is_some() {
+            return Err("a floating pane does not split".into());
+        }
+        let aspect = self
+            .panes
+            .get(&pane)
+            .map(|p| (p.info.cols as f32 * 0.5) / (p.info.rows.max(1) as f32))
+            .unwrap_or(1.0);
+        let new = if local {
+            self.spawn_pane(self.pane_cwd(pane), None)?
+        } else {
+            self.spawn_split(pane, cwd, None)?
+        };
+        let tab = &mut self.sessions[si].tabs[ti];
+        layout::split(&mut tab.layout, pane, new, direction, share.unwrap_or(0.5), aspect);
+        tab.focused = new;
+        tab.zoomed = None;
+        self.touch();
+        Ok(Reply::Pane(new))
     }
 
     fn handle(&mut self, client: ClientId, req: Request) -> Reply {
@@ -781,19 +881,10 @@ impl State {
                 Reply::Ok
             }
             Request::NewTab { session, cwd, after, command } => {
-                let si = self.sessions.iter().position(|s| s.id == session).ok_or("no such session")?;
-                let pane = self.spawn_pane(cwd, command)?;
-                let tid = self.id();
-                let s = &mut self.sessions[si];
-                let at = after
-                    .and_then(|a| s.tabs.iter().position(|t| t.id == a))
-                    .map(|i| i + 1)
-                    .unwrap_or(s.tabs.len());
-                s.tabs.insert(at, TabInfo::new(tid, pane));
-                s.active_tab = tid;
-                s.last_active_at = now_secs();
-                self.touch();
-                Reply::Tab(tid, pane)
+                self.new_tab(session, after, cwd, command, None)?
+            }
+            Request::NewSshTab { session, after, host } => {
+                self.new_tab(session, after, None, None, Some(host))?
             }
             Request::CloseTab { tab } => {
                 self.close_tab(tab)?;
@@ -831,25 +922,8 @@ impl State {
                 self.touch();
                 Reply::Ok
             }
-            Request::Split { pane, direction, share, cwd } => {
-                let (si, ti) = self.find_pane_tab(pane).ok_or("no such pane")?;
-                if self.sessions[si].tabs[ti].float(pane).is_some() {
-                    return Err("a floating pane does not split".into());
-                }
-                let aspect = self
-                    .panes
-                    .get(&pane)
-                    .map(|p| (p.info.cols as f32 * 0.5) / (p.info.rows.max(1) as f32))
-                    .unwrap_or(1.0);
-                let cwd = cwd.or_else(|| self.pane_cwd(pane));
-                let new = self.spawn_pane(cwd, None)?;
-                let tab = &mut self.sessions[si].tabs[ti];
-                layout::split(&mut tab.layout, pane, new, direction, share.unwrap_or(0.5), aspect);
-                tab.focused = new;
-                tab.zoomed = None;
-                self.touch();
-                Reply::Pane(new)
-            }
+            Request::Split { pane, direction, share, cwd } => self.split(pane, direction, share, cwd, false)?,
+            Request::SplitLocal { pane, direction, share } => self.split(pane, direction, share, None, true)?,
             Request::ClosePane { pane } => {
                 if !self.panes.contains_key(&pane) {
                     return Err("no such pane".into());
@@ -1124,6 +1198,9 @@ impl State {
             Request::Respawn { pane } => {
                 let (cwd, command) = {
                     let p = self.panes.get(&pane).ok_or("no such pane")?;
+                    if !p.info.context.is_local() {
+                        return Err("Only local panes can be respawned. Open a new SSH tab to create a new session.".into());
+                    }
                     (p.start_cwd.clone(), p.command.clone())
                 };
                 let new = self.spawn_pane(Some(cwd), Some(command))?;
@@ -1143,10 +1220,17 @@ impl State {
                 self.touch();
                 Reply::Pane(new)
             }
+            // The macOS Full Disk Access probe targets the server itself.
+            // Pane IDs start at 1. Never treat a missing pane as the probe.
+            Request::ListDir { pane: 0, path: Some(path) } if Path::new(&path).is_absolute() => {
+                Reply::Dir(list_dir(&path)?)
+            }
             Request::ListDir { pane, path } => {
-                let base = path.or_else(|| self.pane_cwd(pane)).unwrap_or_else(home_dir);
+                let cwd = self.pane_cwd(pane).ok_or("not a local directory target")?;
+                let base = path.unwrap_or(cwd);
                 Reply::Dir(list_dir(&base)?)
             }
+            Request::ExecPane { .. } | Request::RetrySsh { .. } => return Err("execution requires a connected client".into()),
             Request::StopServer => {
                 self.stopping = true;
                 Reply::Ok
@@ -1264,15 +1348,6 @@ fn list_dir(path: &str) -> Result<DirListing, String> {
     Ok(DirListing { path, entries })
 }
 
-fn pane_writer(mut writer: Box<dyn Write + Send>, rx: Receiver<Vec<u8>>) {
-    while let Ok(data) = rx.recv() {
-        if writer.write_all(&data).is_err() {
-            break;
-        }
-        let _ = writer.flush();
-    }
-}
-
 fn pane_reader(mut reader: Box<dyn Read + Send>, emu: Sender<EmuCmd>, drained: Sender<()>) {
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -1298,7 +1373,7 @@ fn pane_emulator(
     rows: u16,
     scrollback: usize,
     rx: Receiver<EmuCmd>,
-    input: Sender<Vec<u8>>,
+    input: PaneInput,
 ) {
     let mut emu = Emulator::new(cols, rows, scrollback);
     let mut osc = OscScanner::new();
@@ -1399,7 +1474,7 @@ fn process_output(
     osc: &mut OscScanner,
     oscs: &mut Vec<Osc>,
     subscribers: &mut HashMap<ClientId, FrameTx>,
-    input: &Sender<Vec<u8>>,
+    input: &PaneInput,
     at_prompt: &mut bool,
     chunk: &[u8],
 ) {
@@ -1462,10 +1537,7 @@ fn process_output(
                 st.dirty = true;
             }
             EmuEvent::Pwd(uri) => {
-                if let Some(cwd) = crate::osc::parse_cwd(&uri)
-                    && p.info.cwd != cwd
-                {
-                    p.info.cwd = cwd;
+                if p.local_directory(&uri) {
                     st.dirty = true;
                 }
             }
@@ -1505,6 +1577,9 @@ fn process_output(
             Osc::CommandStart => {
                 p.command_started = Some(Instant::now());
                 let current = foreground_program(p.master.as_ref()).unwrap_or_else(|| p.start_program.clone());
+                if p.observe_program(&current) {
+                    st.dirty = true;
+                }
                 if p.info.program != current {
                     p.info.program = current;
                     if p.program_title.is_none() {
@@ -1519,6 +1594,9 @@ fn process_output(
                     broadcast.push(PaneEvent::CommandFinished { code, millis });
                 }
                 let current = foreground_program(p.master.as_ref()).unwrap_or_else(|| p.start_program.clone());
+                if p.observe_program(&current) {
+                    st.dirty = true;
+                }
                 if p.info.program != current {
                     p.info.program = current;
                     if p.program_title.is_none() {
@@ -1561,6 +1639,8 @@ fn pane_exited(state: &Arc<Mutex<State>>, pane: PaneId, code: i32) {
     // signal the process ID it had.
     let keep_open = st.panes.get_mut(&pane).is_some_and(|p| {
         p.info.exited = Some(code);
+        p.info.context.state = ConnectionState::Disconnected;
+        p.info.context.generation = random_token();
         p.keep_open
     });
     if keep_open {
@@ -1906,6 +1986,7 @@ pub fn start(mut config: ServerConfig) -> io::Result<ServerHandle> {
         weak: None,
         rex_server: None,
         exit_codes: std::collections::VecDeque::new(),
+        executions: 0,
     }));
     state.lock().weak = Some(Arc::downgrade(&state));
     let stop = Arc::new(AtomicBool::new(false));
@@ -1994,6 +2075,18 @@ pub fn start(mut config: ServerConfig) -> io::Result<ServerHandle> {
     })
 }
 
+pub(crate) fn random_uuid() -> String {
+    use rand::RngCore;
+    let mut b = [0u8; 16];
+    rand::rng().fill_bytes(&mut b);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
+    )
+}
+
 pub(crate) fn random_token() -> String {
     use rand::RngCore;
     let mut b = [0u8; 24];
@@ -2076,6 +2169,11 @@ fn serve_client(state: Arc<Mutex<State>>, stream: TcpStream) {
         let mut st = state.lock();
         match msg {
             ClientMsg::Hello { .. } => {}
+            ClientMsg::Request { id, request: job @ (Request::ExecPane { .. } | Request::RetrySsh { .. }) } => {
+                if let Err(err) = st.execute(client, id, job) {
+                    st.send_to(client, &ServerMsg::Reply { id, reply: Reply::Error(err) });
+                }
+            }
             ClientMsg::Request { id, request } => {
                 let reply = st.handle(client, request);
                 // The model goes out before the reply, so a client that

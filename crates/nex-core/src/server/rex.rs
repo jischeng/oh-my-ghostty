@@ -6,7 +6,7 @@
 //! method subset onto the existing server state. The existing Nex
 //! protocol is unchanged; both clients can share the same sessions.
 
-use super::{Client, EmuCmd, Frame, FrameTx, Pane, Session, Size, State, apply_size};
+use super::{Client, EmuCmd, Frame, FrameTx, Pane, Session, Size, State, apply_size, random_uuid};
 use crate::emu::TextFormat;
 use crate::layout::{self, Rect};
 use crate::proto::*;
@@ -940,18 +940,6 @@ fn base64url_encode(data: &[u8]) -> String {
     out
 }
 
-fn random_uuid() -> String {
-    use rand::RngCore;
-    let mut b = [0u8; 16];
-    rand::rng().fill_bytes(&mut b);
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
-    )
-}
-
 fn random_token(bytes: usize) -> String {
     use rand::RngCore;
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -1271,8 +1259,9 @@ fn handle_locked(
             let bytes = encode_client_key(key)?;
             if !bytes.is_empty()
                 && let Some(pane) = st.panes.get(&bid)
+                && !pane.input.send(bytes)
             {
-                let _ = pane.input.send(bytes);
+                return Err(conflict("the pane is offline"));
             }
             Ok((json!({ "handled": false }), None))
         }
@@ -1297,8 +1286,9 @@ fn handle_locked(
             };
             if !bytes.is_empty()
                 && let Some(pane) = st.panes.get(&bid)
+                && !pane.input.send(bytes)
             {
-                let _ = pane.input.send(bytes);
+                return Err(conflict("the pane is offline"));
             }
             Ok((json!({}), None))
         }
@@ -1745,8 +1735,7 @@ fn new_split(
         .get(&anchor)
         .map(|p| (p.info.cols as f32 * 0.5) / (p.info.rows.max(1) as f32))
         .unwrap_or(1.0);
-    let cwd = block.cwd.or_else(|| st.pane_cwd(anchor));
-    let new_pane = st.spawn_pane(cwd, block.command).map_err(bad_request)?;
+    let new_pane = st.spawn_split(anchor, block.cwd, block.command).map_err(bad_request)?;
     set_keep_open(st, new_pane, block.keep_open);
     let previous_focus;
     {
@@ -2046,9 +2035,9 @@ fn handle_block_method(rt: &Arc<Runtime>, conn: &Arc<Conn>, payload: Value) -> R
         // `rex send --submit`.
         let text = args.get("text").and_then(Value::as_str).ok_or_else(|| bad_request("text is required"))?;
         let submit = args.get("submit").and_then(Value::as_bool).unwrap_or(false);
-        let (emu, input) = {
+        let (emu, input, epoch) = {
             let pane = st.panes.get(&bid).ok_or_else(|| not_found("block not found"))?;
-            (pane.emu.clone(), pane.input.clone())
+            (pane.emu.clone(), pane.input.clone(), pane.input.epoch())
         };
         drop(st);
         let (tx, rx) = channel();
@@ -2056,7 +2045,7 @@ fn handle_block_method(rt: &Arc<Runtime>, conn: &Arc<Conn>, payload: Value) -> R
             && rx.recv_timeout(Duration::from_secs(5)).unwrap_or(false);
         let bytes = paste_bytes(text, bracketed, submit);
         let len = bytes.len();
-        let _ = input.send(bytes);
+        if !input.send_at(epoch, bytes) { return Err(conflict("the pane connection changed")); }
         return Ok(json!({ "bytes_written": len, "bracketed": bracketed }));
     }
     let pane = st.panes.get(&bid).ok_or_else(|| not_found("block not found"))?;
@@ -2068,13 +2057,13 @@ fn handle_block_method(rt: &Arc<Runtime>, conn: &Arc<Conn>, payload: Value) -> R
                 .ok_or_else(|| bad_request("data is required"))?;
             let bytes = data.as_bytes().to_vec();
             let len = bytes.len();
-            let _ = pane.input.send(bytes);
+            if !pane.input.send(bytes) { return Err(conflict("the pane is offline")); }
             Ok(json!({ "bytes_written": len }))
         }
         "input" | "com.superlogical.terminal.input" => {
             let bytes = encode_input_parts(&args)?;
             let len = bytes.len();
-            let _ = pane.input.send(bytes);
+            if !pane.input.send(bytes) { return Err(conflict("the pane is offline")); }
             Ok(json!({ "bytes_written": len }))
         }
         "title" | "com.superlogical.terminal.title" => Ok(json!({ "title": pane.info.title })),

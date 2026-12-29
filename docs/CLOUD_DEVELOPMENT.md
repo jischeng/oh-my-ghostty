@@ -148,6 +148,8 @@ omg-dev cache-stats
 
 ## 5. Real Linux GTK4 GUI Testing & Screenshots (Xvfb)
 
+The development image includes `fonts-noto-cjk` so Chinese filenames can be checked visually. On an older image, run `omg-dev exec fc-list :lang=zh family` before reviewing the screens. An empty list means glyphs may be missing even when the text and layout assertions pass. Use an isolated Fontconfig directory for that run or a fresh image. Leave shared containers running.
+
 NSH 0.11.1 natively launches an isolated Xvfb display for `--target linux --headless` while rendering the full real GTK4 + WebKitGTK 6.0 window and supporting real pointer hover, split actions, keyboard input, and PNG screenshots (`app.screenshot(...)`).
 
 `omg-dev test-gui` and `omg-dev gui-smoke` automatically set:

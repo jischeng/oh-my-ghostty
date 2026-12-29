@@ -5,7 +5,7 @@
 // Rename Tab, Rename Session, Rename Pane, Go to Directory / Insert Path,
 // Change Theme (previewing as the selection moves), Move Pane to Tab.
 // Up/Down move, Enter runs, ⌘Enter changes the keybinding, Escape goes
-// back a page, then closes.
+// back to the filtered results. A directly opened page closes immediately.
 
 import { cleanup, computed, effect, keymap, List, signal, Text, untracked, View, type ListRef } from "nsh";
 import { Nex } from "nex-native";
@@ -56,16 +56,26 @@ export function CommandPalette() {
     cleanup(() => { active = false; });
     void readSSHHosts().then((value) => { if (active) aliases.set(value.aliases); });
   });
+  // Only the command list creates a parent page. A shortcut, context menu
+  // or double click opens a standalone operation with no palette behind it.
+  let parent: { query: string; command: string } | undefined;
   type Lookup = { target: PaneTarget; path: string };
   const dir = signal<{ lookup: Lookup; choices: DirectoryChoices } | null>(null);
 
-  // A fresh query for each page; rename pages start with the current name.
+  // Subpages start clean. Returning restores the command by ID so a change
+  // to availability cannot silently select an unrelated command by index.
   effect(() => {
     const p = page();
     untracked(() => {
+      if (p.kind === "commands" && parent) {
+        const previous = parent;
+        parent = undefined;
+        query.set(previous.query);
+        selected.set(Math.max(0, rows().findIndex(row => row.key === previous.command)));
+        return;
+      }
       selected.set(0);
-      if (p.kind === "renameTab") query.set("");
-      else if (p.kind === "plugin") {
+      if (p.kind === "plugin") {
         const pr = pluginPrompt();
         query.set(pr?.value ?? "");
       }
@@ -131,12 +141,10 @@ export function CommandPalette() {
         return out;
       }
       case "renameTab": {
-        const tab = currentSession()?.tabs.find((t) => t.id === p.tab);
         const name = q.trim();
         const out: Row[] = [];
         if (name) out.push({ key: "rename", label: `Rename to “${name}”`, trailingReturn: true, run: () => A.renameTab(p.tab, name).then(closeOverlay) });
         out.push({ key: "restore", label: "Restore Default Title", trailingReturn: !name, run: () => A.renameTab(p.tab, null).then(closeOverlay) });
-        void tab;
         return out;
       }
       case "renameSession": {
@@ -240,7 +248,8 @@ export function CommandPalette() {
       chevron: item.page,
       command: item,
       run: () => {
-        if (!item.page) closeOverlay();
+        if (item.page) parent = { query: q, command: item.id };
+        else closeOverlay();
         item.run();
       },
     }));
@@ -370,7 +379,8 @@ export function CommandPalette() {
   };
   const back = () => {
     const p = page();
-    if (p.kind !== "commands") overlay.set({ kind: "palette" });
+    if (p.kind === "theme") previewTheme.set(null);
+    if (p.kind !== "commands" && parent) overlay.set({ kind: "palette" });
     else cancelOverlay();
   };
   // Over the focused view: the terminal binds these keys itself while it

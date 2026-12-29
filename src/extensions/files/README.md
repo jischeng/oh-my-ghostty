@@ -2,6 +2,10 @@
 
 The built-in **Files** tab follows the focused terminal pane’s verified working directory on local and managed OMG SSH sessions. Open it with **⌘⌥F** on macOS or **Ctrl+Alt+F** elsewhere. The View menu and command palette also offer **Toggle Files Inspector**. Enable or disable it under **Settings → Plugins → Built-in**.
 
+Use the magnifier in the directory toolbar to filter the tree. The filter takes over the same row. Match counts, previous and next controls and subfolder search appear in the footer. On a remote pane, the host remains visible while filtering. Clear the query to keep typing or press Escape to restore the toolbar.
+
+Drag the top-level panel tabs to change their order, or use the context menu. **Settings → Shortcuts → Right Sidebar** chooses the modifier for the entire row. Number keys follow enabled panels from left to right.
+
 ## Architecture
 
 ```text
@@ -48,6 +52,7 @@ src/extensions/files/
 | `onInsertPath` | `(target: PaneTarget, path: string) => void \| Promise<void>` | `adapter.onInsertPath` | Called by **Insert Path into Terminal**. Receives the raw absolute path on `target`'s host; the default Nex adapter shell-quotes it safely via `shellQuotePath` and pastes without Enter. |
 | `adapter` | `FilesHostAdapter` | `createNexFilesHostAdapter(...)` | Injectable host adapter providing target tracking, `runPaneCommand`, clipboard write, and pane events. |
 | `controller` | `FilesController` | owned internally | Optional pre-created controller (caller retains disposal ownership if supplied). |
+| `keyboardSuspended` | `boolean` | `false` | Suspends Files bindings while a preview, terminal search or other overlay owns the keyboard. |
 | `onFocusChange` | `(focused: boolean) => void` | — | Notifies the host when the tree or filter takes or releases keyboard focus. |
 | `onClose` | `() => void` | `adapter.onClose` | Called when the header Close button is pressed. When both `onClose` and `adapter.onClose` are omitted, the Close button is hidden. |
 | `initialShowHidden` | `boolean` | `false` | Initial visibility of dotfiles. |
@@ -65,11 +70,11 @@ All keyboard bindings are strictly scoped to when the Files Inspector panel (or 
 | `Left` | Tree | Collapse expanded folder, or move selection to parent folder |
 | `Enter` | Tree | Open selected file (`onOpenFile`) or toggle selected folder |
 | `Home` / `End` | Tree | Jump to first / last visible entry |
-| `/` or `Cmd/Ctrl+F` | Tree | Focus filename search / filter input |
+| `/` or `Cmd/Ctrl+F` | Tree | Open the filename filter or reselect its query |
 | `Enter` | Search input | Jump to next loaded match (or trigger depth ≤ 2 subfolder search if 0 loaded matches) |
 | `Up` / `Down` | Search input | Move focus back to tree and move selection |
 | `Up` / `Down` / `Enter` | Context menu | Navigate and execute context menu action |
-| `Escape` | Any | Close context menu → clear search filter → release focus from panel |
+| `Escape` | Any | Close context menu → clear and close the filter → release focus from panel |
 
 ## Host integration
 

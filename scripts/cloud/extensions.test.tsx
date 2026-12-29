@@ -72,6 +72,7 @@ test("the workspace keeps local and remote input, Files, viewers, Git and quota 
     expect(app.count("id:git-inspector")).toBe(0);
     expect(app.count("id:files-action-close")).toBe(0);
     expect(app.layout(term)!.width).toBe(before);
+    await app.press("id:files-action-search");
     await app.type("id:files-search-input", "readme");
     await app.waitFor("id:files-search-count");
     await shot("02a-files");

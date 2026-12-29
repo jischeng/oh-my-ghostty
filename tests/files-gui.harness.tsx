@@ -13,6 +13,7 @@
 
 import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
+import { exitFixtureShell } from "./ssh-fixture-shell";
 import {
   createFilesController,
   createMockFilesHostAdapter,
@@ -27,6 +28,7 @@ import { newRemoteTab, newSession } from "../src/nex/actions";
 import {
   currentSessionId,
   focusedPaneTarget,
+  paneInfo,
   startRex,
   status,
 } from "../src/nex/client";
@@ -252,13 +254,13 @@ function FilesGuiHarness() {
   const activeAdapter = signal<FilesHostAdapter>(mockAdapter);
 
   let realSshAdapter: FilesHostAdapter | null = null;
-  let realSshReady = false;
+  let remoteTarget: PaneTarget | null = null;
 
   const connectRealSsh = async () => {
     sshState.set("connecting");
     modeLabel.set("Real SSH (omg-ssh-test)");
     try {
-      if (!realSshReady) {
+      if (!remoteTarget) {
         await startRex();
         const deadline = Date.now() + 15_000;
         while (status().state !== "connected" && Date.now() < deadline) {
@@ -277,14 +279,14 @@ function FilesGuiHarness() {
           while (Date.now() < t1) {
             const target = focusedPaneTarget();
             if (target && typeof target.location === "object" && target.location.Ssh.host === "omg-ssh-test") {
-              realSshReady = true;
+              remoteTarget = target;
               break;
             }
             await new Promise((r) => setTimeout(r, 50));
           }
         }
       }
-      if (!realSshReady) {
+      if (!remoteTarget) {
         sshState.set("error");
         return;
       }
@@ -312,6 +314,13 @@ function FilesGuiHarness() {
     modeLabel.set(label);
     activeAdapter.set(mockAdapter);
     fn();
+    if (remoteTarget) {
+      const target = remoteTarget;
+      remoteTarget = null;
+      sshState.set("closing");
+      void exitFixtureShell(target, paneInfo, status()).then(() => sshState.set("closed"),
+        e => sshState.set(`error:${String(e)}`));
+    }
   };
 
   const setTheme = (mode: "dark" | "light") => {

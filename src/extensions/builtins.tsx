@@ -4,7 +4,8 @@ import { cleanup, computed, effect, signal, untracked, type JSX } from "nsh";
 import type { Command } from "../state/commands";
 import { aiRename, AiRenameSettings } from "./ai-rename/integration";
 import { settings, setSetting, type Settings } from "../state/settings";
-import { focusedWindow } from "nsh/desktop";
+import { focusedWindow, type MenuItem } from "nsh/desktop";
+import { tabGroups } from "./tab-groups/integration";
 import { mainWindow, openSettings, editorOpen } from "../state/ui";
 import { renderGitInspector } from "../inspector/git";
 import { inspectorOpen, setInspectorVisible, toggleInspector } from "../inspector/state";
@@ -32,6 +33,8 @@ export interface BuiltIn {
     toggle: () => void;
     render: () => JSX.Element;
   };
+  sidebarHeader?: (hint: (id: string) => string) => JSX.Element;
+  tabMenu?: (tab: number) => MenuItem;
   preferences?: () => JSX.Element;
   commands: Command[];
 }
@@ -103,9 +106,12 @@ export const builtins: BuiltIn[] = [
         keywords: "ai rename title", enabled: aiRename.canRestore, run: aiRename.restore },
     ],
   },
+  tabGroups,
 ];
 
 export const enabled = (ext: BuiltIn) => settings()[ext.setting];
+export const sidebarHeaders = builtins.filter(ext => ext.sidebarHeader);
+export const tabMenuItems = (tab: number) => builtins.flatMap(ext => ext.tabMenu && enabled(ext) ? [ext.tabMenu(tab)] : []);
 export const bottomPanels = builtins.filter(ext => ext.bottom);
 export const panels = computed(() => builtins.filter(ext => ext.inspector && enabled(ext)));
 export const selectedPanel = computed(() => panels().find(ext => ext.id === settings().inspectorTab));

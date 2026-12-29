@@ -10,7 +10,7 @@
 import { cleanup, computed, effect, keymap, List, signal, Text, untracked, View, type ListRef } from "nsh";
 import { Nex } from "nex-native";
 import * as A from "../nex/actions";
-import { currentSession, focusedPaneTarget, model, paneInfo, sessions } from "../nex/client";
+import { currentSession, focusedPaneTarget, paneInfo, sessions } from "../nex/client";
 import type { PaneTarget } from "../nex/target";
 import { directoryChoices, type DirectoryChoices } from "../nex/directories";
 import { activeTheme, appearance, extraThemes, previewTheme } from "../state/appearance";
@@ -19,24 +19,15 @@ import { fuzzyFilter } from "../state/fuzzy";
 import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { builtInThemes } from "../state/themes";
-import { closeOverlay, overlay, terminalRef, type PalettePage } from "../state/ui";
+import { closeOverlay, overlay, terminalRef, type PaletteItem, type PalettePage } from "../state/ui";
 import { answerPrompt, pluginPrompt } from "../state/plugins";
 import { Icon } from "../ui";
 import { EmptyRow, Keycap, PANEL_HEADER, PanelFrame, PanelHeader, PanelRow, PanelSearch, shortcutLabel } from "../ui";
 import { paneTitle, sessionTitle, shortPath, tabTitle } from "../workspace/titles";
 
-interface Row {
-  key: string;
-  label: string;
-  matches?: number[];
-  detail?: string;
-  icon?: Parameters<typeof PanelRow>[0]["icon"];
+interface Row extends PaletteItem {
   shortcut?: string | null;
-  chevron?: boolean;
-  check?: boolean;
-  trailingReturn?: boolean;
   header?: string;
-  run: () => void;
   command?: Command;
   onSelect?: () => void;
 }
@@ -109,6 +100,8 @@ export function CommandPalette() {
     switch (p.kind) {
       case "commands":
         return commandRows(q);
+      case "builtin":
+        return p.rows(q);
       case "omgSSH": {
         const host = q.trim();
         if (!A.isSSHDestination(host)) return [];
@@ -249,7 +242,7 @@ export function CommandPalette() {
           },
         });
       }
-      const tabs = model().sessions.flatMap((s) => s.tabs.map((t) => ({ s, t })));
+      const tabs = sessions().flatMap((s) => s.tabs.map((t) => ({ s, t })));
       for (const { item, match } of fuzzyFilter(q, tabs, (x) => tabTitle(x.t))) {
         out.push({
           key: `t${item.t.id}`,
@@ -394,6 +387,7 @@ export function CommandPalette() {
       const t = currentSession()?.tabs.find((x) => x.id === p.tab);
       return t ? tabTitle(t) : "Tab name";
     }
+    if (p.kind === "builtin") return p.placeholder;
     if (p.kind === "renameSession") return sessionTitle(sessions().find((s) => s.id === p.session)) || "Session name";
     if (p.kind === "renamePane") return paneTitle(paneInfo(p.pane)) || "Pane name";
     if (p.kind === "goToDirectory") return "~/";
@@ -408,6 +402,12 @@ export function CommandPalette() {
   // made again only when this flips, not each time the rows are rebuilt
   // (a new list would start back at its top).
   const empty = computed(() => rows().length === 0);
+  const emptyText = () => {
+    const p = page();
+    if (p.kind === "builtin" && p.empty) return p.empty(query());
+    if (p.kind === "omgSSH") return "Enter one SSH host with omgd installed";
+    return p.kind === "renameSession" ? "Type a new name" : "No matches";
+  };
 
   // Up to 15 rows, never past the window: 75 above, the field, the footer
   // and a margin below.
@@ -446,7 +446,7 @@ export function CommandPalette() {
             />
             <View class="mt-1.5" style={{ height: empty() ? 28 : listHeight(), overflow: "hidden" }}>
               {empty() ? (
-                <EmptyRow text={page().kind === "omgSSH" ? "Enter one SSH host with omgd installed" : page().kind === "renameSession" ? "Type a new name" : "No matches"} />
+                <EmptyRow text={emptyText()} />
               ) : (
                 <ScrollList
                   rows={rows()}

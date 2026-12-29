@@ -3,7 +3,7 @@
 // headers and popovers, and link buttons.
 
 import { Text, type JSX } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { Button as BaseButton, Tooltip } from "nsh/base";
 import { Icon, type IconTone } from "./icon";
 import type { IconName } from "./icons";
 import { colorTransition } from "./tokens";
@@ -156,6 +156,33 @@ export function IconButton(props: {
         size={props.size ?? v().size}
         tone={props.disabled ? "pane-icon-disabled" : props.active ? "primary" : props.dim ? "fg-placeholder" : props.pressed ? v().pressedTone : v().tone}
       />
+    </BaseButton>
+  );
+}
+
+/** A compact menu trigger. Keep the glyphs fixed and let only the name
+ * truncate. The full name and shortcut remain available on hover. */
+export function PickerButton(props: {
+  icon: IconName;
+  value: string;
+  label: string;
+  hint: string;
+  testID?: string;
+  onPress: () => void;
+}) {
+  return (
+    <BaseButton testID={props.testID} accessibilityLabel={props.label} onPress={props.onPress}
+      tooltip={
+        <Tooltip class="bg-panel border border-panel-border rounded-[8px] px-2 py-1">
+          <Text class="text-[12px] font-medium text-foreground max-w-[320px]">{props.value}</Text>
+          <Text class="text-[11px] text-fg-secondary">{props.hint}</Text>
+        </Tooltip>
+      }
+      class={liveFills("flex-1 h-[28px] flex-row items-center pl-2 pr-1 gap-1 rounded-[8px] hover:bg-tab-hover active:bg-toolbar-pressed")}
+      style={colorTransition()}>
+      <Icon name={props.icon} size={14} tone="toolbar-icon" />
+      <Text class="flex-1 line-clamp-1 text-[13px] font-semibold text-foreground">{props.value}</Text>
+      <Icon name="chevronDown" size={12} tone="toolbar-icon" />
     </BaseButton>
   );
 }

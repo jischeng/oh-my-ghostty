@@ -38,8 +38,16 @@ export const canMoveToSession = computed(() => (status().server?.protocol ?? 0) 
 /** The session this window shows (client-side: other clients show their own). */
 export const currentSessionId = signal<number | null>(null);
 
-/** Sessions in server order. */
-export const sessions = computed(() => model().sessions);
+/** Server ownership stays intact even when a window filters its tabs. */
+export const serverSessions = computed(() => model().sessions);
+
+/** Optional presentation supplied by a built-in. All tab navigation,
+ * dragging and bulk tab actions use the same visible order. */
+export const tabView = signal<{
+  project: (all: SessionInfo[]) => SessionInfo[];
+  reveal: (tab: number) => void;
+} | null>(null);
+export const sessions = computed(() => tabView()?.project(serverSessions()) ?? serverSessions());
 
 /** A tab this window follows to another session: shown wherever it is until
  * the move is done, so no other tab shows (and counts as seen) meanwhile. */

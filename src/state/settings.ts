@@ -158,6 +158,7 @@ export interface Settings {
   toolbarLayout: ToolbarLayout;
   /** The sidebar's width, in points (its edge drags it). */
   sidebarWidth: number;
+  tabGroupsEnabled: boolean;
   gitInspectorEnabled: boolean;
   quickInputEnabled: boolean;
   quickInputAutoSend: boolean;
@@ -284,6 +285,7 @@ export const defaultSettings: Settings = {
   sidebarVisible: true,
   toolbarLayout: "left",
   sidebarWidth: 260,
+  tabGroupsEnabled: true,
   gitInspectorEnabled: true,
   quickInputEnabled: true,
   quickInputAutoSend: false,

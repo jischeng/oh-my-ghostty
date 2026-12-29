@@ -8,7 +8,7 @@ import { startShellSync } from "./src/state/shell";
 import { cleanup, computed, effect, keymap, mount, platform, setFpsEnabled, signal, untracked, View } from "nsh";
 import { Nex } from "nex-native";
 import { Application, titleBar, Window, type WindowRef } from "nsh/desktop";
-import { currentSession, currentSessionId, modelReceived, paneInfo, reconcileSession, sessions, startRex, status, tabOfPane } from "./src/nex/client";
+import { currentSession, currentSessionId, modelReceived, paneInfo, reconcileSession, serverSessions, sessions, startRex, status, tabOfPane } from "./src/nex/client";
 import { tabPanes } from "./src/nex/types";
 import * as A from "./src/nex/actions";
 import { applyAppearance } from "./src/state/appearance";
@@ -167,7 +167,8 @@ function Workspace() {
   const launchPanes = new Set<number>();
   effect(() => {
     const st = status();
-    const all = sessions();
+    const all = serverSessions();
+    sessions(); // Reconcile the visible selection, but only launch against the full model.
     const received = modelReceived();
     untracked(() => {
       // Only a model the server sent says it has no session: before it

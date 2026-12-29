@@ -10,6 +10,7 @@ import { registerTabTarget, tabDropKey } from "../state/paneDrag";
 import { TitleBar } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import * as A from "../nex/actions";
+import { tabMenuItems } from "../extensions/builtins";
 import { ExtensionButtons } from "../inspector/Inspector";
 import { currentSession, currentTab, paneInfo, sessions } from "../nex/client";
 import type { TabInfo } from "../nex/types";
@@ -99,6 +100,7 @@ function TabPill(props: { tab: TabInfo; index: number; step: number }) {
         disabled: props.index >= (currentSession()?.tabs.length ?? 1) - 1,
         onSelect: () => A.moveTab(props.tab.id, props.index + 1),
       },
+      ...tabMenuItems(props.tab.id),
       moveToSessionItem(props.tab.id),
       { type: "separator" },
       { label: "Close Other Tabs", disabled: (currentSession()?.tabs.length ?? 1) < 2, onSelect: () => closeOthers(props.tab.id) },

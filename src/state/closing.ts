@@ -53,8 +53,18 @@ export function requestCloseTab(tab: number) {
 }
 
 export function requestCloseSession(session: number) {
-  const s = sessions().find((x) => x.id === session);
+  const s = model().sessions.find((x) => x.id === session);
   if (!s) return;
+  const visible = sessions().find(x => x.id === session)?.tabs.length ?? 0;
+  if (visible < s.tabs.length) {
+    const other = s.tabs.length - visible;
+    confirmClose.set({
+      title: `Close the session “${sessionTitle(s)}”?`,
+      body: `All programs in this session will end, including ${other === 1 ? "one tab" : other + " tabs"} in other groups.`,
+      confirm: "Close Session", run: () => void A.closeSession(session),
+    });
+    return;
+  }
   // Its hidden panes end with it, also when its tabs were moved elsewhere.
   const panes = [...s.tabs.flatMap((t) => tabPanes(t)), ...(s.hidden ?? [])];
   if (panes.length === 0) return void A.closeSession(session);

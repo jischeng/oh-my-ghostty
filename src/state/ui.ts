@@ -5,6 +5,21 @@ import { computed, platform, signal, untracked } from "nsh";
 import { focusedWindow, Window, type WindowRef } from "nsh/desktop";
 import type { NexTerminalRef } from "nex-native";
 import { settings } from "./settings";
+import type { IconName } from "../ui/icons";
+
+/** A built-in can reuse the palette's focus, search field and keyboard
+ * handling without adding its page-specific state to the app shell. */
+export interface PaletteItem {
+  key: string;
+  label: string;
+  matches?: number[];
+  detail?: string;
+  icon?: IconName;
+  chevron?: boolean;
+  check?: boolean;
+  trailingReturn?: boolean;
+  run: () => void;
+}
 
 export type Overlay =
   | { kind: "palette"; page?: PalettePage }
@@ -14,6 +29,7 @@ export type Overlay =
 
 export type PalettePage =
   | { kind: "commands" }
+  | { kind: "builtin"; owner: string; placeholder: string; rows: (q: string) => PaletteItem[]; empty?: (q: string) => string }
   | { kind: "renameTab"; tab: number }
   | { kind: "renameSession"; session: number }
   | { kind: "renamePane"; pane: number }

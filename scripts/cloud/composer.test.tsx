@@ -52,8 +52,9 @@ test("a verified foreground agent finishes once, receives one queued message, an
     await app.press("id:quick-input-history-toggle");
     await app.waitFor("id:quick-input-history-row-0");
     await shot("08-history");
-    await app.keyboard.press("escape");
+    await app.press("id:quick-input-history-row-0");
     await app.waitUntil(() => app.count("id:quick-input-history") === 0);
+    expect(app.value(editor)).toBe("Check the tests");
     await app.keyboard.press("ctrl+,");
     await app.waitFor("id:settings-nav-plugins");
     await app.press("id:settings-nav-plugins");

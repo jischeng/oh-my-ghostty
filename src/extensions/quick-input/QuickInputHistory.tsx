@@ -235,11 +235,12 @@ function HistorySurface(props: QuickInputHistoryProps) {
           class="py-1"
           style={{ maxHeight: Math.max(64, Math.min(168, Math.floor(windowSize().height * 0.28))) }}
         >
-          {props.results.length === 0 ? (
-            <EmptyRow
-              text={props.query.trim() ? "No matching history" : "No history yet"}
-            />
-          ) : (
+          {/* Keep the keyed rows mounted across pane model updates, even
+              when a refresh lands between pointer down and release. */}
+          <If
+            when={props.results.length > 0}
+            else={<EmptyRow text={props.query.trim() ? "No matching history" : "No history yet"} />}
+          >
             <Each of={props.results} key={(m) => m.entry.id}>
               {(m, index) => {
                 const selected = () => index() === props.cursor;
@@ -328,7 +329,7 @@ function HistorySurface(props: QuickInputHistoryProps) {
                 );
               }}
             </Each>
-          )}
+          </If>
         </Scroll>
 
         {/* Compact footer controls: Append/Replace, Scope, Share by Directory, Clear */}

@@ -46,7 +46,7 @@ async function transcript(app: App, needle: string) {
   return app.clipboard()!;
 }
 
-test("Quick Input owns Enter only while composing, sends Chinese multiline text through the PTY and recalls history", async () => {
+test("Quick Input owns Enter only while focused, sends Chinese multiline text through the PTY and recalls history", async () => {
   const app = await workspace();
   try {
     await app.keyboard.press("cmd+shift+e");
@@ -63,12 +63,18 @@ test("Quick Input owns Enter only while composing, sends Chinese multiline text 
     expect(app.count(terminal)).toBe(1);
     expect(app.layout("id:pane-area")!.height).toBeGreaterThan(height);
     await transcript(app, "result=你好");
-    await app.keyboard.press("cmd+shift+h");
-    await app.waitFor("id:quick-input-history-row-0");
-    await app.press("id:quick-input-history-row-0");
-    expect(app.value(qi)).toContain("x=你好");
-    await app.keyboard.press("escape");
-    await app.waitUntil(() => app.count(qi) === 0);
+    // Repeatedly select the row as resizing and PTY model updates
+    // arrive. One click must apply the whole draft and close the picker.
+    for (let turn = 0; turn < 5; turn++) {
+      await app.keyboard.press("cmd+shift+h");
+      await app.waitFor("id:quick-input-history-row-0");
+      await app.press("id:quick-input-history-row-0");
+      await app.waitUntil(() => app.count("id:quick-input-history") === 0);
+      expect(app.value(qi)).toBe("x=你好\nprintf 'result=%s\\n' \"$x\"");
+      await app.clear(qi);
+      await app.keyboard.press("escape");
+      await app.waitUntil(() => app.count(qi) === 0);
+    }
     await app.keyboard.press("cmd+enter");
     await app.waitUntil(() => app.count(terminal) === 2);
   } finally { app.dispose(); }

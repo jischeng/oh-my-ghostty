@@ -10,8 +10,21 @@ make it faster. Every number here comes from benchmarks in the repo; the command
 ### 结论
 
 - 48 次切换中，两组 P95 均约为 315 ms。四个窗格持续输出时，应用进程的 CPU 中位数分别为 43.81% 和 43.21%（100% 代表一个逻辑核）。打开再关闭命令面板的 P95 从 669 ms 到 797 ms。机器在共享编译，不能由这四对样本断定差别完全由插件引起。
-- 大 Diff 是值得下一步拆开测的操作。启用组完成 20 次 Diff 打开，P50 为 1,154 ms。应用峰值 RSS 中位数从关闭组 349.55 MiB 到启用组 387.29 MiB。启用组第一次打开到第二次打开的最近采样分别增加约 30 MiB，第三次至第五次的读数趋于稳定。两组初始 RSS 都在约 198 MiB，查看大 Diff 后才出现主要差距。建议对采集输出、跨语言传递、解析与列表挂载分别计时，并对照仅启用但不看 Diff 的一组。本次未调整产品逻辑，也未把内存保留认定为泄漏。
+- 大 Diff 是值得下一步拆开测的操作。启用组完成 20 次 Diff 打开，P50 为 1,154 ms。应用峰值 RSS 中位数从关闭组 349.55 MiB 到启用组 387.29 MiB。启用组第一次打开到第二次打开的最近采样分别增加约 30 MiB，第三次至第五次的读数趋于稳定。两组初始 RSS 都在约 198 MiB，查看大 Diff 后才出现主要差距。建议对采集输出、跨语言传递、解析与列表挂载分别计时。本次未调整产品逻辑，也未把内存保留认定为泄漏。
 - 退出后首次、0.5 秒和 2 秒三个检查点，8 轮中已跟踪的存活进程、僵尸进程、RSS、FD、线程数均为零。采样无法捕获短于采样间隔且从未被观察到的进程。
+
+### 追加对照，分开看插件启用和 Diff 打开
+
+在同一应用基线上用 `2b694c5` 运行[第二批 8 轮](../scripts/performance/linux-diff-2026-12-29.json)，再记录 400 个界面事件和 3,397 个采样点。两组都启用相同插件，执行相同的命令行 Diff、目录、标签与持续输出任务。一组保持 Inspector 关闭，另一组打开 Git、连续查看同一大 Diff 五次并关闭面板。沿用首批交错顺序，第二批 1 分钟系统负载约 9.4–22.0，表中全部比较只使用本批数据。
+
+| 应用进程指标 | 启用但不打开 Inspector | 打开 Git 并查看大 Diff |
+| --- | ---: | ---: |
+| 峰值 RSS 中位数 | 348.24 MiB | 387.12 MiB |
+| 末次目录补全至首次空闲面板操作的 RSS 增量中位数 | 2.71 MiB | 41.16 MiB |
+| 四个持续输出窗格下开关命令面板 P50 / P95 | 570 / 648 ms | 548 / 672 ms |
+| 退出后 2 秒残留进程，四轮合计 | 0 | 0 |
+
+本批峰值 RSS 中位数相差 **38.88 MiB**。按与每次操作结束时间最近的进程采样点，Git 状态出现到第一次打开 Diff 增加 7.29 MiB，第一次到第二次增加 30.62 MiB，第二次到第五次仅增加 0.41 MiB（每轮先取差值，再取四轮中位数）。20 次 Diff 打开的 P50 / P95 为 1,196 / 1,267 ms。建议先比较首开、第二次及后续打开时的分配峰值和仍存活的对象，区分解析数据、界面缓存和分配器保留页。此对照一起改变了 Git 面板和 Diff 交互，无法进一步区分单个组件的贡献。
 
 ### 实测延迟
 
@@ -48,6 +61,8 @@ make it faster. Every number here comes from benchmarks in the repo; the command
 omg-dev exec python3 scripts/performance/run.py --summarize scripts/performance/linux-2026-12-29.json
 omg-dev exec python3 scripts/performance/run.py --pilot --out .nsh/pilot
 omg-dev exec python3 scripts/performance/run.py --out .nsh/performance
+omg-dev exec python3 scripts/performance/run.py --diff-control --out .nsh/diff-control
+omg-dev exec python3 scripts/performance/run.py --summarize scripts/performance/linux-diff-2026-12-29.json
 ```
 
 ## The path output takes

@@ -148,6 +148,14 @@ def summary(data):
             values.setdefault("cliDiff", []).extend(run["cli"]["ms"])
             events = {e["name"]: e["end"] for e in run["events"]}
             live = [p for p in run["samples"] if events["baseline"] <= p[0] <= events["settled"]]
+            def near(name, index=-1):
+                stamp = [e["end"] for e in run["events"] if e["name"] == name][index]
+                return min(run["samples"], key=lambda p: abs(p[0] - stamp))[7] / 1024
+            values.setdefault("appGrowthMiB", []).append(near("idlePalette", 0) - near("directory"))
+            if mode == "on":
+                values.setdefault("firstDiffMiB", []).append(near("gitDiff", 0) - near("gitStatus"))
+                values.setdefault("secondDiffMiB", []).append(near("gitDiff", 1) - near("gitDiff", 0))
+                values.setdefault("laterDiffsMiB", []).append(near("gitDiff", 4) - near("gitDiff", 1))
             streams = run["streams"]
             loaded = [p for p in live if max(s["start"] for s in streams) <= p[0] <= min(s["end"] for s in streams)]
             assert len(loaded) >= 8 and len(live) > len(loaded)

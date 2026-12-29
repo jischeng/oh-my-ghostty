@@ -21,7 +21,14 @@ impl Config {
             .ssh_config
             .clone()
             .or_else(|| dirs::home_dir().map(|h| h.join(".ssh/config")));
-        let revision = self.runtime().and_then(|root| runtime_revision(&root)).ok();
+        let version = self
+            .runtime()
+            .and_then(|root| std::fs::read_to_string(root.join("revision")))
+            .ok();
+        let revision = version
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| valid_revision(value));
         let (aliases, status) = match config.as_deref().map(read_aliases) {
             Some(Ok((names, limited))) => (names, if limited { "limited" } else { "ok" }),
             Some(Err(e)) if e.kind() == io::ErrorKind::NotFound => (vec![], "missing"),
@@ -31,16 +38,8 @@ impl Config {
     }
 }
 
-pub(super) fn runtime_revision(bundle: &Path) -> io::Result<String> {
-    let version = std::fs::read_to_string(bundle.join("revision"))?;
-    let revision = version.trim();
-    if revision.is_empty()
-        || revision.len() > 128
-        || !revision.bytes().all(|b| b.is_ascii_hexdigit())
-    {
-        return Err(io::Error::other("invalid OMG runtime revision"));
-    }
-    Ok(revision.to_owned())
+pub(super) fn valid_revision(revision: &str) -> bool {
+    !revision.is_empty() && revision.len() <= 128 && revision.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn read_aliases(path: &Path) -> io::Result<(Vec<String>, bool)> {

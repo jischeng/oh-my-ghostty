@@ -126,7 +126,11 @@ impl Viewer {
             return Err(io::Error::other("invalid OMG SSH target"));
         }
         let bundle = config.runtime()?;
-        let revision = hosts::runtime_revision(&bundle)?;
+        let version = fs::read_to_string(bundle.join("revision"))?;
+        let revision = version.trim();
+        if !hosts::valid_revision(revision) {
+            return Err(io::Error::other("invalid OMG runtime revision"));
+        }
         let mut args = vec!["-T".to_owned(), "-o".to_owned(), "BatchMode=no".to_owned()];
         if let Some(path) = &config.ssh_config {
             if !path.is_absolute() || !path.is_file() {

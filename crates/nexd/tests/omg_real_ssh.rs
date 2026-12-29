@@ -165,6 +165,27 @@ fn real_ssh_split_exec_and_recover() {
         output(&c, &rx, &ready, &["/usr/bin/printf", "%s", literal]),
         literal
     );
+    // Exercise the byte-oriented API expected by Git. The macOS fixture
+    // has Git, while minimal Linux images only need the runtime and sshd.
+    let check_git = std::env::var("OMG_TEST_GIT").as_deref() == Ok("1");
+    let git_status = [
+        "git",
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        "-z",
+    ];
+    let expected = "?? 中文 file 'x'.rs\0";
+    if check_git {
+        output(
+            &c,
+            &rx,
+            &ready,
+            &["git", "init", "--quiet", "--template=", "."],
+        );
+        output(&c, &rx, &ready, &["touch", "中文 file 'x'.rs"]);
+        assert_eq!(output(&c, &rx, &ready, &git_status), expected);
+    }
     // A forged OSC cannot redirect the inspector or an inherited split.
     input(
         &c,
@@ -318,6 +339,12 @@ fn real_ssh_split_exec_and_recover() {
     let resumed_other = observe(&updated, other, ConnectionState::Ready, dir);
     assert_eq!(resumed.context.location, ready.context.location);
     assert_eq!(resumed_other.context.location, second.context.location);
+    if check_git {
+        for p in [&resumed, &resumed_other] {
+            assert_eq!(output(&c, &rx, p, &git_status), expected);
+        }
+        eprintln!("Git porcelain output matched byte-for-byte on both reattached SSH panes");
+    }
     input(&c, remote, r#"echo $$ > "$HOME/verified""#);
     assert_eq!(marker(&server, &resumed, &root.join("verified")), original);
     eprintln!("Host verification failed closed; explicit retry resumed the original remote PTY");

@@ -234,6 +234,7 @@ def exercise(bundle, keys, home, ui_server, appkit, linux_image, x86_sysroot):
             assert Path(os.fsdecode(remote_home)).resolve() == home.resolve()
             env = dict(os.environ, OMG_TEST_HOME=str(home.resolve()), OMG_SSH_CONFIG=cfg,
                        OMG_RUNTIME_DIR=str(bundle), NEX_TEST_SIDE="local", NEX_HOME=str(home / "nex"),
+                       OMG_TEST_GIT="0" if linux_image else "1",
                        NEX_REX_LISTEN="none", XDG_CONFIG_HOME=str(home / "config"))
             if ui_server:
                 run_ui(ui_server.resolve(), env, home, bundle, appkit)

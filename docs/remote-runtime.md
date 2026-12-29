@@ -88,7 +88,7 @@ app="$PWD/target/omg-macos/OMG.app/Contents"
 python3 scripts/test-omg-ssh.py "$app/Resources/session-runtime" --ui-server "$app/MacOS/nexd" --appkit
 ```
 
-第一条测试用本地 bridge 代替 SSH，覆盖第二客户端接入。后两条使用真实 OpenSSH。测试程序以普通用户运行，只绑定回环端口，新建临时密钥、固定主机公钥、隔离 HOME、SSH 配置和服务。断开 TCP 代理后验证两个远端 PID、离线输入、过期命令、同名目录和本地分屏。第二轮暂时移走测试用的公钥记录，确认 SSH 拒绝连接，恢复后手动重试。UI 选项使用包内服务和 NSH 开发窗口，省略 `--appkit` 可跑无界面 UI。
+第一条测试用本地 bridge 代替 SSH，覆盖第二客户端接入。macOS 的真实 SSH 测试还会创建临时 Git 仓库，核对两个窗格重连后 `git status --porcelain=v1 -z` 输出的中文文件名和 NUL 分隔符。后两条使用真实 OpenSSH。测试程序以普通用户运行，只绑定回环端口，新建临时密钥、固定主机公钥、隔离 HOME、SSH 配置和服务。断开 TCP 代理后验证两个远端 PID、离线输入、过期命令、同名目录和本地分屏。第二轮暂时移走测试用的公钥记录，确认 SSH 拒绝连接，恢复后手动重试。UI 选项使用包内服务和 NSH 开发窗口，省略 `--appkit` 可跑无界面 UI。
 
 在装有 Apple container 的 Mac 上，另可指定已备好的 Debian ARM64 测试镜像，需包含 OpenSSH Server、`useradd` 和 `runuser`。该模式仅把运行时与测试用的服务端密钥、公钥挂载给容器。客户端和服务端目录同名，文件系统互相独立。
 

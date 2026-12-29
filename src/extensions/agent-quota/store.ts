@@ -336,7 +336,8 @@ export function createAgentQuotaController(
     const live = liveSnapshots.get(slotKey);
     if (live) {
       if (live.availability === "available") {
-        const stale = isSlotStale(provider, target, live.lastSuccessAt, live.windows, nowMs);
+        const stale = live.connectionState === "disconnected" ||
+          isSlotStale(provider, target, live.lastSuccessAt, live.windows, nowMs);
         return stale === live.isStale ? live : { ...live, isStale: stale };
       }
       return live;

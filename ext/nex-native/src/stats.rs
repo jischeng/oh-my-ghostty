@@ -296,7 +296,10 @@ pub fn incoming(msg: &ServerMsg) {
                 c.rtt = Some(rtt);
                 c.status = status;
                 c.in_bytes = m.bytes;
-                if let Reply::Error(e) = reply {
+                if let Reply::Error(e) = reply
+                    && c.method != "SubmitPaneInput"
+                {
+                    // Never retain a server error echoing a submitted prompt.
                     c.error = Some(e.clone());
                 }
                 let name = c.method;
@@ -358,11 +361,12 @@ pub fn request(c: &Connection, request: Request) -> u64 {
     if !with(|r| r.recording) {
         return c.request(request);
     }
-    let copy = request.clone();
+    // Measure by reference. Do not clone the submitted prompt for the trace.
+    let mut m = measure(&request);
     let id = c.request(request);
-    let msg = ClientMsg::Request { id, request: copy };
-    let m = measure(&msg);
-    let method = m.variants[1].unwrap_or("?");
+    // The outer ClientMsg::Request adds its one-byte tag and the request ID.
+    m.bytes += 1 + varint(id);
+    let method = m.variants[0].unwrap_or("?");
     with(|r| {
         let sent = r.record(Dir::Out, "Request", Some(method.to_owned()), m.pane, m.bytes);
         let s = r.methods.entry(method).or_default();
@@ -714,6 +718,43 @@ mod tests {
         let mut buf = Vec::new();
         nex_core::proto::write_frame(&mut buf, msg).unwrap();
         buf.len() - 4
+    }
+
+    #[test]
+    fn checked_input_trace_retains_only_metadata_even_if_an_error_echoes_the_text() {
+        use nex_core::proto::{InputResult, PaneSubmission};
+        use nex_core::server::{self, ServerConfig};
+
+        let server = server::start(ServerConfig {
+            publish_endpoint: false,
+            initial_session: false,
+            ..ServerConfig::default()
+        }).unwrap();
+        let client = Connection::connect(server.address(), server.token(), "trace-test", |_| {}).unwrap();
+        let prompt = "private-dialogue-中文";
+        let op = Request::SubmitPaneInput(PaneSubmission {
+            pane: 312,
+            client: client.client_id,
+            generation: "private-target".into(),
+            foreground_pid: Some(321),
+            auto_agent: None,
+            text: prompt.into(),
+        });
+        for reply in [Reply::PaneInput(InputResult::Sent), Reply::Error(prompt.into())] {
+            let id = request(&client, op.clone());
+            let msg = ClientMsg::Request { id, request: op.clone() };
+            assert!(!format!("{msg:?}").contains(prompt));
+            let trace = with(|r| r.snapshot());
+            let call = trace["requests"].as_array().unwrap().last().unwrap();
+            assert_eq!(call["method"], "SubmitPaneInput");
+            assert_eq!(call["outBytes"], wire(&msg));
+            assert_eq!(trace["messages"].as_array().unwrap().last().unwrap()["pane"], 312);
+            incoming(&ServerMsg::Reply { id, reply });
+            let snapshot = with(|r| r.snapshot()).to_string();
+            assert!(!snapshot.contains(prompt));
+            assert!(!snapshot.contains("private-target"));
+        }
+        server.shutdown();
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # OMG 远程开发运行时
 
-`nex/remote-runtime` 的宿主协议为 **9**。Nex 管理本地 PTY、会话、标签和分屏。每个受管 SSH 窗格有独立的 omgd 查看器、relay 和远端 PTY UUID。用户切换标签或退出前端时，独立运行的 `nexd` 仍然保有这些窗格。
+OMG 1.0.0-alpha.2 使用宿主协议 **10**，沿用协议 9 的远程运行时。Nex 管理本地 PTY、会话、标签和分屏。每个受管 SSH 窗格有独立的 omgd 查看器、relay 和远端 PTY UUID。用户切换标签或退出前端时，独立运行的 `nexd` 仍然保有这些窗格。
 
 ## 连接与分屏
 
@@ -61,6 +61,10 @@ scripts/package-omg-macos.sh
 | `context.state` | `Connecting`、`Ready`、`Reconnecting`、`Attention`、`SessionGone`、`Disconnected`、`Unknown`。只有 `Ready` 且目录有效时才产生目标 |
 | `context.generation` | 目录、状态、实际连接代次改变时更新的不透明字符串。旧值失效，不能转成 JS 数字或持久化当主机 ID |
 | `pid`、`program` | 本机 PTY 对应的进程信息。SSH 窗格里显示的 PID 属于本地查看器，不能用它操作远端进程 |
+| `password_input` | 本地从 PTY 的 termios 识别规范模式无回显，受管 SSH 读取 omgd 私有连接记录的 `passwordInput`。OSC 7501 的 `kind=auth` 可以额外锁定输入。缺失或未知时禁止 Quick Input 投递 |
+| `foreground_pid` | 本地前台进程组组长。受管 SSH 目前不提供远端进程组，返回空值 |
+| `program_status` | 仅包含顶层 OSC 7501 明确给出的 `app` 和 `title`，不以活动消息补全。仅供展示，不能证明进程身份 |
+| `SessionInfo.auto_name` | 仅服务端生成的默认名为真。用户创建时指定名称或手动重命名后为假，即便名称恰好与默认名相同 |
 
 随焦点变化的只读请求用 [focusedPaneTarget](../src/nex/client.ts) 取一次目标，将同一对象交给 [runPaneCommand](../src/nex/actions.ts)。
 
@@ -75,10 +79,30 @@ if (!result) return;
 - 目录、连接、服务或焦点变化后，旧请求返回 `null`。当前目标的传输错误抛出异常。非零程序退出码仍以 `code` 返回。调用方不得把失败转换成本地重试。不要在多个步骤间重取当前焦点来继续上一条请求。
 - 任务按服务端的 Pane ID 和代次锁定。服务在执行前、回复前核对目标，在等待期间允许继续操作终端。远端走该窗格的 `omgd exec-local`，独立于交互 PTY。参数逐项传递，远端协议需要的 Shell 引用在服务端完成。
 - 每个服务最多同时运行 16 条命令。每次最多 512 项参数、32 KiB 参数文本、合计 1 MiB 输出，超时范围为 1 至 30,000 毫秒。非交互命令的环境来自本地服务或远端 host，不继承用户交互 Shell 里的临时变量、alias 和函数。
-- 切换焦点只能丢弃迟到的结果，不能撤销已经在执行的写操作。未来 Git 写操作仍要确认工作树和索引状态。Quick Input 的待发送内容需要单独绑定 Pane 和连接代次，不应作为后台命令执行。
-- 老版本协议 4 至 8 沿用原始帧布局，新客户端对旧服务的 Pane 标为未知。升级时先保存工作再切换服务，不要为启用新特性强制结束已有会话。
+- 切换焦点只能丢弃迟到的结果，不能撤销已经在执行的写操作。未来 Git 写操作仍要确认工作树和索引状态。
+- 协议 4 至 9 保持原有帧布局。协议 9 有可信目标，可用 Git 查询。协议 4 至 8 的目标一律视为未知。旧服务缺少交互输入保护与名称来源，禁用 Quick Input 投递并尊重现有 Session 名称。升级时先保存工作再切换服务，不要强制结束已有会话。
+
+### Quick Input 的交互式投递
+
+手动发送使用 [submitPaneInput](../src/nex/actions.ts) 并传入同一次捕获的 `PaneTarget`。请求 `SubmitPaneInput` 直接投递到[原窗格的 PTY 写入队列](../crates/nex-core/src/server/submission.rs)，与键盘和终端回复串行。一次提交内发送粘贴内容和一个 Return。不会启动新进程、调用 `ExecPane` 或回退到 `sendText`。诊断网络跟踪保留方法名、窗格、字节数与耗时，忽略输入正文和可能回显正文的错误详情。
+
+- 服务端在接收请求和实际写入时校验客户端、订阅、活动标签、焦点、连接代次、目录和密码标记。远端还核对 omgd 私有记录中的连接与目录。长文本分块写入，每块前再次验证目标。
+- 上限为 1 MiB UTF-8。前端统一 CRLF 为 LF。仅在终端开启 bracketed paste 时允许 LF 和 Tab。其余控制字符均拒绝，包括单独的 CR、ESC 和 C1。未开启 bracketed paste 时仅手动发送短单行，Linux 最多 4095 字节，其他受支持平台最多 1023 字节。
+- 自动出队还要提供入队时绑定的 Agent 程序名与前台进程组。服务端要求当前为 Done、启用 bracketed paste，且操作系统报告的前台进程组和可执行文件名仍匹配。远端或进程身份无法核验时保留手动出队。Shell 行编辑器也会关闭回显，原始模式下应用自绘的密码框仍需程序主动报告认证状态。
+- `sent` 表示本机已写入交互 PTY，远端应用是否处理仍以终端反馈为准。网络中断前已写入的字节无法撤销。遇到失败、断线或回复丢失不要自动重试，也不要补发回车。
 
 ## 可重复验证
+
+Cloud 在工作树中运行以下测试。最后一条使用[独立代理](../crates/nexd/tests/ssh_support/proxy.py)只切断本次测试的 SSH 流。它核对远端中文多行与密码锁、离线本地分屏、恢复前后的 Shell PID、过期代次和未重放输入，固定连接隔离环境 `omg-ssh-test`。
+
+```sh
+omg-dev test-rust nex-core -- quick_input submission:: protocol_
+omg-dev test-rust nex-native stats::tests
+omg-dev ssh-omgd-e2e
+omg-dev test-rust nexd --test quick_input_ssh -- --ignored
+```
+
+Cloud 的测试运行时为 `f5befa0053a96cb10078`。macOS 构建使用另一锁定版本，还需验证其私有密码标记、原生终端的回显探测、前台进程识别、中文输入法选词与实际 SSH 重连。以下为本机独立打包和回环验证命令。
 
 ```sh
 bundle="$PWD/target/omgd/session-runtime"
@@ -88,7 +112,7 @@ app="$PWD/target/omg-macos/OMG.app/Contents"
 python3 scripts/test-omg-ssh.py "$app/Resources/session-runtime" --ui-server "$app/MacOS/nexd" --appkit
 ```
 
-第一条测试用本地 bridge 代替 SSH，覆盖第二客户端接入。macOS 的真实 SSH 测试还会创建临时 Git 仓库，核对两个窗格重连后 `git status --porcelain=v1 -z` 输出的中文文件名和 NUL 分隔符。后两条使用真实 OpenSSH。测试程序以普通用户运行，只绑定回环端口，新建临时密钥、固定主机公钥、隔离 HOME、SSH 配置和服务。断开 TCP 代理后验证两个远端 PID、离线输入、过期命令、同名目录和本地分屏。第二轮暂时移走测试用的公钥记录，确认 SSH 拒绝连接，恢复后手动重试。UI 选项使用包内服务和 NSH 开发窗口，省略 `--appkit` 可跑无界面 UI。
+其中 `omg_ssh` 测试用本地 bridge 代替 SSH，覆盖第二客户端接入。macOS 的真实 SSH 测试还会创建临时 Git 仓库，核对两个窗格重连后 `git status --porcelain=v1 -z` 输出的中文文件名和 NUL 分隔符。后两条使用真实 OpenSSH。测试程序以普通用户运行，只绑定回环端口，新建临时密钥、固定主机公钥、隔离 HOME、SSH 配置和服务。断开 TCP 代理后验证两个远端 PID、离线输入、过期命令、同名目录和本地分屏。第二轮暂时移走测试用的公钥记录，确认 SSH 拒绝连接，恢复后手动重试。UI 选项使用包内服务和 NSH 开发窗口，省略 `--appkit` 可跑无界面 UI。
 
 在装有 Apple container 的 Mac 上，另可指定已备好的 Debian ARM64 测试镜像，需包含 OpenSSH Server、`useradd` 和 `runuser`。该模式仅把运行时与测试用的服务端密钥、公钥挂载给容器。客户端和服务端目录同名，文件系统互相独立。
 

@@ -37,7 +37,37 @@ struct OMGNativeTheme: Equatable {
         configuredWantsBehindWindowBlur ?? (blur.isGlassStyle || opacity < 1)
     }
 
-    var secondary: NSColor { foreground.withAlphaComponent(0.62) }
+    /// Pick a quiet foreground on the configured solid surface. Alpha alone
+    /// cannot guarantee contrast on light, tinted or low-contrast themes.
+    var secondary: NSColor {
+        Self.secondaryText(foreground: foreground, background: background)
+    }
+
+    static func secondaryText(foreground: NSColor, background: NSColor) -> NSColor {
+        guard let ink = foreground.usingColorSpace(.sRGB),
+              let base = background.usingColorSpace(.sRGB) else { return .secondaryLabelColor }
+        let luminance = relativeLuminance(base)
+        for fraction: CGFloat in [0.62, 0.72, 0.82, 0.92, 1] {
+            let color = NSColor(
+                srgbRed: base.redComponent + (ink.redComponent - base.redComponent) * fraction,
+                green: base.greenComponent + (ink.greenComponent - base.greenComponent) * fraction,
+                blue: base.blueComponent + (ink.blueComponent - base.blueComponent) * fraction,
+                alpha: 1
+            )
+            let value = relativeLuminance(color)
+            if (max(luminance, value) + 0.05) / (min(luminance, value) + 0.05) >= 4.5 { return color }
+        }
+        return luminance > 0.179 ? .black : .white
+    }
+
+    private static func relativeLuminance(_ rgb: NSColor) -> CGFloat {
+        func linear(_ value: CGFloat) -> CGFloat {
+            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) +
+            0.0722 * linear(rgb.blueComponent)
+    }
+
     var disabled: NSColor { foreground.withAlphaComponent(0.30) }
     var border: NSColor { foreground.withAlphaComponent(0.14) }
     var controlFill: NSColor { foreground.withAlphaComponent(0.045) }

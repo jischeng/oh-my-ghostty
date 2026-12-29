@@ -104,7 +104,7 @@ struct InspectorAgentQuotaView: View {
                 ProgressView()
                     .controlSize(.mini)
                     .scaleEffect(0.75)
-                    .frame(width: 16, height: 16)
+                    .frame(width: InfoLayout.headerHeight, height: InfoLayout.headerHeight)
             } else if showRefreshButton {
                 Button {
                     claudeInstallError = nil
@@ -118,7 +118,7 @@ struct InspectorAgentQuotaView: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
+                        .frame(width: InfoLayout.headerHeight, height: InfoLayout.headerHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -126,6 +126,7 @@ struct InspectorAgentQuotaView: View {
                 .accessibilityLabel(strings.quotaRefreshHelp)
             }
         }
+        .frame(minHeight: InfoLayout.headerHeight)
     }
 
     private var refreshHelpText: String {
@@ -162,7 +163,7 @@ struct InspectorAgentQuotaView: View {
                 accountRow
             }
             ForEach(report.windows) { window in
-                windowRow(window)
+                QuotaWindowRow(window: window, strings: strings)
             }
             if let credits = report.credits {
                 creditsRow(credits)
@@ -183,19 +184,18 @@ struct InspectorAgentQuotaView: View {
         HStack(alignment: .center, spacing: 6) {
             if let account = report.accountLabel, !account.isEmpty {
                 Text(account)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .help(account)
             }
             if let plan = report.planLabel, !plan.isEmpty {
                 Text(plan)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(Color.primary.opacity(0.06), in: Capsule())
-                    .fixedSize()
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(plan)
             }
         }
     }
@@ -234,7 +234,7 @@ struct InspectorAgentQuotaView: View {
 
             if let resetFeedback {
                 Text(resetFeedback)
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -257,44 +257,6 @@ struct InspectorAgentQuotaView: View {
         }
     }
 
-    private func windowRow(_ window: AgentQuotaWindow) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(window.label)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 4)
-
-                if let remaining = window.remainingPercent, window.isEnabled {
-                    HStack(spacing: 4) {
-                        Text(strings.quotaRemaining(AgentQuotaFormat.percent(remaining)))
-                            .font(.system(size: 11, weight: .medium).monospacedDigit())
-                            .foregroundStyle(.primary)
-                        if let resetAt = window.resetsAt,
-                           let countdown = AgentQuotaFormat.resetCountdown(to: resetAt, now: Date()) {
-                            Text("· \(countdown)")
-                                .font(.system(size: 10).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .lineLimit(1)
-                } else {
-                    Text(strings.quotaDisabledWindow)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-
-            QuotaProgressBar(
-                remainingPercent: window.isEnabled ? window.remainingPercent : nil,
-                tone: window.tone
-            )
-        }
-    }
-
     private func creditsRow(_ credits: AgentQuotaCredits) -> some View {
         HStack(spacing: 6) {
             Text(credits.label)
@@ -304,8 +266,10 @@ struct InspectorAgentQuotaView: View {
             Text(credits.value)
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.primary)
+                .layoutPriority(1)
         }
         .lineLimit(1)
+        .help("\(credits.label) · \(credits.value)")
     }
 
     private var manualTriggerBody: some View {
@@ -333,8 +297,8 @@ struct InspectorAgentQuotaView: View {
             .disabled(isRefreshing)
 
             Text(strings.quotaAntigravityHint)
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -359,8 +323,8 @@ struct InspectorAgentQuotaView: View {
             .disabled(installingClaudeStatusLine)
 
             Text(claudeInstallError ?? strings.quotaEnableClaudeHint)
-                .font(.system(size: 10))
-                .foregroundStyle(claudeInstallError == nil ? .tertiary : .secondary)
+                .font(.system(size: 11))
+                .foregroundStyle(claudeInstallError == nil ? .secondary : .primary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -401,6 +365,65 @@ struct InspectorAgentQuotaView: View {
         formatter.dateFormat = "HH:mm"
         return formatter
     }()
+}
+
+/// Give the percentage its own line before letting an identifier or countdown clip.
+struct QuotaWindowRow: View {
+    let window: AgentQuotaWindow
+    let strings: InfoStrings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    name.fixedSize()
+                    Spacer(minLength: 0)
+                    usage.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    name
+                    usage
+                }
+            }
+            QuotaProgressBar(
+                remainingPercent: window.isEnabled ? window.remainingPercent : nil,
+                tone: window.tone
+            )
+            .accessibilityHidden(true)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var name: some View {
+        Text(window.label)
+            .font(.system(size: 11, weight: .medium))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(window.label)
+    }
+
+    @ViewBuilder private var usage: some View {
+        if let remaining = window.remainingPercent, window.isEnabled {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(strings.quotaRemaining(AgentQuotaFormat.percent(remaining)))
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .fixedSize()
+                if let date = window.resetsAt,
+                   let countdown = AgentQuotaFormat.resetCountdown(to: date, now: Date()) {
+                    Text(countdown)
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .help(strings.quotaResetIn(countdown))
+                        .accessibilityLabel(strings.quotaResetIn(countdown))
+                }
+            }
+        } else {
+            Text(strings.quotaDisabledWindow)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        }
+    }
 }
 
 private struct QuotaProgressBar: View {

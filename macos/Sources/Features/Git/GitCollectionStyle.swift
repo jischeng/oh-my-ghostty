@@ -24,7 +24,7 @@ struct GitCollectionColors: Equatable {
     var modified = GitDiffChangeKind.modified.color
     var deleted = GitDiffChangeKind.deleted.color
     var renamed = GitDiffChangeKind.renamed.color
-    var secondary: NSColor { text.gitOpacity(0.62) }
+    private(set) var secondary = NSColor.secondaryLabelColor
     var separator: NSColor { text.gitOpacity(0.13) }
     var hover: NSColor { text.gitOpacity(0.055) }
 
@@ -32,6 +32,7 @@ struct GitCollectionColors: Equatable {
     init(nativeTheme: OMGNativeTheme) {
         text = nativeTheme.foreground
         background = nativeTheme.background
+        secondary = nativeTheme.secondary
         accent = nativeTheme.accent
         selection = nativeTheme.selectedFill
     }
@@ -41,6 +42,7 @@ struct GitCollectionColors: Equatable {
         accent = theme.commands.color
         selection = theme.selection
         self.background = background
+        secondary = OMGNativeTheme.secondaryText(foreground: text, background: background)
         added = theme.strings.color
         modified = theme.numbers.color
         deleted = theme.variables.color

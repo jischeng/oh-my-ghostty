@@ -121,6 +121,7 @@ final class SettingsNumberField: NSStackView, NSTextFieldDelegate {
         formatter.minimum = NSNumber(value: range.lowerBound)
         formatter.maximum = NSNumber(value: range.upperBound)
         formatter.maximumFractionDigits = step < 1 ? 2 : 0
+        field.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         field.formatter = formatter
         field.doubleValue = value
         field.alignment = .right
@@ -166,6 +167,7 @@ final class SettingsSlider: NSStackView {
         slider.action = #selector(changed)
         label.stringValue = "\(Int(value * 100))%"
         slider.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        label.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         label.widthAnchor.constraint(equalToConstant: 42).isActive = true
         label.alignment = .right
         addArrangedSubview(slider)
@@ -225,7 +227,7 @@ final class SettingsBadge: NSView {
     var text = "" { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
     var emphasized = false { didSet { needsDisplay = true } }
     private var attributes: [NSAttributedString.Key: Any] {
-        [.font: NSFont.systemFont(ofSize: 9, weight: .semibold), .kern: 0.4,
+        [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .kern: 0.2,
          .foregroundColor: emphasized ? NSColor.alternateSelectedControlTextColor : NSColor.secondaryLabelColor]
     }
     override var intrinsicContentSize: NSSize {
@@ -237,8 +239,6 @@ final class SettingsBadge: NSView {
         let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
         color.withAlphaComponent(0.12).setFill()
         outline.fill()
-        color.withAlphaComponent(0.45).setStroke()
-        outline.stroke()
         let size = (text as NSString).size(withAttributes: attributes)
         (text as NSString).draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2),
                                 withAttributes: attributes)
@@ -264,6 +264,29 @@ final class SettingsLinkRowView: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
 
+private enum SettingsFormStyle {
+    static let inset: CGFloat = 16
+
+    @MainActor static func explanation(_ text: String) -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: text)
+        field.font = .systemFont(ofSize: 12)
+        field.textColor = .secondaryLabelColor
+        field.setContentHuggingPriority(.init(1), for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.required, for: .vertical)
+        return field
+    }
+}
+
+/// Keep the separator out of the rounded edges, aligned with the row labels.
+private final class SettingsRowSeparator: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let line = bounds.insetBy(dx: SettingsFormStyle.inset, dy: 0)
+        NSColor.separatorColor.setFill()
+        NSRect(x: line.minX, y: 0, width: line.width, height: 1 / (window?.backingScaleFactor ?? 1)).fill()
+    }
+}
+
 struct NativeSettingsRow {
     let view: NSStackView
     let labels: NSStackView
@@ -274,12 +297,7 @@ struct NativeSettingsRow {
             existing.stringValue = text
             existing.isHidden = text.isEmpty
         } else if !text.isEmpty {
-            let detail = NSTextField(wrappingLabelWithString: text)
-            detail.font = .systemFont(ofSize: 11)
-            detail.textColor = .secondaryLabelColor
-            detail.setContentHuggingPriority(.init(1), for: .horizontal)
-            detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            detail.setContentCompressionResistancePriority(.required, for: .vertical)
+            let detail = SettingsFormStyle.explanation(text)
             labels.addArrangedSubview(detail)
             detail.widthAnchor.constraint(equalTo: labels.widthAnchor).isActive = true
         }
@@ -305,7 +323,7 @@ final class NativeSettingsForm: NSViewController {
     /// Divider above the most recent `embed`, for callers that hide an empty embed.
     private(set) var embedSeparator: NSView?
 
-    init(contentInsets: NSEdgeInsets = NSEdgeInsets(top: 24, left: 28, bottom: 28, right: 32)) {
+    init(contentInsets: NSEdgeInsets = NSEdgeInsets(top: 12, left: 28, bottom: 28, right: 32)) {
         self.contentInsets = contentInsets
         super.init(nibName: nil, bundle: nil)
     }
@@ -317,7 +335,6 @@ final class NativeSettingsForm: NSViewController {
         self.palette = palette
         for box in boxes {
             box.fillColor = palette.background.blended(withFraction: 0.045, of: palette.foreground) ?? palette.background
-            box.borderColor = palette.foreground.withAlphaComponent(0.12)
         }
     }
 
@@ -332,7 +349,7 @@ final class NativeSettingsForm: NSViewController {
         document.translatesAutoresizingMaskIntoConstraints = false
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
+        stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(stack)
         scroll.documentView = document
@@ -354,18 +371,15 @@ final class NativeSettingsForm: NSViewController {
     func section(_ title: String, caption: String? = nil) {
         _ = view
         let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 13, weight: .semibold)
-        label.textColor = .secondaryLabelColor
-        if !stack.arrangedSubviews.isEmpty { stack.setCustomSpacing(26, after: stack.arrangedSubviews.last!) }
+        label.font = .systemFont(ofSize: 14, weight: .semibold)
+        if let previous = stack.arrangedSubviews.last { stack.setCustomSpacing(24, after: previous) }
         stack.addArrangedSubview(label)
         anchors[title] = label
         let box = NSBox()
         box.boxType = .custom
-        box.borderType = .lineBorder
-        box.borderWidth = 0.5
-        box.borderColor = .separatorColor
-        box.fillColor = .controlBackgroundColor
-        box.cornerRadius = 10
+        box.borderWidth = 0
+        box.fillColor = NSColor.labelColor.withAlphaComponent(0.045)
+        box.cornerRadius = 8
         boxes.append(box)
         if let palette { applyPalette(palette) }
         box.contentViewMargins = .zero
@@ -389,10 +403,18 @@ final class NativeSettingsForm: NSViewController {
         if let caption { note(caption) }
     }
 
+    private func beginRow(in group: NSStackView) -> NSView? {
+        defer { rowCount += 1 }
+        guard rowCount > 0 else { return nil }
+        let separator = SettingsRowSeparator()
+        group.addArrangedSubview(separator)
+        separator.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+        separator.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        return separator
+    }
+
     func note(_ text: String) {
-        let label = NSTextField(wrappingLabelWithString: text)
-        label.font = .systemFont(ofSize: 11)
-        label.textColor = .secondaryLabelColor
+        let label = SettingsFormStyle.explanation(text)
         label.translatesAutoresizingMaskIntoConstraints = false
         stack.addArrangedSubview(label)
         label.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -405,41 +427,29 @@ final class NativeSettingsForm: NSViewController {
         let subtitle = subtitle ?? help
         rowTitles.append(title)
         controls.append(control)
-        var divider: NSView?
-        if rowCount > 0 {
-            let separator = NSBox()
-            separator.boxType = .separator
-            group.addArrangedSubview(separator)
-            separator.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
-            divider = separator
-        }
-        rowCount += 1
+        let divider = beginRow(in: group)
         let row = NSStackView()
         row.orientation = .horizontal
         row.distribution = .fill
         row.alignment = .centerY
-        row.spacing = 20
-        row.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
+        row.spacing = 16
+        let inset = SettingsFormStyle.inset
+        row.edgeInsets = NSEdgeInsets(top: 12, left: inset, bottom: 12, right: inset)
         let labels = NSStackView()
         labels.orientation = .vertical
         labels.alignment = .leading
-        labels.spacing = 4
+        labels.spacing = 3
         labels.setClippingResistancePriority(.required, for: .vertical)
         labels.setHuggingPriority(.required, for: .vertical)
         let label = NSTextField(wrappingLabelWithString: title)
-        label.font = .systemFont(ofSize: 13)
+        label.font = .systemFont(ofSize: 13, weight: .medium)
         label.setContentHuggingPriority(.init(1), for: .horizontal)
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.setContentCompressionResistancePriority(.required, for: .vertical)
         labels.addArrangedSubview(label)
         label.widthAnchor.constraint(equalTo: labels.widthAnchor).isActive = true
         if let subtitle, !subtitle.isEmpty {
-            let detail = NSTextField(wrappingLabelWithString: subtitle)
-            detail.font = .systemFont(ofSize: 11)
-            detail.textColor = .secondaryLabelColor
-            detail.setContentHuggingPriority(.init(1), for: .horizontal)
-            detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            detail.setContentCompressionResistancePriority(.required, for: .vertical)
+            let detail = SettingsFormStyle.explanation(subtitle)
             labels.addArrangedSubview(detail)
             detail.widthAnchor.constraint(equalTo: labels.widthAnchor).isActive = true
         }
@@ -521,15 +531,7 @@ final class NativeSettingsForm: NSViewController {
     @discardableResult
     func embed(_ child: NSView, height: CGFloat) -> NSLayoutConstraint? {
         guard let group else { return nil }
-        embedSeparator = nil
-        if rowCount > 0 {
-            let separator = NSBox()
-            separator.boxType = .separator
-            group.addArrangedSubview(separator)
-            separator.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
-            embedSeparator = separator
-        }
-        rowCount += 1
+        embedSeparator = beginRow(in: group)
         group.addArrangedSubview(child)
         child.translatesAutoresizingMaskIntoConstraints = false
         child.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
@@ -540,13 +542,7 @@ final class NativeSettingsForm: NSViewController {
 
     func addCustomRow(_ child: NSView) {
         guard let group else { return }
-        if rowCount > 0 {
-            let separator = NSBox()
-            separator.boxType = .separator
-            group.addArrangedSubview(separator)
-            separator.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
-        }
-        rowCount += 1
+        _ = beginRow(in: group)
         child.translatesAutoresizingMaskIntoConstraints = false
         group.addArrangedSubview(child)
         child.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true

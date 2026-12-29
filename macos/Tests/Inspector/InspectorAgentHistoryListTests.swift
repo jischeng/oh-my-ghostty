@@ -4,6 +4,20 @@ import Testing
 
 @MainActor
 struct InspectorAgentHistoryListTests {
+    @Test func reusedHistoryCellsSwitchBetweenPathAndExcerpt() throws {
+        let item = try session(1)
+        let cell = InspectorAgentSessionCell()
+        cell.configure(.session(item, snippet: nil), query: "", strings: .init(language: .english))
+        let detail = try #require(cell.subviews.compactMap { $0 as? NSTextField }.first { $0.toolTip == "/tmp/project" })
+        #expect(detail.lineBreakMode == .byTruncatingMiddle)
+        #expect(detail.maximumNumberOfLines == 1)
+        cell.configure(.session(item, snippet: "搜索结果"), query: "结果", strings: .init(language: .simplifiedChinese))
+        #expect(detail.lineBreakMode == .byTruncatingTail)
+        #expect(detail.maximumNumberOfLines == 2)
+        #expect(detail.toolTip == nil)
+        #expect(detail.attributedStringValue.attribute(.backgroundColor, at: 2, effectiveRange: nil) != nil)
+    }
+
     @Test func compactRowsMeasureTitleInsteadOfReservingABlankSecondLine() throws {
         let short = try session(1)
         let long = AgentHistorySession(agent: short.agent, conversationID: short.conversationID,

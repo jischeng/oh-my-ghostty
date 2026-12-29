@@ -5,6 +5,40 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct NativeSettingsTests {
+    @Test func sidebarKeepsNormalLabelInkForBothWindowStates() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let settings = OhMyGhosttySettings(fileURL: root.appendingPathComponent("settings.json"))
+        let controller = NativeSettingsController(settings: settings, initialSelection: .general)
+        let table = try #require(descendants(controller.view).compactMap { $0 as? NSTableView }.first)
+        let row = try #require(controller.tableView(table, rowViewForRow: 0))
+        row.isSelected = true
+        for emphasized in [false, true] {
+            row.isEmphasized = emphasized
+            #expect(row.interiorBackgroundStyle == .normal)
+        }
+    }
+
+    @Test func staticAndLiveExplanationsUseTheSameTypeAndSeparator() throws {
+        let form = NativeSettingsForm()
+        form.section("Session")
+        let first = try #require(form.row("Shell", subtitle: "SSH", control: NSButton()))
+        let second = try #require(form.row("Host", control: NSButton()))
+        second.setSubtitle("远程连接 · SSH")
+        let labels = [first, second].compactMap { $0.labels.arrangedSubviews.last as? NSTextField }
+        #expect(labels.count == 2)
+        #expect(labels.allSatisfy { $0.font?.pointSize == 12 && $0.maximumNumberOfLines == 0 })
+        #expect(first.separator == nil)
+        let separator = try #require(second.separator)
+        second.setVisible(false)
+        #expect(separator.isHidden)
+        second.setVisible(true)
+        #expect(!separator.isHidden)
+        let box = try #require(form.stack.arrangedSubviews.compactMap { $0 as? NSBox }.first)
+        #expect(box.borderWidth == 0)
+        #expect(form.stack.spacing > second.labels.spacing)
+    }
+
     private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
 
     @Test func focusControlsChangeMarkerAndNativePaneOpacity() throws {

@@ -28,7 +28,9 @@ enum QuickInputHistoryLayout {
         }
         let trimmed = collapsed.trimmingCharacters(in: .whitespaces)
         let source = trimmed.isEmpty ? text : trimmed
-        return source.count > 52 ? String(source.prefix(52)) + "…" : source
+        // Commands with the same prefix often differ only in the final argument.
+        guard source.count > 52 else { return source }
+        return "\(source.prefix(32))…\(source.suffix(19))"
     }
 
     static func naturalEntriesHeight(entryCount: Int) -> CGFloat {
@@ -557,25 +559,18 @@ private struct QuickInputHistoryEntryCapsule: View {
                     .frame(width: 12)
                 Text(QuickInputHistoryLayout.entryPreview(entry.text))
                     .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(.primary.opacity(0.94))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .truncationMode(.middle)
                 Spacer(minLength: 4)
                 if let deliveryLabel {
                     Text(deliveryLabel)
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(entry.deliveryState == .queued ? Color.accentColor : .secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(
-                            (entry.deliveryState == .queued ? Color.accentColor : Color.primary)
-                                .opacity(0.14),
-                            in: Capsule()
-                        )
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(entry.deliveryState == .queued ? .primary : .secondary)
                         .fixedSize()
                 }
                 Text(compactTimestamp)
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .fixedSize()
             }
@@ -595,6 +590,7 @@ private struct QuickInputHistoryEntryCapsule: View {
         .pointingHandCursor()
         .help(tooltipText)
         .accessibilityLabel("\(compactTimestamp), \(entry.text)")
+        .accessibilityValue(deliveryLabel ?? strings.t("Sent", "已发送"))
         .background(FloatingAccessoryAnchor(isActive: isExpanded))
         .allowsHitTesting(isExpanded)
         .environment(\.colorScheme, colorScheme)
@@ -689,7 +685,7 @@ private struct QuickInputHistoryControlCapsule: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -705,16 +701,10 @@ private struct QuickInputHistoryControlCapsule: View {
                     presentation.requestFocus()
                 } label: {
                     Image(systemName: isSharing ? "folder.fill" : "folder")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(isSharing ? Color.accentColor : .secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(
-                            (isSharing ? Color.accentColor : Color.primary)
-                                .opacity(isSharing ? 0.16 : 0.08),
-                            in: Capsule()
-                        )
-                        .contentShape(Capsule())
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .pointingHandCursor()
@@ -725,20 +715,19 @@ private struct QuickInputHistoryControlCapsule: View {
 
             Button(action: cycleScope) {
                 Text("\(strings.quickInputHistoryScopeName(settings.quickInputHistoryScope)) · \(entries.count)")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .monospacedDigit()
                     .lineLimit(1)
                     .fixedSize()
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.primary.opacity(0.08), in: Capsule())
-                    .contentShape(Capsule())
+                    .frame(minHeight: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .pointingHandCursor()
             .help(strings.quickInputHistoryScopeLabel)
             .accessibilityLabel(strings.quickInputHistoryScopeLabel)
+            .accessibilityValue("\(strings.quickInputHistoryScopeName(settings.quickInputHistoryScope)), \(entries.count)")
         }
         .padding(.horizontal, 10)
         .frame(width: width, height: QuickInputHistoryLayout.controlCapsuleHeight)

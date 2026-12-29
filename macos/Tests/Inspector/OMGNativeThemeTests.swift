@@ -4,6 +4,24 @@ import Testing
 
 @MainActor
 struct OMGNativeThemeTests {
+    @Test func smallNativeTextHasContrastOnTintedAndLowContrastSurfaces() throws {
+        func luminance(_ color: NSColor) throws -> CGFloat {
+            let linear = try #require(CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
+            let space = try #require(NSColorSpace(cgColorSpace: linear))
+            let rgb = try #require(color.usingColorSpace(space))
+            return rgb.redComponent * 0.2126 + rgb.greenComponent * 0.7152 + rgb.blueComponent * 0.0722
+        }
+        for (base, ink) in [("#282C34", "#ABB2BF"), ("#F2F0E6", "#292E38"),
+                            ("#777777", "#808080"), ("#444444", "#555555")] {
+            let theme = OMGNativeTheme(background: try #require(NSColor(hex: base)),
+                                       foreground: try #require(NSColor(hex: ink)))
+            #expect(GitCollectionColors(nativeTheme: theme).secondary == theme.secondary)
+            let a = try luminance(theme.background)
+            let b = try luminance(theme.secondary)
+            #expect((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 4.5)
+        }
+    }
+
     @Test func lightweightAccentMatchesTheEditorPalette() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }

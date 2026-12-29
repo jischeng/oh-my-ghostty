@@ -235,7 +235,7 @@ private struct InfoSectionHeader<Accessory: View>: View {
             if let count, count > 0 {
                 Text(String(count))
                     .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             accessory()

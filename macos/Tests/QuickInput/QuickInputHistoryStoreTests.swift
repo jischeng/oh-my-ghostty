@@ -6,6 +6,17 @@ import Testing
 
 @MainActor
 struct QuickInputHistoryStoreTests {
+    @Test func longPreviewsKeepDistinctArgumentsAndWholeCharacters() {
+        let prefix = "部署 " + String(repeating: "👩🏽‍💻", count: 56)
+        let first = QuickInputHistoryLayout.entryPreview(prefix + " --host=staging")
+        let second = QuickInputHistoryLayout.entryPreview(prefix + " --host=production")
+        #expect(first.count == 52)
+        #expect(first.hasPrefix("部署 👩🏽‍💻") && first.hasSuffix("--host=staging"))
+        #expect(second.hasSuffix("--host=production"))
+        #expect(first != second)
+        #expect(QuickInputHistoryLayout.entryPreview("  一\n\n二 ") == "一 ↵ 二")
+    }
+
     private static var retainedHostingWindows: [NSWindow] = []
 
     @Test func queueHistorySurvivesEditsCancellationAndPersistenceWithoutDuplicateSends() throws {

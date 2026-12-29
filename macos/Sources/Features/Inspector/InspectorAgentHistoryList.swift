@@ -24,7 +24,7 @@ enum InspectorAgentHistoryListRow: Equatable {
         case let .session(session, snippet):
             let titleHeight = Self.titleHeight(session.title, width: width, active: session.isActive)
             return 8 + titleHeight + 3 + 14 +
-                (snippet != nil ? 30 : session.workingDirectory != nil ? 17 : 0) + 9
+                (snippet != nil ? 32 : session.workingDirectory != nil ? 17 : 0) + 9
         }
     }
 
@@ -334,8 +334,8 @@ final class InspectorAgentSessionCell: NSTableCellView, OMGNativeThemeApplying {
         heading.lineBreakMode = .byTruncatingTail
         metadata.font = .systemFont(ofSize: 11)
         metadata.textColor = .secondaryLabelColor
-        detail.font = .systemFont(ofSize: 10)
-        detail.textColor = .tertiaryLabelColor
+        detail.font = .systemFont(ofSize: 11)
+        detail.textColor = .secondaryLabelColor
         detail.maximumNumberOfLines = 2
         detail.lineBreakMode = .byTruncatingTail
         status.font = .systemFont(ofSize: 10, weight: .semibold)
@@ -351,7 +351,7 @@ final class InspectorAgentSessionCell: NSTableCellView, OMGNativeThemeApplying {
         heading.attributedStringValue = title
         metadata.textColor = theme.secondary
         sessionID.normalColor = theme.secondary
-        detail.textColor = theme.foreground.withAlphaComponent(0.42)
+        detail.textColor = theme.secondary
         if icon.image?.isTemplate == true { icon.contentTintColor = theme.foreground }
     }
 
@@ -386,6 +386,7 @@ final class InspectorAgentSessionCell: NSTableCellView, OMGNativeThemeApplying {
     func configure(_ row: InspectorAgentHistoryListRow, query: String, strings: AgentHistoryStrings) {
         status.isHidden = true
         detail.isHidden = true
+        detail.toolTip = nil
         sessionID.isHidden = true
         metadata.isHidden = false
         heading.font = .systemFont(ofSize: 12.5, weight: .medium)
@@ -403,11 +404,16 @@ final class InspectorAgentSessionCell: NSTableCellView, OMGNativeThemeApplying {
             sessionID.configure(id: id, display: shortID, command: session.resumeCommand, strings: strings)
             sessionID.isHidden = false
             if let snippet {
-                detail.attributedStringValue = highlighted(snippet, query: query, size: 10, color: .secondaryLabelColor)
+                detail.maximumNumberOfLines = 2
+                detail.lineBreakMode = .byTruncatingTail
+                detail.attributedStringValue = highlighted(snippet, query: query, size: 11, color: .secondaryLabelColor)
                 detail.isHidden = false
             } else if let directory = session.workingDirectory {
+                detail.maximumNumberOfLines = 1
+                detail.lineBreakMode = .byTruncatingMiddle
                 detail.stringValue = session.remoteHost == nil
                     ? (directory as NSString).abbreviatingWithTildeInPath : directory
+                detail.toolTip = directory
                 detail.isHidden = false
             }
             toolTip = session.title

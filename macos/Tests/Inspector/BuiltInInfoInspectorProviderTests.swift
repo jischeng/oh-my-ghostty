@@ -1,9 +1,33 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Ghostty
 
 @MainActor
 struct BuiltInInfoInspectorProviderTests {
+    @Test func quotaMovesNumbersBelowLongLabelsWhenThePanelNarrows() throws {
+        let window = AgentQuotaWindow(id: "week", label: "Weekly usage · 共享模型组 · production",
+                                      usedPercent: 10, resetsAt: Date().addingTimeInterval(7200))
+        func render(width: CGFloat) throws -> NSSize {
+            let row = QuotaWindowRow(window: window, strings: InfoStrings(language: .simplifiedChinese))
+            let view = NSHostingView(rootView: row.padding(12).frame(width: width).background(Color(nsColor: .windowBackgroundColor)))
+            view.setFrameSize(view.fittingSize)
+            view.layoutSubtreeIfNeeded()
+            let directory = URL(fileURLWithPath: "/tmp/omg-settings-layout")
+            if FileManager.default.fileExists(atPath: directory.path) {
+                let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                let data = try #require(bitmap.representation(using: .png, properties: [:]))
+                try data.write(to: directory.appendingPathComponent("quota-\(Int(width)).png"))
+            }
+            return view.fittingSize
+        }
+        let narrow = try render(width: 204)
+        let wide = try render(width: 420)
+        #expect(narrow.width == 204)
+        #expect(narrow.height > wide.height)
+    }
+
     @Test func infoSurvivesSSHPluginDisconnection() throws {
         let registry = InspectorRegistry()
         let provider = BuiltInInfoInspectorProvider(registry: registry,

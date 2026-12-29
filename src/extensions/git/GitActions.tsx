@@ -10,6 +10,7 @@ interface Props {
   state: GitState;
   source: GitSource;
   editing: (value: boolean) => void;
+  compact?: boolean;
   write: (expected: GitState, action: Write) => void;
 }
 
@@ -26,6 +27,8 @@ function CommitActions(props: Props) {
   cleanup(() => props.editing(false));
   // Keep the native multiline input mounted throughout editing and IME.
   const text = signal("");
+  const reviewing = signal(false);
+  const fullReview = () => !!props.compact && reviewing();
   const count = () => props.state.repo!.changes.filter((c) => c.area === "staged").length;
   const active = () => {
     const d = draft();
@@ -82,7 +85,9 @@ function CommitActions(props: Props) {
     props.write(props.state, { kind: d.kind, message: text() });
   }
   return (
-    <View class="gap-2 px-3 py-2 border-t border-separator" testID="git-commit-actions">
+    <View class={props.compact
+      ? "flex-1 min-h-0 gap-2 px-3 py-2"
+      : "gap-2 px-3 py-2 border-t border-separator"} testID="git-commit-actions">
       {active() ? (
         <>
           <Text class="text-[12px] font-semibold text-foreground line-clamp-2">
@@ -90,20 +95,20 @@ function CommitActions(props: Props) {
             {count() + " staged · " + props.source.host + " / " + props.state.repo!.branch}
           </Text>
           {active()!.kind === "amend" ? <Text class="text-[11px] text-status-blocked">Amend rewrites the last commit.</Text> : null}
-          {active()!.error || active()!.pending
+          {fullReview() ? null : active()!.error || active()!.pending
             ? <Text class="text-[12px] text-fg-secondary">{active()!.error ?? "Reading commit…"}</Text>
             : <TextArea testID="git-message" label="Commit message" placeholder="Commit message" height={64} mono={false}
                 value={text()} onChange={(value) => text.set(value)} />}
           {review() && commitDraftModel() ? (
-            <CommitDraft source={review()!} model={commitDraftModel()!}
+            <CommitDraft source={review()!} model={commitDraftModel()!} full={fullReview()} onOpen={reviewing.set}
               apply={(subject) => { if (review()?.current()) text.set(subject); }} />
           ) : null}
-          <View class="flex-row justify-end gap-2">
+          {fullReview() ? null : <View class="flex-row justify-end gap-2">
             <Button testID="git-cancel" label="Cancel" onPress={() => { draft.set(null); props.editing(false); }} />
             <Button testID="git-confirm" label={active()!.kind === "amend" ? "Amend" : "Commit"}
               variant={active()!.kind === "amend" ? "destructive" : "primary"}
               disabled={!!active()!.error || !text().trim() || !!active()!.pending} onPress={submit} />
-          </View>
+          </View>}
         </>
       ) : (
         <View class="flex-row items-center justify-end gap-2">
@@ -154,7 +159,7 @@ export function GitActions(props: Props) {
       ) : props.state.loading || !props.state.repo?.guard || props.state.error ? null
         : props.state.review ? <FileActions state={props.state} source={props.source} editing={props.editing} write={props.write} />
         : !props.state.selection && !props.state.repo.changes.some((c) => c.area === "conflict")
-          ? <CommitActions state={props.state} source={props.source} editing={props.editing} write={props.write} /> : null}
+          ? <CommitActions compact={props.compact} state={props.state} source={props.source} editing={props.editing} write={props.write} /> : null}
     </>
   );
 }

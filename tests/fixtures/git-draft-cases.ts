@@ -24,7 +24,7 @@ const url = "https://draft.invalid/v1/chat/completions";
 const subject = "Increase the retry limit to three";
 
 export function registerGitDraftCases(gtk: boolean) {
-  function openApp(allow: boolean) {
+  function openApp(allow: boolean, delay = 0) {
     return open(gtk ? "../../App.tsx" : "../App.tsx", {
       platform: "linux", width: 1100, height: 740,
       storage: {
@@ -40,7 +40,7 @@ export function registerGitDraftCases(gtk: boolean) {
         }),
       },
       modules: gtk ? undefined : { "nex-native": { "Nex.launch": { cwd: "/tmp", command: ["/bin/sh", "-c", setup], title: null } } },
-      network: { ["POST " + url]: { body: { choices: [{ message: { content: subject } }] } } },
+      network: { ["POST " + url]: { delay, body: { choices: [{ message: { content: subject } }] } } },
     });
   }
 
@@ -112,4 +112,65 @@ export function registerGitDraftCases(gtk: boolean) {
     } finally { app.dispose(); }
   }, 40000);
 
+
+  test("a short Inspector keeps the excerpt and each confirmation button reachable", async () => {
+    const app = await openApp(true);
+    try {
+      await openCommit(app);
+      await app.setViewport(520, 320);
+      await app.wait(180);
+      const fits = (id: string) => {
+        const box = app.layout("id:" + id)!;
+        expect(box.clipped).toBe(false);
+        expect(box.height).toBeGreaterThan(12);
+        expect(box.y + box.height <= 320).toBe(true);
+        expect(box.x + box.width <= 520).toBe(true);
+      };
+      for (const id of ["git-message", "git-cancel", "git-confirm", "commit-draft-preview"]) fits(id);
+      await app.press("id:commit-draft-preview");
+      await app.waitFor("id:commit-draft-send", { timeout: 12000 });
+      await app.wait(180);
+      for (const id of ["commit-draft-excerpt", "commit-draft-status", "commit-draft-send", "commit-draft-cancel"]) fits(id);
+      expect(app.count("id:git-confirm")).toBe(0);
+      if (gtk) await app.screenshot(".nsh/draft-compact.png");
+      await app.press("id:commit-draft-cancel");
+      await app.waitFor("id:git-message");
+      expect(app.requests()).toHaveLength(0);
+      await app.press("id:git-cancel");
+      await app.waitFor("label:Staged retry.ts");
+    } finally { app.dispose(); }
+  }, 45000);
+
+  test("typing while a suggestion is pending preserves the human draft", async () => {
+    const app = await openApp(true, 1500);
+    try {
+      await openCommit(app);
+      await app.press("id:commit-draft-preview");
+      await app.waitFor("id:commit-draft-send", { timeout: 12000 });
+      await app.press("id:commit-draft-send");
+      await app.waitUntil(() => app.requests().length === 1, { timeout: 10000 });
+      await app.type("id:git-message", "Keep my subject");
+      await app.wait(1700);
+      expect(app.value("id:git-message")).toBe("Keep my subject");
+      expect(app.count("id:commit-draft-send")).toBe(0);
+      expect(app.requests()).toHaveLength(1);
+    } finally { app.dispose(); }
+  }, 45000);
+
+  if (gtk) test("changes to the real index after preview block dispatch", async () => {
+    const app = await openApp(true);
+    try {
+      await openCommit(app);
+      await app.press("id:commit-draft-preview");
+      await app.waitFor("id:commit-draft-send", { timeout: 12000 });
+      await app.drag("id:pane-terminal", { x: 0, y: 0 });
+      await app.paste("id:pane-terminal", { text: "git add retry.ts" });
+      await app.keyboard.press("enter");
+      await app.wait(800);
+      await app.press("id:commit-draft-send");
+      await app.waitUntil(() => app.texts("id:commit-draft-status").join("").includes("No draft applied"));
+      expect(app.requests()).toHaveLength(0);
+      expect(app.value("id:git-message")).toBe("");
+    } finally { app.dispose(); }
+  }, 45000);
 }

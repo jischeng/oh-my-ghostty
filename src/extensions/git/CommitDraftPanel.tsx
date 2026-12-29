@@ -11,6 +11,8 @@ type Step =
  * no model completion may replace typing that started while waiting. */
 export function CommitDraft(props: {
   source: StagedSource;
+  full: boolean;
+  onOpen: (open: boolean) => void;
   model: DraftModel;
   apply: (subject: string) => void;
 }) {
@@ -24,6 +26,7 @@ export function CommitDraft(props: {
     request?.abort();
     request = null;
     step.set(null);
+    props.onOpen(false);
   }
   effect(() => {
     props.model;
@@ -31,12 +34,14 @@ export function CommitDraft(props: {
     cleanup(() => {
       request?.abort();
       request = null;
+      props.onOpen(false);
     });
   });
 
   async function review() {
     if (request) return;
     const controller = request = new AbortController();
+    props.onOpen(true);
     step.set({ kind: "reading" });
     try {
       const preview = await prepareDraft(props.source, () => !controller.signal.aborted && props.model.current());
@@ -66,7 +71,7 @@ export function CommitDraft(props: {
   }
 
   return (
-    <View class="gap-1" testID="commit-draft">
+    <View class={props.full ? "flex-1 min-h-0 gap-1" : "gap-1"} testID="commit-draft">
       <If when={step()} else={
         <View class="flex-row">
           <Button size="sm" testID="commit-draft-preview" label="Preview AI draft…" onPress={() => void review()} />
@@ -75,7 +80,10 @@ export function CommitDraft(props: {
         {(state) => (
           <>
             {state().kind === "review" ? (
-              <Scroll class="rounded-(--radius-field) bg-field px-2 py-1" style={{ height: 110 }} testID="commit-draft-excerpt">
+              <Scroll class={props.full
+                ? "flex-1 min-h-0 rounded-(--radius-field) bg-field px-2 py-1"
+                : "rounded-(--radius-field) bg-field px-2 py-1"}
+                style={props.full ? undefined : { height: 110 }} testID="commit-draft-excerpt">
                 <Text class="text-[11px] text-fg-secondary">{props.model.destination}</Text>
                 <Text class="text-[11px] font-mono text-foreground">{previewText(state())}</Text>
               </Scroll>

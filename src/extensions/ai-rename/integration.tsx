@@ -1,4 +1,4 @@
-import { localeSettings, platform, signal, untracked } from "nsh";
+import { computed, localeSettings, platform, signal, untracked } from "nsh";
 import { Nex } from "nex-native";
 import { renamePane, renameTab } from "../../nex/actions";
 import { currentTab, focusedPaneId, model, paneInfo, status } from "../../nex/client";
@@ -10,6 +10,7 @@ import {
   AiRenameSettingsPage, createAiRenameExtension, createMemorySecretStoreHost, createNexWorkspaceHost,
   createTitleStore, makeConversationKey, sanitizeTitle, type SecretStoreHost,
 } from "./index";
+import { createCommitModel } from "./commit";
 import { createLiveAgentSessions, decoratedTitle } from "./live";
 
 function secrets(): SecretStoreHost {
@@ -98,6 +99,13 @@ function disable() {
 function regenerate(runtime: Runtime) {
   return runtime.ext.regenerateFocusedTab({ focusedOnly: true });
 }
+
+// Only the active runtime can resolve a secret. The Git extension sees
+// the destination and a cancellable one-shot operation, never the key.
+export const commitDraftModel = computed(() => {
+  const runtime = ready();
+  return runtime ? createCommitModel(runtime.ext.configStore, () => runtime === ready(), localeSettings().languages[0]) : null;
+});
 
 export const aiRename = {
   enable,

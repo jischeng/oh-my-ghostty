@@ -1,7 +1,10 @@
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, computed, signal, Text, View } from "nsh";
 import { Button, PopupSelect, TextArea } from "../../ui";
 import type { GitSource, GitState } from "./model";
 import type { Write } from "./actions";
+import { commitDraftModel } from "../ai-rename/integration";
+import { CommitDraft } from "./CommitDraftPanel";
+import type { StagedSource } from "./commitDraft";
 
 interface Props {
   state: GitState;
@@ -28,6 +31,29 @@ function CommitActions(props: Props) {
     const d = draft();
     return d && d.owner === props.source && d.state.repo?.guard === props.state.repo?.guard ? d : null;
   };
+  const review = computed<StagedSource | null>(() => {
+    const d = active();
+    const repo = d?.state.repo;
+    const guard = repo?.guard;
+    const run = d?.owner.operate;
+    // Never replace a hand-written message or an existing Amend message.
+    if (!d || d.kind !== "commit" || !repo || !guard || !run || text() !== "") return null;
+    const current = () => active() === d && !props.state.loading && !props.state.error && text() === "";
+    return {
+      changes: repo.changes, current,
+      async validate() {
+        if (!current()) return false;
+        const fresh = await run({ kind: "snapshot" });
+        return current() && fresh.guard === guard && fresh.root === repo.root && !fresh.error;
+      },
+      async review(path: string) {
+        if (!current()) throw new Error("Stale draft");
+        const result = await run({ kind: "review", guard, area: "staged", path });
+        if (!current() || result.error || result.patch == null) throw new Error("Stale patch");
+        return result.patch;
+      },
+    };
+  });
   async function begin(kind: Draft["kind"]) {
     const state = props.state;
     const owner = props.source;
@@ -68,6 +94,10 @@ function CommitActions(props: Props) {
             ? <Text class="text-[12px] text-fg-secondary">{active()!.error ?? "Reading commit…"}</Text>
             : <TextArea testID="git-message" label="Commit message" placeholder="Commit message" height={64} mono={false}
                 value={text()} onChange={(value) => text.set(value)} />}
+          {review() && commitDraftModel() ? (
+            <CommitDraft source={review()!} model={commitDraftModel()!}
+              apply={(subject) => { if (review()?.current()) text.set(subject); }} />
+          ) : null}
           <View class="flex-row justify-end gap-2">
             <Button testID="git-cancel" label="Cancel" onPress={() => { draft.set(null); props.editing(false); }} />
             <Button testID="git-confirm" label={active()!.kind === "amend" ? "Amend" : "Commit"}

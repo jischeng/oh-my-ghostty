@@ -54,3 +54,19 @@ omg-dev exec python3 tests/git/actions.py --ssh
 omg-dev test-headless tests/git-actions.test.ts tests/git-repository.test.ts tests/git-inspector.test.tsx tests/pane-context.test.ts
 omg-dev exec bash scripts/cloud/test-git-actions.sh
 ```
+
+## AI 提交草稿
+
+在 **Settings → Plugins → Built-in** 启用 AI Rename，配置模型与服务地址，并按需允许外部请求。Git 使用该服务的受限请求接口，不能读取密钥。可以关闭自动生成标题，同时保留手动生成提交草稿的能力。
+
+1. 暂存要提交的改动，在 Git 中点 **Commit**。只有新提交的输入框为空时，才显示 **Preview AI draft…**。Amend 和手写草稿不会被替换。
+2. 预览页显示目的地址、模型和将发送的暂存区摘录。最多选取 8 个文件、每个最多 24 行、合计 6000 UTF-8 字节。跳过未暂存、未跟踪、重命名、二进制和常见敏感文件，过滤疑似凭据和个人路径。过滤不能识别所有秘密，发送前请检查摘录。
+3. **Dismiss** 撤销预览。只有点 **Send excerpt** 后才会把摘录和固定生成指令发给选定服务，可能计费。使用 SSH 时，摘录来自当前受管远端的索引，模型请求从应用所在电脑发出。不会发送终端内容、Quick Input 或提交框里的手写内容。
+4. 应用只把返回的单行主题填入提交框。检查、编辑后再点 **Commit** 完成提交。切换窗格、索引变化、修改模型或键入内容都会阻止旧结果覆盖当前输入。
+
+验收使用一次性仓库与模拟服务，不需要厂商密钥。
+
+```sh
+omg-dev test-headless tests/git-commit-draft.test.ts tests/git-commit-draft-app.test.tsx tests/git-actions.test.ts
+omg-dev test-gui scripts/cloud/git-commit-draft.test.tsx
+```

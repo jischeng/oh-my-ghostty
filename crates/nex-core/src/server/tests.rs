@@ -243,10 +243,18 @@ fn a_marked_command_reports_its_code_and_how_long_it_ran() {
     let (a, rx) = connect(&h);
     // What a shell with OSC 133 integration prints around a command: a D
     // without a B before it (an empty prompt line) reports nothing.
-    let script = r"printf '\033]133;D;0\007\033]133;B\007'; sleep 0.3; printf '\033]133;D;3\007'; sleep 5";
+    let script = r"printf '\033]133;D;0\007\033]133;B\007'; read -r go; sleep 0.3; printf '\033]133;D;3\007'; sleep 5";
     let cmd = vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()];
     let id = a.request(Request::CreateSession { name: None, cwd: None, command: Some(cmd) });
     let Reply::Session(_, _, pane) = reply(&rx, id) else { panic!() };
+    // The shell can start before the emulator thread. Begin the measured
+    // sleep only once the server has parsed B, even under CPU contention.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.state.lock().panes[&pane].command_started.is_none() {
+        assert!(Instant::now() < deadline, "waiting for OSC 133 B");
+        thread::sleep(Duration::from_millis(5));
+    }
+    a.send(ClientMsg::Input { pane, data: b"go\r".to_vec() });
     let (code, millis) = wait_for(&rx, "command finished", |m| match m {
         ServerMsg::Event { pane: p, event: PaneEvent::CommandFinished { code, millis } } if *p == pane => Some((*code, *millis)),
         _ => None,

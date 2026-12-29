@@ -23,6 +23,7 @@ for (const mode of ["light", "dark"] as const) {
       const before = app.layout("id:files-tree-container")!;
       expect(app.count(input)).toBe(0);
       const tools = app.layout("id:files-tools")!;
+      await app.hover("id:files-tree-container");
       await app.screenshot(`.nsh/inspector-rest-${mode}.png`);
       await app.press("id:files-action-search");
       await app.waitFor(input);
@@ -102,6 +103,7 @@ test("glass retains panel names and the tree position in the compact toolbar", a
     await app.press("id:inspector-tabs-files");
     await app.waitFor("id:files-action-search");
     await app.wait(420);
+    expect(app.viewStyle("id:inspector-tabs")?.backgroundColor).toBeDefined();
     await app.screenshot(".nsh/inspector-glass.png");
     const y = app.layout("id:files-tree-container")!.y;
     await app.press("id:files-action-search");

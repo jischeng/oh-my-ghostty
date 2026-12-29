@@ -3,13 +3,12 @@
 import { cleanup, computed, effect, keymap, reduceMotion, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { Menu } from "nsh/desktop";
-import { segmentSurface, segmentTrack } from "./controls";
-import { glassOn } from "./glass";
+import { segmentTrack } from "./controls";
 import { IconButton, Pressable, PreserveInputFocus } from "./button";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { Count } from "./marks";
-import { colorTransition, duration, motion, selectedGlass, shadow, size } from "./tokens";
+import { colorTransition, duration, motion, shadow, size } from "./tokens";
 import { tooltip } from "./tooltip";
 
 interface InspectorChoice<T> {
@@ -124,10 +123,11 @@ function PanelTabs<T extends string>(props: {
         onDragLeave={() => drag.set(null)}
         onDrop={e => { drag.set(null); move(sourceIndex(e.value), destination(e.x)); }}
       >
+        {/* The sidebar already supplies the material. Keep the native tab
+            track opaque so a second backdrop cannot wash out its labels. */}
         <Tabs testID="inspector-tabs" accessibilityLabel="Inspector" orientation="horizontal"
-          class={segmentTrack()} style={segmentSurface()}
-          indicatorClass={indicator() ? "top-0.5 bottom-0.5 rounded-full bg-segment-selected" : undefined}
-          indicatorStyle={indicator() && glassOn() ? selectedGlass() : undefined}>
+          class={segmentTrack(false)}
+          indicatorClass={indicator() ? "top-0.5 bottom-0.5 rounded-full bg-segment-selected" : undefined}>
           <Each of={props.options} key={o => o.value}>
             {(o, index) => {
               const active = () => o().value === props.value;
@@ -165,13 +165,12 @@ function PanelTabs<T extends string>(props: {
                   <Tab testID={`inspector-tabs-${o().value}`} ref={r => { ref = r; }}
                     accessibilityLabel={o().label} selected={active()}
                     accessibilityDescription={props.onMove ? "Drag or use Control Shift Left or Right to reorder." : undefined}
-                    tooltip={drag() ? undefined : tooltip(props.onMove ? `${hint()}\nDrag to reorder` : hint(), "bottom", "end")}
+                    tooltip={drag() || active() ? undefined : tooltip(hint(), "bottom", "end")}
                     focusable={preserve() ? false : undefined}
                     onPress={() => { if (!active()) props.onChange(o().value); }}
                     class={`h-6 flex-row items-center justify-center gap-1 rounded-full focus-visible:outline-2 focus-visible:outline-ring ${
                       active() ? (indicator() ? "" : "bg-segment-selected") : drag() ? "" : "hover:bg-tab-hover"
-                    }`}
-                    style={active() && !indicator() && glassOn() ? selectedGlass() : undefined}>
+                    }`}>
                     {o().icon && step() >= 62 ? <Icon name={o().icon!} size={13} tone={active() ? "foreground" : "fg-secondary"} /> : null}
                     <Text class={`font-medium line-clamp-1 ${step() < 70 ? "text-[12px]" : "text-[13px]"} ${active() ? "text-foreground" : "text-fg-secondary"}`}>{o().label}</Text>
                   </Tab>

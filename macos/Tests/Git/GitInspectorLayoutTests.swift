@@ -86,6 +86,14 @@ struct GitInspectorLayoutTests {
             #expect(table.bounds.width <= width)
             #expect(table.tableColumns[0].width <= width)
             #expect(table.numberOfRows == 1)
+            let navigation = try #require(descendant(GitPopoverSegments.self, in: view))
+            let buttons = navigation.buttonsForTesting
+            #expect(buttons.count == InspectorGitContent.ActiveTab.allCases.count)
+            for button in buttons {
+                let frame = button.convert(button.bounds, to: navigation)
+                #expect(frame.minX >= 0 && frame.maxX <= navigation.bounds.width, "\(button.title) \(frame) in \(navigation.bounds)")
+                #expect(button.attributedTitle.size().width <= frame.width)
+            }
             if FileManager.default.fileExists(atPath: "/tmp/omg-git-render") {
                 let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
                 view.cacheDisplay(in: view.bounds, to: bitmap)

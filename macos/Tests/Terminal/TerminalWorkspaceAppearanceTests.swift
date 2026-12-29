@@ -8,6 +8,48 @@ struct TerminalWorkspaceAppearanceTests {
         (view as? T).map { [$0] } ?? view.subviews.flatMap { find(type, in: $0) }
     }
 
+    @Test(arguments: [1, 8])
+    func deletePromptFitsBothWorkspaceNamesAndTheSessionConsequence(repetitions: Int) async throws {
+        let fixture = try TerminalWorkspaceManagementTests.Fixture()
+        defer { fixture.close() }
+        let destination = repetitions == 1 ? "Personal" : String(repeating: "目标工作区", count: repetitions)
+        fixture.store.update(id: fixture.controller.workspaceID, name: destination, symbol: "house", color: "blue")
+        let source = repetitions == 1 ? "Project 8" : String(repeating: "待删除项目", count: repetitions)
+        let id = try #require(fixture.store.create(name: source, symbol: "folder", color: "blue"))
+        let tab = UUID()
+        fixture.store.rememberGroup(window: UUID(), workspace: id,
+                                    group: .init(id: UUID(), tabs: [tab], selected: tab, scrollOffset: 0))
+        let picker = TerminalWorkspacePickerController(model: fixture.model)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 360, height: 500),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = picker
+        defer { window.contentViewController = nil; window.close() }
+        fixture.model.beginDelete(id)
+        try await Task.sleep(for: .milliseconds(50))
+        let size = picker.fittingSize(proposedWidth: nil)
+        window.setContentSize(size)
+        picker.view.layoutSubtreeIfNeeded()
+        let fields = find(NSTextField.self, in: picker.view)
+        for name in [source, destination] {
+            let field = try #require(fields.first { $0.stringValue.contains(name) })
+            let frame = field.convert(field.bounds, to: picker.view)
+            let measured = field.attributedStringValue.boundingRect(
+                with: .init(width: field.bounds.width, height: 1000),
+                options: [.usesLineFragmentOrigin, .usesFontLeading])
+            #expect(frame.width >= 280, "Actual field \(frame) in panel \(size)")
+            #expect(frame.height + 1 >= measured.height)
+            #expect(picker.view.bounds.contains(frame))
+        }
+        #expect(size.width == 360 && size.height <= 280)
+        if FileManager.default.fileExists(atPath: "/tmp/omg-unified-theme-preview") {
+            let bitmap = try #require(picker.view.bitmapImageRepForCachingDisplay(in: picker.view.bounds))
+            picker.view.cacheDisplay(in: picker.view.bounds, to: bitmap)
+            let image = try #require(bitmap.representation(using: .png, properties: [:]))
+            try image.write(to: URL(fileURLWithPath: "/tmp/omg-workspace-confirm-\(repetitions).png"))
+        }
+    }
+
     @Test func pickerStartsAndReturnsOnTheCurrentWorkspace() throws {
         let fixture = try TerminalWorkspaceManagementTests.Fixture()
         defer { fixture.close() }

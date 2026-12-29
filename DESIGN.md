@@ -74,3 +74,36 @@
 - macOS 在独立基线副本上运行 15 个相关套件，共 147 项通过。另跑前台设置导航鼠标测试 1 项通过。对照了浅色、深色设置与快速输入历史，核看窄宽配额和 Git 列表、树状视图。测试未合并并行进行的设置分类调整。
 - iPhone 17e 模拟器与虚拟机中的 OMG Dev 跑通 3 条交互流程。移动输入、Mac 接回、重新连接、进程与代次一致、新建、显式关闭、文件编辑七项回执齐全。已核对横屏快捷键与工作区弹窗截图。
 - 仍未覆盖真机、户外、多显示器、全量主题及完整辅助功能体验。以上数字只代表本次所选测试，不能替代新增界面自己的验收。
+
+## macOS 工作区复审
+
+2026 年 12 月 29 日，基于 `458ed87b4`。这次聚焦终端工作区，设置页与移动端沿用上次记录。按误操作风险和阅读影响排序，路径相对 `macos/Sources/Features/`。
+
+| 优先级和位置 | 改前证据 | 处理与验收 |
+| --- | --- | --- |
+| 高 · `Terminal/Workspaces/TerminalWorkspacePicker.swift` | 360 pt 删除确认框中，短名称会把说明列压到 129 pt，原文后半段被遮住。按钮仍可点，用户却读不到会话去向。 | 图标和间距外的 284 pt 全给文字，标题和说明可换行。空工作区直接说明没有打开的标签。非空时显示跨窗口总数、目标和会话保留提示。验证短名称与两个 40 字中文名称，保留取消焦点与危险操作确认。 |
+| 高 · `Git/GitPopoverSegments.swift` | 220 pt 栏内导航只有 196 pt，旧控件仍按 3 × 78 pt 排列，最后一项延伸到 235 pt。只检查表格宽度无法发现按钮越界。 | 侧栏三项等分实际空间，固定宽度弹窗沿用原设计。按按钮逐个验证 220 和 360 pt 下的边界与文案宽度。 |
+| 高 · `Command Palette/OMGCommandPaletteController.swift` | 同名终端的目录副标题尾截，悬停只读取可为空的描述。 | 目录保留两端并提供完整路径提示，普通说明保留自然尾截。用共同前缀加不同项目目录验证，过滤与排序不变。 |
+| 中 · `QuickInput/QuickInputHistoryView.swift`、`QuickInputHistorySearchEditor.swift` | 220 pt 分屏扣除左右边距后只有 188 pt，历史条仍要求至少 248 pt。展开时文字从八成大小放大，最远移动超过 100 pt。 | 宽度服从可用区域。低于 248 pt 时优先展示命令和投递状态，范围改为图标，提示和辅助功能保留范围与计数。时间见提示。展开只移动 8–28 pt，减少动态效果时直接落位。检查空结果、中文搜索、输入对象复用与连续开关。 |
+| 中 · `Terminal/Tabs/NativeTabOutlineController.swift`、`Inbox/NativeInboxRowView.swift`、`Inbox/NativeInboxSectionHeaderView.swift` | 快捷键与计数统一压到 45% 透明度。按住 ⌘ 或悬停时，右侧状态位会切换为快捷键或关闭按钮。 | 小字随主题解析，行的辅助说明保留 Agent 状态。仍只占一个尾部位置。复测点击、拖放和取消、键盘切换、分屏焦点恢复与右栏联动。 |
+| 中 · `Git/GitRefBadgesView.swift`、`Git/GitRefListView.swift` | 同一提交同时出现多种文字色和底色，同前缀分支容易混淆。 | 类型色集中到符号，当前引用保留轻强调底，其他使用中性底。长名称中截，完整名称仍可查看与复制，计数聚合及行高不变。 |
+
+### 复审方法
+
+- 在相同尺寸下对照两次构建，检查实际控件边界和渲染结果。先用新增测试复现 Git 导航越界、命令面板路径截断与工作区说明压缩，再验证修复。用 `GitInspectorLayoutTests`、`CommandPaletteNativeTests`、`TerminalWorkspaceAppearanceTests` 和 `QuickInputHistoryNativeTests` 复查。
+- 虚拟机常规运行 21 个套件共 171 项通过。另用 `VerticalNativeTabOutlineDesktopTests` 运行上述 5 项前台交互测试。未将全屏专项、帧率、真实 VoiceOver 朗读或多屏体验计入通过范围。
+- 文件树与 Git 树的相同目录深度、Agent 历史筛选器的分组、Worktree 表单的底部操作均保留原布局。编辑器离屏位图无法可靠捕获 WebView 内容，相关测试仅证明数据、导航和原生容器行为。
+- Git 浅深色测试同步切换窗口外观与终端配色，并检查提交按钮文字明暗及草稿焦点。单独切换系统外观会让测试中的白色容器仍然使用深色终端的浅色前景。这个场景需要连同实际背景一起判断。
+
+### 渲染对照
+
+同一组虚拟机原生视图，以测试数据复现。第一组检查右侧分支按钮是否完全落在栏内，第二组检查空工作区的删除后果是否清楚。下方另附有标签时的长名称和窄分屏搜索样例。
+
+| 修复前 | 修复后 |
+| --- | --- |
+| ![Git 窄栏最右侧按钮被截断](docs/images/design-audit/git-before.png) | ![Git 三个按钮均在 220 pt 的侧栏内](docs/images/design-audit/git-after.png) |
+| ![短标题下的删除说明在句中被裁掉](docs/images/design-audit/delete-before.png) | ![明确告知工作区没有打开的标签](docs/images/design-audit/delete-after.png) |
+
+| 两个 40 字工作区名称，包含一个标签 | 220 pt 分屏中的历史搜索 |
+| --- | --- |
+| ![完整显示目标工作区和会话保留说明](docs/images/design-audit/delete-long.png) | ![保留搜索、清除、共享目录和范围操作](docs/images/design-audit/history-narrow.png) |

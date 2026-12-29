@@ -1352,8 +1352,9 @@ final class NativeTabCell: NSTableCellView {
         let theme = OMGNativeTheme.resolve(for: self)
         if label.textColor != theme.foreground {
             label.textColor = theme.foreground
-            shortcut.textColor = theme.foreground.withAlphaComponent(0.45)
         }
+        let secondary = theme.secondary
+        if shortcut.textColor != secondary { shortcut.textColor = secondary }
     }
 
     // Row configuration keeps the native interaction callbacks explicit.
@@ -1396,6 +1397,7 @@ final class NativeTabCell: NSTableCellView {
             badgeSymbol = nil
             status.image = nil
             status.toolTip = nil
+            setAccessibilityHelp(nil)
             updateTrailingVisibility()
             toolTip = nil
             setAccessibilityLabel(title ?? "")
@@ -1484,6 +1486,7 @@ final class NativeTabCell: NSTableCellView {
         }
         let statusHelp = value.activity.map(AgentLogoStyle.localizedStatus)
         if status.toolTip != statusHelp { status.toolTip = statusHelp }
+        if accessibilityHelp() != statusHelp { setAccessibilityHelp(statusHelp) }
         updateTrailingVisibility()
         if accessibilityLabel() != value.title { setAccessibilityLabel(value.title) }
     }

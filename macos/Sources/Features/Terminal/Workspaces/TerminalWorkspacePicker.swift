@@ -44,7 +44,7 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
     private let nameField = OMGNativeTextField()
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
     private let noticeLabel = NSTextField(wrappingLabelWithString: "")
-    private let deleteTitleLabel = NSTextField(labelWithString: "")
+    private let deleteTitleLabel = NSTextField(wrappingLabelWithString: "")
     private let deleteDescriptionLabel = NSTextField(wrappingLabelWithString: "")
     private let cancelButton = NativeActionControl()
     private let confirmButton = NativeActionControl()
@@ -479,8 +479,8 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
         badge.addSubview(badgeIcon)
 
         deleteTitleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        deleteTitleLabel.lineBreakMode = .byTruncatingTail
-        deleteTitleLabel.maximumNumberOfLines = 2
+        deleteTitleLabel.lineBreakMode = .byWordWrapping
+        deleteTitleLabel.maximumNumberOfLines = 0
         deleteTitleLabel.preferredMaxLayoutWidth = 284
 
         deleteDescriptionLabel.font = .systemFont(ofSize: 12)
@@ -488,6 +488,10 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
         deleteDescriptionLabel.maximumNumberOfLines = 0
         deleteDescriptionLabel.lineBreakMode = .byWordWrapping
         deleteDescriptionLabel.preferredMaxLayoutWidth = 284
+        for field in [deleteTitleLabel, deleteDescriptionLabel] {
+            field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            field.setContentCompressionResistancePriority(.required, for: .vertical)
+        }
 
         let textStack = NSStackView(views: [deleteTitleLabel, deleteDescriptionLabel])
         textStack.orientation = .vertical
@@ -525,6 +529,8 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
             badgeIcon.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
             badgeIcon.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
             bodyRow.widthAnchor.constraint(equalTo: pageStack.widthAnchor),
+            // A short workspace name must not narrow the wrapping explanation.
+            textStack.widthAnchor.constraint(equalTo: pageStack.widthAnchor, constant: -(32 + bodyRow.spacing)),
             deleteTitleLabel.widthAnchor.constraint(equalTo: textStack.widthAnchor),
             deleteDescriptionLabel.widthAnchor.constraint(equalTo: textStack.widthAnchor),
             spacer.heightAnchor.constraint(greaterThanOrEqualToConstant: 8),
@@ -664,12 +670,18 @@ final class TerminalWorkspacePickerController: NSViewController, NSSearchFieldDe
         let workspace = model.store.workspace(id)
         let destination = model.deletionDestination ?? model.store.workspace(model.store.defaultID)
         deleteTitleLabel.stringValue = WorkspaceL10n.text(
-            "Delete “\(workspace.name)” ?", "删除“\(workspace.name)”？"
+            "Delete “\(workspace.name)”?", "删除“\(workspace.name)”？"
         )
-        deleteDescriptionLabel.stringValue = WorkspaceL10n.text(
-            "Its \(model.tabCount(id, allWindows: true)) tabs will move to “\(destination.name)” in their own windows. Running sessions will stay open.",
-            "其中的 \(model.tabCount(id, allWindows: true)) 个标签将移至各自窗口的“\(destination.name)”。运行中的会话会保留。"
-        )
+        let count = model.tabCount(id, allWindows: true)
+        let move = count == 1
+            ? "1 tab will move to “\(destination.name)” in its current window."
+            : "\(count) tabs will move to “\(destination.name)” in their current windows."
+        deleteDescriptionLabel.stringValue = count == 0
+            ? WorkspaceL10n.text("This workspace has no open tabs.", "此工作区没有打开的标签。")
+            : WorkspaceL10n.text(
+                "\(move) Running sessions will stay open.",
+                "\(count) 个标签将移至各自窗口的“\(destination.name)”。运行中的会话会保留。"
+            )
         deleteDescriptionLabel.textColor = root.theme.secondary
         confirmButton.title = WorkspaceL10n.text("Delete Workspace", "删除工作区")
         confirmButton.controlStyle = .destructive
@@ -991,7 +1003,8 @@ private final class TerminalWorkspaceRowCell: NSTableCellView, OMGNativeThemeApp
         title.stringValue = workspace.name
         subtitle.stringValue = snapshot.tabCount == 0
             ? WorkspaceL10n.text("Not open in this window", "当前窗口未打开")
-            : WorkspaceL10n.text("\(snapshot.tabCount) tabs in this window", "当前窗口 · \(snapshot.tabCount) 个标签")
+            : WorkspaceL10n.text(snapshot.tabCount == 1 ? "1 tab in this window" : "\(snapshot.tabCount) tabs in this window",
+                                 "当前窗口 · \(snapshot.tabCount) 个标签")
         trailing.stringValue = snapshot.isCurrent
             ? WorkspaceL10n.text("Current", "当前")
             : moving ? "→" : snapshot.shortcut ?? ""

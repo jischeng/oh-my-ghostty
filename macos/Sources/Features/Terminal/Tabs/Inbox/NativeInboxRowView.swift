@@ -428,6 +428,7 @@ final class NativeInboxRowView: NSView {
         if statusView.contentTintColor != badge?.color { statusView.contentTintColor = badge?.color }
         let statusHelp = value.activity.map(AgentLogoStyle.localizedStatus)
         if statusView.toolTip != statusHelp { statusView.toolTip = statusHelp }
+        if accessibilityHelp() != statusHelp { setAccessibilityHelp(statusHelp) }
 
         let headerTitle = detail.map { "\(displayTitle)\n\($0)" } ?? displayTitle
         let help = value.toolTip ?? AgentLogoStyle.toolTip(title: headerTitle, activity: value.activity)
@@ -444,10 +445,11 @@ final class NativeInboxRowView: NSView {
 
     private func applyTheme() {
         let theme = OMGNativeTheme.resolve(for: self)
-        guard titleLabel.textColor != theme.foreground || subtitleLabel.textColor != theme.secondary else { return }
+        let secondary = theme.secondary
+        guard titleLabel.textColor != theme.foreground || subtitleLabel.textColor != secondary else { return }
         titleLabel.textColor = theme.foreground
-        subtitleLabel.textColor = theme.secondary
-        shortcutLabel.textColor = theme.foreground.withAlphaComponent(0.45)
+        subtitleLabel.textColor = secondary
+        shortcutLabel.textColor = secondary
         remoteCloudView.contentTintColor = theme.secondary
         subtitleCloudView.contentTintColor = theme.secondary
     }

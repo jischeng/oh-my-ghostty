@@ -372,10 +372,12 @@ struct VerticalNativeTabOutlineTests {
             #expect(cell.trailingAccessory == .shortcut)
             #expect(cell.trailingSlot.subviews == [cell.closeButton, cell.shortcut])
             #expect(cell.shortcut.frame.width >= ceil(cell.shortcut.intrinsicContentSize.width))
+            #expect(cell.shortcut.textColor == OMGNativeTheme.resolve(for: cell).secondary)
             #expect(!cell.shortcut.isHidden)
             #expect(cell.status.isHidden)
             #expect(cell.closeButton.isHidden)
         }
+        #expect(cells[1].accessibilityHelp() == WorkspaceL10n.text("Needs attention", "等待处理"))
         controller.commandMonitor.handleFlagsChanged(try flagsEvent([.command, .shift]))
         #expect(controller.isCommandHeld)
         #expect(cells.allSatisfy { $0.trailingAccessory == .shortcut })

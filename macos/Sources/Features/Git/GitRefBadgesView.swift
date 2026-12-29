@@ -23,19 +23,18 @@ final class GitRefBadgesView: NSView, NSPopoverDelegate {
     override var isFlipped: Bool { true }
 
     static func attributed(_ decoration: GitRefDecoration, inset: Bool = true) -> NSAttributedString {
-        let color = tint(for: decoration.kind)
         let symbol = decoration.kind == .head ? nil : symbol(for: decoration.kind)
         let text = NSMutableAttributedString(string: inset ? " " : "")
         if let symbol, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: decoration.kind.displayName)?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .medium))?
-            .withSymbolConfiguration(.init(paletteColors: [color])) {
+            .withSymbolConfiguration(.init(paletteColors: [tint(for: decoration.kind)])) {
             let attachment = NSTextAttachment()
             attachment.image = image
             attachment.bounds = NSRect(x: 0, y: -2, width: 11, height: 11)
             text.append(NSAttributedString(attachment: attachment))
         }
         text.append(NSAttributedString(string: (inset || symbol != nil ? " " : "") + decoration.name + " ", attributes: [
-            .foregroundColor: color, .font: NSFont.systemFont(ofSize: 10, weight: .medium),
+            .foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: 10, weight: .medium),
         ]))
         return text
     }
@@ -55,6 +54,14 @@ final class GitRefBadgesView: NSView, NSPopoverDelegate {
         case .localBranch: .systemGreen
         case .remoteBranch: .systemPurple
         case .tag: .systemOrange
+        }
+    }
+
+    /// Use color for the type symbol. Only the checked-out ref needs a tinted surface.
+    static func fill(for kind: GitRefDecorationKind) -> NSColor {
+        switch kind {
+        case .head, .currentBranch: NSColor.controlAccentColor.withAlphaComponent(0.12)
+        default: NSColor.labelColor.withAlphaComponent(0.065)
         }
     }
 
@@ -151,7 +158,7 @@ final class GitRefBadgesView: NSView, NSPopoverDelegate {
                 button.attributedAlternateTitle = button.attributedTitle
                 (button.cell as? NSButtonCell)?.highlightsBy = []
                 (button.cell as? NSButtonCell)?.showsStateBy = []
-                button.cell?.lineBreakMode = .byTruncatingTail
+                button.cell?.lineBreakMode = badge.isCount ? .byTruncatingTail : .byTruncatingMiddle
                 button.wantsLayer = true
                 button.layer?.cornerRadius = 3
                 button.target = self
@@ -167,7 +174,7 @@ final class GitRefBadgesView: NSView, NSPopoverDelegate {
         for (button, badge) in zip(buttons, rendered) {
             let width = min(Self.badgeWidth(badge), max(0, bounds.width - x))
             button.frame = NSRect(x: x, y: 0, width: width, height: Self.badgeHeight)
-            button.layer?.backgroundColor = Self.tint(for: badge.decoration.kind).withAlphaComponent(0.10).cgColor
+            button.layer?.backgroundColor = Self.fill(for: badge.decoration.kind).cgColor
             x += width + 4
         }
     }

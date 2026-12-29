@@ -68,6 +68,7 @@ struct QuickInputHistorySearchEditor: NSViewRepresentable {
 
     private func configure(_ editor: QuickInputHistorySearchTextView) {
         editor.placeholder = placeholder
+        editor.setAccessibilityLabel(placeholder)
         editor.isSearching = isSearching
         editor.onBeginSearch = onBeginSearch
         editor.onMove = onMove
@@ -151,9 +152,12 @@ final class QuickInputHistorySearchTextView: NSTextView, TerminalCompanionRespon
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if string.isEmpty, !hasMarkedText(), !placeholder.isEmpty {
-            placeholder.draw(at: NSPoint(x: 0, y: 6), withAttributes: [
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byTruncatingTail
+            placeholder.draw(in: bounds.insetBy(dx: 0, dy: textContainerInset.height), withAttributes: [
                 .font: font ?? NSFont.systemFont(ofSize: 12),
-                .foregroundColor: isSearching ? NSColor.placeholderTextColor : NSColor.tertiaryLabelColor,
+                .foregroundColor: NSColor.secondaryLabelColor,
+                .paragraphStyle: style,
             ])
         }
     }

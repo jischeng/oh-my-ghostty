@@ -218,11 +218,18 @@ final class GitHeaderReferencesView: NSView {
             field.setAccessibilityLabel(ref.kind.displayName + ": " + ref.name)
             field.wantsLayer = true
             field.layer?.cornerRadius = 3
-            field.layer?.backgroundColor = GitRefBadgesView.tint(for: ref.kind).withAlphaComponent(0.10).cgColor
+            field.layer?.backgroundColor = GitRefBadgesView.fill(for: ref.kind).cgColor
             addSubview(field)
             return field
         }
         needsLayout = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        for (field, ref) in zip(fields, refs) {
+            field.layer?.backgroundColor = GitRefBadgesView.fill(for: ref.kind).cgColor
+        }
     }
 
     func frames(width: CGFloat) -> [NSRect] {

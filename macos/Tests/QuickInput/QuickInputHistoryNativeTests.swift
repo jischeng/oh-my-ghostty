@@ -5,6 +5,54 @@ import Testing
 
 @MainActor
 struct QuickInputHistoryNativeTests {
+    @Test func narrowHistoryFitsThePaneAndKeepsItsSearchClient() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let settings = OhMyGhosttySettings(fileURL: home.appendingPathComponent("settings.json"))
+        let store = QuickInputHistoryStore()
+        let model = AgentQuickInputModel(historyStore: store)
+        let pane = UUID()
+        let tab = UUID()
+        model.bindHistory(to: tab, paneIDs: [pane])
+        model.present(for: pane, requestFocus: false)
+        store.record("检查客户端同步状态 · staging", paneID: pane, tabID: tab, delivery: .queued)
+        let entries = store.visibleEntries(paneID: pane, tabID: tab, scope: .tab)
+        model.historyPresentation.open(entries: entries)
+        let width: CGFloat = 220
+        let available = width - AgentQuickInputMetrics.floatingHorizontalInset * 2
+        for rows in [entries, []] {
+            #expect(QuickInputHistoryLayout.stackWidth(entries: rows, availableWidth: width) == available)
+        }
+        let host = NSHostingView(rootView: QuickInputHistoryView(
+            model: model, store: store, settings: settings, availableWidth: width, onSelect: { _ in }
+        ).background(Color(nsColor: .windowBackgroundColor)))
+        let window = NSWindow(contentRect: .init(origin: .zero, size: host.fittingSize),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(50))
+        let input = try #require(find(QuickInputHistorySearchTextView.self, in: host))
+        #expect(host.fittingSize.width == available)
+        model.historyPresentation.beginSearch()
+        model.historyPresentation.query = "同步"
+        try await Task.sleep(for: .milliseconds(50))
+        host.layoutSubtreeIfNeeded()
+        #expect(find(QuickInputHistorySearchTextView.self, in: host) === input)
+        #expect(input.frame.width >= 44)
+        #expect(input.accessibilityLabel() == SettingsStrings(language: settings.language).quickInputHistorySearch)
+        #expect(host.fittingSize.width == available)
+        if FileManager.default.fileExists(atPath: "/tmp/omg-unified-theme-preview") {
+            try await Task.sleep(for: .milliseconds(420))
+            host.layoutSubtreeIfNeeded()
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let image = try #require(bitmap.representation(using: .png, properties: [:]))
+            try image.write(to: URL(fileURLWithPath: "/tmp/omg-quick-input-history-narrow.png"))
+        }
+    }
+
     @Test func filteringRetainsSearchClientReconcilesSelectionAndMapsVerticalArrows() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }

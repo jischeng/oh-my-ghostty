@@ -884,6 +884,7 @@ struct VerticalTabInboxSidebarTests {
         #expect(header.frame.height == 26)
         #expect(header.chevronContainer.frame.minX == 4)
         #expect(header.titleLabel.frame.minX == 20)
+        #expect(header.countLabel.textColor == OMGNativeTheme.resolve(for: header).secondary)
         #expect(abs(header.countLabel.frame.maxX - (expectedWidth - 10)) <= 0.5)
 
         // Row 1: 1-line 36pt row centered at midY = 18pt, 18×18pt iconView at x = 10pt, y = 9pt.
@@ -962,6 +963,8 @@ struct VerticalTabInboxSidebarTests {
         #expect(row2.trailingAccessory == .shortcut)
         #expect(!row2.shortcutLabel.isHidden)
         #expect(row2.shortcutLabel.superview === row2)
+        #expect(row2.shortcutLabel.textColor == OMGNativeTheme.resolve(for: row2).secondary)
+        #expect(row2.accessibilityHelp() == WorkspaceL10n.text("Needs attention", "等待处理"))
         #expect(badge.superview == nil)
         #expect(row2.statusView.isHidden)
         #expect(abs(row2.shortcutLabel.frame.maxX - (expectedWidth - 10)) <= 0.5)

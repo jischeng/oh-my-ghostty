@@ -265,7 +265,6 @@ private final class CommandPaletteCell: NSTableCellView {
         setAccessibilityElement(true)
         setAccessibilityRole(.cell)
         titleLabel.lineBreakMode = .byTruncatingTail
-        subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.font = .systemFont(ofSize: 11)
         subtitleLabel.textColor = .secondaryLabelColor
         shortcutLabel.font = .systemFont(ofSize: 12)
@@ -293,6 +292,8 @@ private final class CommandPaletteCell: NSTableCellView {
             font: .systemFont(ofSize: 13, weight: option.emphasis ? .medium : .regular), color: .labelColor)
         let subtitle = option.subtitle ?? option.description
         subtitleLabel.isHidden = subtitle == nil
+        // Focus options put the working directory here. Descriptions are prose.
+        subtitleLabel.lineBreakMode = option.subtitle == nil ? .byTruncatingTail : .byTruncatingMiddle
         subtitleLabel.attributedStringValue = highlighted(subtitle ?? "",
             query: option.title.matchedIndices(for: query) == nil ? query : "",
             font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
@@ -305,7 +306,7 @@ private final class CommandPaletteCell: NSTableCellView {
         icon.contentTintColor = option.emphasis ? .controlAccentColor : .secondaryLabelColor
         dot.isHidden = option.leadingColor == nil
         dot.layer?.backgroundColor = option.leadingColor.map { NSColor($0).cgColor }
-        toolTip = option.description
+        toolTip = option.description ?? option.subtitle
         setAccessibilityLabel([option.title, subtitle, option.badge].compactMap { $0 }.joined(separator: ", "))
     }
 

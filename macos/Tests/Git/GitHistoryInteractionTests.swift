@@ -15,6 +15,21 @@ struct GitHistoryInteractionTests {
         #expect(field.attributedStringValue.attribute(.attachment, at: 1, effectiveRange: nil) != nil)
     }
 
+    @Test func refNamesStayReadableAndCopyableWhenTheirEndsDiffer() throws {
+        let view = GitRefBadgesView(frame: .init(x: 0, y: 0, width: 220, height: 17))
+        let names = ["feature/compare-source-staging", "feature/compare-source-production"]
+        view.configure(names.map { .init(name: $0, kind: .localBranch) })
+        view.layoutSubtreeIfNeeded()
+        let buttons = view.subviews.compactMap { $0 as? NSButton }
+        #expect(Set(buttons.compactMap(\.toolTip)) == Set(names))
+        for button in buttons {
+            #expect(button.cell?.lineBreakMode == .byTruncatingMiddle)
+            #expect(button.accessibilityLabel() == button.toolTip)
+            let text = button.attributedTitle
+            #expect(text.attribute(.foregroundColor, at: text.length - 2, effectiveRange: nil) as? NSColor == .labelColor)
+        }
+    }
+
     @Test func historyFolderModeGroupsFilesAndOpensOriginalPath() async throws {
         let item = commit("tree")
         let file = GitDiffFile(path: "Sources/Feature/a-long-file-name-for-truncation.swift", status: "M")

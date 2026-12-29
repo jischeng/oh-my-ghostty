@@ -165,7 +165,7 @@ final class NativeInboxSectionHeaderView: NSView {
     private func applyTheme() {
         let theme = OMGNativeTheme.resolve(for: self)
         let primaryTint = isHovered ? theme.foreground : theme.secondary
-        let countTint = theme.foreground.withAlphaComponent(0.45)
+        let countTint = theme.secondary
         guard titleLabel.textColor != primaryTint || countLabel.textColor != countTint ||
               chevronLayer.contents == nil else { return }
         titleLabel.textColor = primaryTint

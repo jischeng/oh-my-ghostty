@@ -72,6 +72,21 @@ struct CommandPaletteFilterTests {
 
 @MainActor
 struct CommandPaletteNativeTests {
+    @Test func focusResultsPreservePathEndAndFullDirectory() throws {
+        let path = "/projects/" + String(repeating: "shared/", count: 10) + "staging"
+        let controller = CommandPaletteController()
+        controller.update(options: [CommandOption(title: "Focus: Shell", subtitle: path) {}]) { _ in }
+        _ = controller.view
+        let cell = try #require(controller.tableView(controller.tableView, viewFor: nil, row: 0))
+        func labels(_ view: NSView) -> [NSTextField] {
+            (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(labels)
+        }
+        let field = try #require(labels(cell).first { $0.stringValue == path })
+        #expect(field.lineBreakMode == .byTruncatingMiddle)
+        #expect(cell.toolTip == path)
+        #expect(cell.accessibilityLabel()?.contains(path) == true)
+    }
+
     @Test func filteringClampsSelectionAndNavigationWraps() {
         let controller = CommandPaletteController()
         controller.update(options: [CommandOption(title: "New Window") {}, CommandOption(title: "Quit") {}]) { _ in }

@@ -48,16 +48,17 @@ enum QuickInputHistoryLayout {
         return min(maxHeight, entriesHeight + capsuleSpacing + controlCapsuleHeight + errorHeight)
     }
 
+    private static func widthLimit(_ availableWidth: CGFloat) -> CGFloat {
+        min(maximumCapsuleWidth, max(1, availableWidth - AgentQuickInputMetrics.floatingHorizontalInset * 2))
+    }
+
     static func capsuleWidth(
         previewCount: Int,
         hasDeliveryBadge: Bool,
         availableWidth: CGFloat
     ) -> CGFloat {
         let estimated = CGFloat(previewCount) * 7.3 + 118 + (hasDeliveryBadge ? 46 : 0)
-        let maxAllowed = min(
-            maximumCapsuleWidth,
-            max(minimumCapsuleWidth, availableWidth - AgentQuickInputMetrics.floatingHorizontalInset * 2)
-        )
+        let maxAllowed = widthLimit(availableWidth)
         return min(max(estimated, minimumCapsuleWidth), maxAllowed)
     }
 
@@ -65,10 +66,7 @@ enum QuickInputHistoryLayout {
         entries: [QuickInputHistoryEntry],
         availableWidth: CGFloat
     ) -> CGFloat {
-        let maxAllowed = min(
-            maximumCapsuleWidth,
-            max(minimumCapsuleWidth, availableWidth - AgentQuickInputMetrics.floatingHorizontalInset * 2)
-        )
+        let maxAllowed = widthLimit(availableWidth)
         let baseControl = min(controlCapsuleWidth, maxAllowed)
         let entriesMax = entries.prefix(20).map { entry in
             capsuleWidth(
@@ -77,7 +75,7 @@ enum QuickInputHistoryLayout {
                 availableWidth: availableWidth
             )
         }.max() ?? minimumCapsuleWidth
-        return max(baseControl, entriesMax)
+        return min(maxAllowed, max(baseControl, entriesMax))
     }
 
     static func visibleIndexRange(
@@ -339,19 +337,22 @@ struct QuickInputHistoryView: View {
     private func startFanOutTransition(expanded: Bool) {
         settleTask?.cancel()
         settleTask = nil
-        if expanded {
+        if reduceMotion {
+            withTransaction(Transaction(animation: nil)) {
+                visualExpanded = expanded
+                isFanOutSettled = expanded
+                isLiveScrolling = false
+                if expanded { topScrolledRows = nil }
+            }
+        } else if expanded {
             withTransaction(Transaction(animation: nil)) {
                 isFanOutSettled = false
                 topScrolledRows = nil
             }
-            Task { @MainActor in
-                visualExpanded = true
-            }
-            let delay: Duration = reduceMotion
-                ? .milliseconds(30)
-                : QuickInputCapsuleStackViewport.fanOutSettleDelay
             settleTask = Task { @MainActor in
-                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+                visualExpanded = true
+                try? await Task.sleep(for: QuickInputCapsuleStackViewport.fanOutSettleDelay)
                 guard !Task.isCancelled else { return }
                 withTransaction(Transaction(animation: nil)) {
                     isFanOutSettled = true
@@ -443,20 +444,15 @@ private struct HistoryCapsuleFanOutModifier: ViewModifier {
     let reduceMotion: Bool
 
     func body(content: Content) -> some View {
-        let travel: CGFloat = distanceFromSwitch == 0
-            ? 18
-            : CGFloat(18 + min(distanceFromSwitch, 6) * 20)
+        let travel = CGFloat(8 + min(distanceFromSwitch, 5) * 4)
         content
-            .scaleEffect(visualExpanded ? 1.0 : 0.80, anchor: .bottomLeading)
-            .offset(y: visualExpanded ? 0 : travel)
+            .offset(y: visualExpanded || reduceMotion ? 0 : travel)
             .opacity(hiddenOffscreen ? 0.0 : (visualExpanded ? 1.0 : 0.0))
             .animation(animation, value: visualExpanded)
     }
 
-    private var animation: Animation {
-        if reduceMotion {
-            return .linear(duration: 0.01)
-        }
+    private var animation: Animation? {
+        guard !reduceMotion else { return nil }
         if visualExpanded {
             let delay = distanceFromSwitch == 0
                 ? 0
@@ -569,10 +565,12 @@ private struct QuickInputHistoryEntryCapsule: View {
                         .foregroundStyle(entry.deliveryState == .queued ? .primary : .secondary)
                         .fixedSize()
                 }
-                Text(compactTimestamp)
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
+                if width >= QuickInputHistoryLayout.minimumCapsuleWidth {
+                    Text(compactTimestamp)
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
             }
             .padding(.horizontal, 11)
             .frame(width: width, height: QuickInputHistoryLayout.entryCapsuleHeight)
@@ -639,7 +637,8 @@ private struct QuickInputHistoryControlCapsule: View {
             role: .elevatedCapsule(emphasized: presentation.isSearching),
             opacity: settings.quickInputOpacity
         )
-        return HStack(spacing: 6) {
+        let compact = width < QuickInputHistoryLayout.minimumCapsuleWidth
+        return HStack(spacing: compact ? 3 : 6) {
             Button {
                 if presentation.isSearching {
                     presentation.endSearch()
@@ -714,18 +713,26 @@ private struct QuickInputHistoryControlCapsule: View {
             }
 
             Button(action: cycleScope) {
-                Text("\(strings.quickInputHistoryScopeName(settings.quickInputHistoryScope)) · \(entries.count)")
-                    .font(.system(size: 11, weight: .medium))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundStyle(.secondary)
-                    .frame(minHeight: 24)
-                    .contentShape(Rectangle())
+                Group {
+                    if compact {
+                        Image(systemName: scopeSymbol)
+                            .frame(width: 24)
+                    } else {
+                        Text("\(strings.quickInputHistoryScopeName(settings.quickInputHistoryScope)) · \(entries.count)")
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(minHeight: 24)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .pointingHandCursor()
-            .help(strings.quickInputHistoryScopeLabel)
+            .help(compact ? "\(strings.quickInputHistoryScopeName(settings.quickInputHistoryScope)) · \(entries.count)"
+                          : strings.quickInputHistoryScopeLabel)
             .accessibilityLabel(strings.quickInputHistoryScopeLabel)
             .accessibilityValue("\(strings.quickInputHistoryScopeName(settings.quickInputHistoryScope)), \(entries.count)")
         }
@@ -749,6 +756,14 @@ private struct QuickInputHistoryControlCapsule: View {
         .background(FloatingAccessoryAnchor(isActive: isExpanded))
         .allowsHitTesting(isExpanded)
         .environment(\.colorScheme, colorScheme)
+    }
+
+    private var scopeSymbol: String {
+        switch settings.quickInputHistoryScope {
+        case .pane: "rectangle.split.2x1"
+        case .tab: "macwindow"
+        case .global: "square.on.square"
+        }
     }
 
     private func cycleScope() {

@@ -62,14 +62,13 @@ final class GitPopoverSegments: NSView {
                 stack.addArrangedSubview(button)
                 return button
             }
+            stack.distribution = stretchesToWidth ? .fillEqually : .fill
             for (button, width) in zip(buttons, widths) {
-                let constraint = stretchesToWidth
-                    ? button.widthAnchor.constraint(equalTo: widthAnchor,
-                                                    multiplier: 1 / CGFloat(buttons.count),
-                                                    constant: -2 / CGFloat(buttons.count))
-                    : button.widthAnchor.constraint(equalToConstant: width)
-                constraint.isActive = true
-                if !stretchesToWidth { widthConstraints.append(constraint) }
+                if !stretchesToWidth {
+                    let constraint = button.widthAnchor.constraint(equalToConstant: width)
+                    constraint.isActive = true
+                    widthConstraints.append(constraint)
+                }
                 button.heightAnchor.constraint(equalToConstant: 24).isActive = true
             }
         }
@@ -87,7 +86,9 @@ final class GitPopoverSegments: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: widths.reduce(0, +) + 2, height: 26)
+        // SwiftUI supplies the available sidebar width. An intrinsic width here
+        // lets the stack lay out at the preferred popover size outside the clip.
+        NSSize(width: stretchesToWidth ? NSView.noIntrinsicMetric : widths.reduce(0, +) + 2, height: 26)
     }
 
     override func viewDidMoveToWindow() {

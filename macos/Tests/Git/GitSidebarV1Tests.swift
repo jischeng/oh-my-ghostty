@@ -131,7 +131,23 @@ struct GitSidebarV1Tests {
         }
         for appearance in [NSAppearance.Name.darkAqua, .aqua] {
             win.appearance = NSAppearance(named: appearance)
+            // SwiftUI follows window appearance. Native actions also need the
+            // matching terminal palette, just as in a real theme switch.
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: file) }
+            let palette = appearance == .darkAqua
+                ? "background = 202126\nforeground = d9dbe3\n"
+                : "background = f8f8f8\nforeground = 202124\n"
+            try palette.write(to: file, atomically: true, encoding: .utf8)
+            let config = Ghostty.Config(at: file.path)
             try await Task.sleep(for: .milliseconds(80))
+            NotificationCenter.default.post(name: .ghosttyConfigDidChange, object: win,
+                userInfo: [Notification.Name.GhosttyConfigChangeKey: config])
+            let submit = try #require(find(NativeActionControl.self, in: host).first {
+                $0.accessibilityIdentifier() == "git.commit.staged"
+            })
+            #expect(submit.theme.foreground.isLightColor == (appearance == .darkAqua))
+            #expect(win.firstResponder === editor)
             win.displayIfNeeded()
             try capture(host, path: "/tmp/omg-git-changes-\(appearance.rawValue).png")
         }

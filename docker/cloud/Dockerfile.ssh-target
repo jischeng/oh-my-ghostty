@@ -1,0 +1,45 @@
+FROM ubuntu:24.04
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    openssh-server \
+    git \
+    bash \
+    zsh \
+    python3 \
+    procps \
+    iproute2 \
+    iputils-ping \
+    ca-certificates \
+    locales \
+    tmux \
+    curl \
+    jq \
+    vim-tiny \
+    && rm -rf /var/lib/apt/lists/* \
+    && locale-gen en_US.UTF-8 \
+    && mkdir -p /run/sshd
+
+RUN useradd -m -u 2000 -s /bin/bash omgtest && \
+    usermod -p '*' omgtest
+
+RUN cat > /etc/ssh/sshd_config.d/omg-test.conf <<'SSHEOF'
+Port 22
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+AllowUsers omgtest
+UsePAM no
+ClientAliveInterval 5
+ClientAliveCountMax 3
+AcceptEnv LANG LC_*
+SSHEOF
+
+COPY entrypoint-ssh-target.sh /usr/local/bin/entrypoint-ssh-target.sh
+RUN chmod +x /usr/local/bin/entrypoint-ssh-target.sh
+
+ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+EXPOSE 22
+ENTRYPOINT ["/usr/local/bin/entrypoint-ssh-target.sh"]

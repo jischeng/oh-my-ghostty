@@ -1,0 +1,141 @@
+FROM ubuntu:24.04
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG UID=1002
+ARG GID=1002
+ARG USERNAME=chengjisheng
+ARG NSH_VERSION=0.11.1
+ARG NSH_SHA256=2458511b198e31e2c561a5ca4ac34bc84d0f4bcf3359eff6980d3c23385087b5
+ARG ZIG_VERSION=0.17.1
+ARG ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+ARG SCCACHE_VERSION=0.23.0
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    # CI system libraries for NSH + GTK4 + WebKitGTK 6.0 + libghostty-vt
+    clang \
+    libclang-dev \
+    libgtk-4-dev \
+    libwebkitgtk-6.0-dev \
+    libgstreamer1.0-dev \
+    libgstreamer-plugins-base1.0-dev \
+    libglib2.0-bin \
+    # Core toolchain & build utilities
+    build-essential \
+    pkg-config \
+    cmake \
+    ninja-build \
+    lld \
+    libssl-dev \
+    libx11-dev \
+    libxkbcommon-dev \
+    libwayland-dev \
+    libfontconfig1-dev \
+    libfreetype-dev \
+    # Dev tools & CLI utilities
+    git \
+    curl \
+    wget \
+    xz-utils \
+    unzip \
+    ca-certificates \
+    gnupg \
+    sudo \
+    locales \
+    tzdata \
+    python3 \
+    python3-venv \
+    jq \
+    ripgrep \
+    fd-find \
+    openssh-client \
+    procps \
+    iproute2 \
+    iputils-ping \
+    netcat-openbsd \
+    file \
+    zsh \
+    tmux \
+    strace \
+    # Xvfb, GUI WM, software GL/Vulkan, interaction & screenshot tools
+    xvfb \
+    xauth \
+    dbus \
+    dbus-x11 \
+    at-spi2-core \
+    adwaita-icon-theme \
+    hicolor-icon-theme \
+    openbox \
+    wmctrl \
+    xdotool \
+    x11-utils \
+    scrot \
+    imagemagick \
+    xclip \
+    mesa-utils \
+    libgl1-mesa-dri \
+    libegl-mesa0 \
+    libgbm1 \
+    mesa-vulkan-drivers \
+    libvulkan1 \
+    libgles2 \
+    libglx-mesa0 \
+    fonts-dejavu-core \
+    fonts-liberation \
+    fonts-noto-core \
+    fonts-noto-mono \
+    fontconfig \
+    && rm -rf /var/lib/apt/lists/* \
+    && locale-gen en_US.UTF-8
+
+# Install Zig 0.17.1 (exact version from .github/workflows/ci.yml)
+RUN mkdir -p /opt/zig && \
+    curl -fsSL --retry 3 "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" -o /tmp/zig.tar.xz && \
+    echo "${ZIG_SHA256}  /tmp/zig.tar.xz" | sha256sum -c - && \
+    tar -xJf /tmp/zig.tar.xz -C /opt/zig && \
+    ln -sf "/opt/zig/zig-x86_64-linux-${ZIG_VERSION}/zig" /usr/local/bin/zig && \
+    rm -f /tmp/zig.tar.xz
+
+# Install NSH 0.11.1 (exact version from .github/workflows/ci.yml)
+RUN curl -fsSL --retry 3 "https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o /tmp/nsh.tar.gz && \
+    echo "${NSH_SHA256}  /tmp/nsh.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/nsh.tar.gz -C /opt && \
+    chmod -R a+rX /opt/nsh && \
+    rm -f /tmp/nsh.tar.gz
+
+# Install sccache for cross-worktree Rust build artifact caching
+RUN curl -fsSL --retry 3 "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/sccache-v${SCCACHE_VERSION}-x86_64-unknown-linux-musl.tar.gz" -o /tmp/sccache.tar.gz && \
+    tar -xzf /tmp/sccache.tar.gz -C /tmp && \
+    install -m 0755 "/tmp/sccache-v${SCCACHE_VERSION}-x86_64-unknown-linux-musl/sccache" /usr/local/bin/sccache && \
+    rm -rf /tmp/sccache*
+
+# Install Bun
+RUN mkdir -p /opt/bun/bin && \
+    curl -fsSL --retry 3 "https://github.com/oven-sh/bun/releases/latest/download/bun-linux-x64.zip" -o /tmp/bun.zip && \
+    unzip -q /tmp/bun.zip -d /tmp/bun-extract && \
+    install -m 0755 /tmp/bun-extract/bun-linux-x64/bun /opt/bun/bin/bun && \
+    ln -sf /opt/bun/bin/bun /usr/local/bin/bun && \
+    ln -sf /opt/bun/bin/bun /usr/local/bin/bunx && \
+    rm -rf /tmp/bun.zip /tmp/bun-extract
+
+# Install Rust stable toolchain into /opt/rust (shared read-only across users/worktrees)
+ENV RUSTUP_HOME=/opt/rust/rustup \
+    CARGO_HOME=/opt/rust/cargo-bootstrap
+RUN mkdir -p /opt/rust && \
+    curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable --component rustfmt,clippy && \
+    chmod -R a+rX /opt/rust
+
+# Create matching host UID/GID user with isolated container home under ~/omg-dev/home
+RUN groupadd -g "${GID}" "${USERNAME}" || true && \
+    useradd -m -u "${UID}" -g "${GID}" -d "/home/${USERNAME}/omg-dev/home" -s /bin/bash "${USERNAME}" && \
+    echo "${USERNAME} ALL=(ALL) NOPASSWD:ALL" > "/etc/sudoers.d/${USERNAME}" && \
+    chmod 0440 "/etc/sudoers.d/${USERNAME}"
+
+ENV LANG=en_US.UTF-8 \
+    LC_ALL=en_US.UTF-8 \
+    PATH=/opt/nsh/bin:/opt/zig/zig-x86_64-linux-0.17.1:/opt/bun/bin:/opt/rust/cargo-bootstrap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    CARGO_PROFILE_DEV_DEBUG=0 \
+    CARGO_TERM_COLOR=always
+
+WORKDIR /home/chengjisheng/omg-dev
+USER chengjisheng
+CMD ["sleep", "infinity"]

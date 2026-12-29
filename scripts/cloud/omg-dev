@@ -1,0 +1,594 @@
+#!/usr/bin/env bash
+# OMG 1.0 Cloud development, build, test, GUI, worktree, and SSH helper.
+# Works seamlessly whether invoked on the Cloud host or inside `omg-dev-ubuntu24`.
+set -euo pipefail
+
+OMG_DEV_ROOT="${OMG_DEV_ROOT:-/home/chengjisheng/omg-dev}"
+DEV_CONTAINER="${OMG_DEV_CONTAINER:-omg-dev-ubuntu24}"
+SSH_CONTAINER="${OMG_SSH_CONTAINER:-omg-ssh-target}"
+DOCKER_NET="${OMG_DOCKER_NET:-omg-dev-net}"
+DEFAULT_BUILD_JOBS="${OMG_BUILD_JOBS:-4}"
+GHOSTTY_VT_CACHE_DIR="$OMG_DEV_ROOT/cache/ghostty-vt-1.0.1"
+RUNTIME_DIR="$OMG_DEV_ROOT/runtime/session-runtime"
+
+in_container() {
+  [[ -f /.dockerenv ]]
+}
+
+die() {
+  echo "omg-dev: $*" >&2
+  exit 1
+}
+
+resolve_worktree_root() {
+  if git rev-parse --show-toplevel >/dev/null 2>&1; then
+    git rev-parse --show-toplevel
+  else
+    echo "$PWD"
+  fi
+}
+
+worktree_id() {
+  local root="$1"
+  case "$root" in
+    "$OMG_DEV_ROOT/worktrees/"*)
+      local rel="${root#"$OMG_DEV_ROOT/worktrees/"}"
+      echo "${rel%%/*}"
+      ;;
+    "$OMG_DEV_ROOT/repo"|"$OMG_DEV_ROOT/repo/"*)
+      echo "repo"
+      ;;
+    *)
+      printf "custom-%s" "$(printf "%s" "$root" | sha256sum | cut -c1-12)"
+      ;;
+  esac
+}
+
+ensure_containers_running() {
+  if in_container; then
+    return 0
+  fi
+  docker inspect -f "{{.State.Running}}" "$DEV_CONTAINER" 2>/dev/null | grep -q true || \
+    die "container $DEV_CONTAINER is not running; run: omg-dev up"
+}
+
+run_in_dev() {
+  local workdir="$1"; shift
+  if in_container; then
+    (cd "$workdir" && "$@")
+  else
+    ensure_containers_running
+    local tty_flags=()
+    if [[ -t 0 && -t 1 ]]; then
+      tty_flags=(-it)
+    elif [[ ! -t 0 ]]; then
+      tty_flags=(-i)
+    fi
+    docker exec "${tty_flags[@]}" -w "$workdir" "$DEV_CONTAINER" "$@"
+  fi
+}
+
+setup_build_env_script() {
+  local wt_root="$1"
+  local wt_name
+  wt_name="$(worktree_id "$wt_root")"
+  local target_dir="$OMG_DEV_ROOT/targets/$wt_name"
+  cat <<ENVEOF
+set -euo pipefail
+mkdir -p "$target_dir" "$OMG_DEV_ROOT/cache/cargo" "$OMG_DEV_ROOT/cache/sccache" "$OMG_DEV_ROOT/cache/zig" "$OMG_DEV_ROOT/cache/bun" "$OMG_DEV_ROOT/cache/xdg"
+export HOME="$OMG_DEV_ROOT/home"
+export SHELL="/usr/bin/zsh"
+export TERM="\${TERM:-xterm-256color}"
+[[ "\$TERM" == "dumb" ]] && export TERM="xterm-256color"
+export CARGO_HOME="$OMG_DEV_ROOT/cache/cargo"
+export CARGO_TARGET_DIR="$target_dir"
+export CARGO_BUILD_JOBS="${OMG_BUILD_JOBS:-$DEFAULT_BUILD_JOBS}"
+export CARGO_PROFILE_DEV_DEBUG="\${CARGO_PROFILE_DEV_DEBUG:-0}"
+export CARGO_INCREMENTAL="\${CARGO_INCREMENTAL:-0}"
+export CARGO_TERM_COLOR="\${CARGO_TERM_COLOR:-always}"
+export SCCACHE_DIR="$OMG_DEV_ROOT/cache/sccache"
+export SCCACHE_CACHE_SIZE="\${SCCACHE_CACHE_SIZE:-20G}"
+export ZIG_GLOBAL_CACHE_DIR="$OMG_DEV_ROOT/cache/zig"
+export BUN_INSTALL_CACHE_DIR="$OMG_DEV_ROOT/cache/bun"
+export XDG_CACHE_HOME="$OMG_DEV_ROOT/cache/xdg"
+export OMG_RUNTIME_DIR="$RUNTIME_DIR"
+export OMG_TEST_OMGD="$RUNTIME_DIR/omgd"
+if [[ -z "\${OMG_NO_SCCACHE:-}" ]] && command -v sccache >/dev/null 2>&1; then
+  export RUSTC_WRAPPER="sccache"
+  sccache --show-stats >/dev/null 2>&1 || sccache --start-server >/dev/null 2>&1 || true
+fi
+if [[ -z "\${GHOSTTY_VT_LIB_DIR:-}" && -z "\${GHOSTTY_VT_FROM_SOURCE:-}" && -f "$GHOSTTY_VT_CACHE_DIR/libghostty-vt.a" ]]; then
+  if grep -q 'version = "0.9.0+ghostty-vt.1.0.1"' "$wt_root/crates/nex-core/Cargo.lock" 2>/dev/null; then
+    export GHOSTTY_VT_LIB_DIR="$GHOSTTY_VT_CACHE_DIR"
+  fi
+fi
+ENVEOF
+}
+
+run_dev_bash() {
+  local wt_root="$1"
+  local body="$2"
+  local full_script
+  full_script="$(setup_build_env_script "$wt_root")"$'\n'"$body"
+  if in_container; then
+    (cd "$wt_root" && bash -lc "$full_script")
+  else
+    ensure_containers_running
+    docker exec -w "$wt_root" "$DEV_CONTAINER" bash -lc "$full_script"
+  fi
+}
+
+cmd_up() {
+  in_container && die "run omg-dev up from the Cloud host"
+  docker network inspect "$DOCKER_NET" >/dev/null 2>&1 || docker network create "$DOCKER_NET" >/dev/null
+
+  if ! docker inspect "$SSH_CONTAINER" >/dev/null 2>&1; then
+    docker run -d \
+      --name "$SSH_CONTAINER" \
+      --hostname "$SSH_CONTAINER" \
+      --restart unless-stopped \
+      --network "$DOCKER_NET" \
+      -p 127.0.0.1:22220:22 \
+      --cpus=2 \
+      --memory=2g \
+      --pids-limit=512 \
+      -v "$OMG_DEV_ROOT/ssh-test/id_ed25519.pub:/omg-ssh-init/id_ed25519.pub:ro" \
+      -v "$RUNTIME_DIR:/omg-runtime:ro" \
+      omg-ssh-target:latest >/dev/null
+  else
+    docker start "$SSH_CONTAINER" >/dev/null
+  fi
+
+  if ! docker inspect "$DEV_CONTAINER" >/dev/null 2>&1; then
+    docker run -d \
+      --name "$DEV_CONTAINER" \
+      --hostname "$DEV_CONTAINER" \
+      --restart unless-stopped \
+      --network "$DOCKER_NET" \
+      --init \
+      --cpus=20 \
+      --memory=28g \
+      --memory-swap=30g \
+      --shm-size=2g \
+      --pids-limit=8192 \
+      -u "$(id -u):$(id -g)" \
+      -v "$OMG_DEV_ROOT:$OMG_DEV_ROOT" \
+      -w "$OMG_DEV_ROOT" \
+      -e "HOME=$OMG_DEV_ROOT/home" \
+      -e "USER=$(whoami)" \
+      -e "SHELL=/usr/bin/zsh" \
+      -e "CARGO_HOME=$OMG_DEV_ROOT/cache/cargo" \
+      -e "SCCACHE_DIR=$OMG_DEV_ROOT/cache/sccache" \
+      -e "SCCACHE_CACHE_SIZE=20G" \
+      -e "ZIG_GLOBAL_CACHE_DIR=$OMG_DEV_ROOT/cache/zig" \
+      -e "BUN_INSTALL_CACHE_DIR=$OMG_DEV_ROOT/cache/bun" \
+      -e "XDG_CACHE_HOME=$OMG_DEV_ROOT/cache/xdg" \
+      -e "OMG_RUNTIME_DIR=$RUNTIME_DIR" \
+      -e "OMG_TEST_OMGD=$RUNTIME_DIR/omgd" \
+      -e "CARGO_PROFILE_DEV_DEBUG=0" \
+      -e "CARGO_TERM_COLOR=always" \
+      omg-dev-ubuntu24:latest >/dev/null
+  else
+    docker start "$DEV_CONTAINER" >/dev/null
+  fi
+
+  docker exec "$DEV_CONTAINER" bash -lc "fc-cache -f >/dev/null 2>&1 || true"
+  cmd_status
+}
+
+cmd_down() {
+  in_container && die "run omg-dev down from the Cloud host"
+  docker stop "$DEV_CONTAINER" "$SSH_CONTAINER" 2>/dev/null || true
+  echo "Stopped OMG Cloud dev containers."
+}
+
+cmd_status() {
+  echo "=== OMG 1.0 Cloud Dev Root ==="
+  echo "ROOT: $OMG_DEV_ROOT"
+  local wt_root
+  wt_root="$(resolve_worktree_root)"
+  echo "CURRENT WORKTREE: $wt_root (target: $OMG_DEV_ROOT/targets/$(worktree_id "$wt_root"))"
+  if ! in_container; then
+    echo "=== Containers ==="
+    docker ps -a --filter "name=^/(${DEV_CONTAINER}|${SSH_CONTAINER})$" --format "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"
+  fi
+  echo "=== Worktrees ==="
+  git -C "$OMG_DEV_ROOT/repo" worktree list
+  echo "=== Prebuilt libghostty-vt Cache ==="
+  ls -lh "$GHOSTTY_VT_CACHE_DIR/libghostty-vt.a" 2>/dev/null || echo "(not staged)"
+  echo "=== Staged Linux omgd Runtime ==="
+  echo "revision: $(cat "$RUNTIME_DIR/revision" 2>/dev/null || echo missing)"
+}
+
+cmd_shell() {
+  local wt_root
+  wt_root="$(resolve_worktree_root)"
+  local wt_name
+  wt_name="$(worktree_id "$wt_root")"
+  if in_container; then
+    exec bash -l
+  fi
+  ensure_containers_running
+  docker exec -it -w "$wt_root" \
+    -e "CARGO_TARGET_DIR=$OMG_DEV_ROOT/targets/$wt_name" \
+    -e "GHOSTTY_VT_LIB_DIR=$GHOSTTY_VT_CACHE_DIR" \
+    -e "RUSTC_WRAPPER=sccache" \
+    -e "CARGO_BUILD_JOBS=${OMG_BUILD_JOBS:-$DEFAULT_BUILD_JOBS}" \
+    -e "SHELL=/usr/bin/zsh" \
+    "$DEV_CONTAINER" bash -l
+}
+
+cmd_exec() {
+  [[ $# -ge 1 ]] || die "usage: omg-dev exec <command...>"
+  local wt_root
+  wt_root="$(resolve_worktree_root)"
+  local quoted=""
+  local arg
+  for arg in "$@"; do
+    quoted+=" $(printf '%q' "$arg")"
+  done
+  run_dev_bash "$wt_root" "exec$quoted"
+}
+
+cmd_check() {
+  local wt_root
+  wt_root="$(resolve_worktree_root)"
+  local extra=""
+  local arg
+  for arg in "$@"; do
+    extra+=" $(printf '%q' "$arg")"
+  done
+  run_dev_bash "$wt_root" "nsh check$extra"
+}
+
+cmd_build() {
+  local wt_root
+  wt_root="$(resolve_worktree_root)"
+  local mode="${1:-debug}"
+  if [[ "$mode" == "release" || "$mode" == "--release" ]]; then
+    run_dev_bash "$wt_root" 'cargo build --release --manifest-path crates/nexd/Cargo.toml && nsh build --release'
+  else
+    run_dev_bash "$wt_root" 'cargo build --manifest-path crates/nexd/Cargo.toml && nsh check'
+  fi
+}
+
+cmd_test_rust() {
+  local wt_root
+  wt_root="$(resolve_worktree_root)"
+  local target="${1:-all}"
+  shift || true
+  local extra=""
+  local arg
+  for arg in "$@"; do
+    extra+=" $(printf '%q' "$arg")"
+  done
+  case "$target" in
+    all)
+      run_dev_bash "$wt_root" "
+        cargo test --manifest-path crates/nex-core/Cargo.toml$extra
+        cargo test --lib --manifest-path ext/nex-native/Cargo.toml$extra
+        cargo test --manifest-path crates/nexd/Cargo.toml$extra
+      "
+      ;;
+    nex-core)
+      run_dev_bash "$wt_root" "cargo test --manifest-path crates/nex-core/Cargo.toml$extra"
+      ;;
+    nex-native)
+      run_dev_bash "$wt_root" "cargo test --lib --manifest-path ext/nex-native/Cargo.toml$extra"
+      ;;
+    nexd)
+      run_dev_bash "$wt_root" "cargo test --manifest-path crates/nexd/Cargo.toml$extra"
+      ;;
+    omg-ssh)
+      run_dev_bash "$wt_root" "
+        cargo build --manifest-path crates/nexd/Cargo.toml
+        bin=\$(cargo test --no-run --message-format=json --manifest-path crates/nexd/Cargo.toml --test omg_ssh | jq -r 'select(.target.name == \"omg_ssh\" and .executable != null) | .executable' | tail -n 1)
+        [[ -n \"\$bin\" && -x \"\$bin\" ]] || { echo \"omg_ssh test binary not found\" >&2; exit 1; }
+        env -u LD_LIBRARY_PATH OMG_TEST_OMGD=\"$RUNTIME_DIR/omgd\" \"\$bin\" --ignored$extra
+      "
+      ;;
+    *)
+      die "unknown Rust test target: $target (expected: all | nex-core | nex-native | nexd | omg-ssh)"
+      ;;
+  esac
+}
+
+cmd_test_headless() {
+  local wt_root
+  wt_root="$(resolve_worktree_root)"
+  if [[ $# -gt 0 ]]; then
+    local files_q=""
+    local f
+    for f in "$@"; do
+      files_q+=" $(printf '%q' "$f")"
+    done
+    run_dev_bash "$wt_root" "
+      for f in$files_q; do
+        config=\"\$(mktemp -d)\"
+        nex_home=\"\$(mktemp -d)\"
+        if [[ \"\$f\" == *\"plugins.test.tsx\" ]]; then
+          cp -R tests/fixtures/plugins-config/omg-nex-dev \"\$config/\"
+        fi
+        XDG_CONFIG_HOME=\"\$config\" NEX_HOME=\"\$nex_home\" NEX_NO_DAEMON=1 nsh test \"\$f\"
+        rm -rf \"\$config\" \"\$nex_home\"
+      done
+    "
+  else
+    run_dev_bash "$wt_root" '
+      pass=0; fail=0; failed=""
+      for f in App.test.tsx tests/*.test.ts tests/*.test.tsx; do
+        [ -e "$f" ] || continue
+        case "$f" in
+          tests/divider.test.tsx|tests/float-input.test.tsx|tests/hover.test.tsx|tests/split-hovered.test.tsx|tests/tint.test.tsx|tests/visual.test.tsx)
+            continue ;;
+        esac
+        echo "=== HEADLESS: $f ==="
+        config="$(mktemp -d)"
+        nex_home="$(mktemp -d)"
+        if [[ "$f" == "tests/plugins.test.tsx" ]]; then
+          cp -R tests/fixtures/plugins-config/omg-nex-dev "$config/"
+        fi
+        if XDG_CONFIG_HOME="$config" NEX_HOME="$nex_home" NEX_NO_DAEMON=1 nsh test "$f"; then
+          pass=$((pass + 1))
+        else
+          fail=$((fail + 1))
+          failed="$failed $f"
+        fi
+        rm -rf "$config" "$nex_home"
+      done
+      echo "=== HEADLESS SUMMARY: pass=$pass fail=$fail total=$((pass + fail)) ==="
+      if [[ "$fail" -ne 0 ]]; then
+        echo "FAILED:$failed" >&2
+        exit 1
+      fi
+    '
+  fi
+}
+
+cmd_test_gui() {
+  local wt_root
+  wt_root="$(resolve_worktree_root)"
+  local files=("$@")
+  if [[ ${#files[@]} -eq 0 ]]; then
+    files=(tests/hover.test.tsx tests/split-hovered.test.tsx)
+  fi
+  local files_q=""
+  local f
+  for f in "${files[@]}"; do
+    files_q+=" $(printf '%q' "$f")"
+  done
+  run_dev_bash "$wt_root" "
+    export LIBGL_ALWAYS_SOFTWARE=1
+    export GSK_RENDERER=cairo
+    for f in$files_q; do
+      echo \"=== LINUX GUI (Xvfb): \$f ===\"
+      config=\"\$(mktemp -d)\"
+      nex_home=\"\$(mktemp -d)\"
+      XDG_CONFIG_HOME=\"\$config\" NEX_HOME=\"\$nex_home\" NEX_NO_DAEMON=1 nsh test \"\$f\" --target linux --headless
+      rm -rf \"\$config\" \"\$nex_home\"
+    done
+  "
+}
+
+cmd_gui_smoke() {
+  local wt_root
+  wt_root="$(resolve_worktree_root)"
+  local wt_name
+  wt_name="$(worktree_id "$wt_root")"
+  local out_dir="${1:-$OMG_DEV_ROOT/artifacts/screenshots/$wt_name}"
+  run_dev_bash "$wt_root" "
+    export LIBGL_ALWAYS_SOFTWARE=1
+    export GSK_RENDERER=cairo
+    rm -rf .nsh/gui-smoke
+    mkdir -p .nsh/gui-smoke \"$out_dir\"
+    config=\"\$(mktemp -d)\"
+    nex_home=\"\$(mktemp -d)\"
+    XDG_CONFIG_HOME=\"\$config\" NEX_HOME=\"\$nex_home\" NEX_NO_DAEMON=1 nsh test scripts/cloud/gui-smoke.test.tsx --target linux --headless
+    rm -rf \"\$config\" \"\$nex_home\"
+    cp -f .nsh/gui-smoke/*.png \"$out_dir/\"
+    echo \"Saved screenshots to $out_dir:\"
+    ls -lh \"$out_dir\"/*.png
+  "
+}
+
+cmd_ssh_test() {
+  local wt_root
+  wt_root="$(resolve_worktree_root)"
+  local ssh_flags=(-o BatchMode=yes)
+  [[ -t 0 ]] || ssh_flags=(-n -o BatchMode=yes)
+  if [[ $# -eq 0 ]]; then
+    if in_container; then
+      ssh "${ssh_flags[@]}" omg-ssh-test "hostname && whoami && pwd && git -C ~/repos/demo-repo status -sb"
+    else
+      ensure_containers_running
+      docker exec -w "$wt_root" "$DEV_CONTAINER" ssh "${ssh_flags[@]}" omg-ssh-test "hostname && whoami && pwd && git -C ~/repos/demo-repo status -sb"
+    fi
+  else
+    run_in_dev "$wt_root" ssh "${ssh_flags[@]}" omg-ssh-test "$@"
+  fi
+}
+
+cmd_ssh_omgd_e2e() {
+  local wt_root
+  wt_root="$(resolve_worktree_root)"
+  local wt_name
+  wt_name="$(worktree_id "$wt_root")"
+  local nexd_bin="$OMG_DEV_ROOT/targets/$wt_name/debug/nexd"
+  run_dev_bash "$wt_root" "
+    if [[ ! -x \"$nexd_bin\" ]]; then
+      cargo build --manifest-path crates/nexd/Cargo.toml
+    fi
+    env -u LD_LIBRARY_PATH python3 scripts/cloud/omgd-ssh-e2e.py \"$nexd_bin\" omg-ssh-test
+  "
+}
+
+cmd_ssh_cut() {
+  in_container && die "run omg-dev ssh-cut from the Cloud host"
+  local secs="${1:-3}"
+  echo "Disconnecting $SSH_CONTAINER from $DOCKER_NET for ${secs}s..."
+  docker network disconnect "$DOCKER_NET" "$SSH_CONTAINER"
+  sleep "$secs"
+  docker network connect "$DOCKER_NET" "$SSH_CONTAINER"
+  echo "Reconnected $SSH_CONTAINER to $DOCKER_NET."
+}
+
+cmd_verify() {
+  cmd_check
+  cmd_test_rust all
+  cmd_test_rust omg-ssh
+  cmd_test_headless
+}
+
+cmd_wt() {
+  local sub="${1:-list}"
+  shift || true
+  case "$sub" in
+    list)
+      git -C "$OMG_DEV_ROOT/repo" worktree list
+      ;;
+    start)
+      local slot="${1:-}"
+      local branch="${2:-}"
+      local base="${3:-origin/nex/main}"
+      [[ -n "$slot" && -n "$branch" ]] || die "usage: omg-dev wt start <slot> <branch> [base]"
+      local dir="$OMG_DEV_ROOT/worktrees/$slot"
+      [[ -d "$dir" ]] || die "worktree slot not found: $dir (use omg-dev wt create)"
+      git -C "$dir" fetch --no-tags origin
+      if git -C "$dir" show-ref --verify --quiet "refs/heads/$branch"; then
+        git -C "$dir" switch "$branch"
+      else
+        git -C "$dir" switch -c "$branch" "$base"
+      fi
+      mkdir -p "$OMG_DEV_ROOT/targets/$slot"
+      echo "Worktree $dir ready on branch $branch (target: $OMG_DEV_ROOT/targets/$slot)"
+      ;;
+    create)
+      local name="${1:-}"
+      local branch="${2:-}"
+      local base="${3:-origin/nex/main}"
+      [[ -n "$name" && -n "$branch" ]] || die "usage: omg-dev wt create <name> <branch> [base]"
+      local dir="$OMG_DEV_ROOT/worktrees/$name"
+      [[ ! -e "$dir" ]] || die "worktree path already exists: $dir"
+      git -C "$OMG_DEV_ROOT/repo" fetch --no-tags origin
+      if git -C "$OMG_DEV_ROOT/repo" show-ref --verify --quiet "refs/heads/$branch"; then
+        git -C "$OMG_DEV_ROOT/repo" worktree add "$dir" "$branch"
+      else
+        git -C "$OMG_DEV_ROOT/repo" worktree add -b "$branch" "$dir" "$base"
+      fi
+      mkdir -p "$OMG_DEV_ROOT/targets/$name"
+      echo "Created worktree $dir on branch $branch (target: $OMG_DEV_ROOT/targets/$name)"
+      ;;
+    clean)
+      local slot="${1:-}"
+      [[ -n "$slot" ]] || die "usage: omg-dev wt clean <slot>"
+      rm -rf "$OMG_DEV_ROOT/targets/$slot" "$OMG_DEV_ROOT/worktrees/$slot/.nsh"
+      mkdir -p "$OMG_DEV_ROOT/targets/$slot"
+      echo "Cleaned target and .nsh cache for worktree $slot."
+      ;;
+    remove)
+      local name="${1:-}"
+      [[ -n "$name" ]] || die "usage: omg-dev wt remove <name>"
+      case "$name" in
+        cloud-dev|repo) die "refusing to remove core worktree $name" ;;
+      esac
+      git -C "$OMG_DEV_ROOT/repo" worktree remove "$OMG_DEV_ROOT/worktrees/$name"
+      rm -rf "$OMG_DEV_ROOT/targets/$name"
+      echo "Removed worktree $name and its target directory."
+      ;;
+    *)
+      die "unknown wt action: $sub (expected: list | start | create | clean | remove)"
+      ;;
+  esac
+}
+
+cmd_cache_stats() {
+  echo "=== Disk usage ==="
+  du -sh "$OMG_DEV_ROOT/cache"/* "$OMG_DEV_ROOT/targets"/* 2>/dev/null || true
+  echo "=== sccache stats ==="
+  if in_container; then
+    sccache --show-stats 2>/dev/null || echo "(sccache not running)"
+  else
+    docker exec -w "$OMG_DEV_ROOT" "$DEV_CONTAINER" sccache --show-stats 2>/dev/null || echo "(sccache not running)"
+  fi
+}
+
+cmd_rebuild_ghostty_vt() {
+  local wt_root
+  wt_root="$(resolve_worktree_root)"
+  run_dev_bash "$wt_root" "
+    unset GHOSTTY_VT_LIB_DIR
+    export GHOSTTY_VT_FROM_SOURCE=1
+    cargo build --manifest-path crates/nex-core/Cargo.toml
+    lib=\$(find \"\$CARGO_TARGET_DIR/debug/build/ghostty-vt-sys\" -path \"*/zig-out/lib/libghostty-vt.a\" | head -n 1)
+    [[ -f \"\$lib\" ]] || { echo \"libghostty-vt.a not found\" >&2; exit 1; }
+    mkdir -p \"$GHOSTTY_VT_CACHE_DIR\"
+    cp -f \"\$lib\" \"$GHOSTTY_VT_CACHE_DIR/libghostty-vt.a\"
+    ls -lh \"$GHOSTTY_VT_CACHE_DIR/libghostty-vt.a\"
+  "
+}
+
+usage() {
+  cat <<USAGE
+OMG 1.0 Cloud Development CLI (root: $OMG_DEV_ROOT)
+
+Usage: omg-dev <command> [args...]
+
+Environment:
+  status                        Show containers, worktrees, caches, and runtime
+  up / down                     Start or stop OMG Cloud dev + SSH target containers
+  shell                         Interactive bash shell inside $DEV_CONTAINER at current worktree
+  exec <cmd...>                 Run a command inside $DEV_CONTAINER with worktree build env
+
+Build & Verification (isolated target per worktree, shared Cargo/sccache/libghostty-vt caches):
+  check [args...]               Run 'nsh check' (Rust + TypeScript 7)
+  build [debug|release]         Build 'nexd' and check/build NSH app
+  test-rust [target]            Run Rust tests: all | nex-core | nex-native | nexd | omg-ssh
+  test-headless [file...]       Run isolated headless NSH tests (all 42 CI suites or selected files)
+  test-gui [file...]            Run Linux GTK4 GUI tests under Xvfb ('--target linux --headless')
+  gui-smoke [out-dir]           Run Linux GTK4 interactive smoke + capture 4 PNG screenshots
+  verify                        Run check + test-rust all + test-rust omg-ssh + test-headless
+
+Worktrees (5+ parallel agents):
+  wt list                       List all worktrees
+  wt start <slot> <branch>      Switch/create topic branch in agent-1..5 from origin/nex/main
+  wt create <name> <branch>     Add a new worktree beyond agent-1..5
+  wt clean <slot>               Clean one worktree target & .nsh cache
+  wt remove <name>              Remove an extra worktree and its target
+
+Isolated SSH & omgd Testing:
+  ssh-test [cmd...]             Run SSH command against isolated 'omg-ssh-target' container
+  ssh-omgd-e2e                  Run real end-to-end 'nexd omg-ssh omg-ssh-test' PTY test
+  ssh-cut [seconds]             Disconnect/reconnect 'omg-ssh-target' network for fault testing
+
+Cache:
+  cache-stats                   Show cache/target sizes and sccache hit rate
+  rebuild-ghostty-vt            Rebuild shared libghostty-vt.a cache from Zig source
+
+Env overrides: OMG_BUILD_JOBS=4 (default per agent), OMG_NO_SCCACHE=1, GHOSTTY_VT_FROM_SOURCE=1
+USAGE
+}
+
+cmd="${1:-help}"
+shift || true
+case "$cmd" in
+  status) cmd_status "$@" ;;
+  up) cmd_up "$@" ;;
+  down) cmd_down "$@" ;;
+  shell) cmd_shell "$@" ;;
+  exec) cmd_exec "$@" ;;
+  check) cmd_check "$@" ;;
+  build) cmd_build "$@" ;;
+  test-rust) cmd_test_rust "$@" ;;
+  test-headless) cmd_test_headless "$@" ;;
+  test-gui) cmd_test_gui "$@" ;;
+  gui-smoke) cmd_gui_smoke "$@" ;;
+  verify) cmd_verify "$@" ;;
+  wt) cmd_wt "$@" ;;
+  ssh-test) cmd_ssh_test "$@" ;;
+  ssh-omgd-e2e) cmd_ssh_omgd_e2e "$@" ;;
+  ssh-cut) cmd_ssh_cut "$@" ;;
+  cache-stats) cmd_cache_stats "$@" ;;
+  rebuild-ghostty-vt) cmd_rebuild_ghostty_vt "$@" ;;
+  -h|--help|help) usage ;;
+  *) die "unknown command: $cmd (try: omg-dev help)" ;;
+esac

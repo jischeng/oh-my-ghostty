@@ -9,7 +9,7 @@
 
 import { expect, open, test, type App } from "nsh/test";
 
-const OUT = ".nsh/code-viewer-gui";
+const OUT = ".nsh";
 
 function assertPng(bytes: Uint8Array, label: string) {
   expect(bytes.length).toBeGreaterThan(1024);
@@ -42,7 +42,7 @@ async function ensureControlsVisible(app: App) {
   }
 }
 
-test("Linux GTK4 GUI: CodeViewer & DiffViewer interactions, Dark/Light themes, resize, 10k/100k perf, and 8 screenshots", async () => {
+test("Native GUI: CodeViewer & DiffViewer interactions, Dark/Light themes, resize, 10k/100k perf and screenshots", async () => {
   const app = await open("../code-viewer.harness.tsx", {
     width: 1280,
     height: 820,
@@ -71,7 +71,7 @@ test("Linux GTK4 GUI: CodeViewer & DiffViewer interactions, Dark/Light themes, r
     await app.waitFor("id:viewer-find-input", { timeout: 5000 });
     await app.type("id:viewer-find-input", "sessionBridge");
     await app.waitUntil(
-      () => (app.texts("id:viewer-find-count")[0] ?? "").includes("/"),
+      () => /(\/\d+|\d+ matches?)/.test(app.texts("id:viewer-find-count")[0] ?? ""),
       { timeout: 5000 },
     );
     const firstMatchLabel = app.texts("id:viewer-find-count")[0] ?? "";
@@ -105,7 +105,7 @@ test("Linux GTK4 GUI: CodeViewer & DiffViewer interactions, Dark/Light themes, r
     await app.keyboard.press("mod+f");
     await app.waitFor("id:viewer-find-input", { timeout: 5000 });
     await app.waitUntil(
-      () => (app.texts("id:viewer-find-count")[0] ?? "").includes("/"),
+      () => /(\/\d+|\d+ matches?)/.test(app.texts("id:viewer-find-count")[0] ?? ""),
       { timeout: 5000 },
     );
     await app.press("id:viewer-find-next");
@@ -214,7 +214,7 @@ test("Linux GTK4 GUI: CodeViewer & DiffViewer interactions, Dark/Light themes, r
     await app.waitFor("id:viewer-find-input", { timeout: 5000 });
     await app.type("id:viewer-find-input", "formatRemoteError");
     await app.waitUntil(
-      () => (app.texts("id:viewer-find-count")[0] ?? "").includes("/"),
+      () => /(\/\d+|\d+ matches?)/.test(app.texts("id:viewer-find-count")[0] ?? ""),
       { timeout: 5000 },
     );
     await app.keyboard.press("escape");
@@ -242,15 +242,30 @@ test("Linux GTK4 GUI: CodeViewer & DiffViewer interactions, Dark/Light themes, r
     await app.press("id:harness-theme-dark");
     await app.wait(200);
     await app.setViewport(720, 820);
-    await app.waitFor("id:diff-viewer-narrow-badge", { timeout: 5000 });
+    await app.waitUntil(() => app.texts("id:diff-viewer-status-layout").join("") === "Unified (Auto)", { timeout: 5000 });
+    expect(app.accessibility("id:diff-viewer-layout-auto")?.selected).toBe(true);
     await app.wait(300);
     const narrowLayout = app.layout("id:diff-viewer");
     expect(narrowLayout).not.toBeNull();
     expect(narrowLayout!.width).toBeLessThanOrEqual(730);
     await captureCleanShot(app, "diff-unified-narrow.png");
 
+    // The stacked toolbar also needs to fit when a sidebar narrows the editor.
+    await app.press("id:harness-hide-controls");
+    await app.setViewport(520, 520);
+    await app.waitFor("id:diff-viewer-wrap-btn");
+    await app.press("id:diff-viewer-find-btn");
+    await app.waitFor("id:viewer-find-input");
+    for (const id of ["diff-viewer-title", "diff-viewer-layout-auto", "diff-viewer-inline-btn", "diff-viewer-wrap-btn",
+      "diff-viewer-next-hunk-btn", "diff-viewer-close-btn", "viewer-find-input", "viewer-find-close"]) {
+      expect(app.layout("id:" + id)?.clipped).toBe(false);
+    }
+    await captureCleanShot(app, "diff-compact-find.png", false);
+    await app.keyboard.press("escape");
+
     // Resize back to 1280x820 for Special States screenshot
     await app.setViewport(1280, 820);
+    await ensureControlsVisible(app);
     await app.wait(300);
 
     // -----------------------------------------------------------------------

@@ -211,7 +211,8 @@ function FilesHarness() {
   const listenerSnapshot = signal("0/0/0");
   const externalValue = signal("");
 
-  let dirDelayMs = 0;
+  let resumeListing: (() => void) | undefined;
+  const listingPending = signal(false);
 
   const adapter = createMockFilesHostAdapter({
     initialTarget: LOCAL_TARGET,
@@ -220,8 +221,12 @@ function FilesHarness() {
       // Identify script type: LIST_DIR vs GIT_STATUS vs SHALLOW_LOCATE
       if (script.includes("OMG_FILES_V1")) {
         const dirPath = argv[4] ?? "";
-        if (dirDelayMs > 0 && dirPath.endsWith("/src")) {
-          await new Promise((r) => setTimeout(r, dirDelayMs));
+        if (slowExpand() && dirPath.endsWith("/src")) {
+          await new Promise<void>(resolve => {
+            resumeListing = resolve;
+            listingPending.set(true);
+          });
+          listingPending.set(false);
         }
         if (target.location !== "Local") {
           const entries = REMOTE_DIRS[dirPath];
@@ -432,10 +437,13 @@ function FilesHarness() {
             onPress={() => {
               const next = !slowExpand();
               slowExpand.set(next);
-              dirDelayMs = next ? 120 : 0;
+              if (!next) {
+                resumeListing?.();
+                resumeListing = undefined;
+              }
             }}
           >
-            SlowExpand
+            {listingPending() ? "Listing paused" : "SlowExpand"}
           </Text>
           <Text
             testID="btn-toggle-mount"

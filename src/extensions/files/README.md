@@ -1,6 +1,6 @@
 # OMG 1.0 Files Inspector (`src/extensions/files`)
 
-Standalone, read-only NSH + TSX file browser extension for OMG 1.0 that follows the focused terminal pane's verified working directory across both **local** and **managed OMG SSH** sessions — without spawning SSH directly, falling back to local files on remote failure, or touching shared Nex host modules.
+The built-in **Files** tab follows the focused terminal pane’s verified working directory on local and managed OMG SSH sessions. Open it with **⌘⌥F** on macOS or **Ctrl+Alt+F** elsewhere. The View menu and command palette also offer **Toggle Files Inspector**. Enable or disable it under **Settings → Plugins → Built-in**.
 
 ## Architecture
 
@@ -48,6 +48,7 @@ src/extensions/files/
 | `onInsertPath` | `(target: PaneTarget, path: string) => void \| Promise<void>` | `adapter.onInsertPath` | Called by **Insert Path into Terminal**. Receives the raw absolute path on `target`'s host; the default Nex adapter shell-quotes it safely via `shellQuotePath` and pastes without Enter. |
 | `adapter` | `FilesHostAdapter` | `createNexFilesHostAdapter(...)` | Injectable host adapter providing target tracking, `runPaneCommand`, clipboard write, and pane events. |
 | `controller` | `FilesController` | owned internally | Optional pre-created controller (caller retains disposal ownership if supplied). |
+| `onFocusChange` | `(focused: boolean) => void` | — | Notifies the host when the tree or filter takes or releases keyboard focus. |
 | `onClose` | `() => void` | `adapter.onClose` | Called when the header Close button is pressed. When both `onClose` and `adapter.onClose` are omitted, the Close button is hidden. |
 | `initialShowHidden` | `boolean` | `false` | Initial visibility of dotfiles. |
 | `width` | `number` | measured via `onLayout` | Explicit width override for responsive testing or fixed-width containers. |
@@ -70,59 +71,13 @@ All keyboard bindings are strictly scoped to when the Files Inspector panel (or 
 | `Up` / `Down` / `Enter` | Context menu | Navigate and execute context menu action |
 | `Escape` | Any | Close context menu → clear search filter → release focus from panel |
 
-## Host Integration Guide
+## Host integration
 
-This extension is designed to plug directly into OMG's `alpha2` built-in extension registry (`src/extensions/builtins.tsx`) and read-only overlay editor (`src/extensions/editor.tsx`) without modifying any file inside `src/extensions/files/`.
+The [built-in registry](../builtins.tsx) mounts [the Files adapter](../../inspector/files.tsx) only while Files is visible. The shared Inspector owns its close button. A file opens in [CodeViewer](../code-viewer/README.md) using the exact target from the listing. Losing that target closes the preview. Escape closes Find or Go to Line before closing the preview.
 
-### 1. Registering in `src/extensions/builtins.tsx`
+The tree and filter report keyboard ownership to the workspace. Pointer actions such as Refresh and Show Hidden Files preserve typing in Quick Input. A focused search retains its width while the result count changes.
 
-```tsx
-import { FilesInspector, type PaneTarget } from "./files";
-import { openEditor } from "./editor";
-import { setInspectorVisible, toggleInspector } from "../inspector/state";
-
-function openFileInEditor(target: PaneTarget, absPath: string) {
-  const filename = absPath.slice(absPath.lastIndexOf("/") + 1) || absPath;
-  openEditor(filename, () => (
-    // Render host's read-only file viewer bound to `(target, absPath)`.
-    // Never read local disk directly when `target.location !== "Local"`.
-    <ReadOnlyFileViewer target={target} path={absPath} />
-  ));
-}
-
-// Add to `builtins: BuiltIn[]` in `src/extensions/builtins.tsx`:
-const filesBuiltIn: BuiltIn = {
-  id: "files",
-  title: "Files Inspector",
-  setting: "filesInspectorEnabled",
-  description: "Browse local and remote SSH directories beside the focused terminal.",
-  inspector: {
-    label: "Files",
-    icon: "folder",
-    command: "view.toggleFiles",
-    render: () => (
-      <FilesInspector
-        onOpenFile={(target, path) => openFileInEditor(target, path)}
-        onClose={() => setInspectorVisible(false)}
-      />
-    ),
-  },
-  commands: [
-    {
-      id: "view.toggleFiles",
-      title: "Toggle Files Inspector",
-      group: "View",
-      mac: ["cmd+alt+f"],
-      other: ["ctrl+alt+f"],
-      palette: true,
-      keywords: "files explorer tree directory browse",
-      run: () => toggleInspector("files"),
-    },
-  ],
-};
-```
-
-### 2. Custom Host Adapter (Tests & Isolated Harnesses)
+### Custom Host Adapter (Tests & Isolated Harnesses)
 
 ```tsx
 import { createMockFilesHostAdapter, FilesInspector } from "./extensions/files";

@@ -17,9 +17,10 @@
 
 | 功能 | 本轮完成 | 仍需验证或实现 |
 | --- | --- | --- |
-| [内置扩展](../src/extensions/builtins.tsx) | 统一登记 Inspector、底部面板、命令、快捷键、设置和生命周期。Git Diff 使用[只读编辑区](../src/extensions/editor.tsx)。四项可在 Settings → Plugins → Built-in 独立启停 | 新面板继续使用现有入口，按实际需求扩展 |
+| [内置扩展](../src/extensions/builtins.tsx) | 统一登记 Inspector、底部面板、命令、快捷键、设置和生命周期。Files 与 Git 共用[只读编辑区](../src/extensions/editor.tsx)。五项可在 Settings → Plugins → Built-in 独立启停 | 新面板继续使用现有入口，按实际需求扩展 |
 | [Quick Input](../src/extensions/quick-input/README.md) | 原生多行输入、按 Pane 隔离的草稿和队列、历史搜索、固定、拖高、中文组词保护。协议 10 在写入交互 PTY 前核对目标、代次、前台和密码态 | SSH 缺少可信前台进程组，仅允许手动发送和手动出队。自动出队限明确开启且能通过系统核验的本地 Agent |
-| [Git Inspector](git-inspector.md) | Git 与 Quota 共用右侧面板，拖宽、窄窗覆盖、切换和收起保留终端及分屏。变更与历史 Diff 可展开，Escape 返回 | 继续只读。暂存、提交等写入操作仍需目标复核 |
+| [Git Inspector](git-inspector.md) | Git、Files 与 Quota 共用右侧面板，拖宽、窄窗覆盖、切换和收起保留终端及分屏。变更与历史 Diff 可展开，Escape 返回 | 继续只读。暂存、提交等写入操作仍需目标复核 |
+| [Files Inspector](../src/extensions/files/README.md) | 跟随当前窗格的已验证目录，支持筛选、子目录搜索和 Git 状态。点击文件进入[原生代码预览](../src/extensions/code-viewer/README.md)。主机或目录变化时关闭旧预览 | 仅读取文件。远端需要受管 SSH 连接 |
 | [Agent Quota](../src/extensions/agent-quota/README.md) | 按目标主机查询 Codex、Claude、Antigravity，只挂载当前服务，支持账号来源、缓存、刷新及断线清空。远端不读取本机报告 | 登录账号在缓存有效期内改变时需要手动刷新。已登录厂商 CLI 的实际数据仍需验收 |
 | [AI Rename](../src/extensions/ai-rename/README.md) | Session、Tab、Pane 使用独立展示名。手动命名优先，显式恢复才清除。默认停用扩展与外部请求。支持命令、设置、受限上下文、冷却、过期结果丢弃 | 需有可识别的 Agent 元数据。未使用真实计费服务 |
 | [远端运行时](remote-runtime.md) | 复用受管 SSH、omgd 和 relay。服务端新增检查式交互输入，保留协议 4–9 的兼容布局。Linux 命令面板可连接受管主机 | 尚未支持跨 nexd 重启恢复、自动安装远端运行时和嵌套 SSH 的受管身份 |
@@ -27,7 +28,7 @@
 ### 如何验收
 
 1. 启动两个本地窗格，在输入区写不同草稿并排队，拖动切换面板后仍可继续输入。查看[主应用测试](../tests/builtin-extensions.test.tsx)，覆盖中文组词、键盘、焦点、启停、关闭、无回显提示、手动命名和恢复。
-2. 打开 Git，查看变更和只读 Diff。切到 Quota 后只有当前主机的数据。关闭或停用面板不能创建或终止 PTY。[主应用模拟模型测试](../tests/ai-rename-app.test.tsx) 还会核对外发请求次数和内容，排除终端文本与未发送的草稿。
+2. 打开 Git，展开只读 Diff 并切换单栏和双栏。进入 Files，筛选并打开文件，在预览中查找，依次按 Escape 关闭查找和预览。切到 Quota 后只有当前主机的数据。关闭或停用面板不能创建或终止 PTY。[主应用模拟模型测试](../tests/ai-rename-app.test.tsx) 还会核对外发请求次数和内容，排除终端文本与未发送的草稿。
 3. Cloud 运行[GTK4 验收脚本](CLOUD_DEVELOPMENT.md#integrated-extension-tests)。本地使用前台程序夹具检查 FIFO 和原始粘贴字节。受管 SSH 与本地分屏共存，在私有代理上断流，核对重连后原 Shell PID、未投递的队列和本地额度隔离。无需中断其他测试的网络。
 4. **留给 macOS**。用独立开发 Bundle 复测系统拼音选词、候选窗与 Enter、菜单快捷键冲突、切换窗口和重开后的焦点、原生拖动与 Liquid Glass。再检查 Keychain 存取和删除、终端 termios、前台进程识别、Mac 打包版 omgd 密码状态与重连。Linux 的模拟平台按键测试无法替代这些检查。
 5. **发布前另行安排**。验证登录真实服务的额度与密钥权限、外网 SSH、实际日常使用、签名、公证、安装、升级和回退。

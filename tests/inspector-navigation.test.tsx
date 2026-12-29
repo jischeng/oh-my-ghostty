@@ -82,8 +82,10 @@ test("Option numbers switch and close panels, reorder live, and preserve Quick I
     await app.keyboard.press("alt+1");
     await app.waitFor("id:git-inspector");
     await app.keyboard.press("alt+2");
+    await app.waitFor("id:files-inspector");
+    await app.keyboard.press("alt+3");
     await app.waitFor("id:agent-quota-inspector");
-    await app.keyboard.press("alt+2");
+    await app.keyboard.press("alt+3");
     await app.waitUntil(() => !app.count("id:inspector"));
     expect(app.value("id:quick-input-editor")).toBe("unsent");
     await app.keyboard.press("cmd+shift+b");
@@ -95,10 +97,12 @@ test("Option numbers switch and close panels, reorder live, and preserve Quick I
     await app.waitFor("id:page-inspector");
     expect(app.count("id:chip-view.toggleInspector")).toBe(1);
     await app.press("id:inspector-up-agent-quota");
+    await app.waitUntil(() => saved().inspectorOrder?.[1] === "agent-quota");
+    await app.press("id:inspector-up-agent-quota");
     await app.waitUntil(() => saved().inspectorOrder?.[0] === "agent-quota");
     const row = (id: string) => app.layout(`id:inspector-row-${id}`)!.y;
     expect(row("agent-quota")).toBeLessThan(row("git"));
-    expect(app.texts("id:inspector-tabs").join("")).toContain("QuotaGit");
+    expect(app.texts("id:inspector-tabs").join("")).toContain("QuotaGitFiles");
     await app.keyboard.press("alt+2");
     expect(app.count("id:git-inspector")).toBe(0);
     await app.keyboard.press("cmd+w");
@@ -139,7 +143,7 @@ test("stored order drops stale and duplicate IDs, skips disabled panels and rese
 });
 
 test("disabled panels release keys and a custom shortcut takes precedence", async () => {
-  const app = await workspace({ agentQuotaEnabled: false, shortcuts: { "view.toggleGit": "cmd+shift+9" } });
+  const app = await workspace({ agentQuotaEnabled: false, filesInspectorEnabled: false, shortcuts: { "view.toggleGit": "cmd+shift+9" } });
   try {
     await app.keyboard.press("alt+1");
     await app.keyboard.press("alt+2");

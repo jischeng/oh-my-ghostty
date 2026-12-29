@@ -107,6 +107,9 @@ test("texts input renders split diff with line numbers, stats, hunk navigation, 
 
     // Hunk navigation via buttons & keyboard shortcuts (`f7`, `shift+f7`, `alt+down`, `alt+up`).
     // Hunk 0 (line 1) starts at the top of the viewport, so first Next steps to Hunk 2/3, then 3/3, then wraps to 1/3.
+    const toolPositions = () => ["layout-auto", "prev-hunk-btn", "next-hunk-btn", "find-btn", "copy-btn", "close-btn"]
+      .map(id => app.layout("id:dv-" + id)!.x);
+    const beforeNavigation = toolPositions();
     await app.press("id:dv-next-hunk-btn");
     await app.waitUntil(() => /Hunk 2\/3|2\/3/.test(app.texts("id:dv-hunk-counter").join("")));
 
@@ -134,6 +137,7 @@ test("texts input renders split diff with line numbers, stats, hunk navigation, 
     await app.press("id:dv-copy-btn");
     await app.waitUntil(() => app.texts("id:dv-copy-btn").join("").includes("Copied"));
     expect(app.clipboard()).toContain("1.1.0");
+    expect(toolPositions()).toEqual(beforeNavigation);
 
     assertToolbarWithinBounds(app);
   } finally {
@@ -141,35 +145,35 @@ test("texts input renders split diff with line numbers, stats, hunk navigation, 
   }
 });
 
-test("layout switches automatically to Unified on narrow windows and supports manual Segmented override", async () => {
+test("layout switches automatically to Unified on narrow windows and supports manual layout tabs", async () => {
   const app = await openDiffHarness({ width: 1100, height: 760, colorScheme: "dark" });
   try {
     await app.waitFor("id:dv-diff");
     expect(app.texts("id:dv-status-layout").join("")).toBe("Split (Auto)");
-    expect(app.shows("id:dv-narrow-badge")).toBe(false);
+    expect(app.accessibility("id:dv-layout-auto")?.selected).toBe(true);
 
-    // Resize below 840px -> auto-collapses to Unified with Narrow -> Unified badge
+    // Resize below 840px -> auto-collapses to Unified and preserves the Auto selection
     await app.setViewport(720, 760);
-    await app.waitFor("id:dv-narrow-badge");
-    expect(app.texts("id:dv-narrow-badge").join("")).toBe("Narrow → Unified");
+    await app.waitUntil(() => app.texts("id:dv-status-layout").join("") === "Unified (Auto)");
+    expect(app.accessibility("id:dv-layout-auto")?.selected).toBe(true);
     expect(app.texts("id:dv-status-layout").join("")).toBe("Unified (Auto)");
     assertToolbarWithinBounds(app);
 
-    // Manual override to Split while narrow clears Narrow badge and shows Auto reset button
+    // Select Split without changing the toolbar geometry
     await app.press("Split");
     await app.waitUntil(() => app.texts("id:dv-status-layout").join("") === "Split");
-    expect(app.shows("id:dv-narrow-badge")).toBe(false);
-    expect(app.shows("id:dv-layout-auto-btn")).toBe(true);
+    expect(app.accessibility("id:dv-layout-split")?.selected).toBe(true);
+    expect(app.accessibility("id:dv-layout-auto")?.selected).toBe(false);
 
     // Restore Auto -> snaps back to Unified while narrow
-    await app.press("id:dv-layout-auto-btn");
-    await app.waitFor("id:dv-narrow-badge");
+    await app.press("id:dv-layout-auto");
+    await app.waitUntil(() => app.accessibility("id:dv-layout-auto")?.selected === true);
     expect(app.texts("id:dv-status-layout").join("")).toBe("Unified (Auto)");
 
     // Resize back above 840px -> auto-restores Split
     await app.setViewport(1100, 760);
     await app.waitUntil(() => app.texts("id:dv-status-layout").join("") === "Split (Auto)");
-    expect(app.shows("id:dv-narrow-badge")).toBe(false);
+    expect(app.accessibility("id:dv-layout-auto")?.selected).toBe(true);
 
     // Manual toggle to Unified while wide
     await app.press("Unified");
@@ -185,13 +189,13 @@ test("inline diff, ignore whitespace, and soft wrap toggles behave cleanly", asy
     await app.waitFor("id:dv-diff");
 
     // Inline toggle on -> off -> on, plus status bar cycle
-    expect(app.texts("id:dv-status-inline").join("")).toBe("Inline: wordAlt");
+    expect(app.texts("id:dv-status-inline").join("")).toBe("Inline: Smart words");
     await app.press("id:dv-inline-btn");
     await app.waitUntil(() => app.texts("id:dv-status-inline").join("") === "Inline: Off");
     await app.press("id:dv-inline-btn");
-    await app.waitUntil(() => app.texts("id:dv-status-inline").join("") === "Inline: wordAlt");
+    await app.waitUntil(() => app.texts("id:dv-status-inline").join("") === "Inline: Smart words");
     await app.press("id:dv-status-inline");
-    await app.waitUntil(() => app.texts("id:dv-status-inline").join("") === "Inline: word");
+    await app.waitUntil(() => app.texts("id:dv-status-inline").join("") === "Inline: Words");
 
     // Soft wrap via toolbar & alt+z shortcut
     expect(app.accessibility("id:dv-wrap-btn")?.selected).toBe(false);
@@ -407,4 +411,32 @@ test("large-diff highlight degradation pauses highlighting with override toggle 
   } finally {
     app.dispose();
   }
+});
+
+test("narrow diffs keep every view option reachable without clipping the filename or Close", async () => {
+  const app = await openDiffHarness();
+  try {
+    await app.waitFor("id:dv-diff");
+    for (const width of [980, 840, 720, 690, 640, 520, 420, 360, 320, 1100]) {
+      await app.setViewport(width, 640);
+      assertToolbarWithinBounds(app);
+      for (const id of ["title", "layout-auto", "layout-split", "layout-unified", "inline-btn", "whitespace-btn",
+        "wrap-btn", "expand-btn", "prev-hunk-btn", "hunk-counter", "next-hunk-btn", "find-btn", "copy-btn", "close-btn"]) {
+        const frame = app.layout("id:dv-" + id);
+        if (!frame || frame.clipped || frame.width < 8) throw new Error(`${id} at ${width}: ${JSON.stringify(frame)}`);
+      }
+      expect(app.layout("id:dv-title")!.width).toBeGreaterThan(44);
+      if (width === 320) {
+        await app.press("id:dv-layout-split");
+        await app.waitUntil(() => app.texts("id:dv-status-layout").join("") === "Split");
+        await app.press("id:dv-layout-auto");
+        await app.waitUntil(() => app.texts("id:dv-status-layout").join("") === "Unified (Auto)");
+        await app.press("id:dv-wrap-btn");
+        expect(app.accessibility("id:dv-wrap-btn")?.selected).toBe(true);
+      }
+    }
+    expect(app.accessibility("id:dv-wrap-btn")?.selected).toBe(true);
+    await app.press("id:dv-close-btn");
+    await app.waitFor("id:host-closed-placeholder");
+  } finally { app.dispose(); }
 });

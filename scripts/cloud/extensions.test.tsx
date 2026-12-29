@@ -7,7 +7,7 @@ const term = "id:pane-terminal";
 const quota = "id:agent-quota-inspector";
 const out = ".nsh/extensions";
 
-test("the workspace keeps local and remote input, Git and quota isolated through an SSH outage", async () => {
+test("the workspace keeps local and remote input, Files, viewers, Git and quota isolated through an SSH outage", async () => {
   const app = await open("../../App.tsx", {
     width: 1340, height: 810, platform: "linux",
     storage: { "nex.settings.v1": JSON.stringify({
@@ -59,11 +59,39 @@ test("the workspace keeps local and remote input, Git and quota isolated through
     await app.waitFor("id:git-expand");
     const before = app.layout(term)!.width;
     await app.press("id:git-expand");
-    await app.waitFor("id:extension-editor");
+    await app.waitFor("id:diff-viewer-diff");
+    expect(app.count("id:extension-editor")).toBe(1);
+    expect(app.count("id:diff-viewer-close-btn")).toBe(1);
+    expect(app.texts("id:diff-viewer-diff").join(" ")).toContain("Check the remote terminal");
     expect(app.layout(term)!.width).toBe(before);
     await shot("02-diff");
     await app.keyboard.press("escape");
     await app.waitUntil(() => app.count("id:extension-editor") === 0);
+    await app.keyboard.press("ctrl+alt+f");
+    await app.waitFor("label:File README.md");
+    expect(app.count("id:git-inspector")).toBe(0);
+    expect(app.count("id:files-action-close")).toBe(0);
+    expect(app.layout(term)!.width).toBe(before);
+    await app.type("id:files-search-input", "readme");
+    await app.waitFor("id:files-search-count");
+    await shot("02a-files");
+    await app.press("label:File README.md");
+    await app.waitFor("id:code-viewer-editor");
+    expect(app.texts("id:code-viewer-status-host").join("")).toBe("Local");
+    expect(app.texts("id:code-viewer-editor").join(" ")).toContain("Check the remote terminal");
+    expect(app.layout(term)!.width).toBe(before);
+    await app.keyboard.press("ctrl+f");
+    await app.waitFor("id:viewer-find-input");
+    await app.type("id:viewer-find-input", "terminal");
+    await app.waitFor("id:viewer-find-count");
+    await shot("02b-file-preview");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:viewer-find-input"));
+    expect(app.count("id:extension-editor")).toBe(1);
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:extension-editor"));
+    expect(app.value("id:files-search-input")).toBe("readme");
+    expect(app.value(editor)).toContain("Explain the change in the README.");
     await app.press("Quota");
     await app.waitFor("text:83% left", { timeout: 10000 });
     await app.drag("id:inspector-resize", { x: -54, y: 0 });
@@ -82,8 +110,20 @@ test("the workspace keeps local and remote input, Git and quota isolated through
     await app.press("Git");
     await app.waitFor("id:git-file-0", { timeout: 12000 });
     expect(app.texts("id:git-file-0").join(" ")).toContain("note.txt");
+    await app.press("id:inspector-tabs-files");
+    await app.waitFor("label:File note.txt", { timeout: 12000 });
+    expect(app.texts("id:files-host-badge").join("")).toBe("omg-ssh-test");
+    await shot("03a-files-ssh");
+    await app.press("label:File note.txt");
+    await app.waitFor("id:code-viewer-editor", { timeout: 12000 });
+    expect(app.texts("id:code-viewer-status-host").join("")).toBe("omg-ssh-test");
+    expect(app.texts("id:code-viewer-editor").join(" ")).not.toContain("Check the remote terminal");
+    await shot("03b-preview-ssh");
     await command("split with local", "pane.splitLocal");
     await app.waitUntil(() => app.count(term) === 2, { timeout: 10000 });
+    await app.waitUntil(() => !app.shows("id:extension-editor"));
+    await app.waitFor("id:files-local-host");
+    expect(app.count("id:files-host-badge")).toBe(0);
     await app.press("Quota");
     await app.waitFor("text:83% left", { timeout: 10000 });
     await compose('export OMG_LOCAL_ONLY=local');

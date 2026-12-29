@@ -1,6 +1,8 @@
 # OMG 1.0 Code Viewer & Git Diff Viewer (`src/extensions/code-viewer`)
 
-Standalone, native NSH + TSX read-only **Code Viewer** (`CodeViewer`) and **Git Diff Viewer** (`DiffViewer`) for OMG 1.0, designed to drop directly into `EditorHost` (`openEditor`) as well as Files Inspector and Git Inspector—across both local and managed remote SSH (`omgd`) panes.
+Files opens the native read-only **Code Viewer**. Expanding a Git change or commit opens the **Diff Viewer**. Both share a single toolbar and use the focused local or managed SSH pane. Changing the target or closing its Inspector dismisses the viewer without replacing the PTY.
+
+The Diff layout tabs select **Auto**, **Split** or **Unified**. Auto follows the actual editor width, switching to Unified below 840 pt. Layout controls move below the document title below 680 pt. The status bar shows the current layout and keeps the host visible while metadata scrolls.
 
 ---
 
@@ -62,71 +64,24 @@ Protocol 9's `ExecPane` (`runPaneCommand`) enforces a strict **1 MiB combined st
 
 ---
 
-## Host Integration Examples
+## Host integration
 
-### 1. Inside `EditorHost` (`openEditor`) — Files Inspector
-
-```tsx
-import { focusedPaneTarget } from "../nex/client";
-import { openEditor } from "./editor";
-import { CodeViewer } from "./code-viewer";
-
-export function openCodeFile(path: string, initialLine?: number) {
-  const target = focusedPaneTarget();
-  openEditor(path, () => (
-    <CodeViewer target={target} path={path} initialLine={initialLine} />
-  ));
-}
-```
-
-### 2. Inside `EditorHost` (`openEditor`) — Git Inspector
-
-Live target-bound diff (fetches full context or multi-file commit patch on the pane's host):
+[Files](../../inspector/files.tsx) passes the exact target captured for the listing. [Git](../../inspector/git.tsx) also checks the owner of the selected change before expanding it. [EditorHost](../editor.tsx) rejects a stale target and handles Escape. Pass `closeEditor` to the viewer for its toolbar Close button.
 
 ```tsx
-import { openEditor } from "./editor";
-import { DiffViewer } from "./code-viewer";
-import type { GitSource } from "./git/model";
-import type { Change, Commit, Repository } from "./git/repository";
+import { closeEditor, openEditor } from "./editor";
+import { CodeViewer, DiffViewer } from "./code-viewer";
 
-export function openGitDiff(
-  title: string,
-  source: GitSource | null,
-  repo: Repository,
-  item: Change | Commit,
-) {
-  openEditor(title, () => (
-    <DiffViewer
-      title={title}
-      input={{ kind: "git", source, repo, item, fullContext: true }}
-    />
-  ));
-}
+// In the file-open callback with the captured target and path
+openEditor(target, () => <CodeViewer target={target} path={path} onClose={closeEditor} />);
+
+// In the Git expand callback with its original repository and selection
+openEditor(target, () => (
+  <DiffViewer input={{ kind: "git", target, repo, item, fullContext: true }} onClose={closeEditor} />
+));
 ```
 
-Direct `PatchLine[]` handoff when `GitInspector` has already loaded `state.patch`:
-
-```tsx
-import { openEditor } from "./editor";
-import { DiffViewer } from "./code-viewer";
-import type { Change, PatchLine } from "./git/repository";
-
-export function openLoadedPatch(change: Change, lines: PatchLine[]) {
-  openEditor(change.path, () => (
-    <DiffViewer
-      title={change.path}
-      input={{
-        kind: "patchLines",
-        lines,
-        path: change.path,
-        oldPath: change.from,
-      }}
-    />
-  ));
-}
-```
-
-### 3. Direct Inline Content or Patch
+### Direct inline content or patch
 
 ```tsx
 <CodeViewer content={sourceText} path="src/main.rs" initialLine={42} />

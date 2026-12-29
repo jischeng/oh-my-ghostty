@@ -4,7 +4,8 @@
 // raised selected segment), Stepper (number field with steppers), Slider
 // (accent fill, white pill knob) and TextField (focus ring).
 
-import { Text, View, type JSX } from "nsh";
+import { Text, View, type InputRef, type JSX } from "nsh";
+import { IconButton } from "./button";
 import { Input, NumberInput, Select, Slider as BaseSlider, Switch as BaseSwitch, Toggle, ToggleGroup } from "nsh/base";
 import { glassOn, translucent } from "./glass";
 import { Icon } from "./icon";
@@ -260,31 +261,59 @@ export function Tile(props: {
   );
 }
 
-/** Rex's filter field (Settings ▸ Shortcuts): a 28 pt capsule in the field
- * fill with a 1 pt edge, a magnifier and a dim placeholder. `sidebar` is
- * Settings' sidebar search: 30 pt, 8 pt corners, the search fill. */
-/** A search field: a 28 pt capsule on the field colour with a hairline,
- * the magnifier, then the text. One look wherever it appears (Settings'
- * sidebar, Shortcuts' filter). */
-export function SearchField(props: { value: string; onChange: (v: string) => void; placeholder: string; label?: string; testID?: string; variant?: "default" | "sidebar" }) {
+/** A toolbar search keeps a fixed clear slot so the insertion point and the
+ * surrounding buttons don't shift as the query changes. */
+export function SearchField(props: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  label?: string;
+  testID?: string;
+  variant?: "default" | "sidebar" | "toolbar";
+  inputRef?: (r: InputRef) => void;
+  autoFocus?: boolean;
+  invalid?: boolean;
+  onSubmit?: () => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  onClear?: () => void;
+  clearTestID?: string;
+  clearLabel?: string;
+}) {
+  const toolbar = () => props.variant === "toolbar";
+  const frame = () => {
+    if (toolbar()) return `pl-2 pr-0.5 gap-1 rounded-(--radius-field) bg-field border ${
+      props.invalid ? "border-destructive" : "border-field-border focus-within:border-ring"
+    }`;
+    return `gap-1.5 px-2.5 rounded-full ${props.variant === "sidebar"
+      ? "bg-search-field border border-transparent" : "bg-field border border-field-border"}`;
+  };
   return (
-    <View
-      class={`h-7 flex-row items-center gap-1.5 px-2.5 rounded-full ${
-        props.variant === "sidebar" ? "bg-search-field border border-transparent" : "bg-field border border-field-border"
-      }`}
-    >
+    <View class={`h-7 flex-row items-center min-w-0 ${frame()}`}>
       <Icon name="search" size={13} tone="fg-placeholder" />
       <Input
+        ref={props.inputRef}
         testID={props.testID}
         accessibilityLabel={props.label ?? props.placeholder}
-        class="flex-1 text-[13px] text-foreground placeholder:text-fg-placeholder"
+        class="flex-1 min-w-0 text-[13px] text-foreground placeholder:text-fg-placeholder"
         style={{ backgroundColor: "transparent", borderWidth: 0, padding: 0 }}
         placeholder={props.placeholder}
         value={props.value}
+        autoFocus={props.autoFocus}
         autoCorrect={false}
         autoCapitalize="none"
+        submitBehavior={props.onSubmit ? "submit" : undefined}
         onChange={(e) => props.onChange(e.value)}
+        onSubmit={props.onSubmit}
+        onFocus={props.onFocus}
+        onBlur={props.onBlur}
       />
+      {props.onClear ? (
+        <View class="w-6 h-6 shrink-0">
+          {props.value ? <IconButton testID={props.clearTestID} icon="errorCircle" size={12} focusable={false}
+            label={props.clearLabel ?? "Clear search"} hintAlign="end" hintSide="bottom" onPress={props.onClear} /> : null}
+        </View>
+      ) : null}
     </View>
   );
 }

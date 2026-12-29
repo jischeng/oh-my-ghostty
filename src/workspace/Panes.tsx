@@ -312,7 +312,7 @@ function PaneCard(props: {
           // A pane focused before its terminal was made (a float just
           // opened, a pane just floated): the area's focus effect found no
           // terminal (or the one it left), so take the keyboard now.
-          const free = () => focused() && !panesCovered();
+          const free = () => focused() && !dialogsOpen() && !panesCovered();
           if (r && untracked(free)) setTimeout(() => untracked(free) && r.focus(), 0);
         }}
         class="flex-1"
@@ -370,7 +370,7 @@ function PaneCard(props: {
             setTimeout(() => {
               const p = focusedPaneId();
               if (p == null || p === props.id || pressedPane === props.id) return;
-              if (!panesCovered()) terminalRef(p)?.focus();
+              if (!dialogsOpen() && !panesCovered()) terminalRef(p)?.focus();
             }, 0);
           }
         }}
@@ -644,7 +644,7 @@ export function PaneArea(props: { leadingInset?: number; titleBar?: boolean }) {
     pressedPane = null;
     if (p == null || panesCovered()) return;
     untracked(() => {
-      setTimeout(() => { if (p === focusedPaneId() && !panesCovered()) terminalRef(p)?.focus(); }, 0);
+      setTimeout(() => { if (p === focusedPaneId() && !dialogsOpen() && !panesCovered()) terminalRef(p)?.focus(); }, 0);
       const info = paneInfo(p);
       if (info && (info.bell || info.activity === "Done")) A.markSeen(p);
     });

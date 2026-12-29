@@ -20,11 +20,12 @@ import {
   View,
   type FontVariantName,
   type InputRef,
+  type JSX,
   type ListRef,
   type Point,
   type ViewRef,
 } from "nsh";
-import { Button, colorTransition, middleTruncate, type IconTone } from "../../ui";
+import { Button, colorTransition, middleTruncate, tooltip, type IconTone } from "../../ui";
 import { createFilesController } from "./controller";
 import {
   buildContextMenuItems,
@@ -57,6 +58,8 @@ const NARROW_BREAKPOINT = 256;
 const NOTICE_DURATION_MS = 1800;
 
 export interface FilesInspectorProps {
+  /** Tell the host when the tree or filter takes or releases the keyboard. */
+  readonly onFocusChange?: (focused: boolean) => void;
   /** Injectable host adapter (defaults to `createNexFilesHostAdapter(...)` when omitted). */
   readonly adapter?: FilesHostAdapter;
   /** Optional pre-created controller (caller retains ownership and disposal if provided). */
@@ -186,7 +189,7 @@ function CenterState(props: {
   tone: IconTone;
   title: string;
   detail?: string;
-  children?: any;
+  children?: JSX.Element;
 }) {
   return (
     <View
@@ -221,7 +224,7 @@ function CenterState(props: {
 
 /** Reactive unavailable/disconnected/reconnecting state panel. */
 function UnavailableState(props: { status: TargetStatus }) {
-  const meta = () => unavailableMeta(props.status);
+  const meta = computed(() => unavailableMeta(props.status));
   const detail = () => {
     const { title, detail } = meta();
     return detail.startsWith(title) ? detail.slice(title.length).replace(/^[. …]+/, "") : detail;
@@ -445,6 +448,12 @@ export function FilesInspector(props: FilesInspectorProps) {
   const panelPageOrigin = signal<Point>({ x: 0, y: 0 });
   const listHeight = signal(0);
   const panelFocused = signal(false);
+  // The input's focus event arrives before the ancestor's focus-in event.
+  // Notify the host immediately so a pending PTY focus restore cannot win.
+  const setPanelFocused = (focused: boolean) => {
+    panelFocused.set(focused);
+    props.onFocusChange?.(focused);
+  };
   const searchFocused = signal(false);
   const contextMenu = signal<FileContextMenuTarget | null>(null);
   const contextMenuIndex = signal(0);
@@ -568,14 +577,14 @@ export function FilesInspector(props: FilesInspectorProps) {
   });
 
   const focusPanelRoot = () => {
-    panelFocused.set(true);
+    setPanelFocused(true);
     searchFocused.set(false);
     rootRef?.focus();
   };
 
   const focusSearchField = () => {
     contextMenu.set(null);
-    panelFocused.set(true);
+    setPanelFocused(true);
     searchFocused.set(true);
     searchInputRef?.focus();
   };
@@ -665,15 +674,15 @@ export function FilesInspector(props: FilesInspectorProps) {
   };
 
   const handleShallowMatchSelect = async (match: ShallowLocateMatch) => {
-    ctrl().clearSearch();
-    const revealed = await ctrl().revealPath(match.path);
-    if (revealed) {
-      requestScrollReveal();
-      focusPanelRoot();
-    }
-    if (!match.isDirectory) {
-      await ctrl().openFile(match.path);
-    }
+    const owner = ctrl();
+    const target = owner.state().target;
+    owner.clearSearch();
+    // Expanding an ancestor can cross a pane switch or an unmount.
+    // Never hand the old path to a controller for the new host.
+    if (!await owner.revealPath(match.path) || owner !== ctrl() || owner.state().target !== target) return;
+    requestScrollReveal();
+    focusPanelRoot();
+    if (!match.isDirectory) await owner.openFile(match.path);
   };
 
   // Focus-scoped keyboard navigation:
@@ -767,7 +776,7 @@ export function FilesInspector(props: FilesInspectorProps) {
           ctrl().clearSearch();
           return;
         }
-        panelFocused.set(false);
+        setPanelFocused(false);
         rootRef?.blur();
       }, { when: "always", forFocus: true, overFocused: true });
     }
@@ -814,9 +823,9 @@ export function FilesInspector(props: FilesInspectorProps) {
         });
         refreshPanelOrigin();
       }}
-      onFocusIn={() => panelFocused.set(true)}
+      onFocusIn={() => setPanelFocused(true)}
       onFocusOut={() => {
-        panelFocused.set(false);
+        setPanelFocused(false);
         searchFocused.set(false);
       }}
     >
@@ -851,7 +860,7 @@ export function FilesInspector(props: FilesInspectorProps) {
         }}
         onLocateShallow={() => void ctrl().locateShallow()}
         onSearchFocus={() => {
-          panelFocused.set(true);
+          setPanelFocused(true);
           searchFocused.set(true);
         }}
         onSearchBlur={() => searchFocused.set(false)}
@@ -1028,6 +1037,7 @@ export function FilesInspector(props: FilesInspectorProps) {
         >
           <Text
             testID="files-footer-text"
+            tooltip={tooltip(state().actionError ?? transientNotice() ?? footerSummary(), "top", "end")}
             class={`flex-1 text-[11px] ${
               state().actionError
                 ? "text-destructive"

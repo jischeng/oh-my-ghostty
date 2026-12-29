@@ -187,6 +187,9 @@ impl Store {
             let Some(c) = conn.as_ref() else {
                 return Reply::Error("Not connected to the OMG server.".into());
             };
+            if c.protocol < 11 && matches!(request, Request::PortForward { .. }) {
+                return Reply::Error("Restart the OMG session server to use port forwarding.".into());
+            }
             if c.protocol < 5 && matches!(request, Request::NewFloat { .. } | Request::FloatPane { .. } | Request::MinimizeFloat { .. }) {
                 return Reply::Error("Floating panes require a newer OMG session server.".into());
             }

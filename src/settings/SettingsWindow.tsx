@@ -20,6 +20,7 @@ import { PluginPage, PluginsPage } from "./PluginsPage";
 import { pluginName } from "../state/plugins";
 import { GeneralPage } from "./GeneralPage";
 import { RemoteHostsPage } from "./RemoteHostsPage";
+import { ForwardSection } from "./ForwardSection";
 
 type Tone = Parameters<typeof AppIcon>[0]["tone"];
 
@@ -192,7 +193,7 @@ function Page() {
         <If when={id() === ext.id}>{() => enabled(ext) ? <Preferences ext={ext} /> : <PluginsPage />}</If>
       ))}
       {id().startsWith("plugin:") ? <PluginPage id={id().slice(7)} /> : null}
-      {id() === "remote-hosts" ? <RemoteHostsPage /> : null}
+      {id() === "remote-hosts" ? <><ForwardSection /><RemoteHostsPage /></> : null}
       {id() === "developer" ? <DeveloperPage /> : null}
     </>
   );

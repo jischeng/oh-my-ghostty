@@ -16,15 +16,15 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;
 
 /// The protocols before this one, newest first. A server still speaks them
 /// to older apps, and an app to an older server still running its
-/// sessions: 9 has no checked PTY submissions or title provenance, 8 has
+/// sessions: 10 has no managed port forwarding, 9 has no checked PTY submissions or title provenance, 8 has
 /// no pane context or SSH requests, 7 has no [`Request::MoveTabToSession`], 6 no
 /// [`ClientMsg::ResizeWithCell`], 5 no hidden panes, 4 no floating panes
 /// either.
-pub const LEGACY_PROTOCOLS: [u32; 6] = [9, 8, 7, 6, 5, 4];
+pub const LEGACY_PROTOCOLS: [u32; 7] = [10, 9, 8, 7, 6, 5, 4];
 
 /// The oldest protocol whose [`Model`] is this one: older ones read and
 /// write it through [`legacy`].
@@ -491,6 +491,24 @@ pub enum Request {
     RetrySsh { pane: PaneId, generation: String },
     /// Protocol 10. Type into the existing interactive PTY, never start a command.
     SubmitPaneInput(PaneSubmission),
+    /// Protocol 11. No hostname, command or arbitrary bind address comes from the client.
+    PortForward { pane: PaneId, generation: String, action: PortAction },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PortAction {
+    List,
+    Open { local: u16, remote: u16 },
+    Close { id: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardInfo {
+    pub id: u64,
+    pub local: u16,
+    pub remote: u16,
+    pub connections: u32,
+    pub failures: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -510,6 +528,7 @@ pub enum Reply {
         stderr: Vec<u8>,
     },
     PaneInput(InputResult),
+    PortForwards(Vec<ForwardInfo>),
 }
 
 /// What a terminal said besides its output.

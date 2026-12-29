@@ -659,15 +659,15 @@ fn safety_generation_transitions_and_late_async_responses() {
 }
 
 #[test]
-fn safety_protocol_9_vs_protocol_10_wire_compatibility() {
-    // 1. Current nex/main crate advertises Protocol 10 with legacy [9, 8, 7, 6, 5, 4].
-    assert_eq!(PROTOCOL_VERSION, 10);
-    assert_eq!(LEGACY_PROTOCOLS, [9, 8, 7, 6, 5, 4]);
+fn safety_protocol_9_to_11_wire_compatibility() {
+    // 1. Current nex/main crate advertises Protocol 11 with legacy [10, 9, 8, 7, 6, 5, 4].
+    assert_eq!(PROTOCOL_VERSION, 11);
+    assert_eq!(LEGACY_PROTOCOLS, [10, 9, 8, 7, 6, 5, 4]);
 
     let server = start_test_server(None);
 
-    // 2. Simulated future Protocol 11 client connecting to Protocol 10 server:
-    //    First tries protocol 11 -> receives Rejected("Protocol 11 is not supported; the server speaks 10.")
+    // 2. Simulated future Protocol 12 client connecting to Protocol 11 server:
+    //    First tries protocol 12 -> receives Rejected("Protocol 12 is not supported; the server speaks 11.")
     //    so newer clients can negotiate down cleanly.
     {
         let stream = TcpStream::connect(server.0.address()).unwrap();
@@ -676,9 +676,9 @@ fn safety_protocol_9_vs_protocol_10_wire_compatibility() {
         write_frame(
             &mut w,
             &ClientMsg::Hello {
-                protocol: 11,
+                protocol: 12,
                 token: server.0.token().into(),
-                client_name: "sim-proto11-client".into(),
+                client_name: "sim-proto12-client".into(),
             },
         )
         .unwrap();
@@ -686,11 +686,11 @@ fn safety_protocol_9_vs_protocol_10_wire_compatibility() {
         match reply {
             Some(ServerMsg::Rejected { reason }) => {
                 assert!(
-                    reason.starts_with("Protocol 11 "),
+                    reason.starts_with("Protocol 12 "),
                     "protocol fallback trigger depends on 'Protocol ' prefix; got {reason:?}"
                 );
             }
-            other => panic!("expected Rejected for protocol 11 on protocol 10 server, got {other:?}"),
+            other => panic!("expected Rejected for protocol 12 on protocol 11 server, got {other:?}"),
         }
     }
 
@@ -808,8 +808,8 @@ fn safety_protocol_9_vs_protocol_10_wire_compatibility() {
         assert!(!decoded9.sessions[0].auto_name);
     }
 
-    // 4. Real Protocol 9 wire client connecting to this Protocol 10 server:
-    //    Receives Welcome (server advertises protocol 10) and a Protocol 9 legacy Model frame.
+    // 4. Real Protocol 9 wire client connecting to the current server:
+    //    Receives Welcome (server advertises its current protocol) and a Protocol 9 legacy Model frame.
     {
         let stream = TcpStream::connect(server.0.address()).unwrap();
         let mut r = BufReader::new(stream.try_clone().unwrap());
@@ -827,43 +827,43 @@ fn safety_protocol_9_vs_protocol_10_wire_compatibility() {
         let Some(ServerMsg::Welcome { info, .. }) = welcome else {
             panic!("expected Welcome for protocol 9 client, got {welcome:?}");
         };
-        assert_eq!(info.protocol, 10);
+        assert_eq!(info.protocol, PROTOCOL_VERSION);
         // Read raw framed Model payload and verify legacy::decode(_, 9) parses it cleanly.
         let mut len_buf = [0u8; 4];
         io::Read::read_exact(&mut r, &mut len_buf).unwrap();
         let len = u32::from_le_bytes(len_buf) as usize;
         let mut body = vec![0u8; len];
         io::Read::read_exact(&mut r, &mut body).unwrap();
-        let decoded = legacy::decode(&body, 9).expect("protocol 10 server must send valid protocol 9 model");
+        let decoded = legacy::decode(&body, 9).expect("current server must send valid protocol 9 model");
         assert!(matches!(decoded, ServerMsg::Model(_)));
     }
 
-    // 5. Real Protocol 10 `Connection::connect` negotiating down to a simulated Protocol 9 server:
-    //    First attempts Protocol 10 -> Rejected("Protocol 10 ...") -> retries Protocol 9 -> succeeds
+    // 5. A current client tries 11, 10 and then 9 against an older server,
+    //    using the Protocol rejection prefix to negotiate the downgrade
     //    with conn.protocol == 9 and never infers password_input/foreground_pid/auto_name from legacy peers.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let sim_addr = listener.local_addr().unwrap().to_string();
     let model9_bytes = legacy::model_frame(&sample_model, 9).unwrap();
     let sim_server = thread::spawn(move || {
-        // Attempt 1: client tries protocol 10, legacy server rejects.
-        {
+        // Reject both newer hellos, in order, before speaking version 9.
+        for expected in [11, 10] {
             let (stream, _) = listener.accept().unwrap();
             let mut r = BufReader::new(stream.try_clone().unwrap());
             let mut w = BufWriter::new(stream);
             let Some(ClientMsg::Hello { protocol, token, .. }) = read_frame(&mut r).unwrap() else {
                 panic!("expected Hello attempt 1");
             };
-            assert_eq!(protocol, 10);
+            assert_eq!(protocol, expected);
             assert_eq!(token, "tok9");
             write_frame(
                 &mut w,
                 &ServerMsg::Rejected {
-                    reason: "Protocol 10 is not supported; the server speaks 9.".into(),
+                    reason: format!("Protocol {protocol} is not supported; the server speaks 9."),
                 },
             )
             .unwrap();
         }
-        // Attempt 2: client falls back to protocol 9, legacy server accepts.
+        // Final attempt: client falls back to protocol 9, legacy server accepts.
         {
             let (stream, _) = listener.accept().unwrap();
             let mut r = BufReader::new(stream.try_clone().unwrap());
@@ -919,11 +919,11 @@ fn safety_protocol_9_vs_protocol_10_wire_compatibility() {
     sim_server.join().unwrap();
 
     // 6. Protocol 10 SubmitPaneInput returns structured TargetMismatch on nonexistent pane without
-    //    dropping TCP, while an unknown future discriminant (variant 40) still drops the connection
+    //    dropping TCP, while an unknown future discriminant (variant 41) still drops the connection
     //    (proving client-side protocol version gating remains mandatory for future bumps).
     {
         let (c10, rx10) = connect_client(&server);
-        assert_eq!(c10.protocol, 10);
+        assert_eq!(c10.protocol, PROTOCOL_VERSION);
         let reply = request_reply(
             &c10,
             &rx10,
@@ -953,8 +953,8 @@ fn safety_protocol_9_vs_protocol_10_wire_compatibility() {
         let _welcome: Option<ServerMsg> = read_frame(&mut r).unwrap();
         let _model: Option<ServerMsg> = read_frame(&mut r).unwrap();
 
-        // Craft a raw ClientMsg::Request (variant 1), id=1, unknown future Request variant 40.
-        let payload = [1u8, 1u8, 40u8, 0u8];
+        // Craft a raw ClientMsg::Request (variant 1), id=1, unknown future Request variant 41.
+        let payload = [1u8, 1u8, 41u8, 0u8];
         let mut raw_frame = Vec::with_capacity(4 + payload.len());
         raw_frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
         raw_frame.extend_from_slice(&payload);
@@ -964,7 +964,7 @@ fn safety_protocol_9_vs_protocol_10_wire_compatibility() {
         let next: io::Result<Option<ServerMsg>> = read_frame(&mut r);
         assert!(
             matches!(next, Ok(None) | Err(_)),
-            "expected connection drop on unknown future request discriminant 40, got {next:?}"
+            "expected connection drop on unknown future request discriminant 41, got {next:?}"
         );
     }
 }
@@ -1099,11 +1099,11 @@ fn safety_stale_target_after_nexd_restart_rejected_despite_pane_id_reuse() {
 }
 
 #[test]
-fn safety_protocol_9_client_against_real_protocol_10_nexd() {
-    // Real Protocol 10 `nexd` + live SSH interoperability & checked SubmitPaneInput audit:
-    // 1. Spawns this crate's own Protocol 10 `nexd` binary against isolated `omg-ssh-test`.
+fn safety_protocol_9_client_against_current_nexd() {
+    // Current `nexd` + live SSH interoperability & checked SubmitPaneInput audit:
+    // 1. Spawns this crate's own Protocol 11 `nexd` binary against isolated `omg-ssh-test`.
     // 2. Verifies a live Protocol 9 wire peer receives valid Protocol 9 legacy Model frames
-    //    alongside a Protocol 10 `Connection` across SSH connect, split, and disconnect/reconnect.
+    //    alongside a Protocol 11 `Connection` across SSH connect, split, and disconnect/reconnect.
     // 3. Verifies Protocol 10 `Request::SubmitPaneInput` enforces generation/client/agent/reconnect
     //    fail-closed guards at the PTY boundary with zero leaked remote execution.
     require_ssh_target();
@@ -1118,9 +1118,9 @@ fn safety_protocol_9_client_against_real_protocol_10_nexd() {
     let (addr, token, _) = daemon.endpoint();
 
     let (c, r) = connect_addr(&addr, &token);
-    eprintln!("P10 client -> P10 nexd: negotiated protocol={} server advertises {}", c.protocol, c.info.protocol);
-    assert_eq!(c.protocol, 10);
-    assert_eq!(c.info.protocol, 10);
+    eprintln!("OMG client -> nexd: negotiated protocol={} server advertises {}", c.protocol, c.info.protocol);
+    assert_eq!(c.protocol, PROTOCOL_VERSION);
+    assert_eq!(c.info.protocol, PROTOCOL_VERSION);
 
     // Concurrent Protocol 9 wire peer monitoring Model broadcasts from the Protocol 10 daemon.
     let p9_stream = TcpStream::connect(&addr).unwrap();
@@ -1139,7 +1139,7 @@ fn safety_protocol_9_client_against_real_protocol_10_nexd() {
     let Some(ServerMsg::Welcome { info: p9_info, .. }) = read_frame(&mut p9_r).unwrap() else {
         panic!("expected Welcome for P9 observer");
     };
-    assert_eq!(p9_info.protocol, 10);
+    assert_eq!(p9_info.protocol, PROTOCOL_VERSION);
 
     let (_m, events) = connect_addr(&addr, &token);
     let Reply::Session(session, _, local) = request_reply(&c, &r, Request::CreateSession {
@@ -1167,7 +1167,7 @@ fn safety_protocol_9_client_against_real_protocol_10_nexd() {
         let len = u32::from_le_bytes(len_buf) as usize;
         let mut body = vec![0u8; len];
         io::Read::read_exact(&mut p9_r, &mut body).unwrap();
-        let msg = legacy::decode(&body, 9).expect("P10 server must emit valid P9 legacy frames");
+        let msg = legacy::decode(&body, 9).expect("current server must emit valid P9 legacy frames");
         if let ServerMsg::Model(m) = msg
             && let Some(p) = m.pane(pane)
         {

@@ -6,7 +6,9 @@
 - **History** 从本次刷新时的 HEAD 取最近 40 条记录。点一条提交查看 Diff，合并提交与第一父提交比较。未创建首个提交时历史为空。
 - 用左上角返回按钮回到列表。分支行右侧可以刷新当前列表或当前 Diff。按展开按钮可在主区域查看只读 Diff，Escape 返回终端。回到窗口或收到当前终端的命令完成或活动事件后，列表会重新查询。正在阅读的 Diff 只手动刷新。
 - 从左边缘拖动调宽，双击恢复默认。窗口较窄时面板覆盖在终端上。关闭面板恢复键盘焦点。**Settings → Plugins → Built-in → Git Inspector** 可停用整个功能。
-- 目前只读。没有暂存、提交、分支切换或历史分页。依赖目标机上的 Git。单次输出超过宿主限制会显示错误。普通手打 SSH 无法提供受管远端身份，请使用 **Connect via OMG SSH...**。
+- 在文件 Diff 下方用 **Stage file** 暂存单个文件，或在 Staged 组用 **Unstage file** 取消暂存。支持文本改动时可按 @@ 行号范围选择 **Stage hunk**。二进制、删除、权限变化等不支持按块暂存。目录、冲突、重命名等复杂改动请用终端。
+- 在 Changes 列表底部用 **Commit** 查看暂存数量和目标，输入消息后再点 **Commit**。只提交索引里的内容。**Amend** 会读取上一次提交的信息并显示将被替换的提交 ID，确认后改写该提交。**Cancel** 不操作仓库。请仅在信任的仓库操作，Git 原有的过滤器、钩子与签名配置仍然生效。
+- 写入依赖目标主机的 Python 3.9+ 和 Git 2.31+，通过现有 Pane 执行通道运行内置脚本，不部署文件。缺少依赖时保留只读查看。单次输出超过宿主限制会显示错误。普通手打 SSH 无法提供受管远端身份，请使用 **Connect via OMG SSH...**。
 
 ## 模块边界
 
@@ -15,6 +17,12 @@
 [Git 界面](../src/extensions/git/GitInspector.tsx) 是编译进应用的可信扩展。它接收按 Pane 绑定的执行接口和打开只读编辑区的回调。这里的模块隔离不提供安全沙箱，也没有验证外部动态扩展包。[内置扩展表](../src/extensions/builtins.tsx) 登记面板选择和启用条件。
 
 [数据读取](../src/extensions/git/repository.ts) 使用参数数组、NUL 分隔的文件名和字面路径匹配。工作树根目录由目标主机上的 Git 返回。历史和 Diff 固定到提交哈希，文件变更按索引或工作树分别查询。[状态控制](../src/extensions/git/model.ts) 区分目录变化和面板内选择变化。
+
+## 写入边界
+
+[写入模型](../src/extensions/git/actions.ts) 只接受当前列表或预览对应的操作。切换 Pane、SSH 会话、目录、服务端连接后废弃旧操作。原生宿主在发送前复核当前模型，服务端用既有 ExecPane 复核执行代次及实际连接，不新增协议变体。目标端 [Git helper](../ext/nex-native/src/git_action.py) 核对工作树与 Git 目录的设备号和 inode、HEAD 分支及对象、索引内容和状态记录。单文件操作还校验预览过的差异与当前文件。索引改动先写临时副本，在真实 index.lock 保护下再次复核和替换，保留工作区原文。提交使用 git commit 和私有索引。
+
+已发送的写入无法靠切换窗格撤销。若断线、超时或进程异常导致结果不明，不会自动重试。先刷新状态、查看历史并检查原仓库。若强制中止打断 Git 或钩子，可能留下锁文件或临时索引，需核对现场后再处理。显示的保护无法约束绕过 Git 锁直接修改文件的程序。
 
 ## 验证
 
@@ -36,4 +44,13 @@ bun scripts/test-git-inspector.ts --ui
 cargo build --locked --manifest-path crates/nexd/Cargo.toml
 python3 scripts/test-omg-ssh.py target/omgd/session-runtime \
   --ui-server crates/nexd/target/debug/nexd --git-inspector
+```
+
+Cloud 专项验收只使用两端的一次性仓库和私有代理。在工作树执行以下命令。
+
+```sh
+omg-dev exec python3 tests/git/actions.py
+omg-dev exec python3 tests/git/actions.py --ssh
+omg-dev test-headless tests/git-actions.test.ts tests/git-repository.test.ts tests/git-inspector.test.tsx tests/pane-context.test.ts
+omg-dev exec bash scripts/cloud/test-git-actions.sh
 ```

@@ -33,6 +33,29 @@ test("one right sidebar button stays on the top right across layouts and splits"
   }
 }, 45000);
 
+test("opening a docked panel does not move the sidebar or system buttons", async () => {
+  for (const platform of ["macos", "linux"] as const) {
+    const app = await workspace({ inspectorWidth: 268 }, platform);
+    try {
+      await app.waitFor("id:git-toggle");
+      const before = app.layout("id:git-toggle")!;
+      const controls = app.layout("id:window-controls");
+      await app.press("id:git-toggle");
+      await app.waitFor("id:git-close");
+      const close = app.layout("id:git-close")!;
+      expect([close.x, close.y]).toEqual([before.x, before.y]);
+      if (controls) {
+        expect(app.layout("id:window-controls")!.x).toBe(controls.x);
+        const tabs = app.layout("id:inspector-tabs")!;
+        expect(tabs.y >= controls.y + controls.height || tabs.x + tabs.width <= close.x).toBe(true);
+      }
+      await app.press("id:git-close");
+      await app.waitFor("id:git-toggle");
+      expect(app.layout("id:git-toggle")!.x).toBe(before.x);
+    } finally { app.dispose(); }
+  }
+});
+
 test("Option numbers switch and close panels, reorder live, and preserve Quick Input", async () => {
   const app = await workspace();
   const saved = () => JSON.parse(app.storage()[key] ?? "{}");

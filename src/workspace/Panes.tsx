@@ -16,10 +16,9 @@ import { measureTabTargets, setPaneDragHandlers, tabDropKey, tabTargetAt } from 
 import { requestClosePane } from "../state/closing";
 import { BASE_LINE, blinkPeriod, settings } from "../state/settings";
 import { showToast } from "../state/toasts";
-import { dialogsOpen, find, openPalette, overlay, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, windowMaximized, hoveredPane } from "../state/ui";
-import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, WindowControls, AppMark, Button, popTransition, paneGlassEdge, radius, paneGlassOutline, paneGlassGlow, glassGlow, GLOW_DEPTH, ProgramGlyph, shadow } from "../ui";
-import { preferredPanel } from "../extensions/builtins";
-import { InspectorButton } from "../inspector/InspectorButton";
+import { dialogsOpen, find, openPalette, overlay, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, hoveredPane } from "../state/ui";
+import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, AppMark, Button, popTransition, paneGlassEdge, radius, paneGlassOutline, paneGlassGlow, glassGlow, GLOW_DEPTH, ProgramGlyph, shadow } from "../ui";
+import { WorkspaceButtonsInset } from "../inspector/InspectorButton";
 import { FindBar } from "../overlays/FindBar";
 import { computeRects, dragShares, withShares, type DividerRect } from "./layout";
 import { panesSliding, sidebarRoom, sidebarRoomTakes } from "./Sidebar";
@@ -512,14 +511,12 @@ function EmptySession(props: { titleBar?: boolean }) {
   );
 }
 
-export function PaneArea(props: { windowControls: boolean; leadingInset?: number; titleBar?: boolean }) {
+export function PaneArea(props: { leadingInset?: number; titleBar?: boolean }) {
   const measured = signal({ w: 0, h: 0, room: false });
   // The title bar belongs to the window. A thin rightmost split can
   // be narrower than the system buttons, so reserve their overlap in
   // every top-row header, without changing a single terminal's width.
-  const buttonsWidth = signal(0);
-  const hasInspectorButton = () => !!preferredPanel() && (!!props.titleBar || settings().toolbarBehavior === "hidden") &&
-    (props.windowControls || settings().paneHeaderBehavior !== "hidden");
+  const buttonsWidth = WorkspaceButtonsInset();
   // As the sidebar starts to slide, the size the area is about to have: told
   // only once laid out, the panes would keep their old one into the slide
   // and run past the window's edge.
@@ -721,14 +718,6 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
           )}
         </Each>
       ) : null}
-      <View class="absolute right-0 flex-row items-center" testID="workspace-buttons"
-        style={{ top: settings().paneStyle === "compact" ? 0 : 1 }}
-        onLayout={e => buttonsWidth.set(e.bounds.size.width)}>
-        {hasInspectorButton() ? (
-          <View class="justify-center pr-2" style={{ height: HEADER }}><InspectorButton /></View>
-        ) : null}
-        {props.windowControls ? <WindowControls maximized={windowMaximized()} height={HEADER} /> : null}
-      </View>
       {/* Floating panes, above the split and its dividers, last on top. */}
       <Each of={floats()} key={(f) => f.pane}>
         {(f) => {

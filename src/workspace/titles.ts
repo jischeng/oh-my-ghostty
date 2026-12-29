@@ -3,8 +3,8 @@
 
 import { signal } from "nsh";
 import { homedir } from "os";
-import { paneInfo } from "../nex/client";
-import type { Activity, PaneInfo, SessionInfo, TabInfo } from "../nex/types";
+import { paneInfo, status } from "../nex/client";
+import type { Activity, PaneInfo, SessionInfo, Status, TabInfo } from "../nex/types";
 import { sshTarget, tabPanes } from "../nex/types";
 
 /** A built-in can supply display-only names. A manual rename stays on the
@@ -76,11 +76,15 @@ function meaningful(p: PaneInfo): boolean {
   return true;
 }
 
-function sshTitle(p: PaneInfo): TitleParts | null {
+function sshTitle(p: PaneInfo, serverState?: Status["state"]): TitleParts | null {
   const ssh = sshTarget(p);
   if (!ssh) return null;
   const name = displayName(p);
   const label = name ? `${name} · ${ssh.host}` : ssh.host;
+  const connection = serverState ?? status().state;
+  if (connection === "disconnected" || connection === "connecting") {
+    return { main: label, detail: "Server disconnected" };
+  }
   const state = p.context.state;
   // Do not shorten remote paths using the local home folder.
   if (state === "Ready") return { main: label, detail: p.cwd || "SSH" };
@@ -88,9 +92,9 @@ function sshTitle(p: PaneInfo): TitleParts | null {
   return { main: label, detail };
 }
 
-export function paneTitle(p: PaneInfo | undefined): string {
+export function paneTitle(p: PaneInfo | undefined, serverState?: Status["state"]): string {
   if (!p) return "";
-  const ssh = sshTitle(p);
+  const ssh = sshTitle(p, serverState);
   if (ssh) return [ssh.main, ssh.detail].join(" · ");
   const name = displayName(p);
   if (name) return name;
@@ -107,9 +111,9 @@ export interface TitleParts {
   detail: string;
 }
 
-export function paneTitleParts(p: PaneInfo | undefined): TitleParts {
+export function paneTitleParts(p: PaneInfo | undefined, serverState?: Status["state"]): TitleParts {
   if (!p) return { main: "", detail: "" };
-  const ssh = sshTitle(p);
+  const ssh = sshTitle(p, serverState);
   if (ssh) return ssh;
   const name = displayName(p);
   if (name) return { main: name, detail: p.name ? "" : shortPath(p.cwd) };

@@ -54,10 +54,22 @@ export const onboardingLeaving = signal(false);
 export const bottomPanelFocused = signal(false);
 export const editorOpen = signal(false);
 
+/** How many dialogs are open: the terminals fade behind them, so a
+ * translucent dialog stays legible over busy output. */
+export const dialogsOpen = signal(0);
+
+export const confirmClose = signal<{
+  title: string;
+  body: string;
+  confirm: string;
+  valid: () => boolean;
+  run: () => void;
+} | null>(null);
+
 /** Something over the panes has the keyboard: an overlay, the find bar, or
  * the onboarding covering them. The focused pane's terminal takes it back
  * when none has. */
-export const panesCovered = computed(() => bottomPanelFocused() || editorOpen() || overlay() != null || find() != null || (!settings().onboarded && !onboardingLeaving()));
+export const panesCovered = computed(() => dialogsOpen() > 0 || confirmClose() != null || bottomPanelFocused() || editorOpen() || overlay() != null || find() != null || (!settings().onboarded && !onboardingLeaving()));
 
 /** The settings window. */
 export const settingsOpen = signal(false);
@@ -77,13 +89,6 @@ export function openSettings(page?: string) {
 
 /** The diagnostics window. */
 export const diagnosticsOpen = signal(false);
-
-/** Panes awaiting close confirmation. */
-/** How many dialogs are open: the terminals fade behind them, so a
- * translucent dialog stays legible over busy output. */
-export const dialogsOpen = signal(0);
-
-export const confirmClose = signal<{ title: string; body: string; confirm: string; run: () => void } | null>(null);
 
 /** Terminal refs by pane id, so commands reach the focused terminal. */
 const terminals = new Map<number, NexTerminalRef>();
@@ -127,7 +132,7 @@ export const terminalFocused = signal<number | null>(null);
  * select all) belong to the focused text field, in Settings or the palette. */
 export const terminalHasKeyboard = computed(() => {
   const front = focusedWindow();
-  return !bottomPanelFocused() && !editorOpen() && terminalFocused() != null && (front == null || front.id === mainWindow()?.id);
+  return dialogsOpen() === 0 && !bottomPanelFocused() && !editorOpen() && terminalFocused() != null && (front == null || front.id === mainWindow()?.id);
 });
 
 /** Whether the main window is maximized (its Maximize button restores). */

@@ -16,7 +16,7 @@ export interface CommandResult {
   stderr: number[];
 }
 
-function sameLocation(a: PaneLocation, b: PaneLocation) {
+export function sameLocation(a: PaneLocation, b: PaneLocation) {
   return a === b || (typeof a === "object" && typeof b === "object" &&
     a.Ssh.host === b.Ssh.host && a.Ssh.session === b.Ssh.session);
 }

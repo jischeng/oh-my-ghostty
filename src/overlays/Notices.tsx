@@ -2,7 +2,7 @@
 // close confirmation, which names what will end and defaults to keeping
 // it running, and the launch's Full Disk Access request (macOS).
 
-import { Text, View } from "nsh";
+import { effect, Text, View } from "nsh";
 import { diskAccessPrompt, dismissDiskAccess, openDiskAccessSettings, restartServer } from "../state/diskAccess";
 import { settings } from "../state/settings";
 import { dismissToast, toasts, type Toast } from "../state/toasts";
@@ -88,6 +88,10 @@ export function Toasts(props: { onShowPane: (pane: number) => void }) {
 
 /** "Close this tab?" with Cancel as the default (Enter, Escape). */
 export function ConfirmClose() {
+  effect(() => {
+    const pending = confirmClose();
+    if (pending && !pending.valid()) confirmClose.set(null);
+  });
   return (
     <If when={confirmClose()}>
       {(c) => (

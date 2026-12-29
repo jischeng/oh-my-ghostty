@@ -162,8 +162,8 @@ export interface Settings {
   quickInputEnabled: boolean;
   quickInputAutoSend: boolean;
   quickInputEnterSends: boolean;
-  agentQuotaEnabled: boolean;
   agentStatusEnabled: boolean;
+  agentQuotaEnabled: boolean;
   antigravityManualQuota: boolean;
   aiRenameEnabled: boolean;
   inspectorTab: string;
@@ -289,8 +289,8 @@ export const defaultSettings: Settings = {
   quickInputEnabled: true,
   quickInputAutoSend: false,
   quickInputEnterSends: false,
+  agentStatusEnabled: false,
   agentQuotaEnabled: true,
-  agentStatusEnabled: true,
   antigravityManualQuota: true,
   aiRenameEnabled: false,
   inspectorTab: "git",

@@ -87,15 +87,6 @@ export const builtins: BuiltIn[] = [
     ],
   },
   {
-    id: "agent-status", title: "Agent Status", setting: "agentStatusEnabled",
-    description: "Group reported activity and progress by project directory or host.",
-    inspector: { label: "Agents", icon: "layers", command: "view.toggleAgentStatus", render: () => <AgentStatus /> },
-    commands: [
-      { id: "view.toggleAgentStatus", title: "Toggle Agent Status", group: "View", palette: true,
-        keywords: "agents work progress waiting project host", run: () => toggleInspector("agent-status") },
-    ],
-  },
-  {
     id: "ai-rename", title: "AI Rename", setting: "aiRenameEnabled",
     description: "Show agent task titles. Manual names always take priority.",
     activate() {
@@ -114,6 +105,18 @@ export const builtins: BuiltIn[] = [
     ],
   },
 ];
+
+// Numeric panel shortcuts follow registration order. Keep newly enabled
+// inspectors after existing panels, including Quota.
+builtins.push({
+  id: "agent-status", title: "Agent Status", setting: "agentStatusEnabled",
+  description: "Group reported activity and progress by project directory or host.",
+  inspector: { label: "Agents", icon: "layers", command: "view.toggleAgentStatus", render: () => <AgentStatus /> },
+  commands: [
+    { id: "view.toggleAgentStatus", title: "Toggle Agent Status", group: "View", palette: true,
+      keywords: "agents work progress waiting project host", run: () => toggleInspector("agent-status") },
+  ],
+});
 
 export const enabled = (ext: BuiltIn) => settings()[ext.setting];
 export const bottomPanels = builtins.filter(ext => ext.bottom);

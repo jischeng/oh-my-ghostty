@@ -72,6 +72,13 @@ test("real OSC reports, original pane focus, Quota and Activity survive enabling
     await app.waitUntil(() => app.texts("id:pane-title").join(" ").includes("/tmp"));
     await app.press("id:toolbar-new-tab");
     await app.waitFor("id:tab-1");
+    await app.keyboard.press("cmd+,");
+    await app.waitFor("id:settings-nav-plugins");
+    await app.press("id:settings-nav-plugins");
+    await app.press("id:agent-status-enabled");
+    await app.waitUntil(() => JSON.parse(app.storage()[key]).agentStatusEnabled === true);
+    await app.keyboard.press("cmd+w");
+    await app.waitUntil(() => app.count("id:settings-window") === 0);
     await app.keyboard.press("cmd+shift+p");
     await app.type("id:palette-input", "agent status");
     await app.press("id:palette-row-view.toggleAgentStatus");

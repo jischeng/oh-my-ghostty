@@ -17,7 +17,7 @@
 | --- | --- | --- |
 | 开发基线已建立 | `7cb370225` 建立独立分支，`a2a0a127f` 恢复 [OMG 标识](../nsh.json) 与图标并隔离数据 | 正式发行签名、独立安装、升级和回退验证 |
 | 远程开发基础已验证 | [协议 9](remote-runtime.md) 统一上下文、远端分屏继承、独立命令流和运行时打包。[真实 SSH 测试](../crates/nexd/tests/omg_real_ssh.rs) 覆盖 macOS、Linux、断网和主机验证失败 | 跨 `nexd` 重启恢复、首次部署和实际外网环境验证 |
-| 原生 Git Inspector 待开发 | [应用布局](../App.tsx) 与 [焦点模型](../src/nex/client.ts) 可复用 | 右侧面板、Git 数据服务、Diff 和插件启停验证 |
+| Git Inspector 只读版已实现 | `nex/git-inspector` 在协议 9 上接入[右侧面板、变更、历史和 Diff](git-inspector.md)，已验证启停、本地 Git 与 OpenSSH 回环 | 真实外网体验、写操作的目标复核和动态扩展加载 |
 
 ### 建议的实施顺序
 

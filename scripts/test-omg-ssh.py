@@ -217,7 +217,7 @@ def mac_target(bundle, keys, home, revision):
         yield
 
 
-def exercise(bundle, keys, home, ui_server, appkit, linux_image, x86_sysroot):
+def exercise(bundle, keys, home, ui_server, appkit, linux_image, x86_sysroot, git_inspector):
     revision = (bundle / "revision").read_text().strip()
     if not revision or any(c not in "0123456789abcdef" for c in revision):
         raise ValueError("invalid bundle revision")
@@ -237,7 +237,7 @@ def exercise(bundle, keys, home, ui_server, appkit, linux_image, x86_sysroot):
                        OMG_TEST_GIT="0" if linux_image else "1",
                        NEX_REX_LISTEN="none", XDG_CONFIG_HOME=str(home / "config"))
             if ui_server:
-                run_ui(ui_server.resolve(), env, home, bundle, appkit)
+                run_ui(ui_server.resolve(), env, home, bundle, appkit, git_inspector)
                 return
             subprocess.run(["cargo", "test", "--locked", "--manifest-path", "crates/nexd/Cargo.toml",
                             "--test", "omg_real_ssh", "--", "--ignored", "--exact",
@@ -245,7 +245,7 @@ def exercise(bundle, keys, home, ui_server, appkit, linux_image, x86_sysroot):
                            cwd=ROOT, env=env, timeout=240, check=True)
 
 
-def run_ui(server, env, home, bundle, appkit):
+def run_ui(server, env, home, bundle, appkit, git_inspector):
     env.update(NEX_NO_DAEMON="1", NEX_SERVER_BIN=str(server))
     # A packaged server has to discover its sibling resources on its own.
     if (server.parent.parent / "Resources/session-runtime").resolve() == bundle:
@@ -257,7 +257,8 @@ def run_ui(server, env, home, bundle, appkit):
             target = ["--target", "macos"] if appkit else []
             with tempfile.TemporaryDirectory(dir=ROOT / "tests", prefix="nex-ssh-") as temp:
                 test = Path(temp) / "remote.test.tsx"
-                shutil.copyfile(ROOT / "tests/ssh/remote.tsx", test)
+                suite = "tests/git/remote.tsx" if git_inspector else "tests/ssh/remote.tsx"
+                shutil.copyfile(ROOT / suite, test)
                 subprocess.run(["nsh", "test", test, *target], check=True, cwd=ROOT, env=env, timeout=600)
         finally:
             subprocess.run([server, "--stop"], cwd=home, env=env, timeout=10, check=True)
@@ -271,7 +272,10 @@ def main():
     parser.add_argument("--linux-image", help="Apple container ARM64 Debian image with openssh-server, runuser and useradd")
     parser.add_argument("--ui-server", type=Path, help="run the NSH palette test against this nexd instead")
     parser.add_argument("--appkit", action="store_true", help="use a real NSH macOS development window")
+    parser.add_argument("--git-inspector", action="store_true", help="exercise Git over the macOS loopback SSH fixture")
     args = parser.parse_args()
+    if args.git_inspector and (not args.ui_server or args.linux_image):
+        parser.error("--git-inspector requires --ui-server and the macOS loopback host")
     if args.x86_sysroot and not args.linux_image:
         parser.error("--x86-sysroot requires --linux-image")
     if args.appkit and not args.ui_server:
@@ -282,7 +286,7 @@ def main():
     # home. The runtime uses a short path for sockaddr_un.
     with tempfile.TemporaryDirectory(dir=Path.home(), prefix=".nex-ssh-") as keys, \
          tempfile.TemporaryDirectory(dir="/tmp", prefix="nxt-") as home:
-        exercise(args.bundle.resolve(), Path(keys), Path(home), args.ui_server, args.appkit, args.linux_image, args.x86_sysroot)
+        exercise(args.bundle.resolve(), Path(keys), Path(home), args.ui_server, args.appkit, args.linux_image, args.x86_sysroot, args.git_inspector)
 
 
 if __name__ == "__main__":

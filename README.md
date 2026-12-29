@@ -11,6 +11,7 @@ OMG is a terminal workspace for local and remote development. The 1.x line build
 - [Remote runtime and SSH verification (Chinese)](docs/remote-runtime.md)
 - [Migration plan and acceptance criteria (Chinese)](docs/omg-1.x.md)
 - [Develop from source](CONTRIBUTING.md#commands)
+- [Git Inspector](docs/git-inspector.md)
 - [Design system](docs/DESIGN.md)
 
 The upstream website and installation scripts in this tree install Nex.

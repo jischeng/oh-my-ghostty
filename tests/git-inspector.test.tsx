@@ -1,0 +1,111 @@
+import { expect, open, test } from "nsh/test";
+
+const key = "nex.settings.v1";
+const settings = (extra: object) => ({ [key]: JSON.stringify({ onboarded: true, askFullDiskAccess: false, revision: 9, ...extra }) });
+
+test("a local diff cannot stay on screen after SSH focus or a disconnect", async () => {
+  const app = await open("./GitInspectorHarness.tsx", { width: 350, height: 630, platform: "macos" });
+  await app.waitFor("text:Local-main");
+  await app.press("id:git-file-0");
+  await app.waitFor("text:+Local-line");
+  await app.press("id:remote");
+  await app.waitFor("text:cloud-main");
+  expect(app.count("text:+Local-line")).toBe(0);
+  await app.press("History");
+  await app.waitFor("text:Fix focus");
+  await app.press("id:git-commit-0");
+  await app.waitFor("text:+cloud-line");
+  await app.press("id:git-back");
+  await app.waitFor("id:git-history");
+  await app.press("id:lost");
+  await app.waitFor("text:No target");
+  expect(app.count("id:git-history")).toBe(0);
+  app.dispose();
+});
+
+test("showing and resizing Git preserves live terminals and restores their full width", async () => {
+  const app = await open("../App.tsx", { platform: "macos", width: 1230, height: 680, storage: settings({}) });
+  await app.waitFor("id:pane-terminal", { timeout: 20000 });
+  const before = app.layout("id:inspector-content")!.width;
+  await app.press("id:git-toggle");
+  await app.waitFor("id:git-inspector");
+  await app.waitUntil(() => app.layout("id:inspector")?.width === 348);
+  expect(app.count("id:pane-terminal")).toBe(1);
+  expect(app.layout("id:inspector-content")!.width).toBe(before - 348);
+  await app.drag("id:inspector-resize", { x: -50, y: 0 }, { hold: 100 });
+  await app.waitUntil(() => app.layout("id:inspector")?.width === 398);
+  await app.waitUntil(() => JSON.parse(app.storage()[key] ?? "{}").inspectorWidth === 398);
+  await app.press("id:git-close");
+  await app.waitUntil(() => app.layout("id:inspector-content")?.width === before);
+  await app.keyboard.press("cmd+alt+g");
+  await app.waitFor("id:git-inspector");
+  await app.waitUntil(() => app.layout("id:inspector")?.width === 398);
+  await app.keyboard.press("cmd+alt+g");
+  await app.waitUntil(() => app.count("id:inspector") === 0);
+  expect(app.count("id:pane-terminal")).toBe(1);
+  app.dispose();
+}, 35000);
+
+test("narrow windows overlay Git without shrinking the terminal", async () => {
+  const app = await open("../App.tsx", { platform: "macos", width: 560, height: 500, storage: settings({ toolbarLayout: "below" }) });
+  await app.waitFor("id:pane-terminal", { timeout: 20000 });
+  const before = app.layout("id:inspector-content")!.width;
+  await app.press("id:git-toggle");
+  await app.waitFor("id:git-inspector");
+  expect(app.layout("id:inspector-content")!.width).toBe(before);
+  await app.press("id:git-close");
+  await app.waitUntil(() => app.count("id:inspector") === 0);
+  app.dispose();
+});
+
+test("a disabled built-in leaves no inspector even with an old visible preference", async () => {
+  const app = await open("../App.tsx", { platform: "macos", width: 1100, height: 700, storage: settings({ gitInspectorEnabled: false, inspectorVisible: true }) });
+  await app.waitFor("id:pane-terminal", { timeout: 20000 });
+  expect(app.count("id:git-toggle")).toBe(0);
+  await app.keyboard.press("cmd+alt+g");
+  expect(app.count("id:inspector")).toBe(0);
+  app.dispose();
+});
+
+test("two panes keep their widths and the focused terminal receives keys after closing", async () => {
+  const app = await open("../App.tsx", {
+    platform: "macos", width: 1320, height: 710, storage: settings({ toolbarLayout: "above" }),
+    modules: { "nex-native": { "Nex.launch": { command: ["/bin/cat"], cwd: null, title: "focus-test" } } },
+  });
+  await app.waitFor("text:focus-test", { timeout: 15000 });
+  await app.keyboard.press("cmd+d");
+  await app.waitUntil(() => app.count("id:pane-terminal") === 2);
+  const left = "id:pane-terminal >> nth=0";
+  const width = app.layout(left)!.width;
+  await app.press("id:git-toggle");
+  await app.waitUntil(() => app.layout(left)!.width < width);
+  expect(app.count("id:pane-terminal")).toBe(2);
+  await app.press("id:git-close");
+  await app.waitUntil(() => app.layout(left)!.width === width);
+  for (const key of "inspectfocus") await app.keyboard.press(key);
+  await app.wait(200);
+  await app.keyboard.press("cmd+a");
+  await app.wait(100);
+  await app.keyboard.press("cmd+c");
+  await app.waitUntil(() => !!app.clipboard()?.includes("inspectfocus"), { timeout: 3000 });
+  app.dispose();
+}, 30000);
+
+test("turning off Git in Plugins unmounts the visible provider and persists", async () => {
+  const app = await open("../App.tsx", {
+    platform: "macos", width: 1200, height: 760, storage: settings({ inspectorVisible: true }),
+    network: {
+      "GET https://bedirhangull.github.io/rex-plugin-registry/registry.json": { error: "offline" },
+      "GET https://rexplugins.dev/index.json": { error: "offline" },
+    },
+  });
+  await app.waitFor("id:git-inspector", { timeout: 20000 });
+  await app.keyboard.press("cmd+,");
+  await app.waitFor("id:settings-nav-plugins");
+  await app.press("id:settings-nav-plugins");
+  await app.press("id:git-enabled");
+  await app.waitUntil(() => JSON.parse(app.storage()[key] ?? "{}").gitInspectorEnabled === false);
+  expect(app.count("id:git-inspector")).toBe(0);
+  expect(app.count("id:git-toggle")).toBe(0);
+  app.dispose();
+});

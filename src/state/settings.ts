@@ -158,6 +158,9 @@ export interface Settings {
   toolbarLayout: ToolbarLayout;
   /** The sidebar's width, in points (its edge drags it). */
   sidebarWidth: number;
+  gitInspectorEnabled: boolean;
+  inspectorVisible: boolean;
+  inspectorWidth: number;
   /** The keymap: "default" (Rex's keys) or "omarchy" (Omarchy's Super keys
    * for panes and tabs, Default's for the rest). */
   keymap: "default" | "omarchy";
@@ -274,6 +277,9 @@ export const defaultSettings: Settings = {
   sidebarVisible: true,
   toolbarLayout: "left",
   sidebarWidth: 260,
+  gitInspectorEnabled: true,
+  inspectorVisible: false,
+  inspectorWidth: 348,
   // Linux (where Omarchy's Hyprland lives) starts on Omarchy's keys; macOS
   // and Windows on Rex's (Windows keeps Win+arrows, Win+1…9, Win+Space and
   // Win+Tab for itself, so Super keys rarely reach an app there).

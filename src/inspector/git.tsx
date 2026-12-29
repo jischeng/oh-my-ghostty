@@ -1,0 +1,34 @@
+import { computed } from "nsh";
+import { GitInspector } from "../extensions/git/GitInspector";
+import { setInspectorVisible } from "./state";
+import { focusedPaneId, focusedPaneTarget, paneInfo, status } from "../nex/client";
+import { runPaneCommand } from "../nex/actions";
+import type { GitSource } from "../extensions/git/model";
+
+// Capture the target once. The runtime rejects requests that outlive the
+// current attachment, directory, pane focus or server generation.
+const source = computed<GitSource | null>(() => {
+  const target = focusedPaneTarget();
+  if (!target) return null;
+  const host = target.location === "Local" ? "Local" : target.location.Ssh.host;
+  return {
+    cwd: target.cwd, host, remote: target.location !== "Local",
+    run: (argv: string[]) => runPaneCommand(target, argv),
+  };
+});
+
+function unavailableReason() {
+  const s = status();
+  if (s.state !== "connected") return "Waiting for the session server…";
+  if ((s.server?.protocol ?? 0) < 9) return "Restart with the OMG session server supporting protocol 9.";
+  const pane = paneInfo(focusedPaneId());
+  if (!pane || pane.exited != null) return "Select a running terminal.";
+  if (pane.context.location === "Unknown") return "Use Connect via OMG SSH for a managed remote terminal.";
+  return "Waiting for a verified host and working directory.";
+}
+
+// The host controls activation, layout and focus. Git
+// receives a pane-bound command runner and the dismissal callback.
+export function renderGitInspector() {
+  return <GitInspector source={source()} unavailable={unavailableReason()} close={() => setInspectorVisible(false)} />;
+}

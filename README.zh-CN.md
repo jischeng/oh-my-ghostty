@@ -11,6 +11,7 @@ OMG 是面向本地与远程开发的终端工作区。1.x 基于 [Nex](https://
 - [远程开发、独立构建和 SSH 验证](docs/remote-runtime.md)
 - [迁移计划与验收标准](docs/omg-1.x.md)
 - [从源码开发](CONTRIBUTING.md#commands)
+- [Git 侧栏与验证方法](docs/git-inspector.md)
 - [设计规范](docs/DESIGN.md)
 
 仓库保留的 Nex 网站及安装脚本仅供对照上游。它们安装的是 Nex。

@@ -153,7 +153,12 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
             if draft?.owner(of: controller.tabSessionID) == nil { draft?.register(controller.tabSessionID, owner: owner) }
         } else {
             store.transaction {
+                let newHost = $0.windows?[owner.window] == nil
                 if $0.owner(of: controller.tabSessionID) == nil { $0.register(controller.tabSessionID, owner: owner) }
+                if newHost, OhMyGhosttySettings.shared.rememberSidebarWidth,
+                   let seed = $0.presentations?[owner.workspace]?.sidebarWidth {
+                    $0.windows?[owner.window]?.sidebarWidth = .resized(seed)
+                }
                 if $0.windows?[owner.window]?.tabLayout == nil {
                     $0.windows?[owner.window]?.tabLayout = controller.tabLayout.rawValue
                 }
@@ -169,7 +174,7 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
         controller.workspaceCoordinator.retainedParked.removeValue(forKey: controller.tabSessionID)
         controller.workspaceCoordinator = self
         register(controller)
-        controller.tabLayoutState.bindWorkspace(controller.workspaceID, store: store)
+        controller.tabLayoutState.bindWorkspace(controller.workspaceID, store: store, window: controller.windowSessionID)
     }
 
     /// The incoming window is built before catalog commit. Presentation must
@@ -227,6 +232,7 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
         }
         let selected = (nativeGroup?.selectedWindow?.windowController as? TerminalController)?.tabSessionID
         store.transaction { state in
+            let detached = state.windows?[host] == nil
             let existing = state.windows?[host]?.groups[anchor.workspaceID]
             let registered = existing?.id == groupID ? Set(existing?.tabs ?? []) : []
             for id in orderedIDs where !registered.contains(id) {
@@ -240,6 +246,9 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
             group.selected = selected.flatMap { group.tabs.contains($0) ? $0 : nil } ?? group.selected ?? group.tabs.first
             group.scrollOffset = anchor.tabLayoutState.sidebarHost.scrollOffset ?? group.scrollOffset
             state.windows?[host]?.groups[anchor.workspaceID] = group
+            if detached, OhMyGhosttySettings.shared.rememberSidebarWidth {
+                state.windows?[host]?.sidebarWidth = .resized(Double(anchor.tabLayoutState.committedSidebarWidth))
+            }
             state.updateLegacyPresentation()
         }
         projectIdentities(store.snapshot, controllers: members)
@@ -1006,7 +1015,7 @@ final class TerminalWorkspaceCoordinator: ObservableObject {
                 // fullscreen child creation, even before native attachment.
                 let bound = layout.workspaceBindingID
                 let ownLayout = bound == nil || bound == workspace.id ? layout : layout.detachedCopy()
-                ownLayout.bindWorkspace(workspace.id, store: store)
+                ownLayout.bindWorkspace(workspace.id, store: store, window: host)
                 let tabLayout = window.tabLayout.flatMap(Ghostty.Config.MacOSTabLayout.init(rawValue:))
                     ?? selected.tabLayout
                 return .init(members: controllers, selected: selected, tabLayout: tabLayout,

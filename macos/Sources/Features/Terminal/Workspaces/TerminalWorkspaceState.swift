@@ -10,9 +10,15 @@ struct TerminalWorkspaceState: Codable, Equatable {
         var scrollOffset: Double?
     }
 
+    enum SidebarWidth: Codable, Equatable {
+        case configured
+        case resized(Double)
+    }
+
     struct Window: Codable, Equatable {
         var currentWorkspace: UUID
         var tabLayout: String?
+        var sidebarWidth: SidebarWidth? = .configured
         var previousWorkspace: UUID?
         var groups: [UUID: Group] = [:]
         var frame: CGRect?

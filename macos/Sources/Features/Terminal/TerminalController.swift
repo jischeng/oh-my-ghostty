@@ -706,8 +706,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         )
         self.workspaceID = resolvedWorkspaceID
         let parentController = parent?.windowController as? TerminalController
-        self.windowSessionID = windowSessionID ?? parentController?.windowSessionID ?? UUID()
-        let effectiveTabLayout = workspaceCoordinator.tabLayout(in: self.windowSessionID, fallback: initialTabLayout)
+        let host = windowSessionID ?? parentController?.windowSessionID ?? UUID()
+        self.windowSessionID = host
+        let effectiveTabLayout = workspaceCoordinator.tabLayout(in: host, fallback: initialTabLayout)
         self.tabLayout = effectiveTabLayout
         self.creationTabLayout = parentController?.creationTabLayout ?? effectiveTabLayout
         let inheritedGroup = parentController?.workspaceID == resolvedWorkspaceID ? parentController?.workspaceGroupID : nil
@@ -728,6 +729,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let initialLayoutState = parentLayout ?? VerticalTabWindowLayoutState(
             isSidebarVisible: effectiveTabLayout == .vertical &&
                 OhMyGhosttySettings.shared.sidebarVisible,
+            sidebarWidth: CGFloat(workspaceCoordinator.store.sidebarWidth(in: host, startingIn: resolvedWorkspaceID)),
             isInspectorVisible: false
         )
 
@@ -4617,7 +4619,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             if let owner = tabLayoutState.nativeTabGroup, !owner.windows.contains(window) {
                 tabLayoutState = tabLayoutState.detachedCopy()
             }
-            tabLayoutState.bindWorkspace(workspaceID, store: workspaceCoordinator.store)
+            tabLayoutState.bindWorkspace(workspaceID, store: workspaceCoordinator.store, window: windowSessionID)
             applyTabSnapshot(controllers, selectedID: ObjectIdentifier(self))
             tabLayoutState.updateTabs(controllers, selectedID: ObjectIdentifier(self))
             tabLayoutState.sidebarHost.presentSelectedWindow()
@@ -4697,7 +4699,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let selectedID = (selectedWindow.windowController as? TerminalController)
             .map(ObjectIdentifier.init)
         if let selected = selectedWindow.windowController as? TerminalController {
-            sharedState.bindWorkspace(selected.workspaceID, store: selected.workspaceCoordinator.store)
+            sharedState.bindWorkspace(selected.workspaceID, store: selected.workspaceCoordinator.store,
+                                      window: selected.windowSessionID)
         }
         for controller in controllers {
             let changedGroup = controller.tabLayoutState !== sharedState

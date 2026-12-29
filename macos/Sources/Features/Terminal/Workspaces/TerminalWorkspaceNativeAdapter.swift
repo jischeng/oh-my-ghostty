@@ -438,6 +438,7 @@ final class TerminalWorkspaceNativeAdapter {
             group.layout.sidebarHost.restoreScrollOffset(group.scrollOffset)
             selected.window?.tabGroup?.setGhosttyTerminalShellLayoutState(group.layout)
             selected.refreshWorkspaceTabs()
+            selected.prepareLeadingSidebarForPresentation()
             group.layout.sidebarHost.presentSelectedWindow(updateContent: true)
             selected.window?.contentView?.superview?.layoutSubtreeIfNeeded()
             group.layout.sidebarHost.restoreScrollOffset(group.scrollOffset)
@@ -453,7 +454,9 @@ final class TerminalWorkspaceNativeAdapter {
                let source = previous.workspaces.firstIndex(where: { $0.id == host.currentWorkspace }),
                let destination = selected.workspaceCoordinator.store.workspaces.firstIndex(where: { $0.id == selected.workspaceID }),
                let window = selected.window, window.isVisible,
-               let layer = window.contentView?.firstDescendantTerminalShell()?.layer {
+               let sidebar = group.layout.sidebarHost.liveView as? NativeTabSidebarHostingView,
+               sidebar.window === window, !sidebar.isHiddenOrHasHiddenAncestor,
+               let layer = sidebar.sidebar.visibleListLayer {
                 Self.animateSwitch(on: layer, from: source, to: destination,
                     reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             }

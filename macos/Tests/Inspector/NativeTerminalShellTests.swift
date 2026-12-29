@@ -677,6 +677,18 @@ struct NativeTerminalShellTests {
         #expect(hostingView.frame == container.bounds)
         #expect(terminal.tabLayoutState.sidebarHost.mountCount == 1)
         #expect(hostingView.sidebar.refreshCount == 1)
+
+        shell.frame.size.width = 500
+        shell.prepareLeadingSidebarForPresentation(
+            leadingWidth: 401, leadingVisible: true, background: .black, spec: spec
+        )
+        #expect(shell.centerHost.frame.minX == 251)
+        #expect(container.frame.minX == 0 && container.frame.width == 250)
+        #expect(divider.frame.minX == 250)
+        shell.frame.size.width = 1_000
+        shell.layoutSubtreeIfNeeded()
+        #expect(shell.centerHost.frame.minX == 401)
+        #expect(divider.frame.minX == 400)
     }
 
     @Test func backgroundTabDoesNotAnimateSidebarTransitionWhenSelected() throws {

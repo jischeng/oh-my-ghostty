@@ -7,6 +7,10 @@ struct VerticalTabSidebarMetrics {
     static let defaultWidth: CGFloat = 240
     static let maximumWidth: CGFloat = 480
 
+    static func width(_ proposed: CGFloat, available: CGFloat) -> CGFloat {
+        min(max(proposed, minimumWidth), maximumWidth, max(minimumWidth, available * 0.5))
+    }
+
     @MainActor
     static var persistedWidth: CGFloat {
         let stored = CGFloat(OhMyGhosttySettings.shared.defaultSidebarWidth)
@@ -101,6 +105,8 @@ final class VerticalTabWindowLayoutState: ObservableObject {
     let backgroundWidthQueue = TerminalShellWidthQueue()
     weak var nativeTabGroup: NSWindowTabGroup?
     private var workspaceID: UUID?
+    private var windowID: UUID?
+    private var sidebarWidthObservation: AnyCancellable?
     var workspaceBindingID: UUID? { workspaceID }
     private weak var workspaceStore: TerminalWorkspaceStore?
     private var workspaceObservation: AnyCancellable?
@@ -126,34 +132,54 @@ final class VerticalTabWindowLayoutState: ObservableObject {
         bindWorkspace(id, store: .shared)
     }
 
-    func bindWorkspace(_ id: UUID, store: TerminalWorkspaceStore) {
-        guard workspaceID != id || workspaceStore !== store else { return }
+    func bindWorkspace(_ id: UUID, store: TerminalWorkspaceStore, window: UUID? = nil) {
+        guard workspaceID != id || workspaceStore !== store || windowID != window else {
+            if let window { syncSidebarWidth(store.sidebarWidth(in: window, startingIn: id)) }
+            return
+        }
         workspaceID = id
+        windowID = window
         workspaceStore = store
         appliedWorkspaceChrome = nil
         workspaceObservation = store.presentationChanges.sink { [weak self] changed, value in
             guard let self, changed == self.workspaceID else { return }
             self.applyWorkspacePresentation(value)
         }
+        sidebarWidthObservation = store.sidebarWidthChanges.sink { [weak self] host, width in
+            guard let self, host == self.windowID else { return }
+            self.syncSidebarWidth(width)
+        }
         applyWorkspacePresentation(store.presentation(for: id))
     }
 
-    private func applyWorkspacePresentation(_ value: TerminalWorkspaceStore.Presentation) {
+    private func syncSidebarWidth(_ width: Double) {
+        let preferred = VerticalTabSidebarMetrics.width(CGFloat(width), available: .greatestFiniteMagnitude)
+        guard committedSidebarWidth != preferred else { return }
+        applySidebarWidth(preferred)
+        committedSidebarWidth = preferred
+    }
+
+    private func applyWorkspacePresentation(_ presentation: TerminalWorkspaceStore.Presentation) {
+        var value = presentation
+        if let windowID, let workspaceID, let workspaceStore {
+            value.sidebarWidth = workspaceStore.sidebarWidth(in: windowID, startingIn: workspaceID)
+        }
         let chrome = WorkspaceChrome(value)
         guard appliedWorkspaceChrome != chrome else { return }
         appliedWorkspaceChrome = chrome
         applyingWorkspace = true
         defer { applyingWorkspace = false }
         resizeWorkItem?.cancel()
+        resizeWorkItem = nil
         sidebarPersistenceWorkItem?.cancel()
         inspectorResizeWorkItem?.cancel()
+        inspectorResizeWorkItem = nil
         pendingSidebarWidth = nil
         pendingInspectorWidth = nil
         let previousInspectorEffective = effectiveInspectorWidth
         liveInspectorWidth = nil
         if isSidebarVisible != value.sidebarVisible { isSidebarVisible = value.sidebarVisible }
-        if sidebarWidth != CGFloat(value.sidebarWidth) { sidebarWidth = CGFloat(value.sidebarWidth) }
-        if committedSidebarWidth != sidebarWidth { committedSidebarWidth = sidebarWidth }
+        syncSidebarWidth(value.sidebarWidth)
         if isInspectorVisible != value.inspectorVisible { isInspectorVisible = value.inspectorVisible }
         if inspectorWidth != CGFloat(value.inspectorWidth) { inspectorWidth = CGFloat(value.inspectorWidth) }
         if committedInspectorWidth != inspectorWidth { committedInspectorWidth = inspectorWidth }
@@ -167,7 +193,7 @@ final class VerticalTabWindowLayoutState: ObservableObject {
         guard !applyingWorkspace, let workspaceID else { return }
         workspaceStore?.updatePresentation(for: workspaceID) {
             $0.sidebarVisible = isSidebarVisible
-            $0.sidebarWidth = Double(committedSidebarWidth)
+            if windowID == nil { $0.sidebarWidth = Double(committedSidebarWidth) }
             $0.inspectorVisible = isInspectorVisible
             $0.inspectorWidth = Double(committedInspectorWidth)
             $0.inspectorPane = selectedInspectorPaneID
@@ -189,7 +215,9 @@ final class VerticalTabWindowLayoutState: ObservableObject {
         copy.inspectorWidth = inspectorWidth
         copy.committedInspectorWidth = committedInspectorWidth
         copy.selectedInspectorPaneID = selectedInspectorPaneID
-        if let workspaceID, let workspaceStore { copy.bindWorkspace(workspaceID, store: workspaceStore) }
+        if let workspaceID, let workspaceStore {
+            copy.bindWorkspace(workspaceID, store: workspaceStore, window: windowID)
+        }
         return copy
     }
     var tabSnapshot: VerticalTabSnapshot { tabPresentation.tabSnapshot }
@@ -306,18 +334,16 @@ final class VerticalTabWindowLayoutState: ObservableObject {
         _ presentation: TerminalWorkspaceStore.Presentation,
         availableWidth: CGFloat
     ) {
+        if let windowID, let workspaceID, let workspaceStore {
+            syncSidebarWidth(workspaceStore.sidebarWidth(in: windowID, startingIn: workspaceID))
+            if isSidebarVisible != presentation.sidebarVisible { isSidebarVisible = presentation.sidebarVisible }
+            return
+        }
         appliedWorkspaceChrome = WorkspaceChrome(presentation)
         if isSidebarVisible != presentation.sidebarVisible {
             isSidebarVisible = presentation.sidebarVisible
         }
-        let maximumWidth = min(
-            VerticalTabSidebarMetrics.maximumWidth,
-            max(VerticalTabSidebarMetrics.minimumWidth, availableWidth * 0.5)
-        )
-        let width = min(
-            max(CGFloat(presentation.sidebarWidth), VerticalTabSidebarMetrics.minimumWidth),
-            maximumWidth
-        )
+        let width = VerticalTabSidebarMetrics.width(CGFloat(presentation.sidebarWidth), available: availableWidth)
         resizeWorkItem?.cancel()
         resizeWorkItem = nil
         sidebarPersistenceWorkItem?.cancel()
@@ -428,11 +454,7 @@ final class VerticalTabWindowLayoutState: ObservableObject {
     }
 
     func updateSidebarWidth(_ proposedWidth: CGFloat, availableWidth: CGFloat, persist: Bool) {
-        let maximumWidth = min(
-            VerticalTabSidebarMetrics.maximumWidth,
-            max(VerticalTabSidebarMetrics.minimumWidth, availableWidth * 0.5)
-        )
-        let width = min(max(proposedWidth, VerticalTabSidebarMetrics.minimumWidth), maximumWidth)
+        let width = VerticalTabSidebarMetrics.width(proposedWidth, available: availableWidth)
 
         if persist {
             resizeWorkItem?.cancel()
@@ -468,6 +490,11 @@ final class VerticalTabWindowLayoutState: ObservableObject {
 
     private func scheduleSidebarWidthPersistence(_ width: CGFloat) {
         sidebarPersistenceWorkItem?.cancel()
+        if let windowID, let workspaceID, let workspaceStore {
+            workspaceStore.setSidebarWidth(Double(width), in: windowID, workspace: workspaceID,
+                                           remember: settings.rememberSidebarWidth)
+            return
+        }
         if workspaceID != nil {
             saveWorkspacePresentation()
             return
@@ -943,7 +970,10 @@ struct VerticalTabSidebarDivider: View {
         TerminalResizeBoundary(
             edge: .trailing,
             color: color,
-            currentExtent: { layoutState.sidebarWidth },
+            currentExtent: {
+                VerticalTabSidebarMetrics.width(layoutState.sidebarWidth,
+                                                available: controller.window?.contentLayoutRect.width ?? 960)
+            },
             resize: controller.updateSidebarWidth,
             accessibilityLabel: "Resize Tabs Sidebar"
         )

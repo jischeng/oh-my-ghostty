@@ -213,6 +213,11 @@ final class NativeTabSidebarController: NSViewController, NSPopoverDelegate {
 
     private var isInbox: Bool { OhMyGhosttySettings.shared.tabSidebarViewMode == .inbox }
 
+    var visibleListLayer: CALayer? {
+        let mounted = inbox.view.superview == nil ? list.view : inbox.view
+        return mounted.layer
+    }
+
     var isInboxExpiryTimerActive: Bool { inboxExpiryTimerSubscription != nil }
 
     private func updateInboxExpiryTimer() {

@@ -114,6 +114,57 @@ struct TerminalWorkspaceTests {
         #expect(restored.quickInputPresentation(for: store.defaultID).isPinned)
     }
 
+    @Test func windowWidthMigratesOnceAndOnlySharesCommittedDragsWithinItsHost() async throws {
+        let store = TerminalWorkspaceStore(fileURL: nil)
+        let personal = store.defaultID
+        let work = try #require(store.create(name: "Work", symbol: "hammer", color: "blue"))
+        store.updatePresentation(for: personal) { $0.sidebarWidth = 282 }
+        store.updatePresentation(for: work) {
+            $0.sidebarWidth = 220
+            $0.inspectorVisible = true
+        }
+        let host = UUID()
+        let otherHost = UUID()
+        let inherited = UUID()
+        var legacy = store.snapshot
+        legacy.windows = [
+            host: .init(currentWorkspace: personal, sidebarWidth: nil),
+            otherHost: .init(currentWorkspace: work, sidebarWidth: nil),
+            inherited: .init(currentWorkspace: work)
+        ]
+        store.restore(try JSONDecoder().decode(TerminalWorkspaceState.self, from: JSONEncoder().encode(legacy)))
+        let first = VerticalTabWindowLayoutState(isSidebarVisible: true)
+        let parked = VerticalTabWindowLayoutState(isSidebarVisible: true)
+        let separate = VerticalTabWindowLayoutState(isSidebarVisible: true)
+        first.bindWorkspace(personal, store: store, window: host)
+        parked.bindWorkspace(work, store: store, window: host)
+        separate.bindWorkspace(work, store: store, window: otherHost)
+        #expect(first.sidebarWidth == 282 && parked.sidebarWidth == 282)
+        #expect(separate.sidebarWidth == 220)
+        #expect(parked.isInspectorVisible)
+        first.updateSidebarWidth(312, availableWidth: 1_200, persist: false)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(first.sidebarWidth == 312 && parked.sidebarWidth == 282)
+        first.updateSidebarWidth(316, availableWidth: 1_200, persist: true)
+        #expect(parked.sidebarWidth == 316)
+        #expect(separate.sidebarWidth == 220)
+        parked.toggleSidebar()
+        #expect(separate.isSidebarVisible == parked.isSidebarVisible)
+        #expect(separate.sidebarWidth == 220)
+        store.selectWorkspace(work, in: host, frame: nil, fullscreen: nil)
+        let restored = TerminalWorkspaceStore(fileURL: nil)
+        restored.restore(try JSONDecoder().decode(TerminalWorkspaceState.self, from: JSONEncoder().encode(store.snapshot)))
+        #expect(restored.sidebarWidth(in: host, startingIn: work) == 316)
+        #expect(restored.sidebarWidth(in: otherHost, startingIn: work) == 220)
+        #expect(restored.sidebarWidth(in: inherited, startingIn: work) == OhMyGhosttySettings.shared.defaultSidebarWidth)
+        let saved = restored.snapshot
+        restored.setSidebarWidth(350, in: host, workspace: work, remember: false)
+        #expect(restored.sidebarWidth(in: host, startingIn: personal) == 350)
+        #expect(restored.snapshot == saved)
+        restored.restore(saved)
+        #expect(restored.sidebarWidth(in: host, startingIn: work) == 316)
+    }
+
     @Test func applyingSidebarDefaultsDoesNotCreateAWorkspaceOverride() {
         let store = TerminalWorkspaceStore(fileURL: nil)
         let workspace = store.defaultID

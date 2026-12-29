@@ -213,6 +213,47 @@ struct TerminalWorkspaceRefactorTests {
         #expect(first.window?.isVisible == true && second.window?.isVisible == true)
     }
 
+    @Test func workspaceSwitchHoldsTheTerminalEdgeFromTheFirstFrame() async throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let personal = fixture.store.defaultID
+        let work = try #require(fixture.store.create(name: "Development", symbol: "hammer", color: "blue"))
+        fixture.store.updatePresentation(for: work) {
+            $0.sidebarVisible = true
+            $0.sidebarWidth = 204
+            $0.inspectorVisible = true
+        }
+        let first = try fixture.tab()
+        first.showWindow(nil)
+        first.setSidebarVisible(true)
+        first.tabLayoutState.setInspectorVisible(false)
+        first.updateSidebarWidth(272, persist: true)
+        try await Task.sleep(for: .milliseconds(60))
+
+        func checkEdge(_ controller: TerminalController, width: CGFloat) throws {
+            let shell = try #require(controller.window?.contentView?.firstDescendantTerminalShell())
+            #expect(controller.sidebarWidth == width)
+            #expect(shell.centerHost.frame.minX == width + TerminalShellStyle.dividerWidth)
+            #expect(shell.layer?.animation(forKey: "omg.workspace.switch") == nil)
+        }
+
+        try checkEdge(first, width: 272)
+        let second = try #require(fixture.coordinator.switchWorkspace(to: work, from: first))
+        fixture.controllers.append(second)
+        try checkEdge(second, width: 272)
+        #expect(second.tabLayoutState.isInspectorVisible)
+        second.updateSidebarWidth(300, persist: true)
+        for _ in 0..<3 {
+            let returning = try #require(fixture.coordinator.switchWorkspace(to: personal, from: second))
+            #expect(returning === first)
+            #expect(!returning.tabLayoutState.isInspectorVisible)
+            try checkEdge(returning, width: 300)
+            let next = try #require(fixture.coordinator.switchWorkspace(to: work, from: first))
+            #expect(next === second)
+            try checkEdge(next, width: 300)
+        }
+    }
+
     @Test func workspaceMotionReplacesTheLastDirectionWithoutChangingGeometry() throws {
         let layer = CALayer()
         let key = "omg.workspace.switch"

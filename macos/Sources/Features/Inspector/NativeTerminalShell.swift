@@ -603,6 +603,8 @@ final class TerminalShellNativeView: NSView {
             && layout.trailingToggleGeneration > 0
             && layout.trailingToggleGeneration != lastObservedTrailingToggleGeneration
         let width = max(0, bounds.width)
+        let updateLeading = refreshContent || (leadingVisible && leadingSidebarContainer == nil)
+        if updateLeading { usesNativeLeadingSidebar = leadingSidebar != nil }
         let targetLeft = resolvedTargetLeadingWidth(totalWidth: width)
         let targetRight = resolvedTargetTrailingWidth(totalWidth: width, leading: targetLeft)
         let canAnimate = animate && shouldAnimateTransitions
@@ -649,7 +651,7 @@ final class TerminalShellNativeView: NSView {
             ? min(max(0, presentedLeadingWidth), width)
             : targetLeft
 
-        if refreshContent || (leadingVisible && leadingSidebarContainer == nil) {
+        if updateLeading {
             updateLeadingViews(
                 nativeSpec: leadingSidebar,
                 fallbackContent: leading,
@@ -693,6 +695,7 @@ final class TerminalShellNativeView: NSView {
         cancelTransitionIfNeeded()
         self.leadingWidth = leadingWidth
         self.leadingVisible = leadingVisible
+        usesNativeLeadingSidebar = true
         if let trailingWidth { self.trailingWidth = trailingWidth }
         if let trailingVisible { self.trailingVisible = trailingVisible }
         CATransaction.begin()
@@ -903,7 +906,6 @@ final class TerminalShellNativeView: NSView {
         refreshDivider: Bool = true
     ) {
         if let spec = nativeSpec {
-            usesNativeLeadingSidebar = true
             if let fallback = leadingHost {
                 fallback.rootView = AnyView(EmptyView())
                 fallback.removeFromSuperview()
@@ -941,7 +943,6 @@ final class TerminalShellNativeView: NSView {
                 restoreContentResponderIfInside(leadingDividerHost)
             }
         } else {
-            usesNativeLeadingSidebar = false
             if let container = leadingSidebarContainer {
                 container.owner?.unregister(container)
                 container.removeFromSuperview()
@@ -1060,7 +1061,13 @@ final class TerminalShellNativeView: NSView {
     }
 
     private func resolvedTargetLeadingWidth(totalWidth: CGFloat) -> CGFloat {
-        leadingVisible ? min(max(0, leadingWidth), totalWidth) : 0
+        leadingVisible ? fullLeadingWidth(totalWidth: totalWidth) : 0
+    }
+
+    private func fullLeadingWidth(totalWidth: CGFloat) -> CGFloat {
+        guard usesNativeLeadingSidebar, leadingWidth > 0 else { return min(max(0, leadingWidth), totalWidth) }
+        let divider = TerminalShellStyle.dividerWidth
+        return min(totalWidth, VerticalTabSidebarMetrics.width(leadingWidth - divider, available: totalWidth) + divider)
     }
 
     private func resolvedTargetTrailingWidth(totalWidth: CGFloat, leading: CGFloat) -> CGFloat {
@@ -1089,7 +1096,7 @@ final class TerminalShellNativeView: NSView {
     private func resolvedNativeLeadingFrames(left: CGFloat) -> (sidebar: NSRect, divider: NSRect) {
         let width = max(0, bounds.width)
         let height = max(0, bounds.height)
-        let fullLeading = min(max(0, leadingWidth), width)
+        let fullLeading = fullLeadingWidth(totalWidth: width)
         let dividerW = min(TerminalShellStyle.dividerWidth, fullLeading)
         let sidebarW = max(0, fullLeading - dividerW)
         let originX = left - fullLeading

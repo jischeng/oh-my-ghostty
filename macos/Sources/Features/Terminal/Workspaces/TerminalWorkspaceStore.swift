@@ -57,11 +57,16 @@ final class TerminalWorkspaceStore: ObservableObject {
     /// then owns both catalog and session state; catalog.json is migration-only.
     var checkpointRequested: (() -> Void)?
     let presentationChanges = PassthroughSubject<(UUID, Presentation), Never>()
+    let sidebarWidthChanges = PassthroughSubject<(UUID, Double), Never>()
+    private var temporarySidebarWidths: [UUID: Double] = [:]
 
     func commit(_ value: Snapshot) {
         guard snapshot != value else { return }
         let removed = Set(snapshot.workspaces.map(\.id)).subtracting(value.workspaces.map(\.id))
         for id in removed { quickInputPresentations.removeValue(forKey: id) }
+        if !temporarySidebarWidths.isEmpty {
+            temporarySidebarWidths = temporarySidebarWidths.filter { value.windows?[$0.key] != nil }
+        }
         snapshot = value
         persist()
     }
@@ -74,7 +79,46 @@ final class TerminalWorkspaceStore: ObservableObject {
 
     func restore(_ value: Snapshot) {
         quickInputPresentations.removeAll()
-        snapshot = value
+        temporarySidebarWidths.removeAll()
+        snapshot = Self.restoringSidebarWidths(value)
+    }
+
+    private static func restoringSidebarWidths(_ value: Snapshot) -> Snapshot {
+        var restored = value
+        for (host, window) in value.windows ?? [:] {
+            let legacy = value.presentations?[window.currentWorkspace].map { TerminalWorkspaceState.SidebarWidth.resized($0.sidebarWidth) }
+            restored.windows?[host]?.sidebarWidth = OhMyGhosttySettings.shared.rememberSidebarWidth
+                ? window.sidebarWidth ?? legacy ?? .configured : .configured
+        }
+        return restored
+    }
+
+    func sidebarWidth(in host: UUID, startingIn workspace: UUID) -> Double {
+        if let temporary = temporarySidebarWidths[host] { return temporary }
+        let settings = OhMyGhosttySettings.shared
+        guard let window = snapshot.windows?[host] else {
+            guard settings.rememberSidebarWidth else { return settings.defaultSidebarWidth }
+            return snapshot.presentations?[workspace]?.sidebarWidth ?? settings.defaultSidebarWidth
+        }
+        if case let .resized(width) = window.sidebarWidth { return width }
+        return settings.defaultSidebarWidth
+    }
+
+    func setSidebarWidth(_ width: Double, in host: UUID, workspace: UUID, remember: Bool) {
+        guard snapshot.windows?[host] != nil else { return }
+        if remember {
+            temporarySidebarWidths.removeValue(forKey: host)
+            var seed = presentation(for: workspace)
+            seed.sidebarWidth = width
+            transaction { state in
+                state.windows?[host]?.sidebarWidth = .resized(width)
+                if state.presentations == nil { state.presentations = [:] }
+                state.presentations?[workspace] = seed
+            }
+        } else {
+            temporarySidebarWidths[host] = width
+        }
+        sidebarWidthChanges.send((host, width))
     }
 
     func reportSaveError(_ message: String?) { saveError = message }
@@ -188,7 +232,7 @@ final class TerminalWorkspaceStore: ObservableObject {
         }) {
             loaded.workspaces[index].color = "accent"
         }
-        snapshot = loaded
+        snapshot = Self.restoringSidebarWidths(loaded)
     }
 
     static func isValid(_ value: Snapshot) -> Bool {

@@ -180,7 +180,7 @@ final class TerminalWorkspaceSessionStore {
             let tab = tabs[index]
             let host = tab.window ?? tab.group ?? tab.workspace
             let workspace = tab.workspace
-            var window = windows[host] ?? catalog.windows?[host] ?? .init(currentWorkspace: workspace)
+            var window = windows[host] ?? catalog.windows?[host] ?? .init(currentWorkspace: workspace, sidebarWidth: nil)
             if windows[host] == nil { window.groups = [:] }
             if !known.contains(window.currentWorkspace) { window.currentWorkspace = workspace }
             if let previous = window.previousWorkspace, !known.contains(previous) { window.previousWorkspace = nil }
@@ -252,7 +252,7 @@ final class TerminalWorkspaceSessionStore {
                     let members = group.tabs.compactMap { live[$0] }
                     guard let selected = members.first(where: { $0.tabSessionID == group.selected }) ?? members.first else { continue }
                     let layout = selected.tabLayoutState
-                    layout.bindWorkspace(workspace.id, store: workspaces)
+                    layout.bindWorkspace(workspace.id, store: workspaces, window: host)
                     let tabLayout = record.tabLayout.flatMap(Ghostty.Config.MacOSTabLayout.init(rawValue:))
                         ?? selected.tabLayout
                     let visible = record.currentWorkspace == workspace.id

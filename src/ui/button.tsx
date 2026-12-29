@@ -6,7 +6,7 @@ import { context, Text, type JSX } from "nsh";
 import { Button as BaseButton, type Align, type Placement } from "nsh/base";
 import { Icon, type IconTone } from "./icon";
 import type { IconName } from "./icons";
-import { colorTransition } from "./tokens";
+import { colorTransition, rowFill } from "./tokens";
 import { glassOn } from "./glass";
 import { tooltip } from "./tooltip";
 
@@ -194,3 +194,36 @@ export function Pressable(props: { children?: JSX.Element; onPress?: () => void;
   );
 }
 
+
+/** A toolbar action with a persistent hit area, including toggles with a
+ * label or a keyboard hint. Selection never adds a border to the layout. */
+export function ToolbarToggle(props: {
+  testID?: string;
+  label: string;
+  icon?: IconName;
+  selected?: boolean;
+  disabled?: boolean;
+  width?: number;
+  children?: JSX.Element;
+  onPress?: () => void;
+}) {
+  const preserve = PreserveInputFocus();
+  return (
+    <BaseButton
+      testID={props.testID}
+      focusable={preserve() ? false : undefined}
+      accessibilityLabel={props.label}
+      tooltip={props.disabled ? undefined : tooltip(props.label, "bottom", "end")}
+      selected={props.selected}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      class={liveFills(`h-6 min-w-6 px-1 flex-row items-center justify-center gap-1 rounded-(--radius-field) focus-visible:outline-2 focus-visible:outline-ring ${
+        props.disabled ? "opacity-45" : "hover:bg-tab-hover active:bg-toolbar-pressed"
+      }`)}
+      style={{ ...colorTransition(), width: props.width, backgroundColor: props.selected ? rowFill(true) : undefined }}
+    >
+      {props.icon ? <Icon name={props.icon} size={14} tone={props.selected ? "foreground" : "fg-secondary"} /> : null}
+      {props.children}
+    </BaseButton>
+  );
+}

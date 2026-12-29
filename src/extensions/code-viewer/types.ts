@@ -261,7 +261,7 @@ export interface CodeViewerProps {
   unavailable?: string;
   /** Optional testID root (defaults to `"code-viewer"`). */
   testID?: string;
-  /** Optional close callback (renders a close button only when embedded outside EditorHost). */
+  /** Close this viewer, including when mounted in the workspace. */
   onClose?: () => void;
 }
 
@@ -384,6 +384,8 @@ export interface ViewerStatusItem {
 }
 
 export interface ViewerStatusBarProps {
+  host?: { host: string; remote: boolean } | null;
+  hostTestID?: string;
   left: ViewerStatusItem[];
   right: ViewerStatusItem[];
   testID?: string;
@@ -422,6 +424,8 @@ export interface ViewerToolbarButtonProps {
   disabled?: boolean;
   onPress?: () => void;
   testID?: string;
+  caption?: string;
+  width?: number;
   children?: JSX.Element;
 }
 

@@ -1,5 +1,5 @@
 // Dedicated standalone headless test harness for `DiffViewer` (`tests/code-viewer-diff.test.tsx`).
-// Mounts `DiffViewer` inside an `EditorHost`-matching shell (`alpha2/src/extensions/editor.tsx`)
+// Mounts `DiffViewer` inside an `EditorHost`-matching shell (`src/extensions/editor.tsx`)
 // so all 4 `DiffInput` modes, responsive Split/Unified auto-adaptation, hunk navigation,
 // Find-in-Diff + Escape isolation, special states, >1 MiB `--numstat` fallback, remote fail-closed
 // errors, stale async discard, large-diff degradation, and Dark/Light themes are exercised cleanly.
@@ -18,7 +18,6 @@ import type {
 } from "../src/extensions/code-viewer/types";
 import { applyAppearance } from "../src/state/appearance";
 import { loadSettings, setSetting } from "../src/state/settings";
-import { IconButton } from "../src/ui";
 
 const encoder = new TextEncoder();
 const enc = (text: string): number[] => Array.from(encoder.encode(text));
@@ -484,7 +483,7 @@ function HarnessApp() {
   const editorOpen = signal(true);
   const closeCount = signal(0);
 
-  // EditorHost-matching Escape binding (`alpha2/src/extensions/editor.tsx`)
+  // EditorHost-matching Escape binding (`src/extensions/editor.tsx`)
   effect(() => {
     if (!editorOpen()) return;
     cleanup(
@@ -553,21 +552,8 @@ function HarnessApp() {
               class="flex-1 min-h-0 bg-pane rounded-(--radius-pane) overflow-hidden border border-pane-border"
               focusable
             >
-              <View class="h-10 pl-3 pr-2 flex-row items-center gap-2 border-b border-pane-border">
-                <Text class="flex-1 text-[13px] font-medium text-foreground line-clamp-1">
-                  {`Diff · ${scenario()}`}
-                </Text>
-                <IconButton
-                  icon="close"
-                  testID="editor-close"
-                  label="Close Editor"
-                  onPress={() => {
-                    editorOpen.set(false);
-                    closeCount.update((n) => n + 1);
-                  }}
-                />
-              </View>
               <DiffViewer
+                onClose={() => { editorOpen.set(false); closeCount.update(n => n + 1); }}
                 testID="dv"
                 input={buildInput(scenario())}
                 layout={layoutPref()}

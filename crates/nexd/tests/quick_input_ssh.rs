@@ -17,37 +17,12 @@ const HOST: &str = "omg-ssh-test";
 
 // The SSH alias, key selection and pinned host remain the container's.
 fn private_proxy(dir: &Path) -> std::path::PathBuf {
-    let proxy = dir.join("proxy.py");
-    fs::write(
-        &proxy,
-        r#"
-import os, select, socket
-from pathlib import Path
-
-offline = Path(__file__).with_name("offline")
-if offline.exists():
-    raise SystemExit(1)
-with socket.create_connection(("omg-ssh-target", 22), timeout=3) as target:
-    while not offline.exists():
-        for src in select.select([0, target], [], [], 0.025)[0]:
-            if src == 0:
-                data = os.read(0, 65536)
-                if not data:
-                    raise SystemExit(0)
-                target.sendall(data)
-            else:
-                data = target.recv(65536)
-                if not data:
-                    raise SystemExit(0)
-                while data:
-                    data = data[os.write(1, data):]
-"#,
-    )
-    .unwrap();
+    let proxy = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ssh_support/proxy.py");
+    let offline = dir.join("offline");
     let config = dir.join("config");
     fs::write(&config, format!(
-        "Host {HOST}\n StrictHostKeyChecking yes\n ProxyCommand /usr/bin/python3 {}\n Include ~/.ssh/config\n",
-        proxy.display()
+        "Host {HOST}\n StrictHostKeyChecking yes\n ProxyCommand /usr/bin/python3 '{}' '{}'\n Include ~/.ssh/config\n",
+        proxy.display(), offline.display()
     )).unwrap();
     config
 }

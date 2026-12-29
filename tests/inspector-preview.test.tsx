@@ -18,19 +18,40 @@ test("a filtered file hands Find and Escape to the preview without losing its fi
     await app.type("id:pane-terminal",
       'folder=$(mktemp -d "${NEX_HOME:?}/viewer.XXXXXX") && cd "$folder" && printf "Alpha\\nBeta\\nAlpha\\n" >preview.md');
     await app.keyboard.press("enter");
+    const mac = !app.count("id:window-controls");
+    const cancelPalette = async () => {
+      await app.keyboard.press(mac ? "cmd+shift+p" : "ctrl+shift+p");
+      await app.waitFor("id:palette-input");
+      await app.keyboard.press("escape");
+      await app.waitUntil(() => !app.shows("id:palette-input"));
+    };
+    // The floating Inspector should not cover the terminal query or its hits.
+    await app.setViewport(520, 320);
     await app.press("id:git-toggle");
+    await app.waitFor("id:git-inspector");
+    await app.keyboard.press(mac ? "cmd+f" : "ctrl+shift+f");
+    await app.waitFor("id:find-input");
+    expect(app.shows("id:inspector")).toBe(false);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:git-inspector");
     await app.press("id:inspector-tabs-files");
     await app.waitFor(file, { timeout: 10000 });
-    await app.type(filter, "preview");
+    await app.type(filter, "previ");
     await app.waitFor("id:files-search-count");
+    await cancelPalette();
+    for (const key of "ew") await app.keyboard.press(key);
+    expect(app.value(filter)).toBe("preview");
 
     for (let i = 0; i < 2; i++) {
+      if (i === 1) await app.setViewport(1160, 760);
       await app.press(file);
       await app.waitFor("id:code-viewer-editor");
       await app.keyboard.press("mod+f");
       await app.waitFor(search);
       // With hardware keys, the test cannot force focus into the right input.
-      for (const key of "alpha") await app.keyboard.press(key);
+      await app.keyboard.press("a");
+      await cancelPalette();
+      for (const key of "lpha") await app.keyboard.press(key);
       await app.waitUntil(() => /^(2 matches|[12]\/2)$/.test(app.texts("id:viewer-find-count").join("")));
       expect(app.value(search)).toBe("alpha");
       await app.keyboard.press("mod+f");

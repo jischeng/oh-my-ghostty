@@ -1,7 +1,7 @@
 import { cleanup, computed, Scroll, signal, View, type JSX } from "nsh";
 import { bottomPanels, builtins, enabled, panels, preferredPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
 import { InspectorButton, WorkspaceButtonsInset } from "./InspectorButton";
-import { bottomPanelFocused, editorOpen, windowMaximized } from "../state/ui";
+import { bottomPanelFocused, editorOpen, find, windowMaximized } from "../state/ui";
 import { IconButton, InspectorGrip, InspectorHeader, PreserveInputFocus, size, WindowControls } from "../ui";
 import { EditorHost } from "../extensions/editor";
 import { settings, setSetting } from "../state/settings";
@@ -71,6 +71,9 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
           testID="inspector"
           class={`overflow-hidden ${overlay() ? "absolute right-0" : ""}`}
           style={{
+            // Temporarily uncover terminal Find without destroying a tree,
+            // filter or scroll position. Docked panels can stay in place.
+            display: overlay() && find() ? "none" : "flex",
             width: width(), top: overlay() ? top() : undefined, bottom: overlay() ? bottomHeight() : undefined,
             paddingLeft: compact() || overlay() ? 0 : size.paneInset,
           }}

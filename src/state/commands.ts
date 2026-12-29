@@ -10,7 +10,7 @@ import { focusedWindow, Window } from "nsh/desktop";
 import * as A from "../nex/actions";
 import { canMoveToSession, currentSession, currentSessionId, currentTab, focusedPaneId, paneInfo, sessions, tabOfPane } from "../nex/client";
 import { layoutPanes } from "../nex/types";
-import { bottomPanelFocused, closeOverlay, diagnosticsOpen, find, hoveredPane, mainWindow, openPalette, overlay, openSettings, terminalHasKeyboard, terminalRef, toggleActivity } from "./ui";
+import { bottomPanelFocused, closeOverlay, diagnosticsOpen, editorOpen, find, hoveredPane, mainWindow, openPalette, overlay, openSettings, terminalHasKeyboard, terminalRef, toggleActivity } from "./ui";
 import { DEFAULT_FONT_SIZE, setSetting, settings, type SuperKey } from "./settings";
 import { showToast } from "./toasts";
 import { appVersion, canInstallUpdate, checkForUpdates, installUpdate } from "./updates";
@@ -256,6 +256,8 @@ export function openDiagnostics() {
 }
 
 export function openFind() {
+  // A preview has its own Find. Never start a second hidden terminal search.
+  if (editorOpen()) return;
   const p = pane();
   if (p == null) return;
   const f = find();

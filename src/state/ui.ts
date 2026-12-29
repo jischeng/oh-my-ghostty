@@ -1,7 +1,7 @@
 // What this window shows besides the server's model: which overlay is
 // open, find state, the terminal refs by pane, and focus bookkeeping.
 
-import { computed, linkedSignal, platform, signal, untracked } from "nsh";
+import { cleanup, computed, effect, linkedSignal, platform, signal, untracked } from "nsh";
 import { focusedWindow, Window, type WindowRef } from "nsh/desktop";
 import type { NexTerminalRef } from "nex-native";
 import { settings } from "./settings";
@@ -39,17 +39,29 @@ export function closeOverlay() {
 
 // A cancelled popover can return to the input it interrupted. Choosing a
 // command uses closeOverlay() instead, leaving focus to that command.
-let resumeInput: (() => void) | undefined;
+// A palette above Find can itself be above the composer. Each layer
+// unregisters with its scope. Only the most recent owner takes focus.
+const inputReturns = new Set<() => void>();
 
 export function onOverlayCancel(resume: () => void) {
-  resumeInput = resume;
-  return () => {
-    if (resumeInput === resume) resumeInput = undefined;
-  };
+  inputReturns.add(resume);
+  return () => { inputReturns.delete(resume); };
+}
+
+const popupOpen = computed(() => !!overlay());
+
+export function resumeAfterPopup(isFocused: () => boolean, resume: () => void) {
+  effect(() => {
+    if (!popupOpen() || !untracked(isFocused)) return;
+    const pane = untracked(focusedPaneId);
+    cleanup(onOverlayCancel(() => {
+      if (pane === focusedPaneId() && !dialogsOpen() && !settingsOpen()) resume();
+    }));
+  });
 }
 
 export function cancelOverlay() {
-  const resume = resumeInput;
+  const resume = [...inputReturns].at(-1);
   if (overlay()) closeOverlay();
   else if (find()) find.set(null);
   else return;

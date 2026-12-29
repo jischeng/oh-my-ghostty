@@ -26,6 +26,7 @@ import {
   type ViewRef,
 } from "nsh";
 import { Button, colorTransition, middleTruncate, tooltip, type IconTone } from "../../ui";
+import { resumeAfterPopup } from "../../state/ui";
 import { createFilesController } from "./controller";
 import {
   buildContextMenuItems,
@@ -590,6 +591,11 @@ export function FilesInspector(props: FilesInspectorProps) {
     searchFocused.set(true);
     searchInputRef?.focus();
   };
+
+  // Restore the panel's ownership synchronously, before the pending
+  // terminal focus check runs and before AppKit delivers the focus event.
+  resumeAfterPopup(() => searchFocused(), focusSearchField);
+  resumeAfterPopup(() => panelFocused() && !searchFocused(), focusPanelRoot);
 
   const dismissMenuAndRefocus = () => {
     contextMenu.set(null);

@@ -1,7 +1,7 @@
 // The search stays anchored to its pane, but is drawn above the pane grid.
 // Even a 60 pt split must leave the input and the Close control reachable.
 import { cleanup, computed, effect, keymap, signal, Text, untracked, View, type InputRef } from "nsh";
-import { cancelOverlay, find, terminalRef } from "../state/ui";
+import { cancelOverlay, find, resumeAfterPopup, terminalRef } from "../state/ui";
 import { glassOn, IconButton, PanelFrame, PreserveInputFocus, SearchField, size, tooltip } from "../ui";
 
 export function FindBar(props: {
@@ -11,6 +11,7 @@ export function FindBar(props: {
 }) {
   let input: InputRef | undefined;
   const focused = signal(false);
+  resumeAfterPopup(focused, () => input?.focus());
   const query = () => find()?.query ?? "";
   const matches = () => query().length > 0 && (find()?.count ?? 0) > 0;
   const step = (backwards: boolean) => {

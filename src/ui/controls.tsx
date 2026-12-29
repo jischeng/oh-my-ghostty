@@ -204,9 +204,13 @@ export function TextField(props: {
   masked?: boolean;
   /** Selects the whole value when the field takes the focus. */
   selectTextOnFocus?: boolean;
+  inputRef?: (r: InputRef) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
 }) {
   return (
     <Input
+      ref={props.inputRef} onFocus={props.onFocus} onBlur={props.onBlur}
       testID={props.testID}
       accessibilityLabel={props.label}
       value={props.value}

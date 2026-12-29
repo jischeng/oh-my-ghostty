@@ -7,6 +7,7 @@ import {
   Button, Icon, IconButton, InspectorHostLabel, InspectorRefresh, Pressable, PreserveInputFocus, ProgressBar, SearchField, TextField,
   ToolbarToggle, tooltip, type ColorToken, type IconName,
 } from "../../ui";
+import { resumeAfterPopup } from "../../state/ui";
 import type {
   GoToLineBarProps,
   ViewerBannerProps,
@@ -156,6 +157,7 @@ export function ViewerFindBar(props: ViewerFindBarProps) {
 
   const stacked = signal(false);
   const focused = signal(false);
+  resumeAfterPopup(focused, () => inputRef?.focus());
   const noMatch = () => !hasQuery() || props.matchCount === 0 || !!props.error;
   return (
     <View testID={props.testID ?? "viewer-find-bar"} onLayout={e => stacked.set(e.bounds.size.width < 420)}
@@ -213,6 +215,9 @@ export function parseLineSpec(raw: string): { line: number; column?: number } | 
  * this bar before `EditorHost` dismisses the viewer.
  */
 export function GoToLineBar(props: GoToLineBarProps) {
+  let inputRef: InputRef | undefined;
+  const focused = signal(false);
+  resumeAfterPopup(focused, () => inputRef?.focus());
   const raw = signal(props.initialValue ?? "");
   const invalid = signal<string | null>(null);
 
@@ -245,6 +250,7 @@ export function GoToLineBar(props: GoToLineBarProps) {
         {compact() ? null : <Text class="text-[12px] font-medium text-fg-secondary">Go to Line</Text>}
         <View class={compact() ? "flex-1 min-w-0" : "w-44"}>
           <TextField testID="viewer-goto-input" label="Go to line number" mono autoFocus selectTextOnFocus
+            inputRef={r => { inputRef = r; }} onFocus={() => focused.set(true)} onBlur={() => focused.set(false)}
             placeholder={`1–${formatCount(Math.max(1, props.maxLine))} (line:col)`} value={raw()}
             onChange={v => { raw.set(v); invalid.set(null); }} onSubmit={submit} />
         </View>

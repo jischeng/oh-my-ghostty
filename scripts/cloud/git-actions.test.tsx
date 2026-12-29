@@ -38,10 +38,10 @@ test("File, hunk, commit and amend stay on one SSH pane through focus changes an
     if (!root) throw new Error("Missing temporary working directory " + target());
     await select();
     await app.press("id:git-stage-file");
-    await app.waitFor("text:Staged · 1", { timeout: 12000 });
+    await app.waitFor("label:Staged 中文/- [x] file.txt", { timeout: 12000 });
     await select();
     await app.press("id:git-stage-file");
-    await app.waitFor("text:Unstaged · 1", { timeout: 12000 });
+    await app.waitFor("label:Unstaged 中文/- [x] file.txt", { timeout: 12000 });
     await command("omg ssh", "tab.omgSSH");
     await app.type("id:palette-input", "omg-ssh-test");
     await app.press("id:palette-row-omg-ssh-connect");
@@ -52,8 +52,9 @@ test("File, hunk, commit and amend stay on one SSH pane through focus changes an
     await app.waitFor("id:git-stage-hunk");
     await shot("01-hunks");
     await app.press("id:git-stage-hunk");
-    await app.waitFor("text:Staged · 1", { timeout: 12000 });
-    await app.waitFor("text:Unstaged · 1");
+    await app.waitFor("label:Staged 中文/- [x] file.txt", { timeout: 12000 });
+    await app.waitFor("label:Unstaged 中文/- [x] file.txt");
+    expect(app.count("id:git-file-1")).toBe(1);
     await app.press("id:git-commit");
     await app.type("id:git-message", "cancel me");
     await app.press("id:git-cancel");

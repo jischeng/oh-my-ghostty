@@ -1,4 +1,20 @@
+import { platform, type KeyEvent } from "nsh";
 import { expect, open, test } from "nsh/test";
+import { keystrokeOf } from "../src/settings/ShortcutsPage";
+
+// The headless keyboard invokes commands instead of sending physical
+// events to the recorder. Check the NSH event mapping separately.
+test("shortcut recording preserves platform, control and physical Option digits", () => {
+  const stroke = (modifiers: Partial<KeyEvent["modifiers"]>, code: string, key: string) =>
+    keystrokeOf({ code, key, modifiers: { alt: false, control: false, shift: false, platform: false, ...modifiers } } as KeyEvent);
+  expect(stroke({ alt: true }, "Digit1", "¡")).toBe("alt+1");
+  expect(stroke({ control: true, alt: true }, "KeyG", "g")).toBe("ctrl+alt+g");
+  expect(stroke({ platform: true, shift: true }, "Digit9", "(")).toBe(
+    platform.os === "macos" ? "cmd+shift+9" : "shift+super+9");
+  expect(stroke({ alt: true }, "", "2")).toBe("alt+2");
+  expect(stroke({ shift: true }, "ShiftLeft", "Shift")).toBe(null);
+  expect(stroke({ altGraph: true, alt: true, control: true }, "KeyQ", "@")).toBe(null);
+});
 
 const key = "nex.settings.v1";
 async function workspace(prefs: object = {}, platform: "macos" | "linux" = "macos") {
@@ -79,6 +95,7 @@ test("Option numbers switch and close panels, reorder live, and preserve Quick I
     await app.press("id:settings-nav-interface");
     await app.press("text:Right sidebar");
     await app.waitFor("id:page-inspector");
+    expect(app.count("id:chip-view.toggleInspector")).toBe(1);
     await app.press("id:inspector-up-agent-quota");
     await app.waitUntil(() => saved().inspectorOrder?.[1] === "agent-quota");
     await app.press("id:inspector-up-agent-quota");
@@ -96,6 +113,8 @@ test("Option numbers switch and close panels, reorder live, and preserve Quick I
     await app.waitFor("id:agent-quota-inspector");
     await app.keyboard.press("cmd+alt+g");
     await app.waitFor("id:git-inspector");
+    await app.keyboard.press("cmd+shift+b");
+    await app.waitUntil(() => !app.count("id:inspector"));
     expect(app.value("id:quick-input-editor")).toBe("unsent");
   } finally { app.dispose(); }
 }, 35000);

@@ -281,7 +281,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       onContextMenu={() => void menu()}
     >
       <TabIconStack tab={props.tab} active={lit()} size={22} />
-      <TitleLabel class="flex-1 ml-1" parts={tabTitleParts(props.tab)} strong={lit()} />
+      <TitleLabel class="flex-1 ml-1" parts={tabTitleParts(props.tab)} sidebar strong={lit()} />
       <View class="w-6 h-6 items-center justify-center">
         {hot() ? (
           <IconButton testID={`sidebar-tab-close-${props.index}`} variant="pane" hintAlign={sidebarSide() === "right" ? "end" : "start"} icon="close" label={hint("tab.close", "Close Tab")} onPress={() => requestCloseTab(props.tab.id)} />

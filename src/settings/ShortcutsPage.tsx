@@ -48,18 +48,24 @@ const CODE_KEYS: Record<string, string> = {
 /** A keystroke in nsh/keymap's spelling, from a key press; `null` for a
  * modifier alone. */
 export function keystrokeOf(e: KeyEvent): string | null {
+  if (e.modifiers.altGraph) return null;
+  const code = e.code || e.key;
   let key: string | undefined;
-  if (e.code.startsWith("Key")) key = e.code.slice(3).toLowerCase();
-  else if (e.code.startsWith("Digit")) key = e.code.slice(5);
-  else if (/^F\d+$/.test(e.code)) key = e.code.toLowerCase();
-  else key = CODE_KEYS[e.code];
+  // Prefer physical keys (Option–1 may produce a symbol). A source with
+  // no physical code can still name a plain letter, digit or function key.
+  if (/^Key[A-Z]$/.test(code)) key = code.slice(3).toLowerCase();
+  else if (/^Digit[0-9]$/.test(code)) key = code.slice(5);
+  else if (/^F\d+$/.test(code)) key = code.toLowerCase();
+  else if (!e.code && /^[a-z0-9]$/i.test(e.key)) key = e.key.toLowerCase();
+  else key = CODE_KEYS[code];
   if (!key) return null;
-  const m = e.modifiers as any;
+  const m = e.modifiers;
   const parts: string[] = [];
-  if (m.ctrl) parts.push("ctrl");
+  if (m.platform && platform.os === "macos") parts.push("cmd");
+  if (m.control) parts.push("ctrl");
   if (m.alt) parts.push("alt");
   if (m.shift) parts.push("shift");
-  if (m.cmd || m.meta) parts.push("cmd");
+  if (m.platform && platform.os !== "macos") parts.push("super");
   parts.push(key);
   return parts.join("+");
 }
@@ -90,8 +96,10 @@ export function CommandRow(props: { c: Command; first: boolean; recording: boole
               // (unbound while it records) come back.
               onBlur={() => props.onStop()}
               onKeyDown={(e) => {
-                if (e.code === "Escape") return props.onStop();
-                if (e.code === "Backspace" && !(e.modifiers as any).ctrl) {
+                if (e.isComposing || e.repeat) return;
+                const code = e.code || e.key;
+                if (code === "Escape") return props.onStop();
+                if (code === "Backspace" && !e.modifiers.control) {
                   set(null);
                   return props.onStop();
                 }

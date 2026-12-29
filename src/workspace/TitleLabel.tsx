@@ -6,12 +6,12 @@ import type { TitleParts } from "./titles";
 
 /** `fit`: as wide as the title (in a box that hugs it), clipping only when
  * out of room; else it fills its row and the path gives way first. */
-export function TitleLabel(props: { parts: TitleParts; strong?: boolean; class?: string; fit?: boolean }) {
+export function TitleLabel(props: { parts: TitleParts; sidebar?: boolean; strong?: boolean; class?: string; fit?: boolean }) {
   return (
     <View class={`flex-row items-baseline gap-1.5 min-w-0 overflow-hidden ${props.class ?? ""}`}>
       <Text
         class={`line-clamp-1 text-[13px] text-foreground ${props.strong ? "font-medium" : ""}`}
-        style={{ flexShrink: 0, maxWidth: props.parts.detail ? "70%" : "100%" }}
+        style={{ flexShrink: 0, maxWidth: !props.parts.detail ? "100%" : props.sidebar ? "80%" : "70%" }}
       >
         {props.parts.main}
       </Text>

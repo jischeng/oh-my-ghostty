@@ -255,11 +255,13 @@ export function parseCodexTranscriptJsonl(
  */
 export function buildCodexProbeScript(options: {
   readonly manual: boolean;
+  readonly identityOnly?: boolean;
   readonly conversationId?: string | null;
 }): string {
   return quotaProbe(String.raw`
 import selectors, time
 manual = sys.argv[1] == '1'
+identity_only = sys.argv[3] == 'identity'
 conv_id = sys.argv[2]
 codex_bin = shutil.which('codex')
 
@@ -356,7 +358,9 @@ def rpc(req_id, method, params, timeout):
     raise TimeoutError()
 
 if not codex_bin:
-    if not transcript():
+    if identity_only:
+        print(json.dumps({'mode': 'identity', 'state': 'unknown'}))
+    elif not transcript():
         print(json.dumps({'error': 'Codex is not installed on this host.', 'code': 'codex_not_installed'}))
     sys.exit(0)
 
@@ -367,21 +371,38 @@ try:
         buffer = b''
         rpc(1, 'initialize', {'clientInfo': {'name': 'omg', 'title': 'OMG', 'version': '1'}}, 5)
         send({'method': 'initialized'})
-        result = rpc(2, 'account/rateLimits/read', {'excludeResetCreditDetails': True}, 8)
+        account = {}
+        try:
+            reply = rpc(2, 'account/read', {'refreshToken': False}, 3)
+            info = reply.get('account')
+            if 'account' in reply and (info is None or (isinstance(info, dict) and info.get('type') == 'apiKey')):
+                print(json.dumps({'mode': 'identity', 'state': 'signed-out'}))
+                sys.exit(0)
+            if isinstance(info, dict):
+                account = fields(info, 'planType plan_type')
+                account['email'] = email(info.get('email'))
+        except Exception:
+            pass
+        if identity_only:
+            print(json.dumps({'mode': 'identity', 'email': account.get('email')}))
+            sys.exit(0)
+        result = rpc(3, 'account/rateLimits/read', {'excludeResetCreditDetails': True}, 8)
         limits = {'rateLimits': pool(result.get('rateLimits')),
                   'rateLimitResetCredits': fields(result.get('rateLimitResetCredits'), 'availableCount')}
         extra = result.get('rateLimitsByLimitId')
         if isinstance(extra, dict):
             limits['rateLimitsByLimitId'] = {str(i): pool(extra[k]) for i, k in enumerate(sorted(extra)[:32])}
-        try:
-            info = rpc(3, 'account/read', {'refreshToken': False}, 3).get('account')
-            account = fields(info, 'planType plan_type')
-            account['email'] = email(info.get('email'))
-        except Exception:
-            account = {}
+        # Check the same process again before reconciling two RPC results.
+        # A login change during the call invalidates the entire report.
+        if account.get('email'):
+            after = rpc(4, 'account/read', {'refreshToken': False}, 3).get('account')
+            observed = email(after.get('email')) if isinstance(after, dict) else None
+            if not observed or observed.casefold() != account['email'].casefold():
+                print(json.dumps({'mode': 'identity', 'state': 'changed'}))
+                sys.exit(0)
         print(json.dumps({'mode': 'cli', 'limits': limits, 'account': {'account': account}}))
 except Exception:
-    if manual or not transcript():
+    if identity_only or manual or not transcript():
         print(json.dumps({'error': 'Codex could not read quota. Check sign-in on this host.'}))
 finally:
     proc.stdin.close()
@@ -392,7 +413,7 @@ finally:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=1.0)
-`, options.manual ? "1" : "0", options.conversationId ?? "");
+`, options.manual ? "1" : "0", options.conversationId ?? "", options.identityOnly ? "identity" : "quota");
 }
 
 /**
@@ -420,6 +441,12 @@ export function parseCodexCommandOutput(
       result: unavailableResult(redactSensitiveText(root.error)),
       cliMissing,
     };
+  }
+  if (root.mode === "identity" && root.state === "changed") {
+    return { result: { ...unavailableResult("Codex account changed during refresh. Try again."), invalidateAccount: true } };
+  }
+  if (root.mode === "identity" && root.state === "signed-out") {
+    return { result: { ...unavailableResult("Sign in to Codex on this host to see subscription quota."), invalidateAccount: true } };
   }
   if (root.mode === "transcript") {
     if (typeof root.data !== "string") {
@@ -499,6 +526,20 @@ export const codexQuotaProvider: QuotaProvider = {
   displayName: "Codex",
   defaultTtlMs: DEFAULT_QUOTA_TTL_MS,
 
+  async checkAccount(ctx) {
+    if (checkRemoteTargetConnection(ctx.target)) return { state: "unknown" };
+    const query = buildCodexProbeScript({ manual: false, identityOnly: true });
+    const output = await ctx.host.runCommand(ctx.target, ["/bin/sh", "-c", query], {
+      timeoutMs: 10_000, signal: ctx.signal,
+    });
+    if (!output || output.code !== 0) return { state: "unknown" };
+    const info = decodeLastJSONObject(output.stdout);
+    if (info?.mode !== "identity") return { state: "unknown" };
+    if (info.state === "signed-out") return { state: "signed-out" };
+    const accountId = normalizeAccountId(info.email);
+    return accountId ? { state: "verified", accountId } : { state: "unknown" };
+  },
+
   async probe(ctx: ProviderProbeContext): Promise<ProviderProbeResult> {
     const connGuard = checkRemoteTargetConnection(ctx.target);
     if (connGuard) return connGuard;
@@ -525,7 +566,7 @@ export const codexQuotaProvider: QuotaProvider = {
           ctx.nowMs,
           isRemote,
         );
-        if (result.availability === "available") {
+        if (result.availability === "available" || result.invalidateAccount) {
           return result;
         }
         // Local-only host.fs transcript fallback (remote MUST NEVER touch local FS).

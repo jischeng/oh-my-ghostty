@@ -356,8 +356,13 @@ for path in candidates:
     if best is None or ts >= best[0]:
         best = (ts, mtime, data, email(obj.get('account_email')))
 if best:
-    print(json.dumps({'state': 'ok', 'mtime_ms': int(best[1] * 1000), 'data': pack(best[2]),
-                      'account_email': best[3] or account(), 'profile_only': not best[3]}))
+    current = account()
+    if current and best[3] and current.casefold() != best[3].casefold():
+        # Never relabel the previous user's windows with the new profile.
+        print(json.dumps({'state': 'account_changed'}))
+    else:
+        print(json.dumps({'state': 'ok', 'mtime_ms': int(best[1] * 1000), 'data': pack(best[2]),
+                          'account_email': best[3] or current, 'profile_only': not best[3]}))
 else:
     state = settings_state()
     print(json.dumps({'state': 'no_cache' if state == 'installed' else 'not_installed', 'settings_state': state}))
@@ -405,6 +410,8 @@ export function parseClaudeRemoteOutput(
         reason: "Claude status line has not reported yet",
         claudeStatusLineState: "installed",
       };
+    case "account_changed":
+      return { ...unavailableResult("Claude account changed. Waiting for a new status line report."), invalidateAccount: true };
     case "ok": {
       if (typeof root.data !== "string") {
         return unavailableResult("Claude status line cache is unreadable");
@@ -437,6 +444,7 @@ export const claudeQuotaProvider: QuotaProvider = {
   displayName: "Claude",
   defaultTtlMs: DEFAULT_QUOTA_TTL_MS,
   remoteTtlMs: DEFAULT_REMOTE_CLAUDE_TTL_MS,
+  inspectReport: true,
 
   async resolvePassiveIdentity(
     ctx: ProviderPassiveContext,

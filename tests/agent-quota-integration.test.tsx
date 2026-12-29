@@ -71,3 +71,22 @@ test("active provider, window focus and the Antigravity preference govern automa
     app.dispose();
   }
 }, 30000);
+
+test("an account switch on window activation replaces the unexpired quota", async () => {
+  const app = await harness();
+  try {
+    await app.waitFor("text:83% left");
+    await app.press("id:choose-Focus");
+    await app.press("id:choose-Switch");
+    expect(app.shows("text:Accounts 0")).toBe(true);
+    await app.press("id:choose-Focus");
+    await app.waitFor("text:52% left");
+    expect(app.shows("text:Accounts 1")).toBe(true);
+    expect(app.shows("text:Probes 2")).toBe(true);
+    expect(JSON.stringify(app.storage())).not.toContain("same@example.invalid");
+    await app.press("id:choose-Focus");
+    await app.press("id:choose-Focus");
+    await app.waitFor("text:Accounts 2");
+    expect(app.shows("text:Probes 2")).toBe(true);
+  } finally { app.dispose(); }
+}, 30000);

@@ -132,5 +132,19 @@ test("the minimum window keeps the inspector button clear of system controls", a
     await app.press("id:git-toggle");
     await app.waitFor("id:git-inspector");
     expect(app.layout("id:inspector")!.y).toBeGreaterThanOrEqual(button.y + button.height);
+    await app.press("id:git-close");
+    await app.waitUntil(() => !app.count("id:inspector"));
+    await app.keyboard.press("ctrl+shift+d");
+    await app.waitUntil(() => app.count("id:pane-terminal") === 2);
+    await app.waitUntil(() => (app.layout("id:pane-terminal >> nth=1")?.width ?? 0) > 0);
+    const split = app.layout("id:pane-terminal >> nth=1")!;
+    expect(split.width).toBeLessThan(170);
+    expect(app.count("id:git-toggle")).toBe(1);
+    expect(app.layout("id:git-toggle")!.x).toBe(button.x);
+    expect(app.layout("id:window-controls")!.x).toBe(controls.x);
+    expect(app.layout("id:window-controls")!.clipped).toBe(false);
+    await app.press("id:git-toggle");
+    await app.waitFor("id:git-inspector");
+    expect(app.count("id:pane-terminal")).toBe(2);
   } finally { app.dispose(); }
 });

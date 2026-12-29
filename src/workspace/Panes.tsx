@@ -18,6 +18,7 @@ import { BASE_LINE, blinkPeriod, settings } from "../state/settings";
 import { showToast } from "../state/toasts";
 import { dialogsOpen, find, openPalette, overlay, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, windowMaximized, hoveredPane } from "../state/ui";
 import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, WindowControls, AppMark, Button, popTransition, paneGlassEdge, radius, paneGlassOutline, paneGlassGlow, glassGlow, GLOW_DEPTH, ProgramGlyph, shadow } from "../ui";
+import { preferredPanel } from "../extensions/builtins";
 import { InspectorButton } from "../inspector/InspectorButton";
 import { FindBar } from "../overlays/FindBar";
 import { computeRects, dragShares, withShares, type DividerRect } from "./layout";
@@ -26,6 +27,8 @@ import { paneTitle, paneTitleParts } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 
 const HEADER = 32;
+// Four 24 pt actions, title glyph and padding. Below this, use one menu.
+const ACTIONS_WIDTH = 146;
 
 /** An edge between panes is being dragged. The pointer then runs ahead of
  * the edge and over the panes beside it, which is no hover: each would put
@@ -97,8 +100,8 @@ function PaneCard(props: {
   w: number;
   h: number;
   visible: boolean;
-  windowControls?: boolean;
-  inspectorButton?: boolean;
+  /** Space taken by the shared controls at the window's trailing edge. */
+  trailingInset?: number;
   /** Points its header keeps clear at the start (macOS's traffic lights
    * over the window's top left pane); it keeps its header then. */
   leadingInset?: number;
@@ -140,9 +143,10 @@ function PaneCard(props: {
     if (hoveredPane() === props.id) hoveredPane.set(null);
     if (terminalFocused() === props.id) terminalFocused.set(null);
   });
+  const headerRoom = () => props.w - (props.leadingInset ?? 0) - (props.trailingInset ?? 0);
   const headerShown = () => {
     // The pane holding the window's buttons keeps its header.
-    if (props.windowControls || (props.leadingInset ?? 0) > 0) return true;
+    if ((props.trailingInset ?? 0) > 0 || (props.leadingInset ?? 0) > 0) return true;
     const b = settings().paneHeaderBehavior;
     if (b === "hidden") return false;
     // Rex: the focused pane keeps its header; the others show it on hover.
@@ -231,10 +235,11 @@ function PaneCard(props: {
     >
       {headerShown() ? (
         <View
-          class={`flex-row items-center pl-3 gap-1.5 ${props.windowControls ? "" : "pr-1.5"}`}
+          class="flex-row items-center pl-3 pr-1.5 gap-1.5 overflow-hidden"
           style={{
             height: HEADER,
             paddingLeft: 12 + (props.leadingInset ?? 0),
+            marginRight: props.trailingInset ?? 0,
             opacity: !focused() && multi() && settings().fadeInactive.startsWith("surface") ? 0.75 : 1,
           }}
           testID="pane-header"
@@ -271,9 +276,9 @@ function PaneCard(props: {
             <TitleLabel fit class="shrink" parts={paneTitleParts(info())} />
           </View>
           <View class="flex-1" />
-          {info()?.progress != null ? <Text class="text-[11px] text-fg-muted">{`${info()!.progress}%`}</Text> : null}
+          {headerRoom() >= 206 && info()?.progress != null ? <Text class="text-[11px] text-fg-muted">{`${info()!.progress}%`}</Text> : null}
           {/* Rex: the pane's buttons show on the focused pane, and on a hovered one. */}
-          {focused() || hovered() ? (
+          {headerRoom() >= ACTIONS_WIDTH && (focused() || hovered()) ? (
             // No gap: the 24 pt buttons are 24 pt apart (Rex).
             <View class="flex-row items-center">
               <IconButton variant="pane" icon="splitRight" label={labelWith("Split Right", "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
@@ -290,8 +295,11 @@ function PaneCard(props: {
               <IconButton testID="pane-close" variant="pane" icon="close" label={labelWith("Close Pane", "pane.close")} disabled={!multi()} onPress={() => requestClosePane(props.id)} />
             </View>
           ) : null}
-          {props.inspectorButton ? <InspectorButton /> : null}
-          {props.windowControls ? <WindowControls class="self-start ml-1" maximized={windowMaximized()} height={HEADER} /> : null}
+          {/* A narrow split can fit a menu but not four pane actions. */}
+          {headerRoom() >= 78 && headerRoom() < ACTIONS_WIDTH && (focused() || hovered()) ? (
+            <IconButton variant="pane" icon="dots" label="Pane Actions" testID="pane-actions"
+              onPress={() => terminalMenu(props.id, !!selectedPanes()[props.id], false)} />
+          ) : null}
         </View>
       ) : null}
       <NexTerminal
@@ -492,14 +500,10 @@ function Divider(props: { d: DividerRect; onDragStart: (d: DividerRect, at: numb
 
 /** A session whose tabs were all moved to others (Rex keeps it). Where the
  * panes' headers are the title bar, its top is. */
-function EmptySession(props: { windowControls: boolean; titleBar?: boolean }) {
+function EmptySession(props: { titleBar?: boolean }) {
   return (
     <View testID="empty-session" class="absolute inset-0">
-      <View class="flex-row" style={{ height: HEADER }} desktop={{ windowDrag: props.titleBar ? true : undefined }}>
-        <View class="flex-1" />
-        {props.titleBar || settings().toolbarBehavior === "hidden" ? <InspectorButton /> : null}
-        {props.windowControls ? <WindowControls class="self-start" maximized={windowMaximized()} height={HEADER} /> : null}
-      </View>
+      <View style={{ height: HEADER }} desktop={{ windowDrag: props.titleBar ? true : undefined }} />
       <View class="flex-1 items-center justify-center gap-3" style={{ paddingBottom: HEADER }}>
         <Text class="text-[13px] text-fg-muted">No tabs in this session</Text>
         <Button testID="empty-session-new-tab" label="New Tab" onPress={() => void A.newTab()} />
@@ -510,6 +514,12 @@ function EmptySession(props: { windowControls: boolean; titleBar?: boolean }) {
 
 export function PaneArea(props: { windowControls: boolean; leadingInset?: number; titleBar?: boolean }) {
   const measured = signal({ w: 0, h: 0, room: false });
+  // The title bar belongs to the window. A thin rightmost split can
+  // be narrower than the system buttons, so reserve their overlap in
+  // every top-row header, without changing a single terminal's width.
+  const buttonsWidth = signal(0);
+  const hasInspectorButton = () => !!preferredPanel() && (!!props.titleBar || settings().toolbarBehavior === "hidden") &&
+    (props.windowControls || settings().paneHeaderBehavior !== "hidden");
   // As the sidebar starts to slide, the size the area is about to have: told
   // only once laid out, the panes would keep their old one into the slide
   // and run past the window's edge.
@@ -662,13 +672,18 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
         dividing.set(false);
       }}
     >
-      {currentSession() && !tab() ? <EmptySession windowControls={props.windowControls} titleBar={props.titleBar} /> : null}
+      {currentSession() && !tab() ? <EmptySession titleBar={props.titleBar} /> : null}
       <Each of={paneIds()} key={(id) => id}>
         {(id) => {
           const r = () => rects().panes.find((p) => p.id === id());
           const z = () => tab()?.zoomed;
           const visible = () => !z() || z() === id();
-          const topRight = () => z() ? z() === id() : (r()?.y ?? 1) === 0 && (r()?.x ?? 0) + (r()?.w ?? 0) >= size().w - 1;
+          const trailingInset = () => {
+            const rect = r();
+            if (z()) return buttonsWidth();
+            if (!rect || rect.y !== 0) return 0;
+            return Math.max(0, buttonsWidth() - (size().w - rect.x - rect.w));
+          };
           return (
             <PaneCard
               id={id()}
@@ -684,10 +699,7 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
                 moveDock(at);
                 endDock();
               }}
-              // The pane at the top right holds the window's buttons in its
-              // header (the sidebar layout, off macOS).
-              windowControls={props.windowControls && topRight()}
-              inspectorButton={topRight() && (!!props.titleBar || settings().toolbarBehavior === "hidden")}
+              trailingInset={trailingInset()}
               // The top row's headers are the window's title bar.
               titleBar={!!props.titleBar && (!!z() || (r()?.y ?? 1) === 0)}
               // The pane at the top left keeps clear of macOS's traffic lights.
@@ -709,6 +721,14 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
           )}
         </Each>
       ) : null}
+      <View class="absolute right-0 flex-row items-center" testID="workspace-buttons"
+        style={{ top: settings().paneStyle === "compact" ? 0 : 1 }}
+        onLayout={e => buttonsWidth.set(e.bounds.size.width)}>
+        {hasInspectorButton() ? (
+          <View class="justify-center pr-2" style={{ height: HEADER }}><InspectorButton /></View>
+        ) : null}
+        {props.windowControls ? <WindowControls maximized={windowMaximized()} height={HEADER} /> : null}
+      </View>
       {/* Floating panes, above the split and its dividers, last on top. */}
       <Each of={floats()} key={(f) => f.pane}>
         {(f) => {

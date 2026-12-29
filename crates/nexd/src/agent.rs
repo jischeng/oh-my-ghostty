@@ -10,10 +10,12 @@ use serde_json::{Value as Json, json};
 use std::io::{IsTerminal, Read};
 use std::time::{Duration, Instant};
 
+pub mod omg;
+
 pub const GUIDE: &str = include_str!("guide.md");
 
 const USAGE: &str = "\
-Nex's rex: Rex's command for the Nex terminal.
+OMG's Rex compatibility command. For the OMG agent CLI, run `omg --help`.
 
 Usage:
   rex ls [--json] [-q]                       list sessions
@@ -28,7 +30,7 @@ Usage:
   rex capture [-b BLOCK] [--trim] [--format text|html|vt]
   rex wait [--for DURATION] [--json] TARGET  wait for a block's program to end
   rex block ls [-s SESSION] [-A] [--json] [-q]
-  rex skill show|status|setup|remove         the agent skill and session hooks
+  rex skill show                            read the OMG agent guide
 
 Plugin commands: do, window new, split, focus, api call, block close|inspect|call,
 config check|reload.
@@ -83,8 +85,16 @@ pub fn run(words: &[String], server: Option<String>, json_flag: bool) -> Result<
     }
     let json = json_flag || args.has("--json");
     match command {
-        "skill" => return skill(&args),
-        "__internal" => return internal(&args),
+        "skill" if args.words.first().map(String::as_str) == Some("show") => return skill(&args),
+        "skill" => return fail("Use `omg skill` for OMG. Manage Rex in a Rex terminal.", 2),
+        // An existing upstream hook may also run in OMG. The opt-in OMG
+        // hook owns startup context. Never inject it twice or after opt-out.
+        "__internal" if args.words.first().map(String::as_str) == Some("session-start") => return Ok(0),
+        "__internal" if args.words.first().map(String::as_str) == Some("skill") => {
+            print!("{GUIDE}");
+            return Ok(0);
+        }
+        "__internal" => return fail("rex __internal: skill or session-start", 2),
         _ => {}
     }
     let mut cx = Cx::connect(server, json)?;
@@ -218,10 +228,14 @@ impl Args {
     }
 }
 
+fn wire_id(kind: &str, n: u64) -> String {
+    format!("{kind}:00000000-0000-4000-8000-{n:012x}")
+}
+
 /// `block:…` for a number or an ID, else `None` (a label or a suffix).
 pub fn full_id(prefix: &str, s: &str) -> Option<String> {
     if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
-        return s.parse::<u64>().ok().map(|n| format!("{prefix}:00000000-0000-4000-8000-{n:012x}"));
+        return s.parse::<u64>().ok().map(|n| wire_id(prefix, n));
     }
     s.strip_prefix(prefix).and_then(|r| r.strip_prefix(':')).map(|_| s.to_owned())
 }
@@ -344,7 +358,12 @@ impl Cx {
         if let Some(id) = full_id("block", q) {
             let st = self.status(&id)?;
             return match st["session_id"].as_str() {
-                Some(sid) => Ok((sid.to_owned(), id)),
+                Some(sid) => {
+                    if let Some(scope) = session && self.session(Some(scope))? != sid {
+                        return fail(format!("block {q} is not in session {scope}"), 3);
+                    }
+                    Ok((sid.to_owned(), id))
+                }
                 None => fail(format!("no block {q}"), 3),
             };
         }
@@ -461,7 +480,7 @@ impl Cx {
 
     fn run(&mut self, args: &Args) -> Result<i32, Fail> {
         if args.command.is_empty() {
-            return fail("rex run: give the command after --, as in rex run -- make", 2);
+            return fail("run: give the command after --, as in run -- make", 2);
         }
         let label = args.get(&["--label"]);
         let block = block_layout(args, label)?;
@@ -493,7 +512,7 @@ impl Cx {
                 "right" => ("horizontal", false),
                 "up" | "top" | "above" => ("vertical", true),
                 "down" | "bottom" | "below" => ("vertical", false),
-                other => return fail(format!("rex run: --split is right, left, above or below, not {other}"), 2),
+                other => return fail(format!("run: --split is right, left, above or below, not {other}"), 2),
             };
             let mut payload = json!({
                 "session_id": sid,
@@ -511,9 +530,9 @@ impl Cx {
                 payload["anchor_id"] = json!(me);
             }
             if let Some(r) = args.get(&["--ratio"]) {
-                let pct: f64 = r.trim_end_matches('%').parse().map_err(|_| (format!("rex run: --ratio takes a percent, not {r}"), 2))?;
+                let pct: f64 = r.trim_end_matches('%').parse().map_err(|_| (format!("run: --ratio takes a percent, not {r}"), 2))?;
                 if !(pct > 0.0 && pct < 100.0) {
-                    return fail("rex run: --ratio is between 1 and 99", 2);
+                    return fail("run: --ratio is between 1 and 99", 2);
                 }
                 payload["ratio"] = json!(split_ratio(pct, before));
             }
@@ -587,10 +606,10 @@ impl Cx {
 
     fn wait(&mut self, args: &Args) -> Result<i32, Fail> {
         let Some(target) = args.words.first().or(args.command.first()).map(String::as_str) else {
-            return fail("rex wait: name a block or session", 2);
+            return fail("wait: name a block or session", 2);
         };
         let limit = match args.get(&["--for"]) {
-            Some(d) => Some(parse_duration(d).ok_or_else(|| (format!("rex wait: --for takes a duration like 30s or 10m, not {d}"), 2))?),
+            Some(d) => Some(parse_duration(d).ok_or_else(|| (format!("wait: --for takes a duration like 30s or 10m, not {d}"), 2))?),
             None => None,
         };
         let session = args.get(&["-s", "--session"]);
@@ -944,18 +963,33 @@ fn parse_duration(s: &str) -> Option<Duration> {
         "h" => n * 3600.0,
         _ => return None,
     };
-    Some(Duration::from_secs_f64(secs))
+    Duration::try_from_secs_f64(secs).ok()
 }
 
 fn skill(args: &Args) -> Result<i32, Fail> {
-    let home = nex_core::agents::user_home().ok_or_else(|| ("no home folder".to_owned(), 1))?;
-    match args.words.first().map(String::as_str) {
-        Some("show") => {
-            print!("{GUIDE}");
-            Ok(0)
-        }
+    let action = args.words.first().map(String::as_str);
+    let preview = args.has("--dry-run");
+    if !args.command.is_empty() || args.words.len() > 1 || args.options.iter().any(|(key, value)| {
+        value.is_some() || !matches!((action, key.as_str()), (Some("setup" | "remove"), "--dry-run") | (None | Some("status"), "--json"))
+    }) {
+        return fail("usage: omg skill show | status [--json] | setup|remove [--dry-run]", 2);
+    }
+    if args.words.first().is_some_and(|w| w == "show") {
+        print!("{GUIDE}");
+        return Ok(0);
+    }
+    let dirs = nex_core::agents::AgentDirs::current().ok_or_else(|| ("no home folder".to_owned(), 1))?;
+    match action {
         Some("status") | None => {
-            for s in nex_core::agents::status(&home) {
+            let status = nex_core::agents::status(&dirs);
+            if args.has("--json") {
+                let agents: Vec<_> = status.iter().map(|s| json!({
+                    "name": s.name, "skill": s.skill, "hook": s.hook, "installed": s.installed()
+                })).collect();
+                print_json(&json!({"agents": agents, "installed": status.iter().all(|s| s.installed())}));
+                return Ok(0);
+            }
+            for s in status {
                 let hook = match s.hook {
                     Some(true) => "hook installed",
                     Some(false) => "hook missing",
@@ -966,74 +1000,20 @@ fn skill(args: &Args) -> Result<i32, Fail> {
             }
             Ok(0)
         }
-        Some("setup") => match nex_core::agents::setup(&home) {
-            Ok(changed) => {
-                if changed.is_empty() {
-                    println!("Already set up.");
-                }
-                for c in changed {
-                    println!("{c}");
-                }
-                Ok(0)
+        Some("setup" | "remove") => {
+            use nex_core::agents::{Action, configure};
+            let op = if action == Some("setup") { Action::Setup } else { Action::Remove };
+            let changes = configure(&dirs, op, preview).map_err(|e| (e, 1))?;
+            if changes.is_empty() {
+                println!("No changes.");
             }
-            Err(e) => fail(e, 1),
-        },
-        Some("remove") => match nex_core::agents::remove(&home) {
-            Ok(changed) => {
-                if changed.is_empty() {
-                    println!("Nothing to remove.");
-                }
-                for c in changed {
-                    println!("{c}");
-                }
-                Ok(0)
+            for change in changes {
+                if preview { println!("Would {change}"); } else { println!("{change}"); }
             }
-            Err(e) => fail(e, 1),
-        },
-        Some(other) => fail(format!("rex skill: show, status, setup or remove, not {other}"), 2),
-    }
-}
-
-/// What the files `rex skill setup` installs run.
-fn internal(args: &Args) -> Result<i32, Fail> {
-    match args.words.first().map(String::as_str) {
-        Some("skill") => {
-            print!("{GUIDE}");
             Ok(0)
         }
-        Some("session-start") => {
-            // Only in a Nex pane: elsewhere this `rex` isn't the terminal's.
-            let block = std::env::var("REX_BLOCK").unwrap_or_default();
-            if block.is_empty() || std::env::var("NEX").as_deref() != Ok("1") {
-                return Ok(0);
-            }
-            print!("{}", session_start(&block, &std::env::var("REX_SERVER").unwrap_or_default()));
-            Ok(0)
-        }
-        _ => fail("rex __internal: skill or session-start", 2),
+        Some(other) => fail(format!("omg skill: show, status, setup or remove, not {other}"), 2),
     }
-}
-
-fn session_start(block: &str, server: &str) -> String {
-    format!(
-        "You're running in a Nex terminal.
-
-```text
-REX_SERVER={server}
-REX_BLOCK={block}
-```
-
-`REX_BLOCK` identifies your terminal pane and is set in your shell.
-
-Nex's `rex` command, first on your PATH, works like Rex's: use it to open tabs
-and panes, run commands, read other terminals' output, and work with agents in
-other panes. Commands work within the session containing your pane unless you
-pass `-s`. Run `rex whoami --json` to see where you are.
-
-The rex skill describes the commands. If it isn't installed, run
-`rex skill show` to read the same guide.
-"
-    )
 }
 
 #[cfg(test)]

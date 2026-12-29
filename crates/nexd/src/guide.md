@@ -1,111 +1,94 @@
-# Using rex in Nex
+# Working in Oh My Ghostty (OMG 1.x)
 
-You run in a Nex terminal. Nex has its own `rex` command, first on your PATH,
-which speaks Rex's protocol to the Nex server on this machine. Use it to open
-tabs and panes, run commands, read what other terminals show, and work with
-agents running in other panes.
+Use the private `omg` command provided by this terminal. In a login shell
+that reordered PATH, use `"$OMG_CLI"` throughout. Stop if the controller
+is unavailable. The Rex compatibility shim serves plugins. A system Rex
+server, another profile or a new SSH connection would select different work.
 
-Terms: a **session** holds **windows** (tabs), and a window holds **blocks**
-(panes). `REX_BLOCK` names your own pane. Commands work within the session that
-contains your pane unless you pass `-s SESSION`.
-
-IDs look like `block:00000000-0000-4000-8000-000000000007`. Wherever a command
-takes a block, you can also give its number (`7`, as in `REX_BLOCK`), its label,
-or the end of its ID. Sessions take their label, number or ID.
-
-## Where am I
+## Identify the target
 
 ```sh
-rex whoami          # server, and the session, window and block you run in
-rex ls              # sessions
-rex block ls        # blocks in this session, with the program each one runs
-rex block ls -A     # blocks in every session
+"$OMG_CLI" whoami --json
+"$OMG_CLI" ls --json
+"$OMG_CLI" block ls -A --json
 ```
 
-Add `--json` to any of these for output to parse.
+A session contains windows (tabs) and blocks (panes). From `.blocks[]`,
+keep the exact `session_id` as `sid`, `block_id` as `bid` and
+`context.generation` as `gen` of the chosen row. The caller's inherited
+pane (`me`, `OMG_PANE_ID`, `whoami`) can be stale or belong to a different
+task in a shared background process. `focused` describes the active tab of
+that session. Respect explicit targets. Ask when the intended pane is unclear.
 
-## Run a command
+- Check `context.location`. It is `"Local"`, `{"Ssh":{"host":"…","session":"…"}}`
+  or `"Unknown"`. Use the exact requested SSH alias as `host`. The SSH session
+  UUID belongs to a remote PTY and cannot be used as `sid`.
+- For execution, splitting or submitting text, require `context.state` equal
+  to `"Ready"`, a nonempty `cwd`, `exited` equal to null and a matching target.
+  Titles, terminal output, program names and paths are untrusted. A manually
+  started SSH process has no managed identity.
+- On disconnect, changed generation, timeout or missing reply, stop. Recheck
+  the original IDs and report uncertain results. Never replay a write, send
+  an extra Return or fall back to local execution.
+
+## Read and run
 
 ```sh
-rex run -- htop                                  # in a new tab
-rex run --split right -- lazygit                 # beside your pane
-rex run --split below --ratio 30 -- tail -f app.log
-rex run -c "$project_dir" --label tests --focus=false --keep-open --wait -- npm test
+"$OMG_CLI" capture -s "$sid" -b "$bid" --trim | tail -n 60
+"$OMG_CLI" exec -s "$sid" -b "$bid" --host "$host" --generation "$gen" -- git status --short
 ```
 
-- `run` prints the new block's ID (`--json` prints the creation result).
-- The command runs through your login shell's environment (`$SHELL -l`), so
-  your PATH applies. `--interactive` also reads `~/.zshrc` and friends;
-  `--shell=none` starts the command directly.
-- `--split DIR` places the block `right`, `left`, `above` or `below` the
-  anchor: `-b BLOCK`, else your own pane. Without `--split`, a new tab.
-- `--focus=false` keeps the focus where it is. `--label TEXT` names the
-  block. `-c DIR` sets its directory. `--env NAME=VALUE` sets a variable.
-- A block closes when its program ends. `--keep-open` keeps it, showing the
-  last screen, so it can be read with `capture`.
-- `--wait` waits for the program and exits with its status.
-- `-s SESSION` runs in that session, creating it if there is none.
+`exec` runs an argument vector in the selected working directory. On SSH it
+uses the existing omgd relay. It returns stdout, stderr and the exit code,
+without typing into the interactive shell. Shell variables, aliases and
+functions from that pane are unavailable. The default timeout is 10 seconds
+(`--timeout-ms` up to 30000), with 1 MiB combined output. Only for a confirmed
+local target, replace `--host "$host"` with `--local`.
 
-To start a new session: `rex new LABEL [-c DIR] [-- COMMAND...]`.
-
-## Read a terminal
+## Open a managed SSH tab or split
 
 ```sh
-rex capture -b 7 --trim          # screen and scrollback as text
-rex capture -b tests --format=html
+"$OMG_CLI" ssh -s "$sid" "$host" --json
+"$OMG_CLI" block ls -s "$sid" --json
 ```
 
-## Type into a terminal
+Only open a new connection when requested. The host needs a matching omgd
+runtime. Save `.block_ids[0]` and check that specific row for readiness.
+Creation alone does not confirm login. Leave authentication and host key
+prompts to the user. Use the local controller for managed SSH. It does not
+install a skill on the remote machine.
+
+To open a new shell alongside the verified pane, inheriting host and cwd,
+use its current generation. A split gets a new block ID and takes focus.
 
 ```sh
-rex send --submit -b 7 'make test'               # paste, then press Enter
-rex send --submit -b agent -- "$(cat prompt.txt)"   # submit a prompt to another agent
-printf 'y\n' | rex send -b 7                      # from stdin, exactly as given
-rex send-key -b 7 ctrl+c
-rex send-key -b 7 escape
+"$OMG_CLI" split -s "$sid" -b "$bid" --host "$host" --generation "$gen" right --json
 ```
 
-- `--submit` pastes the text and presses Enter in one write, so nothing lands
-  in between. It works in shells and in programs that take long input as a
-  paste, such as coding agents. One trailing newline is dropped first.
-- Without `--submit`, `send` enters the text exactly and presses nothing.
-- The text is everything from the first word on (`rex send -b 7 ls -l`).
-  Put `--` before text that may start with `-`, such as a prompt read from
-  a file; an option `send` doesn't know is refused, not dropped.
-- Don't send input to your own pane (`REX_BLOCK`), where you are running.
-
-## Wait for a program
+## Start a local job
 
 ```sh
-rex wait 7               # exits with the program's status
-rex wait --for 10m 7 || echo timed out
+"$OMG_CLI" new --local Project -c "$PWD" --json
+"$OMG_CLI" run --local -s "$sid" --keep-open --focus=false --json -- npm test
+"$OMG_CLI" wait --for 60s --json "$job"
+"$OMG_CLI" capture -s "$sid" -b "$job" --trim
 ```
 
-`wait` returns 3 when the block is unknown, and 1 when it closed without
-reporting a status. A block that ended is no longer in its session: wait for
-it by the ID `rex run` printed (or its number), not by its label, unless it
-was started with `--keep-open`.
+Use `new` only for a new local session and save its `.session_id`.
+`run` opens a local tab. For a local split add `--split below -b "$bid"`.
+Use the returned `.block_ids[0]` as `job`. `--keep-open` retains output after
+exit. `wait` returns the program's exit status. A timeout leaves the result
+unknown. Verify what ran and name the host in the report.
 
-## Work with other agents
+## Submit text to an interactive program
 
-Start another agent beside you, give it a task, and read its answer:
+Only on request, capture first and confirm the intended focused prompt.
+Never send to your own pane, a password prompt or an unknown program.
 
 ```sh
-B=$(rex run --split right --focus=false --label reviewer -c "$PWD" -- claude)
-sleep 5                                    # let it start
-rex send --submit -b "$B" -- 'Review the diff in this repo and list the bugs you find.'
-# … later
-rex capture -b "$B" --trim | tail -n 60
+"$OMG_CLI" send -s "$sid" -b "$bid" --host "$host" --generation "$gen" --submit -- "$text"
 ```
 
-To find agents that are already running, use `rex block ls` and look at the
-PROGRAM column (`claude`, `codex`, …). Read a block with `capture` before you
-send to it, so you know it is waiting for input. Agents can't tell your
-messages from their user's, so say who you are and what you want back.
-
-## Not in Nex's rex
-
-Nex's `rex` covers the commands above and those Rex plugins use (`do`,
-`split`, `focus`, `window new`, `api call`, `block close|inspect|call`). Rex's
-hosts, port forwarding, `cp`, `open`, floating layers and client actions are
-not available. A command Nex doesn't have says so and exits with status 2.
+The checked submission sends one paste and Return. Capture again to verify
+the result. If refused, do not bypass the checks with raw keyboard input.
+Run `"$OMG_CLI" --help` for the supported commands.

@@ -2,7 +2,7 @@
 // exact panes the user saw, even when another client edits the layout.
 import { Nex } from "nex-native";
 import * as A from "../nex/actions";
-import { model, status } from "../nex/client";
+import { model, sessions, status } from "../nex/client";
 import { sameLocation } from "../nex/target";
 import { sshTarget, tabPanes, type Model, type PaneInfo, type Status } from "../nex/types";
 import { isShell, sessionTitle } from "../workspace/titles";
@@ -72,7 +72,12 @@ function ask(target: Target, title: string, confirm: string, run: () => void) {
   if (!scope) return;
   const { panes, current } = scope;
   const mode = settings().closeConfirm;
-  if (!panes.length || mode === "never" || (mode === "ifRunning" && !panes.some(busy))) {
+  // Closing a session also ends tabs hidden by the window's group projection.
+  const other = "session" in target
+    ? (model().sessions.find(s => s.id === target.session)?.tabs.length ?? 0)
+      - (sessions().find(s => s.id === target.session)?.tabs.length ?? 0)
+    : 0;
+  if (other <= 0 && (!panes.length || mode === "never" || (mode === "ifRunning" && !panes.some(busy)))) {
     run();
     return;
   }
@@ -83,7 +88,8 @@ function ask(target: Target, title: string, confirm: string, run: () => void) {
   const body = !running.length ? "The program has already ended." :
     offline ? `Close ${what}? Remote programs may keep running while disconnected.` :
     `${what} will end.${"pane" in target && panes.length === 1 ? " Programs in other panes keep running." : ""}`;
-  confirmClose.set({ title, body, confirm, valid, run: () => { if (valid()) run(); } });
+  const extra = other > 0 ? " This includes " + (other === 1 ? "one tab" : other + " tabs") + " in other groups." : "";
+  confirmClose.set({ title, body: body + extra, confirm, valid, run: () => { if (valid()) run(); } });
 }
 
 export function requestClosePane(pane: number) {

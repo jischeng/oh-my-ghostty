@@ -44,6 +44,7 @@ import {
   isConfirmedLocation,
   isPanePasswordLocked,
   isSensitiveContent,
+  isSshLocation,
   paneKey,
   resolveHistoryLocation,
   resolveTargetIdentity,
@@ -2094,11 +2095,16 @@ export function createQuickInputController(
 
     // Locate the matching live Ready pane for this targetKey.
     const candidatePane = host.getFocusedPane();
-
+    // Rebind only on this explicit action. An old numeric id may now belong
+    // to a local split; only a unique managed host + PTY can move to a new id.
+    const remote = candidatePane && isSshLocation(candidatePane.location);
     if (
       !candidatePane || paneKey(candidatePane) !== key ||
-      isPanePasswordLocked(candidatePane, host) ||
-      items.some(it => it.boundTarget.paneId !== candidatePane.paneId || !samePaneLocation(it.boundTarget.location, candidatePane.location)) ||
+      isPanePasswordLocked(candidatePane, host) || candidatePane.privateInput ||
+      (remote && host.listPanes().filter(p => paneKey(p) === key).length !== 1) ||
+      items.some(it => it.targetKey !== key || it.boundTarget.key !== key ||
+        !samePaneLocation(it.boundTarget.location, candidatePane.location) ||
+        (it.boundTarget.paneId !== candidatePane.paneId && !(remote && it.requiresConfirmation))) ||
       candidatePane.exited !== null ||
       candidatePane.readonly === true ||
       candidatePane.serverStatus !== "connected" ||

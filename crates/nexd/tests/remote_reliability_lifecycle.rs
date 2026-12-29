@@ -378,11 +378,7 @@ fn lifecycle_client_disconnect_and_reconnect_to_running_nexd() {
 }
 
 #[test]
-fn lifecycle_nexd_restart_recovery_characterization() {
-    // Characterizes ACTUAL recovery capability across a nexd restart:
-    // 1. Remote omgd host + shell PTY survive nexd stopping (with intact session UUID, PID, cwd).
-    // 2. Restarted nexd starts with 0 panes (no persistence or reattach-by-UUID protocol yet).
-    // See ignored repro test `repro_bug_nexd_restart_loses_remote_panes` for the expected-fixed assertion.
+fn lifecycle_nexd_restart_recovers_screen_shell_and_directory() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
     let ssh = SshFixture::new("omg-life-restart", proxy.port());
@@ -425,12 +421,17 @@ fn lifecycle_nexd_restart_recovery_characterization() {
     let info = wait_pane_state(&rx1, pane, ConnectionState::Ready, Duration::from_secs(20));
     let uuid = cleanup.track_pane(&info);
     let local_viewer_pid = info.pid.expect("local viewer pid");
-    send_line(&client1, pane, &format!("mkdir -p '{work_dir}' && cd '{work_dir}' && echo $$ > '{work_dir}/pid'"));
+    send_line(&client1, pane, &format!("mkdir -p '{work_dir}' && cd '{work_dir}' && export RESTART_GUARD=original && echo $$ > '{work_dir}/pid' && printf 'SCREEN-%s\\n' $$"));
     let ready = wait_pane_ready_cwd(&rx1, pane, &work_dir, Duration::from_secs(15));
     let remote_pid: u32 = wait_marker_file(&client1, &rx1, &ready, &format!("{work_dir}/pid"), Duration::from_secs(10))
         .parse()
         .unwrap();
 
+    let marker = format!("SCREEN-{remote_pid}");
+    let (observer, screen_rx) = connect_addr(&addr1, &token1);
+    observer.send(ClientMsg::Attach { pane });
+    watch_pane_text(&screen_rx, pane, &marker, Duration::from_secs(8));
+    drop(observer);
     drop(client1);
     drop(rx1);
     daemon1.stop_gracefully();
@@ -455,18 +456,23 @@ fn lifecycle_nexd_restart_recovery_characterization() {
     let daemon2 = ChildDaemon::spawn(nex_home, xdg_cfg, &ssh.config);
     let (addr2, token2, pid2) = daemon2.endpoint();
     assert_ne!(pid1, pid2);
-    let (_client2, rx2) = connect_addr(&addr2, &token2);
-    let model2 = receive_timeout(&rx2, Duration::from_secs(5), "model from nexd #2", |m| match m {
-        ServerMsg::Model(model) => Some(model),
-        _ => None,
+    let (client2, rx2) = connect_addr(&addr2, &token2);
+    let model2 = wait_model_where(&rx2, Duration::from_secs(20), "restored shell", |m| {
+        m.pane(pane).is_some_and(|p| p.context.state == ConnectionState::Ready && p.cwd == work_dir)
     });
-    eprintln!(
-        "After nexd restart: nexd #2 sessions={}, panes={} (remote omgd UUID {uuid} still alive with pid={remote_pid})",
-        model2.sessions.len(),
-        model2.panes.len()
-    );
-    // Characterization: nexd (Protocol 10) still does not persist or reattach remote sessions across restart.
-    assert_eq!(model2.panes.len(), 0);
+    assert_eq!(model2.panes.len(), 1, "do not replay local shell creation");
+    let restored = model2.pane(pane).unwrap();
+    assert_eq!(restored.context.location, ready.context.location);
+    assert_ne!(restored.context.generation, ready.context.generation);
+    assert!(matches!(request_reply(&client2, &rx2, exec_req(&ready, &["pwd"], 2000)), Reply::Error(_)));
+    client2.send(ClientMsg::Attach { pane });
+    watch_pane_text(&rx2, pane, &marker, Duration::from_secs(8));
+    send_line(&client2, pane, "printf '%s:%s' $$ $RESTART_GUARD > proof");
+    let proof = wait_marker_file(&client2, &rx2, restored, &format!("{work_dir}/proof"), Duration::from_secs(8));
+    assert_eq!(proof, format!("{remote_pid}:original"));
+    assert_eq!(exec_stdout(&client2, &rx2, restored, &["pwd"]), work_dir);
+    assert!(matches!(request_reply(&client2, &rx2, Request::CloseSession { session }), Reply::Ok));
+    drop(client2);
     daemon2.stop_gracefully();
 }
 
@@ -585,8 +591,7 @@ fn lifecycle_tab_and_session_close_do_not_affect_other_remote_shells() {
 }
 
 #[test]
-#[ignore = "Reproduces BUG-RR-02: nexd restart loses all remote SSH panes despite remote omgd session survival"]
-fn repro_bug_nexd_restart_loses_remote_panes() {
+fn lifecycle_restart_reuses_existing_uuid() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
     let ssh = SshFixture::new("omg-repro-restart", proxy.port());
@@ -646,6 +651,6 @@ fn repro_bug_nexd_restart_loses_remote_panes() {
     daemon2.stop_gracefully();
     assert!(
         recovered,
-        "BUG-RR-02 reproduced: remote omgd session {uuid} survived nexd restart (ended=null), but restarted nexd restored 0 panes"
+        "remote omgd session {uuid} survived but was not restored"
     );
 }

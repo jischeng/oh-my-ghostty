@@ -6,6 +6,7 @@ import { registerTabTarget, tabDropKey } from "../state/paneDrag";
 import { TitleBar } from "nsh/base";
 import { Menu, titleBar } from "nsh/desktop";
 import * as A from "../nex/actions";
+import { enabled, sidebarHeaders, tabMenuItems } from "../extensions/builtins";
 import { ExtensionButtons } from "../inspector/Inspector";
 import { canMoveToSession, currentSessionId, currentTab, sessions } from "../nex/client";
 import type { SessionInfo, TabInfo } from "../nex/types";
@@ -242,6 +243,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
         disabled: props.index >= props.session.tabs.length - 1,
         onSelect: () => A.moveTab(props.tab.id, props.index + 1),
       },
+      ...tabMenuItems(props.tab.id),
       moveToSessionItem(props.tab.id),
       { type: "separator" },
       { label: "Close Tab", onSelect: () => requestCloseTab(props.tab.id) },
@@ -493,6 +495,9 @@ export function SessionSidebar() {
           </View>
         </View>
       </TitleBar>
+      {sidebarHeaders.map(ext => (
+        <If when={enabled(ext)}>{ext.sidebarHeader!(hint)}</If>
+      ))}
       {/* The list's free space: a pane dragged here becomes a tab. */}
       <Scroll
         testID="sidebar-list"

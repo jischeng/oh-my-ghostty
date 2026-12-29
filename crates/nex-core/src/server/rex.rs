@@ -1045,7 +1045,16 @@ fn handle_request(rt: &Arc<Runtime>, conn: &Arc<Conn>, method: &str, payload: Va
     }
     let result = {
         let mut st = rt.state.lock();
-        handle_locked(rt, conn, &mut st, method, &payload)
+        let result = handle_locked(rt, conn, &mut st, method, &payload);
+        #[cfg(unix)]
+        if matches!(method, "session.destroy" | "block.close")
+            && let Some(store) = &st.recovery
+        {
+            let flush = store.barrier();
+            drop(st);
+            flush();
+        }
+        result
     };
     let (value, event) = result?;
     if let Some((session, event)) = event {

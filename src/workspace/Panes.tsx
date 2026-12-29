@@ -7,7 +7,7 @@ import { cleanup, Clipboard, computed, effect, LayoutAnimation, openUrl, signal,
 import { Menu } from "nsh/desktop";
 import { NexTerminal, type NexTerminalRef } from "nex-native";
 import * as A from "../nex/actions";
-import { currentSession, currentTab, focusedPaneId, paneInfo, status } from "../nex/client";
+import { currentSession, currentTab, focusedPaneId, model, paneInfo, status } from "../nex/client";
 import { layoutPanes, sshTarget, type TabInfo } from "../nex/types";
 import { terminalTheme, appearance } from "../state/appearance";
 import { mix, shaded } from "../state/themes";
@@ -514,11 +514,12 @@ function Divider(props: { d: DividerRect; onDragStart: (d: DividerRect, at: numb
 /** A session whose tabs were all moved to others (Rex keeps it). Where the
  * panes' headers are the title bar, its top is. */
 function EmptySession(props: { titleBar?: boolean }) {
+  const hiddenTabs = () => model().sessions.some(s => s.id === currentSession()?.id && s.tabs.length > 0);
   return (
     <View testID="empty-session" class="absolute inset-0">
       <View style={{ height: HEADER }} desktop={{ windowDrag: props.titleBar ? true : undefined }} />
       <View class="flex-1 items-center justify-center gap-3" style={{ paddingBottom: HEADER }}>
-        <Text class="text-[13px] text-fg-muted">No tabs in this session</Text>
+        <Text class="text-[13px] text-fg-muted">{hiddenTabs() ? "No tabs in this group" : "No tabs in this session"}</Text>
         <Button testID="empty-session-new-tab" label="New Tab" onPress={() => void A.newTab()} />
       </View>
     </View>

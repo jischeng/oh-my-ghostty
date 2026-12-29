@@ -352,6 +352,11 @@ export function verifyQueueItemDelivery(
     return { ok: false, reason: "target-mismatch" };
   }
 
+  // The UI disables Send until confirmation. Apply that same rule to
+  // commands and programmatic sends of a recovered remote queue.
+  if (isSshLocation(pane.location) && item.requiresConfirmation) {
+    return { ok: false, reason: item.blockReason ?? "post-restart-unconfirmed" };
+  }
   const generationChanged =
     pane.serverGeneration !== item.boundServerGeneration ||
     pane.contextGeneration !== item.boundContextGeneration;

@@ -16,12 +16,16 @@ pub(super) struct PaneInput {
     tx: Sender<(u64, Packet)>,
     pending: Arc<AtomicBool>,
     epoch: Arc<AtomicU64>,
+    restored_ready: Option<Arc<AtomicBool>>,
 }
 
 impl PaneInput {
-    pub(super) fn start(id: PaneId, mut writer: Box<dyn Write + Send>) -> Result<Self, String> {
+    pub(super) fn start(
+        id: PaneId, mut writer: Box<dyn Write + Send>, restored_ready: Option<Arc<AtomicBool>>,
+    ) -> Result<Self, String> {
         let (tx, rx) = channel::<(u64, Packet)>();
-        let epoch = Arc::new(AtomicU64::new(1));
+        let epoch = Arc::new(AtomicU64::new(if restored_ready.is_some() { 2 } else { 1 }));
+        let ready = restored_ready.clone();
         let active = epoch.clone();
         let pending = Arc::new(AtomicBool::new(false));
         let busy = pending.clone();
@@ -29,7 +33,8 @@ impl PaneInput {
             .name(format!("pane-{id}-in"))
             .spawn(move || {
                 while let Ok((generation, packet)) = rx.recv() {
-                    let current = || generation == active.load(Ordering::Acquire);
+                    let current = || generation == active.load(Ordering::Acquire)
+                        && ready.as_ref().is_none_or(|r| r.load(Ordering::Acquire));
                     match packet {
                         Packet::Raw(data) => {
                             for part in data.chunks(4096) {
@@ -53,10 +58,16 @@ impl PaneInput {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { tx, epoch, pending })
+        Ok(Self { tx, epoch, pending, restored_ready })
     }
 
     pub(super) fn epoch(&self) -> u64 {
+        // The viewer normally permits typing at authentication and
+        // Enter-to-recreate prompts. Automatic restores must reject both,
+        // including Rex writes, terminal replies and already queued input.
+        if self.restored_ready.as_ref().is_some_and(|r| !r.load(Ordering::Acquire)) {
+            return 0;
+        }
         self.epoch.load(Ordering::Acquire)
     }
 
@@ -421,6 +432,7 @@ mod tests {
     fn queued_pastes_and_late_replies_never_cross_attachments() {
         let (tx, rx) = channel();
         let input = PaneInput {
+            restored_ready: None,
             tx,
             epoch: Arc::new(AtomicU64::new(1)),
             pending: Arc::new(AtomicBool::new(false)),

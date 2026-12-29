@@ -253,7 +253,38 @@ Using `omg-dev` avoids this in two ways:
 
 ---
 
-## 8. Starting a New Codex Agent Directly on Cloud
+## 8. Starting an Agent
+
+### Mac session with a Cloud worktree
+
+The agent can stay on the Mac. Start it in the OMG 1.x checkout, read the
+project instructions, then use a private Rex session on Cloud for development.
+Each agent keeps its own session ID and worktree. The branch checked out by
+another Mac session does not select the Cloud base.
+
+```sh
+rex hosts
+root=/home/chengjisheng/omg-dev
+topic=my-unique-topic
+session=$(rex -S cloud new "omg-$topic" -c "$root/repo" --json | jq -er .session_id)
+rex -S cloud run -s "$session" --focus=false --keep-open --wait --json -c "$root/repo" -- \
+  bash -ec 'git fetch --no-tags origin nex/main && git worktree add --no-track -b "nex/$1" "../worktrees/$1" origin/nex/main' bash "$topic"
+```
+
+Use the returned `block_ids[0]` for `block`. Repeat this pattern with the
+worktree directory for all further commands, recording each new block ID.
+
+```sh
+rex -S cloud capture -s "$session" -b "$block" --trim --unwrap
+rex -S cloud run -s "$session" --focus=false --keep-open --wait --json \
+  -c "$root/worktrees/$topic" -- omg-dev status
+```
+
+Close finished command windows with their returned `window_id` when no
+longer needed. Keep the session alive while builds are running. Push verified
+commits to Cloud's local `origin` and use section 9 for Mac acceptance.
+
+### Agent running directly on Cloud
 
 1. On Cloud create a fresh worktree with a unique name. Pre-provisioned slots are optional. Use a direct child of `worktrees/` so the container can select a dedicated Cargo target directory.
 

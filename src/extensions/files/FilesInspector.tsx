@@ -222,13 +222,17 @@ function CenterState(props: {
 /** Reactive unavailable/disconnected/reconnecting state panel. */
 function UnavailableState(props: { status: TargetStatus }) {
   const meta = () => unavailableMeta(props.status);
+  const detail = () => {
+    const { title, detail } = meta();
+    return detail.startsWith(title) ? detail.slice(title.length).replace(/^[. …]+/, "") : detail;
+  };
   return (
     <CenterState
       testID="files-unavailable-state"
       icon={meta().icon}
       tone={meta().tone}
       title={meta().title}
-      detail={meta().detail}
+      detail={detail()}
     />
   );
 }
@@ -1019,17 +1023,17 @@ export function FilesInspector(props: FilesInspectorProps) {
       <If when={state().actionError || transientNotice() || footerSummary()}>
         <View
           testID="files-footer"
-          class="h-6 flex-row items-center justify-between px-2.5 gap-2 border-t border-separator min-w-0 shrink-0"
+          class="h-7 flex-row items-center px-3 border-t border-separator min-w-0 shrink-0"
           style={{ flexShrink: 0 }}
         >
           <Text
             testID="files-footer-text"
-            class={`flex-1 text-[10px] ${
+            class={`flex-1 text-[11px] ${
               state().actionError
                 ? "text-destructive"
                 : transientNotice()
                   ? "text-link font-medium"
-                  : "text-fg-muted"
+                  : "text-fg-secondary"
             }`}
             style={{
               ...TABULAR_NUMS,
@@ -1041,14 +1045,6 @@ export function FilesInspector(props: FilesInspectorProps) {
           >
             {state().actionError ?? transientNotice() ?? footerSummary()}
           </Text>
-          <If when={state().target && !narrow()}>
-            <Text
-              class="text-[10px] text-fg-tertiary shrink-0"
-              style={{ flexShrink: 0, numberOfLines: 1 }}
-            >
-              {state().targetStatus.isRemote ? "SSH" : "Local"}
-            </Text>
-          </If>
         </View>
       </If>
 

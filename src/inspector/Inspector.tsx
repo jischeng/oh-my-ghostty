@@ -1,7 +1,7 @@
-import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, Scroll, signal, View, type JSX } from "nsh";
 import { bottomPanels, builtins, enabled, panels, selectedPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
 import { bottomPanelFocused, editorOpen } from "../state/ui";
-import { Icon, IconButton, InspectorGrip, InspectorTabs, PreserveInputFocus, size } from "../ui";
+import { IconButton, InspectorGrip, InspectorHeader, PreserveInputFocus, size } from "../ui";
 import { EditorHost } from "../extensions/editor";
 import { settings, setSetting } from "../state/settings";
 import { beginInspectorResize, defaultInspectorWidth, endInspectorResize, inspectorWidth, moveInspectorResize, setInspectorVisible, toggleInspector } from "./state";
@@ -30,32 +30,13 @@ export function ExtensionButtons(props: { hint: (id: string) => string; above?: 
   );
 }
 
-function InspectorHeader() {
-  const options = computed(() => panels().map(p => ({ value: p.id, label: p.inspector!.label, icon: p.inspector!.icon })));
-  return (
-    <View class="h-10 flex-row items-center px-2 gap-1 border-b border-separator">
-      {options().length > 1 ? (
-        <InspectorTabs label="Inspector" testID="inspector-tabs" value={settings().inspectorTab}
-          options={options()} onChange={id => setSetting("inspectorTab", id)} />
-      ) : (
-        <View class="pl-1 flex-row items-center gap-1.5">
-          <Icon name={selectedPanel()?.inspector?.icon ?? "sidebarRight"} size={14} tone="fg-secondary" />
-          <Text class="text-[13px] font-semibold text-foreground">{selectedPanel()?.inspector?.label}</Text>
-        </View>
-      )}
-      <View class="flex-1" />
-      <IconButton testID={`${settings().inspectorTab}-close`} variant="pane" hintSide="bottom" hintAlign="end" icon="close" label="Close Inspector"
-        onPress={() => setInspectorVisible(false)} />
-    </View>
-  );
-}
-
 function BottomPanel(props: { ext: BuiltIn }) {
   return props.ext.bottom!.render();
 }
 
 /** The host owns layout and focus. Only mount a provider while visible. */
 export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolean }) {
+  const options = computed(() => panels().map(p => ({ value: p.id, label: p.inspector!.label, icon: p.inspector!.icon })));
   // Comfortable panes have a one-point border (padding under glass)
   // outside the header. Compact panes start at the window edge.
   const top = () => props.titleBar ? size.paneHeader + (settings().paneStyle === "compact" ? 0 : 1) : 0;
@@ -96,7 +77,8 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
           <PreserveInputFocus.Provider value={bottomPanelFocused}>
             <View testID="inspector-surface"
               class={`flex-1 overflow-hidden bg-sidebar border-pane-border ${compact() ? "border-l" : "border rounded-(--radius-pane)"}`}>
-              <InspectorHeader />
+              <InspectorHeader options={options()} value={settings().inspectorTab}
+                onChange={id => setSetting("inspectorTab", id)} onClose={() => setInspectorVisible(false)} />
               {/* Keep the provider mounted while the composer grows. A very
                   short overlay can scroll its controls below the fixed header. */}
               <Scroll class="flex-1" onLayout={e => bodyHeight.set(e.bounds.size.height)}>

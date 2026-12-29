@@ -1,6 +1,6 @@
 // Shared NSH chrome for built-in Inspector panels. Layout and event routing
 // live in the host. The components here know nothing about sessions or Git.
-import { computed, effect, reduceMotion, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
+import { computed, effect, reduceMotion, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { IconButton, Pressable, PreserveInputFocus } from "./button";
 import { Icon } from "./icon";
@@ -15,6 +15,34 @@ interface InspectorChoice<T> {
   icon?: IconName;
 }
 
+/** The host supplies the enabled panels in registry order and owns the
+ * close action. Even a single plugin keeps the same header height. */
+export function InspectorHeader<T extends string>(props: {
+  options: readonly InspectorChoice<T>[];
+  value: T;
+  onChange: (value: T) => void;
+  onClose: () => void;
+}) {
+  const width = signal(0);
+  return (
+    <View testID="inspector-header" class="h-10 flex-row items-center pl-2 pr-3 gap-1 border-b border-separator"
+      onLayout={e => width.set(e.bounds.size.width)}>
+      {props.options.length > 1 ? (
+        <InspectorTabs label="Inspector" testID="inspector-tabs" value={props.value}
+          options={props.options} compact={props.options.length >= 3 && width() < 258} onChange={props.onChange} />
+      ) : (
+        <View class="pl-1 flex-row items-center gap-1.5 shrink">
+          <Icon name={props.options[0]?.icon ?? "sidebarRight"} size={14} tone="fg-secondary" />
+          <Text class="text-[13px] font-semibold text-foreground line-clamp-1 shrink">{props.options[0]?.label}</Text>
+        </View>
+      )}
+      <View class="flex-1" />
+      <IconButton testID={`${props.value}-close`} variant="pane" hintSide="bottom" hintAlign="end" icon="close"
+        label="Close Inspector" onPress={props.onClose} />
+    </View>
+  );
+}
+
 /** Plugin tabs use a quiet fill. Views inside a plugin use a baseline so
  * the two levels are distinguishable even with colour disabled. */
 export function InspectorTabs<T extends string>(props: {
@@ -24,12 +52,14 @@ export function InspectorTabs<T extends string>(props: {
   value: T;
   onChange: (value: T) => void;
   level?: "panel" | "view";
+  compact?: boolean;
 }) {
   const preserve = PreserveInputFocus();
+  const width = signal(0);
   const views = () => props.level === "view";
   const animate = computed(() => !reduceMotion() && duration(motion.popover) > 0);
   return (
-    <Scroll horizontal class="shrink min-w-0" scrollbar={false}>
+    <Scroll horizontal class="shrink min-w-0" scrollbar={false} onLayout={e => width.set(e.bounds.size.width)}>
       <Tabs
         testID={props.testID}
         accessibilityLabel={props.label}
@@ -43,7 +73,7 @@ export function InspectorTabs<T extends string>(props: {
             let ref: ViewRef | undefined;
             // A panel selected by shortcut can be outside a crowded strip.
             effect(() => {
-              if (active() && !views()) ref?.reveal({ horizontal: "nearest", vertical: "nearest", animated: false });
+              if (active() && !views() && width() > 0) ref?.reveal({ horizontal: "nearest", vertical: "nearest", animated: false });
             });
             return (
               <Tab
@@ -53,8 +83,9 @@ export function InspectorTabs<T extends string>(props: {
                 selected={active()}
                 focusable={preserve() ? false : undefined}
                 onPress={() => { if (!active()) props.onChange(o().value); }}
-                class={`flex-row items-center justify-center gap-1.5 focus-visible:outline-2 focus-visible:outline-ring ${views()
-                  ? "h-8" : "h-7 px-2 rounded-(--radius-row)"} ${!active() && !views() ? "hover:bg-toolbar-pressed" : ""}`}
+                class={`flex-row items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${views()
+                  ? "h-8" : "h-7 rounded-(--radius-row)"} ${props.compact ? "gap-1 px-1" : views() ? "gap-1.5" : "gap-1.5 px-2"}
+                  ${!active() && !views() ? "hover:bg-toolbar-pressed" : ""}`}
                 style={{ ...colorTransition(), ...(active() && !views() ? { backgroundColor: rowFill(true) } : {}) }}
               >
                 {o().icon ? <Icon name={o().icon!} size={14} tone={active() ? "foreground" : "fg-secondary"} /> : null}
@@ -88,15 +119,18 @@ export function InspectorContext(props: {
   );
 }
 
-export function InspectorHostLabel(props: { host: string; remote: boolean; testID?: string; ownLine?: boolean }) {
+export function InspectorHostLabel(props: { host: string; remote: boolean; testID?: string; ownLine?: boolean; unavailable?: boolean }) {
   return (
     <View
       testID={props.testID}
-      class={`flex-row items-center gap-1 min-w-0 ${props.ownLine ? "max-w-[75%]" : "max-w-[40%]"}`}
+      class={`flex-row items-center gap-1 min-w-0 shrink ${props.ownLine ? "" : "max-w-[40%]"} ${
+        props.unavailable ? "rounded-(--radius-field) px-1 bg-destructive-bg" : ""
+      }`}
       tooltip={tooltip(props.remote ? `Remote host: ${props.host}` : props.host, "bottom", "end")}
     >
-      <Icon name={props.remote ? "server" : "laptop"} size={12} tone="fg-secondary" />
-      <Text class="text-[11px] text-fg-secondary shrink line-clamp-1" style={{ textOverflow: "ellipsis-middle" }}>{props.host}</Text>
+      <Icon name={props.remote ? "server" : "laptop"} size={12} tone={props.unavailable ? "destructive" : "fg-secondary"} />
+      <Text class={`text-[11px] shrink line-clamp-1 ${props.unavailable ? "text-destructive" : "text-fg-secondary"}`}
+        style={{ textOverflow: "ellipsis-middle" }}>{props.host}</Text>
     </View>
   );
 }

@@ -12,7 +12,7 @@ export { Button, IconButton, Pressable, PreserveInputFocus, type ButtonVariant, 
 export { Switch, PopupSelect, Segmented, Stepper, Slider, TextField, Tile, SearchField, type Option } from "./controls";
 export { Section, Card, Row, DisclosureRow, Footnote, Value, AppIcon, Caption, ControlStrip, StripCell } from "./form";
 export { Keycap, ShortcutChip, StatusDot, ProgressBar, ShellTile, Badge, Count, ACTIVITY_TONE } from "./marks";
-export { InspectorTabs, InspectorContext, InspectorHostLabel, InspectorHeading, InspectorRefresh, InspectorNote, InspectorRow, InspectorGrip } from "./inspector";
+export { InspectorHeader, InspectorTabs, InspectorContext, InspectorHostLabel, InspectorHeading, InspectorRefresh, InspectorNote, InspectorRow, InspectorGrip } from "./inspector";
 export {
   identifyProgram,
   stackLayerGeometry,

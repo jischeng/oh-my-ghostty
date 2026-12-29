@@ -4,12 +4,10 @@ import { bottomPanelFocused, editorOpen } from "../state/ui";
 import { IconButton, Segmented, size } from "../ui";
 import { EditorHost } from "../extensions/editor";
 import { settings, setSetting } from "../state/settings";
-import { beginInspectorResize, defaultInspectorWidth, endInspectorResize, inspectorWidth, moveInspectorResize, setInspectorVisible, toggleInspector } from "./state";
+import { beginInspectorResize, defaultInspectorWidth, endInspectorResize, inspectorWidth, moveInspectorResize, setInspectorVisible } from "./state";
 
-/** One Inspector toggle follows the last choice. Commands can still
- * select Git or Quota directly while another panel is already open. */
+/** Quick Input and other bottom panels live with the session controls. */
 export function ExtensionButtons(props: { hint: (id: string) => string }) {
-  const preferred = computed(() => selectedPanel() ?? panels()[0]);
   return (
     <>
       {bottomPanels.map(ext => (
@@ -18,12 +16,6 @@ export function ExtensionButtons(props: { hint: (id: string) => string }) {
             disabled={editorOpen()} pressed={ext.bottom!.visible()} onPress={ext.bottom!.toggle} />
         </If>
       ))}
-      <If when={preferred()}>
-        {ext => (
-          <IconButton variant="toolbar" focusable={!bottomPanelFocused()} icon={ext().inspector!.icon} testID={`${ext().id}-toggle`}
-            label={props.hint(ext().inspector!.command)} pressed={!!visiblePanel()} onPress={() => toggleInspector(ext().id)} />
-        )}
-      </If>
     </>
   );
 }

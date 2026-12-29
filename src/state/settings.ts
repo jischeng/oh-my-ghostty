@@ -166,6 +166,8 @@ export interface Settings {
   agentQuotaEnabled: boolean;
   antigravityManualQuota: boolean;
   aiRenameEnabled: boolean;
+  /** User order includes disabled panels so enabling one restores its place. */
+  inspectorOrder: string[];
   inspectorTab: string;
   inspectorVisible: boolean;
   inspectorWidth: number;
@@ -293,6 +295,7 @@ export const defaultSettings: Settings = {
   agentQuotaEnabled: true,
   antigravityManualQuota: true,
   aiRenameEnabled: false,
+  inspectorOrder: [],
   inspectorTab: "git",
   inspectorVisible: false,
   inspectorWidth: 348,

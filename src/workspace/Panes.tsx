@@ -18,6 +18,7 @@ import { BASE_LINE, blinkPeriod, settings } from "../state/settings";
 import { showToast } from "../state/toasts";
 import { dialogsOpen, find, openPalette, overlay, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, windowMaximized, hoveredPane } from "../state/ui";
 import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, WindowControls, AppMark, Button, popTransition, paneGlassEdge, radius, paneGlassOutline, paneGlassGlow, glassGlow, GLOW_DEPTH, ProgramGlyph, shadow } from "../ui";
+import { InspectorButton } from "../inspector/InspectorButton";
 import { FindBar } from "../overlays/FindBar";
 import { computeRects, dragShares, withShares, type DividerRect } from "./layout";
 import { panesSliding, sidebarRoom, sidebarRoomTakes } from "./Sidebar";
@@ -97,6 +98,7 @@ function PaneCard(props: {
   h: number;
   visible: boolean;
   windowControls?: boolean;
+  inspectorButton?: boolean;
   /** Points its header keeps clear at the start (macOS's traffic lights
    * over the window's top left pane); it keeps its header then. */
   leadingInset?: number;
@@ -288,6 +290,7 @@ function PaneCard(props: {
               <IconButton testID="pane-close" variant="pane" icon="close" label={labelWith("Close Pane", "pane.close")} disabled={!multi()} onPress={() => requestClosePane(props.id)} />
             </View>
           ) : null}
+          {props.inspectorButton ? <InspectorButton /> : null}
           {props.windowControls ? <WindowControls class="self-start ml-1" maximized={windowMaximized()} height={HEADER} /> : null}
         </View>
       ) : null}
@@ -494,6 +497,7 @@ function EmptySession(props: { windowControls: boolean; titleBar?: boolean }) {
     <View testID="empty-session" class="absolute inset-0">
       <View class="flex-row" style={{ height: HEADER }} desktop={{ windowDrag: props.titleBar ? true : undefined }}>
         <View class="flex-1" />
+        {props.titleBar || settings().toolbarBehavior === "hidden" ? <InspectorButton /> : null}
         {props.windowControls ? <WindowControls class="self-start" maximized={windowMaximized()} height={HEADER} /> : null}
       </View>
       <View class="flex-1 items-center justify-center gap-3" style={{ paddingBottom: HEADER }}>
@@ -664,6 +668,7 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
           const r = () => rects().panes.find((p) => p.id === id());
           const z = () => tab()?.zoomed;
           const visible = () => !z() || z() === id();
+          const topRight = () => z() ? z() === id() : (r()?.y ?? 1) === 0 && (r()?.x ?? 0) + (r()?.w ?? 0) >= size().w - 1;
           return (
             <PaneCard
               id={id()}
@@ -681,7 +686,8 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
               }}
               // The pane at the top right holds the window's buttons in its
               // header (the sidebar layout, off macOS).
-              windowControls={props.windowControls && (z() ? true : (r()?.y ?? 1) === 0 && (r()?.x ?? 0) + (r()?.w ?? 0) >= size().w - 1)}
+              windowControls={props.windowControls && topRight()}
+              inspectorButton={topRight() && (!!props.titleBar || settings().toolbarBehavior === "hidden")}
               // The top row's headers are the window's title bar.
               titleBar={!!props.titleBar && (!!z() || (r()?.y ?? 1) === 0)}
               // The pane at the top left keeps clear of macOS's traffic lights.

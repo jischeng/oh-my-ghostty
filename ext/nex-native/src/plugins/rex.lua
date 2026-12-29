@@ -1,7 +1,7 @@
 -- The `rex` API for Rex plugins, on Nex. Rex plugins are plain Lua 5.1:
 -- they register actions and keys, show pickers, open windows and splits,
 -- and run programs. What Nex has no counterpart for answers
--- `nil, "Nex does not support …"`, as a refused Rex call does.
+-- `nil, "OMG does not support …"`, as a refused Rex call does.
 
 local N = __nex
 __nex = nil
@@ -149,7 +149,7 @@ function rex.call(method, params)
   -- A script reaches every session already.
   if method == "session.attach" or method == "session.detach" then return {} end
   local kind = calls[method]
-  if not kind then return nil, "Nex does not support " .. tostring(method) .. " yet" end
+  if not kind then return nil, "OMG does not support " .. tostring(method) .. " yet" end
   return host(kind, params)
 end
 

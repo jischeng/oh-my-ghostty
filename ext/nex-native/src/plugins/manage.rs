@@ -186,7 +186,7 @@ pub fn remove(dir: &Path, id: &str) -> Result<(), String> {
     check_id(id)?;
     let mut manifest = read(dir)?;
     if manifest.get(id).is_none_or(|e| e.repository.is_none()) {
-        return Err(format!("{id} was not installed by Nex"));
+        return Err(format!("{id} was not installed by OMG"));
     }
     match std::fs::remove_dir_all(dir.join("plugins").join(id)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{id} could not be deleted: {e}")),

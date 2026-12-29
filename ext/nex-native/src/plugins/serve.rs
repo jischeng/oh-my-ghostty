@@ -150,7 +150,7 @@ pub fn handle(req: &Json, log: &mut dyn FnMut(&str), alive: &dyn Fn() -> bool) -
     }
     if let Some(method) = req.get("call").and_then(Json::as_str) {
         let Some(kind) = call_kind(method) else {
-            return Err((format!("Nex does not support {method} yet"), 1));
+            return Err((format!("OMG does not support {method} yet"), 1));
         };
         if kind.is_empty() {
             // Nex has no attaching: every session is reachable.
@@ -190,7 +190,7 @@ pub fn handle(req: &Json, log: &mut dyn FnMut(&str), alive: &dyn Fn() -> bool) -
             reload();
             Ok(json!({ "value": null }))
         }
-        _ => Err(("Nex's rex does not know this request".into(), 2)),
+        _ => Err(("OMG's rex command does not know this request".into(), 2)),
     }
 }
 

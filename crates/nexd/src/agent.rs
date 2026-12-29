@@ -1,4 +1,4 @@
-//! The `rex` commands agents (and people) use in a Nex pane: `ls`, `whoami`,
+//! The `rex` commands agents (and people) use in an OMG pane: `ls`, `whoami`,
 //! `new`, `run`, `send`, `send-key`, `capture`, `wait`, `block ls`, and the
 //! agent integration (`skill`, `__internal`). They speak Rex's control
 //! protocol to the session server (`REX_SERVER`), so they work with no Rex
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 pub const GUIDE: &str = include_str!("guide.md");
 
 const USAGE: &str = "\
-Nex's rex: Rex's command for the Nex terminal.
+Rex-compatible commands for the OMG terminal.
 
 Usage:
   rex ls [--json] [-q]                       list sessions
@@ -98,7 +98,7 @@ pub fn run(words: &[String], server: Option<String>, json_flag: bool) -> Result<
         "capture" => cx.capture(&args),
         "wait" => cx.wait(&args),
         "block ls" => cx.block_ls(&args),
-        other => fail(format!("Nex's rex does not support `{other}`"), 2),
+        other => fail(format!("OMG's rex command does not support `{other}`"), 2),
     }
 }
 
@@ -248,7 +248,7 @@ fn endpoint(server: Option<String>) -> Result<String, Fail> {
     }
     nex_core::paths::read_endpoint()
         .and_then(|ep| ep.rex_listeners.into_iter().next())
-        .ok_or_else(|| ("Nex's server is not running, or it predates rex for agents (restart Nex)".to_owned(), 1))
+        .ok_or_else(|| ("OMG's server is unavailable or too old for rex. Restart OMG.".to_owned(), 1))
 }
 
 /// Whether there is a server endpoint to talk to (`-S`, `REX_SERVER` or a
@@ -438,7 +438,7 @@ impl Cx {
                 }
             }
             if out["block_id"].is_null() {
-                println!("block: none (not running in a Nex pane)");
+                println!("block: none (not running in an OMG pane)");
             }
         }
         Ok(0)
@@ -566,7 +566,7 @@ impl Cx {
 
     fn capture(&mut self, args: &Args) -> Result<i32, Fail> {
         if args.has("--unwrap") {
-            return fail("Nex's rex capture has no --unwrap", 2);
+            return fail("OMG's rex capture has no --unwrap", 2);
         }
         let (sid, bid) = self.block(args.get(&["-b", "--block"]).or(args.words.first().map(String::as_str)), args.get(&["-s", "--session"]))?;
         let format = args.get(&["--format"]).unwrap_or("text");
@@ -856,20 +856,20 @@ pub fn app_ask(words: &[String], my_block: Option<String>) -> Result<Option<AppA
     let named = args.get(&["-b", "--block"]).map(str::to_owned);
     // The app finds blocks only: a session can't choose one here.
     if named.is_none() && args.get(&["-s", "--session"]).is_some() {
-        return fail(format!("rex {command} -s needs Nex's server to take Rex clients, which it doesn't here: name the block with -b"), 2);
+        return fail(format!("rex {command} -s needs an OMG server that accepts Rex clients. Name the block with -b."), 2);
     }
     if command == "send" {
         if args.flag("--submit", false) {
-            return fail("rex send --submit needs Nex's server to take Rex clients, which it doesn't here (NEX_REX_LISTEN)", 2);
+            return fail("rex send --submit needs an OMG server that accepts Rex clients (NEX_REX_LISTEN)", 2);
         }
         let block = named.or(my_block).ok_or_else(|| ("rex send: name a block with -b".to_owned(), 2))?;
         return Ok(Some(AppAsk::Send { block, text: send_text(&args)? }));
     }
     if let Some(format) = args.get(&["--format"]).filter(|f| *f != "text") {
-        return fail(format!("rex capture --format {format} needs Nex's server to take Rex clients, which it doesn't here"), 2);
+        return fail(format!("rex capture --format {format} needs an OMG server that accepts Rex clients"), 2);
     }
     if args.has("--unwrap") {
-        return fail("Nex's rex capture has no --unwrap", 2);
+        return fail("OMG's rex capture has no --unwrap", 2);
     }
     let block = named
         .or_else(|| args.words.first().cloned())
@@ -922,7 +922,7 @@ fn key_part(key: &str) -> Result<Json, Fail> {
     if key.chars().count() == 1 {
         return Ok(json!({ "text": key }));
     }
-    fail(format!("rex send-key: Nex doesn't know the key {key}; use rex send for text"), 2)
+    fail(format!("OMG does not recognize the key {key}. Use rex send for text."), 2)
 }
 
 fn trim_blank_tail(text: &str) -> String {
@@ -1002,7 +1002,7 @@ fn internal(args: &Args) -> Result<i32, Fail> {
             Ok(0)
         }
         Some("session-start") => {
-            // Only in a Nex pane: elsewhere this `rex` isn't the terminal's.
+            // Only in an OMG pane: elsewhere this `rex` isn't the terminal's.
             let block = std::env::var("REX_BLOCK").unwrap_or_default();
             if block.is_empty() || std::env::var("NEX").as_deref() != Ok("1") {
                 return Ok(0);
@@ -1016,7 +1016,7 @@ fn internal(args: &Args) -> Result<i32, Fail> {
 
 fn session_start(block: &str, server: &str) -> String {
     format!(
-        "You're running in a Nex terminal.
+        "You're running in an OMG terminal.
 
 ```text
 REX_SERVER={server}
@@ -1025,7 +1025,7 @@ REX_BLOCK={block}
 
 `REX_BLOCK` identifies your terminal pane and is set in your shell.
 
-Nex's `rex` command, first on your PATH, works like Rex's: use it to open tabs
+OMG puts its `rex` command first on your PATH. Use it to open tabs
 and panes, run commands, read other terminals' output, and work with agents in
 other panes. Commands work within the session containing your pane unless you
 pass `-s`. Run `rex whoami --json` to see where you are.
@@ -1043,6 +1043,13 @@ mod tests {
     fn a(line: &str) -> Args {
         let v: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
         Args::parse(&v, VALUE_OPTIONS)
+    }
+
+    #[test]
+    fn agent_instructions_identify_the_host_application() {
+        assert!(USAGE.contains("OMG terminal"));
+        assert!(GUIDE.contains("Using rex in OMG"));
+        assert!(session_start("7", "local").contains("an OMG terminal"));
     }
 
     #[test]

@@ -99,7 +99,6 @@ export interface AgentQuotaSnapshot {
   /** Concise sanitized reason when unavailable, disconnected, or errored. */
   readonly reason?: string;
   readonly claudeStatusLineState?: ClaudeStatusLineState;
-  readonly claudeForeignCommand?: string;
   readonly connectionState?: TargetConnectionState;
 }
 
@@ -151,6 +150,7 @@ export type QuotaTarget =
       readonly paneId?: number;
       readonly cwd?: string;
       readonly generation?: string;
+      readonly serverGeneration?: number;
     }
   | {
       readonly kind: "remote";
@@ -160,6 +160,7 @@ export type QuotaTarget =
       readonly paneId?: number;
       readonly cwd?: string;
       readonly generation?: string;
+      readonly serverGeneration?: number;
       readonly connectionState: TargetConnectionState;
     };
 
@@ -325,7 +326,6 @@ export interface ProviderProbeResult {
   readonly lastSuccessAt?: number;
   readonly reason?: string;
   readonly claudeStatusLineState?: ClaudeStatusLineState;
-  readonly claudeForeignCommand?: string;
   /** Explicitly signals remote transport disconnect so store never falls back local. */
   readonly disconnected?: boolean;
 }

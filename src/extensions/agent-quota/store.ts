@@ -363,7 +363,8 @@ export function createAgentQuotaController(
     }
 
     return emptySnapshot(providerId, target, "unavailable", {
-      reason: provider ? "Quota has not been checked yet" : `Unknown provider "${providerId}"`,
+      reason: !provider ? `Unknown provider "${providerId}"` : attempts.get(slotKey)?.lastOk === false
+        ? "Last check failed. Refresh to try again." : "Quota has not been checked yet",
     });
   }
 
@@ -413,6 +414,7 @@ export function createAgentQuotaController(
 
     // STRICT cross-host sharing invariant: ONLY verified identities with valid normalized email.
     if (!canShareAccountAcrossHosts(persisted.accountId, persisted.identityConfidence)) {
+      hostAccounts.delete(slotKey);
       return snap;
     }
 
@@ -582,7 +584,6 @@ export function createAgentQuotaController(
       readonly availability?: AgentQuotaSnapshot["availability"];
       readonly disconnected?: boolean;
       readonly claudeStatusLineState?: AgentQuotaSnapshot["claudeStatusLineState"];
-      readonly claudeForeignCommand?: string;
     },
   ): AgentQuotaSnapshot {
     const prevAttempt = attempts.get(slotKey);
@@ -619,9 +620,6 @@ export function createAgentQuotaController(
       ...(options?.disconnected ? { connectionState: "disconnected" } : {}),
       ...(options?.claudeStatusLineState
         ? { claudeStatusLineState: options.claudeStatusLineState }
-        : {}),
-      ...(options?.claudeForeignCommand
-        ? { claudeForeignCommand: options.claudeForeignCommand }
         : {}),
     });
     liveSnapshots.set(slotKey, failed);
@@ -660,7 +658,6 @@ export function createAgentQuotaController(
       const snap = emptySnapshot(provider.id, target, result.availability, {
         reason: result.reason ? redactErrorMessage(result.reason) : undefined,
         claudeStatusLineState: result.claudeStatusLineState,
-        claudeForeignCommand: result.claudeForeignCommand,
       });
       liveSnapshots.set(slotKey, snap);
       return snap;
@@ -676,7 +673,6 @@ export function createAgentQuotaController(
         {
           availability: result.availability === "error" ? "error" : "unavailable",
           claudeStatusLineState: result.claudeStatusLineState,
-          claudeForeignCommand: result.claudeForeignCommand,
         },
       );
     }
@@ -685,12 +681,12 @@ export function createAgentQuotaController(
     const existingPrior = slotPersisted.get(slotKey);
     // On non-forced refreshes, never let an older snapshot (e.g. stale transcript)
     // overwrite a newer lastSuccessAt already cached in this slot.
-    if (!manual && existingPrior && incomingSuccessAt < existingPrior.lastSuccessAt) {
+    const accountId = normalizeAccountId(result.accountId ?? result.accountEmail);
+    if (!manual && existingPrior && existingPrior.accountId === accountId && incomingSuccessAt < existingPrior.lastSuccessAt) {
       attempts.set(slotKey, { lastAttemptAt: nowMs, lastOk: true, consecutiveFailures: 0 });
       return getSnapshot(provider.id, target);
     }
 
-    const accountId = normalizeAccountId(result.accountId ?? result.accountEmail);
     const identityConfidence: IdentityConfidence = accountId
       ? (result.identityConfidence ?? "unconfirmed")
       : "unconfirmed";
@@ -1123,6 +1119,8 @@ export function createAgentQuotaController(
         stopForegroundTick();
         return;
       }
+      // Relative ages and reset countdowns also change on cache hits.
+      emitState();
       void pollViewportBanner(currentPaneContext, epoch);
       void inspectAll(currentTarget);
     }, intervalMs);

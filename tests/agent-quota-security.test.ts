@@ -242,7 +242,6 @@ test("store and host never invoke reset-credit consume or mutate files during li
       return {
         availability: "claude_status_line_not_enabled",
         claudeStatusLineState: "foreign",
-        claudeForeignCommand: "custom-user-bar",
         reason: "Foreign Claude statusLine configured",
       };
     },
@@ -264,4 +263,23 @@ test("store and host never invoke reset-credit consume or mutate files during li
   ).toBe(false);
 
   controller.dispose();
+});
+
+test("invalid slot and account bindings are rejected on reload", () => {
+  const report = {
+    provider: "codex", source: "cli", accountId: "dev@example.invalid", identityConfidence: "verified",
+    windows: [buildQuotaWindow({ id: "primary", label: "5-hour", shortLabel: "5h", kind: "session", usedPercent: 40 })],
+    lastSuccessAt: 1800000000000,
+  };
+  const raw = JSON.stringify({
+    version: 1,
+    slots: { "claude@dev": report, codex: { ...report, accountId: "sk-rejected-fixture@example.invalid" } },
+    hostAccounts: { "codex@dev": "wrong@example.invalid" },
+    accountReports: { "codex::wrong@example.invalid": report },
+  });
+  const restored = deserializePersistedCache(raw);
+  expect(restored.slots["claude@dev"]).toBe(undefined);
+  expect(restored.slots["codex@dev"]).toBe(undefined);
+  expect(restored.slots.codex?.accountId).toBe(undefined);
+  expect(restored.slots.codex?.identityConfidence).toBe("unconfirmed");
 });

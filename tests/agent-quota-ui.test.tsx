@@ -331,7 +331,7 @@ test("renders passive safety, disconnect, stale, rollover, unknown, unavailable,
     // 3. Claude passive read-only statusLine states: absent / foreign / unreadable (NO install button)
     for (const [scenario, expectedSubstrings] of [
       ["claude-absent", ["Claude statusLine not enabled"]],
-      ["claude-foreign", ["another command", "python3", "--compact"]],
+      ["claude-foreign", ["another command"]],
       ["claude-unreadable", ["settings.json is unreadable"]],
     ] as const) {
       await app.press(`id:harness-scenario-${scenario}`);

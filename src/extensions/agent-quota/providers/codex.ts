@@ -35,7 +35,6 @@ import {
   decodeBase64Utf8,
   decodeLastJSONObject,
   disconnectedResult,
-  formatSafeErrorReason,
   isLikelyDisconnectError,
   isPlainObject,
   joinPath,
@@ -43,13 +42,12 @@ import {
   redactSensitiveText,
   resolveEnvVar,
   resolveHomeDir,
-  resolvePathPrelude,
-  shellQuote,
   toFiniteInt,
   toFiniteNumber,
   unavailableResult,
   walkNonSymlinkFiles,
 } from "./shared";
+import { quotaProbe } from "./probe";
 
 export const CODEX_SESSION_WINDOW_MINUTES = 300;
 export const CODEX_WEEKLY_WINDOW_MINUTES = 10_080;
@@ -237,7 +235,7 @@ export function parseCodexTranscriptJsonl(
     return {
       availability: "available",
       source: "local_transcript",
-      provenance: "live",
+      provenance: "cached",
       identityConfidence: "unconfirmed",
       ...(planLabel ? { planLabel } : {}),
       windows,
@@ -259,170 +257,142 @@ export function buildCodexProbeScript(options: {
   readonly manual: boolean;
   readonly conversationId?: string | null;
 }): string {
-  const manualFlag = options.manual ? "1" : "0";
-  const convArg = shellQuote(options.conversationId ?? "");
+  return quotaProbe(String.raw`
+import selectors, time
+manual = sys.argv[1] == '1'
+conv_id = sys.argv[2]
+codex_bin = shutil.which('codex')
 
-  const pythonCode = [
-    "import base64, json, os, selectors, subprocess, sys, time",
-    "manual = sys.argv[1] == '1'",
-    "conv_id = sys.argv[2] if len(sys.argv) > 2 else ''",
-    "codex_bin = sys.argv[3] if len(sys.argv) > 3 else ''",
-    "TAIL_BYTES = 256 * 1024",
-    "MAX_WALK = 50000",
-    "MAX_CANDIDATES = 20",
-    "def scan_tail(path):",
-    "    if os.path.islink(path):",
-    "        return None",
-    "    try:",
-    "        with open(path, 'rb') as h:",
-    "            h.seek(0, os.SEEK_END)",
-    "            size = h.tell()",
-    "            if size <= 0:",
-    "                return None",
-    "            h.seek(max(0, size - TAIL_BYTES))",
-    "            tail = h.read()",
-    "    except OSError:",
-    "        return None",
-    "    for raw_line in reversed(tail.splitlines()):",
-    "        if b'rate_limits' not in raw_line:",
-    "            continue",
-    "        try:",
-    "            obj = json.loads(raw_line)",
-    "        except Exception:",
-    "            continue",
-    "        if not isinstance(obj, dict):",
-    "            continue",
-    "        payload = obj.get('payload') if isinstance(obj.get('payload'), dict) else None",
-    "        rl = (payload.get('rate_limits') if payload else None) or obj.get('rate_limits')",
-    "        if not isinstance(rl, dict):",
-    "            continue",
-    "        def has_window(slot):",
-    "            w = rl.get(slot)",
-    "            if not isinstance(w, dict):",
-    "                return False",
-    "            return any(w.get(k) is not None for k in ('usedPercent', 'used_percent', 'resetsAt', 'resets_at'))",
-    "        if has_window('primary') or has_window('secondary'):",
-    "            return raw_line",
-    "    return None",
-    "def find_transcript_rate_limits():",
-    "    codex_home = os.environ.get('CODEX_HOME') or os.path.join(os.path.expanduser('~'), '.codex')",
-    "    sessions_dir = os.path.join(codex_home, 'sessions')",
-    "    if os.path.islink(sessions_dir) or not os.path.isdir(sessions_dir):",
-    "        return None",
-    "    named = []",
-    "    others = []",
-    "    inspected = 0",
-    "    for root, dirs, files in os.walk(sessions_dir, followlinks=False):",
-    "        dirs[:] = [d for d in dirs if not d.startswith('.') and not os.path.islink(os.path.join(root, d))]",
-    "        for name in files:",
-    "            inspected += 1",
-    "            if inspected > MAX_WALK:",
-    "                break",
-    "            if not name.endswith('.jsonl'):",
-    "                continue",
-    "            path = os.path.join(root, name)",
-    "            if os.path.islink(path):",
-    "                continue",
-    "            try:",
-    "                mtime = os.path.getmtime(path)",
-    "            except OSError:",
-    "                continue",
-    "            rel = path[len(sessions_dir):]",
-    "            if conv_id and (conv_id in name or conv_id in rel):",
-    "                named.append((mtime, path))",
-    "            else:",
-    "                others.append((mtime, path))",
-    "        if inspected > MAX_WALK:",
-    "            break",
-    "    named.sort(key=lambda x: x[0], reverse=True)",
-    "    others.sort(key=lambda x: x[0], reverse=True)",
-    "    for _, path in (named + others)[:MAX_CANDIDATES]:",
-    "        line = scan_tail(path)",
-    "        if line:",
-    "            return line",
-    "    return None",
-    "def rpc_call(proc, sel, buf_state, req_id, method, params, timeout=10.0):",
-    "    req = json.dumps({'jsonrpc': '2.0', 'id': req_id, 'method': method, 'params': params}) + '\\n'",
-    "    proc.stdin.write(req.encode('utf-8'))",
-    "    proc.stdin.flush()",
-    "    deadline = time.monotonic() + timeout",
-    "    while time.monotonic() < deadline:",
-    "        while b'\\n' in buf_state[0]:",
-    "            line, buf_state[0] = buf_state[0].split(b'\\n', 1)",
-    "            line = line.strip()",
-    "            if not line:",
-    "                continue",
-    "            try:",
-    "                obj = json.loads(line)",
-    "            except Exception:",
-    "                continue",
-    "            if isinstance(obj, dict) and obj.get('id') == req_id:",
-    "                if isinstance(obj.get('error'), dict):",
-    "                    raise RuntimeError(obj['error'].get('message') or 'codex app-server returned an error')",
-    "                return obj.get('result')",
-    "        remaining = deadline - time.monotonic()",
-    "        if remaining <= 0 or not sel.select(remaining):",
-    "            break",
-    "        chunk = os.read(proc.stdout.fileno(), 65536)",
-    "        if not chunk:",
-    "            break",
-    "        buf_state[0] += chunk",
-    "    raise RuntimeError('codex app-server did not answer ' + method)",
-    "def emit_transcript_fallback(allow_on_manual=False):",
-    "    if manual and not allow_on_manual:",
-    "        return False",
-    "    line = find_transcript_rate_limits()",
-    "    if line:",
-    "        print(json.dumps({'mode': 'transcript', 'data': base64.b64encode(line).decode('ascii')}))",
-    "        return True",
-    "    return False",
-    "if not codex_bin:",
-    "    if emit_transcript_fallback(allow_on_manual=True):",
-    "        sys.exit(0)",
-    "    print(json.dumps({'error': 'codex is not installed', 'code': 'codex_not_installed'}))",
-    "    sys.exit(0)",
-    "proc = subprocess.Popen([codex_bin, 'app-server'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)",
-    "sel = selectors.DefaultSelector()",
-    "sel.register(proc.stdout, selectors.EVENT_READ)",
-    "try:",
-    "    buf_state = [b'']",
-    "    rpc_call(proc, sel, buf_state, 1, 'initialize', {'clientInfo': {'name': 'omg', 'title': 'Oh My Ghostty', 'version': '1'}}, timeout=8.0)",
-    "    limits = rpc_call(proc, sel, buf_state, 2, 'account/rateLimits/read', {'excludeResetCreditDetails': True}, timeout=8.0)",
-    "    try:",
-    "        account = rpc_call(proc, sel, buf_state, 3, 'account/read', {}, timeout=4.0)",
-    "    except Exception:",
-    "        account = None",
-    "    print(json.dumps({'mode': 'cli', 'limits': limits, 'account': account}))",
-    "except Exception as exc:",
-    "    if not emit_transcript_fallback(allow_on_manual=False):",
-    "        print(json.dumps({'error': str(exc)}))",
-    "finally:",
-    "    try:",
-    "        sel.close()",
-    "    except Exception:",
-    "        pass",
-    "    try:",
-    "        proc.stdin.close()",
-    "    except Exception:",
-    "        pass",
-    "    if proc.poll() is None:",
-    "        proc.terminate()",
-    "        try:",
-    "            proc.wait(timeout=0.5)",
-    "        except subprocess.TimeoutExpired:",
-    "            proc.kill()",
-    "            proc.wait(timeout=1.0)",
-  ].join("\n");
+def pool(obj):
+    if not isinstance(obj, dict):
+        return {}
+    out = fields(obj, 'limitId limitName planType plan_type')
+    for key in ('primary', 'secondary'):
+        data = fields(obj.get(key), 'usedPercent used_percent resetsAt resets_at windowDurationMins window_minutes')
+        if data:
+            out[key] = data
+    out['credits'] = fields(obj.get('credits'), 'hasCredits has_credits balance')
+    return out
 
-  return [
-    resolvePathPrelude("codex"),
-    "_omg_bin=$(command -v codex 2>/dev/null || true)",
-    "if ! command -v python3 >/dev/null 2>&1; then",
-    '  printf \'{"error":"python3 is not installed","code":"python_missing"}\\n\'',
-    "  exit 0",
-    "fi",
-    `python3 -c ${shellQuote(pythonCode)} ${manualFlag} ${convArg} "$_omg_bin"`,
-  ].join("\n");
+def scan_tail(path):
+    tail = regular(path, tail=256 * 1024)
+    if not tail:
+        return None
+    for line in reversed(tail.splitlines()):
+        if b'rate_limits' not in line:
+            continue
+        try:
+            obj = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(obj, dict):
+            continue
+        payload = obj.get('payload')
+        rl = pool((payload.get('rate_limits') if isinstance(payload, dict) else None) or obj.get('rate_limits'))
+        if any(k in rl.get(slot, {}) for slot in ('primary', 'secondary')
+               for k in ('usedPercent', 'used_percent', 'resetsAt', 'resets_at')):
+            # A transcript may also contain private conversation content.
+            return {**fields(obj, 'timestamp'), 'rate_limits': rl}
+    return None
+
+def transcript():
+    codex_home = configured('CODEX_HOME', os.path.join(home, '.codex'))
+    root_dir = os.path.join(codex_home, 'sessions')
+    if os.path.islink(codex_home) or os.path.islink(root_dir):
+        return False
+    candidates = []
+    inspected = 0
+    for root, dirs, files in os.walk(root_dir, followlinks=False):
+        dirs[:] = [d for d in dirs if not d.startswith('.') and not os.path.islink(os.path.join(root, d))]
+        inspected += len(dirs)
+        for name in files:
+            inspected += 1
+            if inspected > 50000:
+                break
+            if not name.endswith('.jsonl'):
+                continue
+            path = os.path.join(root, name)
+            try:
+                info = os.lstat(path)
+                if stat.S_ISREG(info.st_mode):
+                    candidates.append((bool(conv_id and conv_id in name), info.st_mtime, path))
+            except OSError:
+                continue
+        if inspected > 50000:
+            break
+    for _, _, path in sorted(candidates, reverse=True)[:20]:
+        data = scan_tail(path)
+        if data:
+            print(json.dumps({'mode': 'transcript', 'data': pack(data)}))
+            return True
+    return False
+
+def send(obj):
+    proc.stdin.write((json.dumps({'jsonrpc': '2.0', **obj}) + '\n').encode())
+    proc.stdin.flush()
+
+def rpc(req_id, method, params, timeout):
+    send({'id': req_id, 'method': method, 'params': params})
+    deadline = time.monotonic() + timeout
+    global buffer
+    while time.monotonic() < deadline:
+        while b'\n' in buffer:
+            line, buffer = buffer.split(b'\n', 1)
+            try:
+                reply = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(reply, dict) and reply.get('id') == req_id:
+                if reply.get('error') or not isinstance(reply.get('result'), dict):
+                    raise ValueError()
+                return reply['result']
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not sel.select(remaining):
+            break
+        chunk = os.read(proc.stdout.fileno(), 65536)
+        if not chunk or len(buffer) > 1024 * 1024:
+            break
+        buffer += chunk
+    raise TimeoutError()
+
+if not codex_bin:
+    if not transcript():
+        print(json.dumps({'error': 'Codex is not installed on this host.', 'code': 'codex_not_installed'}))
+    sys.exit(0)
+
+proc = subprocess.Popen([codex_bin, 'app-server'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+try:
+    with selectors.DefaultSelector() as sel:
+        sel.register(proc.stdout, selectors.EVENT_READ)
+        buffer = b''
+        rpc(1, 'initialize', {'clientInfo': {'name': 'omg', 'title': 'OMG', 'version': '1'}}, 5)
+        send({'method': 'initialized'})
+        result = rpc(2, 'account/rateLimits/read', {'excludeResetCreditDetails': True}, 8)
+        limits = {'rateLimits': pool(result.get('rateLimits')),
+                  'rateLimitResetCredits': fields(result.get('rateLimitResetCredits'), 'availableCount')}
+        extra = result.get('rateLimitsByLimitId')
+        if isinstance(extra, dict):
+            limits['rateLimitsByLimitId'] = {str(i): pool(extra[k]) for i, k in enumerate(sorted(extra)[:32])}
+        try:
+            info = rpc(3, 'account/read', {'refreshToken': False}, 3).get('account')
+            account = fields(info, 'planType plan_type')
+            account['email'] = email(info.get('email'))
+        except Exception:
+            account = {}
+        print(json.dumps({'mode': 'cli', 'limits': limits, 'account': {'account': account}}))
+except Exception:
+    if manual or not transcript():
+        print(json.dumps({'error': 'Codex could not read quota. Check sign-in on this host.'}))
+finally:
+    proc.stdin.close()
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=1.0)
+`, options.manual ? "1" : "0", options.conversationId ?? "");
 }
 
 /**
@@ -572,7 +542,6 @@ export const codexQuotaProvider: QuotaProvider = {
           if (fallback) return fallback;
         }
         const reason =
-          redactSensitiveText(exec.stderr) ||
           (isRemote
             ? `Remote Codex probe exited with ${exec.code}`
             : `Codex probe exited with ${exec.code}`);
@@ -590,11 +559,11 @@ export const codexQuotaProvider: QuotaProvider = {
       if (isRemote) {
         if (isLikelyDisconnectError(err)) {
           return disconnectedResult(
-            formatSafeErrorReason(err, "Unable to reach remote host for Codex quota"),
+            "Unable to reach remote host for Codex quota",
           );
         }
         return unavailableResult(
-          formatSafeErrorReason(err, "Unable to read Codex quota from remote host"),
+          "Unable to read Codex quota from remote host",
         );
       }
 
@@ -602,7 +571,7 @@ export const codexQuotaProvider: QuotaProvider = {
         const fallback = await readLocalCodexTranscriptFallback(ctx);
         if (fallback) return fallback;
       }
-      return unavailableResult(formatSafeErrorReason(err, "Unable to read Codex quota"));
+      return unavailableResult("Unable to read Codex quota");
     }
   },
 };

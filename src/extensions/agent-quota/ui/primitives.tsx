@@ -398,7 +398,6 @@ export interface QuotaStatusHintProps {
   icon?: "info" | "warning" | "errorCircle" | "plug" | "refresh";
   title?: string;
   message: string;
-  detailMono?: string;
   actionLabel?: string;
   actionDisabled?: boolean;
   onAction?: () => void;
@@ -460,22 +459,6 @@ export function QuotaStatusHint(props: QuotaStatusHintProps) {
             )}
           </If>
           <Text class="text-[11px] text-fg-secondary">{props.message}</Text>
-          <If when={props.detailMono}>
-            {(cmd) => (
-              <Text
-                class="w-full font-mono text-[10px] text-fg-muted"
-                style={{
-                  flexShrink: 1,
-                  minWidth: 0,
-                  numberOfLines: 1,
-                  textOverflow: "ellipsis-middle",
-                }}
-                tooltip={quotaTooltip(cmd())}
-              >
-                {middleTruncate(cmd(), 36)}
-              </Text>
-            )}
-          </If>
         </View>
       </View>
       <If when={props.actionLabel && props.onAction}>
@@ -512,31 +495,27 @@ export function QuotaUnavailableBody(props: QuotaUnavailableBodyProps) {
       return {
         title: "Claude statusLine uses another command",
         message:
-          "Read-only check: OMG will not overwrite your ~/.claude/settings.json. Chain a passive quota recorder manually to surface Claude usage here.",
-        detailMono: props.snapshot.claudeForeignCommand,
+          "This host has a custom status line. Add a quota recorder to your existing command.",
       };
     }
     if (state === "unreadable") {
       return {
         title: "Claude settings.json is unreadable",
         message:
-          "Read-only check: fix JSON syntax in ~/.claude/settings.json manually so OMG can detect passive Claude statusLine usage.",
-        detailMono: undefined,
+          "Check the syntax and permissions of your Claude settings.",
       };
     }
     if (state === "installed") {
       return {
         title: "Waiting for Claude statusLine",
         message:
-          "Passive statusLine recorder is detected. Run a turn in Claude Code to populate claude-usage.json.",
-        detailMono: undefined,
+          "Usage will appear after Claude Code writes its first report.",
       };
     }
     return {
       title: "Claude statusLine not enabled",
       message:
-        "Read-only check: configure a passive statusLine command in ~/.claude/settings.json manually to report Claude quota without API calls.",
-      detailMono: undefined,
+        "Configure a statusLine recorder in Claude Code to show usage here.",
     };
   };
 
@@ -544,7 +523,7 @@ export function QuotaUnavailableBody(props: QuotaUnavailableBodyProps) {
     const host = props.snapshot.hostLabel ? `@${props.snapshot.hostLabel}` : "remote host";
     return (
       props.snapshot.reason ??
-      `SSH session to ${host} is offline. Reconnect to check remote quota; local Mac quota is never substituted.`
+      `Reconnect to ${host} to check quota.`
     );
   };
 
@@ -556,7 +535,7 @@ export function QuotaUnavailableBody(props: QuotaUnavailableBodyProps) {
           tone="info"
           icon="info"
           title="Manual quota check"
-          message="Runs agy usage only when triggered. Click Check Quota to fetch current limits."
+          message="Check Quota runs agy usage on this host."
           actionLabel={props.isRefreshing ? "Checking…" : "Check Quota"}
           actionDisabled={props.isRefreshing}
           onAction={props.onRefresh}
@@ -570,7 +549,6 @@ export function QuotaUnavailableBody(props: QuotaUnavailableBodyProps) {
           icon={props.snapshot.claudeStatusLineState === "unreadable" ? "warning" : "info"}
           title={claudeHint().title}
           message={claudeHint().message}
-          detailMono={claudeHint().detailMono}
         />
       </If>
       <If when={props.snapshot.availability === "disconnected"}>

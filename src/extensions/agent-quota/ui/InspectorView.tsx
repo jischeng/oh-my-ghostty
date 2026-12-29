@@ -6,13 +6,14 @@
 // numerals throughout.
 
 import { signal, Text, View } from "nsh";
-import { Icon, IconButton, middleTruncate } from "../../../ui";
+import { Icon, IconButton, middleTruncate, PopupSelect } from "../../../ui";
 import {
+  CANONICAL_PROVIDER_ORDER,
   formatClockTime,
   formatRelativeAge,
   providerDisplayName,
 } from "../format";
-import type { AgentQuotaSnapshot } from "../types";
+import type { AgentQuotaProviderId, AgentQuotaSnapshot } from "../types";
 import {
   formatRefreshTooltip,
   formatSourceCaption,
@@ -35,6 +36,7 @@ export interface InspectorQuotaViewProps {
   nowMs?: number;
   onRefresh?: () => void;
   onOpenDetail?: () => void;
+  onSelectProvider?: (id: AgentQuotaProviderId) => void;
   /** Explicit width override for responsive testing; auto-measured via onLayout when omitted. */
   width?: number;
   testID?: string;
@@ -86,19 +88,19 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
           style={{ flexShrink: 1, minWidth: 0 }}
         >
           <QuotaProviderMark provider={props.snapshot.provider} size={14} />
-          <Text
-            testID="quota-inspector-title"
-            role="header"
-            class="text-[13px] font-semibold text-foreground"
-            style={{
-              flexShrink: 1,
-              minWidth: 0,
-              numberOfLines: 1,
-              textOverflow: "ellipsis",
-            }}
-          >
-            {providerDisplayName(props.snapshot.provider)}
-          </Text>
+          {props.onSelectProvider ? (
+            <PopupSelect
+              label="Agent"
+              testID="quota-provider"
+              options={CANONICAL_PROVIDER_ORDER.map((value) => ({ value, label: providerDisplayName(value) }))}
+              value={props.snapshot.provider}
+              onChange={props.onSelectProvider}
+            />
+          ) : (
+            <Text testID="quota-inspector-title" role="header" class="text-[13px] font-semibold text-foreground line-clamp-1">
+              {providerDisplayName(props.snapshot.provider)}
+            </Text>
+          )}
           <If when={!narrow() ? props.snapshot.planLabel : undefined}>
             {(plan) => (
               <Text
@@ -126,7 +128,7 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
             testID="quota-inspector-refresh-slot"
             buttonTestID="quota-inspector-refresh-btn"
             isRefreshing={props.isRefreshing}
-            hidden={shouldHideRefreshAction(props.snapshot)}
+            hidden={shouldHideRefreshAction(props.snapshot) && props.snapshot.provider !== "claude"}
             label={formatRefreshTooltip(props.snapshot, now())}
             onPress={props.onRefresh}
           />
@@ -136,11 +138,13 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
       {/* Meta strip: provenance, plan (narrow), host/local label, and account */}
       <View class="w-full min-w-0 gap-1">
         <View class="flex-row items-center flex-wrap gap-1.5 min-w-0">
-          <QuotaProvenanceBadge
-            testID="quota-inspector-provenance"
-            provenance={props.snapshot.provenance}
-            stale={props.snapshot.isStale}
-          />
+          <If when={hasWindows()}>
+            <QuotaProvenanceBadge
+              testID="quota-inspector-provenance"
+              provenance={props.snapshot.provenance}
+              stale={props.snapshot.isStale}
+            />
+          </If>
           <If when={narrow() ? props.snapshot.planLabel : undefined}>
             {(plan) => (
               <Text
@@ -181,7 +185,7 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
                     textOverflow: "ellipsis-middle",
                   }}
                 >
-                  {`@${middleTruncate(host(), narrow() ? 16 : 26)}`}
+                  {middleTruncate(host(), narrow() ? 20 : 34)}
                 </Text>
               </View>
             )}
@@ -204,12 +208,12 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
               >
                 {middleTruncate(account(), narrow() ? 24 : 40)}
               </Text>
-              <If when={props.snapshot.identityConfidence === "unconfirmed"}>
+              <If when={props.snapshot.identityConfidence !== "verified"}>
                 <Text
                   class="text-[10px] text-fg-tertiary shrink-0"
                   style={{ flexShrink: 0, numberOfLines: 1 }}
                 >
-                  local
+                  {props.snapshot.identityConfidence === "inferred" ? "inferred" : "unconfirmed"}
                 </Text>
               </If>
             </View>

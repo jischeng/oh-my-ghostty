@@ -60,6 +60,8 @@ const FORBIDDEN_SECRET_PATTERNS: readonly { readonly name: string; readonly re: 
   { name: "github_token", re: /\bgh[pousr]_[A-Za-z0-9]{12,}/ },
   { name: "google_api_key", re: /\bAIza[0-9A-Za-z_-]{16,}/ },
   { name: "jwt_token", re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/ },
+  { name: "gitlab_token", re: /\bglpat-[A-Za-z0-9_-]{8,}/i },
+  { name: "credential_assignment", re: /\b(?:api.?key|secret|password|token)\s*[:=]/i },
   { name: "auth_header", re: /\bAuthorization\s*:/i },
   { name: "cookie_header", re: /\b(?:Set-)?Cookie\s*:/i },
   { name: "oauth_secret_field", re: /\b(?:refresh_token|access_token|oauth_token|client_secret)\b/i },
@@ -111,7 +113,7 @@ export function redactErrorMessage(raw: unknown, maxLen = 220): string {
 function safeCleanString(raw: unknown, maxLen = 160): string | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > maxLen) return undefined;
+  if (!trimmed || trimmed.length > maxLen || /[\x00-\x1f\x7f]/.test(trimmed)) return undefined;
   if (containsForbiddenSecret(trimmed)) return undefined;
   return trimmed;
 }
@@ -190,7 +192,7 @@ export function sanitizePersistedSnapshot(
   if (windows.length === 0) return null;
 
   const accountEmailRaw = safeCleanString(obj.accountEmail, 160);
-  const accountId = normalizeAccountId(obj.accountId ?? accountEmailRaw);
+  const accountId = normalizeAccountId(safeCleanString(obj.accountId, 160) ?? accountEmailRaw);
   const accountEmail = accountEmailRaw && normalizeAccountId(accountEmailRaw) ? accountEmailRaw : undefined;
   const rawConfidence = obj.identityConfidence;
   let identityConfidence: IdentityConfidence =
@@ -258,7 +260,7 @@ export function serializePersistedCache(cache: PersistedQuotaCacheV1): string {
     const cleanKey = safeCleanString(slotKey, 160);
     if (!cleanKey) continue;
     const clean = sanitizePersistedSnapshot(snap);
-    if (clean) slots[cleanKey] = clean;
+    if (clean && clean.provider === cleanKey.split("@")[0]) slots[cleanKey] = clean;
   }
 
   const hostAccounts: Record<string, string> = {};
@@ -276,7 +278,8 @@ export function serializePersistedCache(cache: PersistedQuotaCacheV1): string {
     if (!cleanKey) continue;
     const clean = sanitizePersistedSnapshot(snap);
     // STRICT invariant: ONLY verified accounts enter shared accountReports.
-    if (clean && canShareAccountAcrossHosts(clean.accountId, clean.identityConfidence)) {
+    if (clean && canShareAccountAcrossHosts(clean.accountId, clean.identityConfidence) &&
+        cleanKey === makeAccountKey(clean.provider, clean.accountId!)) {
       accountReports[cleanKey] = clean;
     }
   }
@@ -345,7 +348,7 @@ export function deserializePersistedCache(
       const cleanKey = safeCleanString(key, 160);
       if (!cleanKey) continue;
       const clean = sanitizePersistedSnapshot(value, options);
-      if (clean) slots[cleanKey] = clean;
+      if (clean && clean.provider === cleanKey.split("@")[0]) slots[cleanKey] = clean;
     }
   }
 
@@ -354,7 +357,7 @@ export function deserializePersistedCache(
     for (const [key, value] of Object.entries(root.hostAccounts as Record<string, unknown>)) {
       const cleanKey = safeCleanString(key, 160);
       const norm = normalizeAccountId(value);
-      if (cleanKey && norm) hostAccounts[cleanKey] = norm;
+      if (cleanKey && norm && !containsForbiddenSecret(norm)) hostAccounts[cleanKey] = norm;
     }
   }
 
@@ -364,7 +367,8 @@ export function deserializePersistedCache(
       const cleanKey = safeCleanString(key, 200);
       if (!cleanKey) continue;
       const clean = sanitizePersistedSnapshot(value, options);
-      if (clean && canShareAccountAcrossHosts(clean.accountId, clean.identityConfidence)) {
+      if (clean && canShareAccountAcrossHosts(clean.accountId, clean.identityConfidence) &&
+        cleanKey === makeAccountKey(clean.provider, clean.accountId!)) {
         accountReports[cleanKey] = clean;
       }
     }
@@ -397,7 +401,7 @@ export function deserializePersistedCache(
     if (canShareAccountAcrossHosts(snap.accountId, snap.identityConfidence)) {
       const accountId = snap.accountId!;
       const accountKey = makeAccountKey(snap.provider, accountId);
-      if (!hostAccounts[slotKey]) hostAccounts[slotKey] = accountId;
+      hostAccounts[slotKey] = accountId;
       const existing = accountReports[accountKey];
       if (!existing || snap.lastSuccessAt > existing.lastSuccessAt) {
         accountReports[accountKey] = snap;
@@ -406,6 +410,10 @@ export function deserializePersistedCache(
   }
   for (const [slotKey, accountId] of Object.entries(hostAccounts)) {
     const existingSlot = slots[slotKey];
+    if (existingSlot && existingSlot.identityConfidence !== "verified") {
+      delete hostAccounts[slotKey];
+      continue;
+    }
     const provider = existingSlot?.provider ?? (slotKey.split("@")[0] as AgentQuotaProviderId);
     if (!provider) continue;
     const accountKey = makeAccountKey(provider, accountId);

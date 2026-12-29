@@ -268,7 +268,6 @@ export const CLAUDE_STATUS_LINE_FOREIGN: AgentQuotaSnapshot = {
   windows: [],
   isStale: false,
   claudeStatusLineState: "foreign",
-  claudeForeignCommand: "python3 ~/.local/bin/custom-claude-statusline.py --compact",
   connectionState: "connected",
 };
 

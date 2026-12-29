@@ -38,7 +38,6 @@ import {
   decodeBase64Utf8,
   decodeLastJSONObject,
   disconnectedResult,
-  formatSafeErrorReason,
   isLikelyDisconnectError,
   isPlainObject,
   isSafeDirectory,
@@ -46,11 +45,10 @@ import {
   readRegularFileUtf8,
   redactSensitiveText,
   resolveHomeDir,
-  resolvePathPrelude,
-  shellQuote,
   toFiniteNumber,
   unavailableResult,
 } from "./shared";
+import { quotaProbe } from "./probe";
 
 export const ANTIGRAVITY_LOG_PREFIX_BYTES = 128 * 1024;
 export const ANTIGRAVITY_MAX_LOG_FILES = 5;
@@ -377,77 +375,35 @@ export async function readLocalAntigravityPassiveEmail(
  * Builds the strictly read-only `/bin/sh -c` probe script for Antigravity (`agy usage --json`).
  */
 export function buildAntigravityProbeScript(): string {
-  const pythonCode = [
-    "import base64, glob, json, os, re, subprocess, sys",
-    "def detect_email():",
-    "    home = os.path.expanduser('~')",
-    "    cli_dir = os.path.join(home, '.gemini', 'antigravity-cli')",
-    "    candidates = [os.path.join(cli_dir, 'cli.log')]",
-    "    log_files = [p for p in glob.glob(os.path.join(cli_dir, 'log', 'cli-*.log')) if not os.path.islink(p)]",
-    "    log_files.sort(key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)",
-    "    candidates.extend(log_files[:5])",
-    "    patterns = (",
-    "        re.compile(r'applyAuthResult:\\s*email=([^,\\s]+@[^,\\s]+)'),",
-    "        re.compile(r'authenticated successfully as\\s+([^\\s]+@[^\\s]+)'),",
-    "    )",
-    "    for path in candidates:",
-    "        if os.path.islink(path) or not os.path.isfile(path):",
-    "            continue",
-    "        try:",
-    "            with open(path, 'rb') as f:",
-    "                raw = f.read(128 * 1024)",
-    "            text = raw.decode('utf-8', errors='ignore')",
-    "        except OSError:",
-    "            continue",
-    "        for line in reversed(text.splitlines()):",
-    "            for pat in patterns:",
-    "                m = pat.search(line)",
-    "                if m:",
-    "                    return m.group(1).strip()",
-    "    for storage in (",
-    "        os.path.join(home, 'Library', 'Application Support', 'Antigravity', 'app_storage.json'),",
-    "        os.path.join(home, '.config', 'Antigravity', 'app_storage.json'),",
-    "    ):",
-    "        if os.path.islink(storage) or not os.path.isfile(storage):",
-    "            continue",
-    "        try:",
-    "            with open(storage, 'r', encoding='utf-8') as f:",
-    "                obj = json.load(f)",
-    "            val = obj.get('agy.onboarding.lastLoginUsername') if isinstance(obj, dict) else None",
-    "            if isinstance(val, str) and '@' in val.strip():",
-    "                return val.strip()",
-    "        except Exception:",
-    "            continue",
-    "    return None",
-    "try:",
-    "    res = subprocess.run([sys.argv[1], 'usage', '--json'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)",
-    "    if res.returncode != 0:",
-    "        print(json.dumps({'omg_error': 'agy exited with %d' % res.returncode}))",
-    "    else:",
-    "        payload = {'omg_agy_data': base64.b64encode(res.stdout).decode('ascii')}",
-    "        email = detect_email()",
-    "        if email:",
-    "            payload['account_email'] = email",
-    "        print(json.dumps(payload))",
-    "except subprocess.TimeoutExpired:",
-    "    print(json.dumps({'omg_error': 'agy timed out'}))",
-    "except Exception as exc:",
-    "    print(json.dumps({'omg_error': str(exc)}))",
-  ].join("\n");
-
-  return [
-    resolvePathPrelude("agy"),
-    "_omg_bin=$(command -v agy 2>/dev/null || true)",
-    'if [ -z "$_omg_bin" ]; then',
-    '  printf \'{"omg_error":"agy is not installed"}\\n\'',
-    "  exit 0",
-    "fi",
-    "if command -v python3 >/dev/null 2>&1; then",
-    `  python3 -c ${shellQuote(pythonCode)} "$_omg_bin"`,
-    "else",
-    '  "$_omg_bin" usage --json </dev/null 2>/dev/null || printf \'{"omg_error":"agy usage failed"}\\n\'',
-    "fi",
-  ].join("\n");
+  return quotaProbe(String.raw`
+def usage():
+    binary = shutil.which('agy')
+    if not binary:
+        return {'omg_error': 'Antigravity CLI is not installed on this host.'}
+    res = subprocess.run([binary, 'usage', '--json'], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15)
+    if res.returncode or len(res.stdout) > 1024 * 1024:
+        raise ValueError()
+    root = json.loads(res.stdout)
+    if root.get('status') != 'SUCCESS':
+        raise ValueError()
+    raw = root['command']['data']
+    data = {**fields(root, 'tier plan'), **fields(raw, 'tier plan')}
+    data['email'] = email(raw.get('email')) or email(raw.get('account')) or email(root.get('email'))
+    data['groups'] = []
+    for group in raw['groups'][:32]:
+        item = fields(group, 'name')
+        item['buckets'] = [fields(b, 'id window disabled remaining_fraction reset_time')
+                           for b in group.get('buckets', [])[:32]]
+        data['groups'].append(item)
+    return {'omg_agy_data': pack({'status': 'SUCCESS', 'command': {'data': data}})}
+try:
+    print(json.dumps(usage()))
+except subprocess.TimeoutExpired:
+    print(json.dumps({'omg_error': 'Antigravity CLI timed out.'}))
+except Exception:
+    print(json.dumps({'omg_error': 'Antigravity could not read quota. Check sign-in on this host.'}))
+`);
 }
 
 /**
@@ -463,6 +419,7 @@ export function parseAntigravityCommandOutput(
 ): ProviderProbeResult {
   const root = decodeLastJSONObject(stdout);
   if (root) {
+    if (root.code === "python_missing") return unavailableResult("Python 3 is required to check quota");
     if (typeof root.omg_error === "string" && root.omg_error.trim()) {
       return unavailableResult(redactSensitiveText(root.omg_error));
     }
@@ -533,8 +490,7 @@ export const antigravityQuotaProvider: QuotaProvider = {
       }
       if (!exec.stdout.trim() && exec.code !== 0) {
         return unavailableResult(
-          redactSensitiveText(exec.stderr) ||
-            (isRemote
+          (isRemote
               ? `Remote Antigravity probe exited with ${exec.code}`
               : `agy exited with ${exec.code}`),
         );
@@ -553,14 +509,14 @@ export const antigravityQuotaProvider: QuotaProvider = {
       if (isRemote) {
         if (isLikelyDisconnectError(err)) {
           return disconnectedResult(
-            formatSafeErrorReason(err, "Unable to reach remote host for Antigravity quota"),
+            "Unable to reach remote host for Antigravity quota",
           );
         }
         return unavailableResult(
-          formatSafeErrorReason(err, "Unable to read Antigravity quota from remote host"),
+          "Unable to read Antigravity quota from remote host",
         );
       }
-      return unavailableResult(formatSafeErrorReason(err, "Unable to read Antigravity quota"));
+      return unavailableResult("Unable to read Antigravity quota");
     }
   },
 };

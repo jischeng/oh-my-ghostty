@@ -5,9 +5,9 @@
 // A filter narrows the list.
 
 import { cleanup, computed, keymap, platform, signal, Text, View } from "nsh";
-import * as A from "../nex/actions";
-import { currentSessionId, model, tabOfPane } from "../nex/client";
-import type { Activity, PaneInfo } from "../nex/types";
+import { activityOrder, showActivityPane } from "../nex/activity";
+import { model, tabOfPane } from "../nex/client";
+import type { PaneInfo } from "../nex/types";
 import { fuzzyFilter } from "../state/fuzzy";
 import { settings } from "../state/settings";
 import { closeOverlay } from "../state/ui";
@@ -29,8 +29,6 @@ function anchor() {
   return { right: platform.os === "macos" ? 70 : 210, top: 43 };
 }
 
-const ORDER: Activity[] = ["Blocked", "Error", "Working", "Done"];
-
 export function ActivityPopover() {
   const filter = signal("");
   const selected = signal(0);
@@ -38,17 +36,13 @@ export function ActivityPopover() {
   const groups = computed(() => {
     const panes = model().panes.filter((p) => p.activity !== "Idle" || (settings().includeIdle && p.bell));
     const visible = fuzzyFilter(filter(), panes, (p) => `${paneTitle(p)} ${p.activity_message ?? ""} ${sessionTitle(tabOfPane(p.id)?.session)}`).map((x) => x.item);
-    return ORDER.map((a) => ({ activity: a, panes: visible.filter((p) => p.activity === a) })).filter((g) => g.panes.length > 0);
+    return activityOrder.map((a) => ({ activity: a, panes: visible.filter((p) => p.activity === a) })).filter((g) => g.panes.length > 0);
   });
   const flat = computed(() => groups().flatMap((g) => g.panes));
 
   const show = (p: PaneInfo) => {
-    const where = tabOfPane(p.id);
     closeOverlay();
-    if (!where) return;
-    currentSessionId.set(where.session.id);
-    A.selectTab(where.tab.id);
-    A.focusPane(p.id);
+    showActivityPane(p.id);
   };
 
   cleanup(

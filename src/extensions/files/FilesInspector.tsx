@@ -58,6 +58,8 @@ const NARROW_BREAKPOINT = 256;
 const NOTICE_DURATION_MS = 1800;
 
 export interface FilesInspectorProps {
+  /** Keep the tree mounted under a preview, but let the front surface own its keys. */
+  readonly keyboardSuspended?: boolean;
   /** Tell the host when the tree or filter takes or releases the keyboard. */
   readonly onFocusChange?: (focused: boolean) => void;
   /** Injectable host adapter (defaults to `createNexFilesHostAdapter(...)` when omitted). */
@@ -689,6 +691,9 @@ export function FilesInspector(props: FilesInspectorProps) {
   // Zero bindings registered while focus is outside the Files Inspector panel,
   // ensuring terminal typing is never intercepted.
   effect(() => {
+    // AppKit can deliver focus-in for the clicked row after a preview mounts.
+    // A late tree binding would take Find, Escape and arrows from the viewer.
+    if (props.keyboardSuspended) return;
     const menu = contextMenu();
     const inSearch = searchFocused();
     const inPanel = panelFocused();

@@ -1,5 +1,5 @@
 import { cleanup } from "nsh";
-import { inspectorFocused } from "../state/ui";
+import { dialogsOpen, editorOpen, inspectorFocused, overlay } from "../state/ui";
 import { CodeViewer } from "../extensions/code-viewer/CodeViewer";
 import { closeEditor, openEditor } from "../extensions/editor";
 import { FilesInspector } from "../extensions/files/FilesInspector";
@@ -12,8 +12,12 @@ export function renderFilesInspector() {
     closeEditor();
   });
   return (
-    <FilesInspector onFocusChange={inspectorFocused.set} onOpenFile={(target, path) => {
-      openEditor(target, () => <CodeViewer target={target} path={path} onClose={closeEditor} />);
-    }} />
+    <FilesInspector
+      keyboardSuspended={editorOpen() || overlay() !== null || dialogsOpen() > 0}
+      onFocusChange={inspectorFocused.set}
+      onOpenFile={(target, path) => {
+        openEditor(target, () => <CodeViewer target={target} path={path} onClose={closeEditor} />);
+      }}
+    />
   );
 }

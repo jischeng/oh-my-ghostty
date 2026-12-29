@@ -507,6 +507,10 @@ export function CodeViewer(props: CodeViewerProps) {
   });
 
   const compactToolbar = computed(() => containerWidth() < 600);
+  // Below this width even a short filename competes with seven icons.
+  // Keep Copy, Reload and Close in the title row, as the diff viewer does.
+  const stackToolbar = computed(() => containerWidth() < 380);
+  const toolLabels = () => !compactToolbar() || (stackToolbar() && containerWidth() >= 248);
   const canRenderEditor = computed(() => activeText() !== null && !loadError() && !staleNotice());
   const fontSize = () => props.fontSize ?? 13;
   const lineHeight = () => Math.round(fontSize() * 1.54);
@@ -615,17 +619,22 @@ export function CodeViewer(props: CodeViewerProps) {
             {headerDir()}
           </Text>
         ) : null}
+        stacked={stackToolbar()}
+        tools={() => canRenderEditor() ? (
+          <View class={`flex-row items-center gap-0.5 ${stackToolbar() ? "pb-1" : ""}`}>
+            <ViewerToolbarToggle testID={`${rootId()}-find-btn`} icon="search" label="Find"
+              caption={toolLabels() ? "Find" : undefined} active={findOpen()} onPress={() => findOpen() ? closeFind() : openFind()} />
+            <ViewerToolbarToggle testID={`${rootId()}-goto-btn`} icon="arrowDown" label="Go to Line"
+              caption={toolLabels() ? "Line" : undefined} active={gotoOpen()} onPress={() => gotoOpen() ? closeGoToLine() : openGoToLine()} />
+            <ViewerDivider />
+            <ViewerToolbarToggle testID={`${rootId()}-wrap-btn`} icon="returnKey" label="Toggle Soft Wrap"
+              caption={toolLabels() ? "Wrap" : undefined} active={softWrap()} onPress={() => softWrap.update(v => !v)} />
+            <ViewerToolbarToggle testID={`${rootId()}-whitespace-btn`} icon="whitespace" label="Show Whitespace"
+              active={showWhitespaces()} onPress={() => showWhitespaces.update(v => !v)} />
+          </View>
+        ) : null}
         actions={canRenderEditor() ? <>
-          <ViewerToolbarToggle testID={`${rootId()}-find-btn`} icon="search" label="Find"
-            caption={compactToolbar() ? undefined : "Find"} active={findOpen()} onPress={() => findOpen() ? closeFind() : openFind()} />
-          <ViewerToolbarToggle testID={`${rootId()}-goto-btn`} icon="arrowDown" label="Go to Line"
-            caption={compactToolbar() ? undefined : "Line"} active={gotoOpen()} onPress={() => gotoOpen() ? closeGoToLine() : openGoToLine()} />
-          <ViewerDivider />
-          <ViewerToolbarToggle testID={`${rootId()}-wrap-btn`} icon="returnKey" label="Toggle Soft Wrap"
-            caption={compactToolbar() ? undefined : "Wrap"} active={softWrap()} onPress={() => softWrap.update(v => !v)} />
-          <ViewerToolbarToggle testID={`${rootId()}-whitespace-btn`} icon="whitespace" label="Show Whitespace"
-            active={showWhitespaces()} onPress={() => showWhitespaces.update(v => !v)} />
-          <ViewerDivider />
+          {!stackToolbar() ? <ViewerDivider /> : null}
           <ViewerToolbarToggle testID={`${rootId()}-copy-btn`} icon={copied() ? "check" : "copy"}
             label={hasSelection() ? "Copy Selection" : "Copy File"} active={copied()} onPress={() => void handleCopy()}
             width={compactToolbar() ? 24 : 72} caption={compactToolbar() ? undefined : copied() ? "Copied" : "Copy"} />

@@ -33,6 +33,10 @@ test("a filtered file hands Find and Escape to the preview without losing its fi
       for (const key of "alpha") await app.keyboard.press(key);
       await app.waitUntil(() => /^(2 matches|[12]\/2)$/.test(app.texts("id:viewer-find-count").join("")));
       expect(app.value(search)).toBe("alpha");
+      await app.keyboard.press("mod+f");
+      for (const key of "beta") await app.keyboard.press(key);
+      expect(app.value(search)).toBe("beta");
+      await app.waitUntil(() => /^(1 match|1\/1)$/.test(app.texts("id:viewer-find-count").join("")));
       expect(app.count("id:find-input")).toBe(0);
       expect(app.value(filter)).toBe("preview");
       await app.keyboard.press("escape");

@@ -132,6 +132,10 @@ export function ViewerFindBar(props: ViewerFindBarProps) {
     keymap.bind(
       {
         escape: () => props.onClose(),
+        "mod+f": () => {
+          inputRef?.focus();
+          inputRef?.setSelection(0, props.query.length);
+        },
         "shift+enter": () => props.onPrevious(),
         f3: () => props.onNext(),
         "shift+f3": () => props.onPrevious(),

@@ -165,10 +165,10 @@ impl Workspace {
         Ok(())
     }
 
-    fn capture(state: &State, deferred: &Self) -> Self {
+    fn capture(sessions: &[Session], panes: &HashMap<PaneId, Pane>, deferred: &Self) -> Self {
         let mut out = deferred.clone();
         let mut keep = BTreeSet::new();
-        for p in state.panes.values().filter(|p| p.recoverable) {
+        for p in panes.values().filter(|p| p.recoverable) {
             if let PaneLocation::Ssh { host, session } = &p.info.context.location {
                 keep.insert(p.info.id);
                 out.panes.push(Remote {
@@ -183,7 +183,7 @@ impl Workspace {
             return out;
         }
         out.panes.sort_by_key(|p| p.id);
-        for s in &state.sessions {
+        for s in sessions {
             let mut session = SessionInfo {
                 id: s.id,
                 name: s.name.clone(),
@@ -393,8 +393,8 @@ impl State {
         if !store.dirty {
             return;
         }
-        let workspace = Workspace::capture(self, &store.deferred);
-        self.recovery.as_mut().unwrap().submit(workspace);
+        let workspace = Workspace::capture(&self.sessions, &self.panes, &store.deferred);
+        store.submit(workspace);
     }
 
     pub(super) fn restore_ssh(&mut self, mut store: Store, saved: Workspace) {

@@ -255,3 +255,43 @@ fn submit_honors_reported_authentication_in_a_raw_mode_program() {
     });
     assert_eq!(f.submit(&f.request), PasswordInput);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn submit_stops_when_a_raw_foreground_program_does_not_read() {
+    let f = Fixture::start(r#"stty raw -echo; printf '\033[?2004hFIXTURE_READY'; exec sleep 20"#);
+    let mut req = f.request.clone();
+    req.text = "测".repeat(40_000);
+    let start = Instant::now();
+    let id = f.client.request(Request::SubmitPaneInput(req));
+    let deadline = start + Duration::from_secs(5);
+    loop {
+        let msg =
+            f.rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("write stall must be bounded");
+        if let ServerMsg::Reply { id: result, reply } = msg
+            && id == result
+        {
+            assert_eq!(reply, Reply::PaneInput(DeliveryFailed));
+            break;
+        }
+    }
+}
+
+#[test]
+fn submit_keeps_multibyte_text_intact_across_pty_buffer_boundaries() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("received");
+    let f = Fixture::start(&format!(
+        r#"stty raw -echo; printf '\033[?2004hFIXTURE_READY'; exec /bin/cat > '{}'"#,
+        path.display()
+    ));
+    let mut req = f.request.clone();
+    req.text = "测".repeat((1024 * 1024) / 3) + "x";
+    assert_eq!(req.text.len(), 1024 * 1024);
+    assert_eq!(f.submit(&req), Sent);
+    f.capture(
+        &path,
+        format!("\x1b[200~{}\x1b[201~\r", req.text).as_bytes(),
+    );
+}

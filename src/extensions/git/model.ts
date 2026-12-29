@@ -1,18 +1,23 @@
-import { repository, type Change, type Commit, type PatchLine, type Repository, type Run } from "./repository";
+import { repository, type Change, type Commit, type PatchLine, type Run } from "./repository";
+import { reviewed, reviewable, snapshot, unknownResult, writeRequest, type CheckedRepository, type Operate, type Write } from "./actions";
 
 export interface GitSource {
   host: string;
   remote: boolean;
   cwd: string;
   run: Run;
+  operate?: Operate;
 }
 
 export interface GitState {
-  repo?: Repository;
+  repo?: CheckedRepository;
+  review?: { proof: string; hunks: string[] };
+  readOnly?: string;
+  notice?: string;
   history?: Commit[];
   selection?: Change | Commit;
   patch?: PatchLine[];
-  loading?: "status" | "history" | "patch";
+  loading?: "status" | "history" | "patch" | "write";
   error?: string;
 }
 
@@ -35,11 +40,22 @@ export function gitModel(source: GitSource, publish: (value: GitState) => void) 
   }
 
   async function select(item: Change | Commit) {
-    if (!state.repo || closed || state.loading === "status") return;
+    if (!state.repo || closed || state.loading === "status" || state.loading === "write") return;
     const repo = state.repo;
     const id = ++revision;
-    update({ ...state, selection: item, patch: undefined, error: undefined, loading: "patch" });
+    update({ ...state, selection: item, patch: undefined, review: undefined, notice: undefined, error: undefined, loading: "patch" });
     try {
+      if (repo.guard && source.operate && "area" in item && reviewable(item)) {
+        try {
+          const result = await source.operate({ kind: "review", guard: repo.guard, path: item.path, area: item.area });
+          if (id === revision) update({ ...state, ...reviewed(result), loading: undefined });
+          return;
+        } catch (e) {
+          // Keep the existing read-only diff available for unsupported changes.
+          if (id !== revision) return;
+          update({ ...state, notice: message(e) });
+        }
+      }
       const patch = await queries(id).patch(repo, item);
       if (id === revision) update({ ...state, patch, loading: undefined });
     } catch (e) {
@@ -62,32 +78,62 @@ export function gitModel(source: GitSource, publish: (value: GitState) => void) 
   }
 
   async function refresh(showHistory = false) {
-    if (closed) return;
+    if (closed || state.loading === "write") return;
     const id = ++revision;
     wantsHistory = showHistory;
     update({ ...state, loading: "status", error: undefined });
     try {
-      const repo = await queries(id).status();
+      let repo: CheckedRepository | undefined;
+      let readOnly: string | undefined;
+      if (source.operate) {
+        try {
+          repo = snapshot(await source.operate({ kind: "snapshot" }));
+        } catch (e) {
+          readOnly = "Read only · " + message(e);
+        }
+      }
       if (id !== revision) return;
-      update({ repo });
+      repo ??= await queries(id).status();
+      if (id !== revision) return;
+      update({ repo, readOnly });
       if (wantsHistory) await history();
     } catch (e) {
       if (id === revision) update({ error: message(e) });
     }
   }
 
+  async function write(expected: GitState, action: Write) {
+    if (closed || state !== expected || state.loading || state.error || !state.repo || !source.operate) return;
+    const item = state.selection;
+    if (item && !("area" in item)) return;
+    const request = writeRequest(state.repo, item, state.review, action);
+    if (!request) return;
+    const id = ++revision;
+    update({ ...state, loading: "write", notice: undefined });
+    // A timeout, teardown or malformed response never authorizes another
+    // attempt. Only an explicit refresh can arm a new write after failure.
+    const result = await source.operate(request).catch(() => ({ unknown: true, error: undefined, applied: false }));
+    if (closed || id !== revision) return;
+    if (!result.applied) {
+      update({ error: result.error || unknownResult });
+      return;
+    }
+    update({});
+    await refresh();
+  }
+
   return {
-    refresh, history, select,
+    refresh, history, select, write,
     changes() {
       wantsHistory = false;
-      if (!state.repo || state.loading === "status") return;
+      if (!state.repo || state.loading === "status" || state.loading === "write") return;
       ++revision;
-      update({ repo: state.repo, history: state.history });
+      update({ repo: state.repo, history: state.history, readOnly: state.readOnly });
     },
     back() {
-      if (!state.selection) return;
+      if (!state.selection || state.loading === "write") return;
       ++revision;
-      update({ repo: state.repo, history: state.history });
+      update({ repo: state.repo, history: state.history, readOnly: state.readOnly });
     },
     close() {
       closed = true;

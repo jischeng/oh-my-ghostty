@@ -633,3 +633,68 @@ test("createRemoteRuntimeHostAdapter enforces target isolation, disconnect seman
   }
   expect(threwTransport).toBe(true);
 });
+
+test("a recycled pane id or a stale raw Ready context cannot revive a quota request", async () => {
+  const initial: RemoteRuntimePaneTarget = {
+    pane: 1, generation: "same", serverGeneration: 1, location: "Local", cwd: "/work",
+  };
+  let focused: RemoteRuntimePaneTarget | null = initial;
+  let calls = 0;
+  const bridge = createRemoteRuntimeHostAdapter({
+    getFocusedTarget: () => focused,
+    getFocusedPane: () => ({
+      id: 1, cwd: "/work", title: "Claude", program: "codex",
+      context: { location: "Local", generation: "same", state: "Ready" },
+    }),
+    runPaneCommand: async () => {
+      calls++;
+      // Focused target identity changed before the reply.
+      focused = { ...initial, serverGeneration: 2 };
+      return { code: 0, stdout: [65], stderr: [] };
+    },
+  });
+  const pane = bridge.getActivePane!()!;
+  expect(pane.activeProvider).toBe("codex");
+  expect(await bridge.runCommand(pane.target, ["true"])).toBe(null);
+  expect(await bridge.runCommand(pane.target, ["true"])).toBe(null);
+  expect(calls).toBe(1);
+  focused = null;
+  expect(bridge.getActivePane!()).toBe(null);
+  const stale = targetFromRemoteRuntime(null, {
+    context: { location: { Ssh: { host: "dev", session: "abc" } }, generation: "same", state: "Ready" },
+  });
+  expect(stale?.kind === "remote" && stale.connectionState === "disconnected").toBe(true);
+});
+
+test("a different account takes precedence over an older host timestamp, then losing identity detaches it", async () => {
+  const host = createFakeQuotaHost();
+  let account: string | undefined = "prior@example.invalid";
+  let used = 10;
+  const provider = stubProvider("codex", (ctx) => ({
+    availability: "available", source: "cli", accountEmail: account,
+    identityConfidence: account ? "verified" : "unconfirmed",
+    windows: [makeWindow(used)],
+    lastSuccessAt: ctx.nowMs - used * 1000,
+  }));
+  const controller = createAgentQuotaController({ host, providers: [provider] });
+  await controller.inspect("codex");
+  account = "current@example.invalid";
+  used = 50;
+  await controller.inspect("codex", LOCAL_TARGET, { force: true });
+  expect(controller.getSnapshot("codex").accountEmail).toBe(account);
+  expect(controller.getSnapshot("codex").windows[0].usedPercent).toBe(50);
+  account = undefined;
+  used = 60;
+  await controller.inspect("codex", LOCAL_TARGET, { force: true });
+  expect(controller.getSnapshot("codex").accountEmail).toBe(undefined);
+  // An update elsewhere to the account previously bound here must not
+  // replace the now-unconfirmed local report.
+  account = "current@example.invalid";
+  used = 15;
+  await controller.refresh("codex", REMOTE_DEV);
+  expect(controller.getSnapshot("codex").windows[0].usedPercent).toBe(60);
+  const reloaded = createAgentQuotaController({ host, providers: [provider] });
+  await reloaded.hydrateFromStorage();
+  expect(reloaded.getSnapshot("codex").windows[0].usedPercent).toBe(60);
+  expect(reloaded.getSnapshot("codex").accountId).toBe(undefined);
+});

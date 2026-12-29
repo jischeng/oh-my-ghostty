@@ -35,7 +35,6 @@ import {
   decodeBase64Utf8,
   decodeLastJSONObject,
   disconnectedResult,
-  formatSafeErrorReason,
   isLikelyDisconnectError,
   isPlainObject,
   joinPath,
@@ -43,17 +42,16 @@ import {
   redactSensitiveText,
   resolveEnvVar,
   resolveHomeDir,
-  shellQuote,
   toFiniteNumber,
   unavailableResult,
 } from "./shared";
+import { quotaProbe } from "./probe";
 
 export const CLAUDE_OMG_MARKER = "omg-claude-quota";
 export const CLAUDE_REX_MARKER = "rex-agent-quota-claude";
 
 export interface ClaudeSettingsInspection {
   readonly state: ClaudeStatusLineState;
-  readonly command?: string;
 }
 
 /**
@@ -79,9 +77,9 @@ export function parseClaudeSettingsReadOnly(raw: string | null): ClaudeSettingsI
     return { state: "absent" };
   }
   if (command.includes(CLAUDE_OMG_MARKER) || command.includes(CLAUDE_REX_MARKER)) {
-    return { state: "installed", command };
+    return { state: "installed" };
   }
-  return { state: "foreign", command };
+  return { state: "foreign" };
 }
 
 /**
@@ -163,7 +161,7 @@ export function parseClaudeStatusLinePayload(
   return {
     availability: "available",
     source: "status_line",
-    provenance: "live",
+    provenance: "cached",
     ...(planLabel ? { planLabel } : {}),
     ...(accountId && trimmedEmail
       ? {
@@ -245,7 +243,7 @@ export async function readLocalClaudeAccountEmail(
   const home = resolveHomeDir(envInfo);
   const configDir = resolveClaudeConfigDir(envInfo);
   const candidates: string[] = [];
-  if (home) candidates.push(joinPath(home, ".claude.json"));
+  if (home && !resolveEnvVar("CLAUDE_CONFIG_DIR", envInfo)) candidates.push(joinPath(home, ".claude.json"));
   if (configDir) {
     const alt = joinPath(configDir, ".claude.json");
     if (!candidates.includes(alt)) candidates.push(alt);
@@ -298,121 +296,72 @@ async function inspectLocalClaudeSettings(
  * NEVER modifies `settings.json` or installs any script.
  */
 export function buildClaudeRemoteProbeScript(): string {
-  const omgMarker = shellQuote(CLAUDE_OMG_MARKER);
-  const rexMarker = shellQuote(CLAUDE_REX_MARKER);
+  return quotaProbe(String.raw`
+import datetime
+config = configured('CLAUDE_CONFIG_DIR', os.path.join(home, '.claude'))
+xdg = configured('XDG_CACHE_HOME', os.path.join(home, '.cache'))
+candidates = [
+    os.path.join(xdg, 'oh-my-ghostty', 'agent-quota', 'claude-usage.json'),
+    os.path.join(xdg, 'rex-agent-quota', 'claude-usage.json'),
+]
+for name in ('OMG', 'OMG Dev', 'OMG Dev Workspace'):
+    candidates.append(os.path.join(home, 'Library', 'Application Support', name, 'AgentQuota', 'claude-usage.json'))
 
-  const pythonCode = [
-    "import base64, datetime, json, os, sys",
-    "markers = (sys.argv[1], sys.argv[2])",
-    "home = os.path.expanduser('~')",
-    "claude_dir = os.environ.get('CLAUDE_CONFIG_DIR') or os.path.join(home, '.claude')",
-    "settings_path = os.path.join(claude_dir, 'settings.json')",
-    "xdg = os.environ.get('XDG_CACHE_HOME') or os.path.join(home, '.cache')",
-    "settings_state = 'absent'",
-    "foreign_command = None",
-    "if os.path.islink(settings_path):",
-    "    settings_state = 'unreadable'",
-    "elif os.path.exists(settings_path):",
-    "    try:",
-    "        with open(settings_path, 'r', encoding='utf-8') as f:",
-    "            root = json.load(f)",
-    "        if not isinstance(root, dict):",
-    "            settings_state = 'unreadable'",
-    "        else:",
-    "            sl = root.get('statusLine')",
-    "            cmd = sl.get('command') if isinstance(sl, dict) and isinstance(sl.get('command'), str) else None",
-    "            if not cmd:",
-    "                settings_state = 'absent'",
-    "            elif any(m in cmd for m in markers):",
-    "                settings_state = 'installed'",
-    "            else:",
-    "                settings_state = 'foreign'",
-    "                foreign_command = cmd",
-    "    except Exception:",
-    "        settings_state = 'unreadable'",
-    "account_email = None",
-    "for candidate in (os.path.join(home, '.claude.json'), os.path.join(claude_dir, '.claude.json')):",
-    "    if os.path.islink(candidate) or not os.path.isfile(candidate):",
-    "        continue",
-    "    try:",
-    "        with open(candidate, 'r', encoding='utf-8') as cf:",
-    "            croot = json.load(cf)",
-    "        oa = croot.get('oauthAccount') if isinstance(croot, dict) else None",
-    "        email = oa.get('emailAddress') if isinstance(oa, dict) else None",
-    "        if isinstance(email, str) and email.strip() and '@' in email.strip():",
-    "            account_email = email.strip()",
-    "            break",
-    "    except Exception:",
-    "        continue",
-    "cache_candidates = [",
-    "    os.path.join(xdg, 'oh-my-ghostty', 'agent-quota', 'claude-usage.json'),",
-    "    os.path.join(xdg, 'rex-agent-quota', 'claude-usage.json'),",
-    "    os.path.join(home, 'Library', 'Application Support', 'OMG', 'AgentQuota', 'claude-usage.json'),",
-    "    os.path.join(home, 'Library', 'Application Support', 'OMG Dev', 'AgentQuota', 'claude-usage.json'),",
-    "    os.path.join(home, 'Library', 'Application Support', 'OMG Dev Workspace', 'AgentQuota', 'claude-usage.json'),",
-    "]",
-    "def parse_rec_ts(obj, fallback):",
-    "    rec = obj.get('recorded_at')",
-    "    if isinstance(rec, str) and rec.strip():",
-    "        s = rec.strip()",
-    "        if s.endswith('Z'):",
-    "            s = s[:-1] + '+00:00'",
-    "        dot = s.find('.')",
-    "        if dot > 0:",
-    "            end = dot + 1",
-    "            while end < len(s) and s[end].isdigit():",
-    "                end += 1",
-    "            if end - (dot + 1) > 6:",
-    "                s = s[:dot + 7] + s[end:]",
-    "        try:",
-    "            return datetime.datetime.fromisoformat(s).timestamp()",
-    "        except Exception:",
-    "            pass",
-    "    return fallback",
-    "best = None",
-    "for path in cache_candidates:",
-    "    parent = os.path.dirname(path)",
-    "    if os.path.islink(parent) or os.path.islink(path) or not os.path.isfile(path):",
-    "        continue",
-    "    try:",
-    "        mtime = os.path.getmtime(path)",
-    "        with open(path, 'rb') as f:",
-    "            raw = f.read()",
-    "        obj = json.loads(raw.decode('utf-8'))",
-    "        rl = obj.get('rate_limits') if isinstance(obj, dict) else None",
-    "        if not isinstance(rl, dict):",
-    "            continue",
-    "        if not (isinstance(rl.get('five_hour'), dict) or isinstance(rl.get('seven_day'), dict)):",
-    "            continue",
-    "        ts = parse_rec_ts(obj, mtime)",
-    "        if best is None or ts >= best[0]:",
-    "            best = (ts, mtime, raw)",
-    "    except Exception:",
-    "        continue",
-    "if best is not None:",
-    "    payload = {'state': 'ok', 'settings_state': settings_state, 'mtime_ms': int(best[1] * 1000), 'data': base64.b64encode(best[2]).decode('ascii')}",
-    "    if account_email:",
-    "        payload['account_email'] = account_email",
-    "    print(json.dumps(payload))",
-    "elif settings_state == 'installed':",
-    "    print(json.dumps({'state': 'no_cache', 'settings_state': 'installed'}))",
-    "else:",
-    "    payload = {'state': 'not_installed', 'settings_state': settings_state}",
-    "    if foreign_command:",
-    "        payload['foreign_command'] = foreign_command",
-    "    print(json.dumps(payload))",
-  ].join("\n");
+def account():
+    # Only look up a profile when there is a report to display. A custom
+    # config directory belongs to its own profile, never the default one.
+    path = os.path.join(config if os.environ.get('CLAUDE_CONFIG_DIR') else home, '.claude.json')
+    obj = read_json(path)
+    profile = obj.get('oauthAccount') if obj else None
+    return email(profile.get('emailAddress')) if isinstance(profile, dict) else None
 
-  return [
-    "unset SDKROOT",
-    'PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"',
-    "export PATH",
-    "if ! command -v python3 >/dev/null 2>&1; then",
-    '  printf \'{"error":"python3 is not installed on remote host"}\\n\'',
-    "  exit 0",
-    "fi",
-    `python3 -c ${shellQuote(pythonCode)} ${omgMarker} ${rexMarker}`,
-  ].join("\n");
+def settings_state():
+    path = os.path.join(config, 'settings.json')
+    if not os.path.lexists(path):
+        return 'absent'
+    settings = read_json(path)
+    if settings is None:
+        return 'unreadable'
+    status = settings.get('statusLine')
+    cmd = status.get('command') if isinstance(status, dict) else None
+    if not isinstance(cmd, str) or not cmd:
+        return 'absent'
+    # The actual command can contain credentials and must stay on this host.
+    return 'installed' if any(marker in cmd for marker in sys.argv[1:]) else 'foreign'
+
+best = None
+for path in candidates:
+    obj = read_json(path)
+    rl = obj.get('rate_limits') if obj else None
+    if not isinstance(rl, dict):
+        continue
+    limits = {}
+    for key in ('five_hour', 'seven_day'):
+        window = fields(rl.get(key), 'used_percentage resets_at')
+        if window:
+            limits[key] = window
+    if not limits:
+        continue
+    data = fields(obj, 'recorded_at subscription_type')
+    data['model'] = fields(obj.get('model'), 'display_name')
+    data['rate_limits'] = limits
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        continue
+    try:
+        ts = datetime.datetime.fromisoformat(data['recorded_at'].replace('Z', '+00:00')).timestamp()
+    except (KeyError, AttributeError, ValueError, OverflowError):
+        ts = mtime
+    if best is None or ts >= best[0]:
+        best = (ts, mtime, data, email(obj.get('account_email')))
+if best:
+    print(json.dumps({'state': 'ok', 'mtime_ms': int(best[1] * 1000), 'data': pack(best[2]),
+                      'account_email': best[3] or account(), 'profile_only': not best[3]}))
+else:
+    state = settings_state()
+    print(json.dumps({'state': 'no_cache' if state == 'installed' else 'not_installed', 'settings_state': state}))
+`, CLAUDE_OMG_MARKER, CLAUDE_REX_MARKER);
 }
 
 function normalizeSettingsState(raw: unknown): ClaudeStatusLineState {
@@ -436,26 +385,19 @@ export function parseClaudeRemoteOutput(
 ): ProviderProbeResult {
   const root = decodeLastJSONObject(stdout);
   if (!root) {
-    return unavailableResult("Remote host returned no Claude quota");
+    return unavailableResult("The host returned no Claude quota.");
   }
   if (typeof root.error === "string" && root.error.trim()) {
     return unavailableResult(redactSensitiveText(root.error));
   }
 
   const settingsState = normalizeSettingsState(root.settings_state);
-  const foreignCommand =
-    typeof root.foreign_command === "string" && root.foreign_command.trim()
-      ? redactSensitiveText(root.foreign_command, 160)
-      : undefined;
 
   switch (root.state) {
     case "not_installed":
       return {
         availability: "claude_status_line_not_enabled",
         claudeStatusLineState: settingsState,
-        ...(settingsState === "foreign" && foreignCommand
-          ? { claudeForeignCommand: foreignCommand }
-          : {}),
       };
     case "no_cache":
       return {
@@ -481,6 +423,7 @@ export function parseClaudeRemoteOutput(
       });
       return {
         ...parsed,
+        ...(parsed.accountId && root.profile_only === true ? { identityConfidence: "inferred" as const } : {}),
         claudeStatusLineState: settingsState,
       };
     }
@@ -494,7 +437,6 @@ export const claudeQuotaProvider: QuotaProvider = {
   displayName: "Claude",
   defaultTtlMs: DEFAULT_QUOTA_TTL_MS,
   remoteTtlMs: DEFAULT_REMOTE_CLAUDE_TTL_MS,
-  localPassiveReadOnly: true,
 
   async resolvePassiveIdentity(
     ctx: ProviderPassiveContext,
@@ -515,7 +457,9 @@ export const claudeQuotaProvider: QuotaProvider = {
     const connGuard = checkRemoteTargetConnection(ctx.target);
     if (connGuard) return connGuard;
 
-    if (ctx.target.kind === "remote") {
+    // Nex supplies a pane-bound command runner on both hosts. Use the same
+    // filtered probe locally when no private filesystem adapter is provided.
+    if (ctx.target.kind === "remote" || !ctx.host.fs) {
       try {
         const exec = await ctx.host.runCommand(
           ctx.target,
@@ -527,31 +471,24 @@ export const claudeQuotaProvider: QuotaProvider = {
         }
         if (!exec.stdout.trim() && exec.code !== 0) {
           return unavailableResult(
-            redactSensitiveText(exec.stderr) ||
-              `Remote Claude probe exited with ${exec.code}`,
+            `Claude probe exited with ${exec.code}`,
           );
         }
         return parseClaudeRemoteOutput(exec.stdout, ctx.nowMs);
       } catch (err) {
-        if (isLikelyDisconnectError(err)) {
+        if (ctx.target.kind === "remote" && isLikelyDisconnectError(err)) {
           return disconnectedResult(
-            formatSafeErrorReason(err, "Unable to reach remote host for Claude quota"),
+            "Unable to reach remote host for Claude quota",
           );
         }
         return unavailableResult(
-          formatSafeErrorReason(err, "Unable to read Claude quota from remote host"),
+          "Unable to read Claude quota on this host",
         );
       }
     }
 
     // Local strictly passive file discovery via host.fs (never modifies settings.json).
     const fs = ctx.host.fs;
-    if (!fs) {
-      return {
-        availability: "claude_status_line_not_enabled",
-        claudeStatusLineState: "absent",
-      };
-    }
 
     const accountEmail = await readLocalClaudeAccountEmail(fs, ctx.host.env);
     const candidates = claudeUsageCandidatePaths(ctx.host.env);
@@ -584,9 +521,6 @@ export const claudeQuotaProvider: QuotaProvider = {
       return {
         ...bestResult,
         claudeStatusLineState: settings.state,
-        ...(settings.state === "foreign" && settings.command
-          ? { claudeForeignCommand: redactSensitiveText(settings.command, 160) }
-          : {}),
       };
     }
 
@@ -601,9 +535,6 @@ export const claudeQuotaProvider: QuotaProvider = {
     return {
       availability: "claude_status_line_not_enabled",
       claudeStatusLineState: settings.state,
-      ...(settings.state === "foreign" && settings.command
-        ? { claudeForeignCommand: redactSensitiveText(settings.command, 160) }
-        : {}),
     };
   },
 };

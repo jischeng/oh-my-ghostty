@@ -60,7 +60,7 @@ export function decodeUtf8Bytes(bytes: readonly number[] | Uint8Array): string {
 export function sameQuotaTarget(a: QuotaTarget, b: QuotaTarget): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "local" && b.kind === "local") {
-    return a.paneId === b.paneId && a.generation === b.generation;
+    return a.paneId === b.paneId && a.generation === b.generation && a.serverGeneration === b.serverGeneration;
   }
   if (a.kind === "remote" && b.kind === "remote") {
     return (
@@ -68,7 +68,8 @@ export function sameQuotaTarget(a: QuotaTarget, b: QuotaTarget): boolean {
       a.sessionId === b.sessionId &&
       a.connectionState === b.connectionState &&
       a.paneId === b.paneId &&
-      a.generation === b.generation
+      a.generation === b.generation &&
+      a.serverGeneration === b.serverGeneration
     );
   }
   return false;
@@ -105,6 +106,7 @@ export function targetFromRemoteRuntime(
         paneId: target.pane,
         cwd: target.cwd,
         generation: target.generation,
+        serverGeneration: target.serverGeneration,
       };
     }
     return {
@@ -115,21 +117,14 @@ export function targetFromRemoteRuntime(
       paneId: target.pane,
       cwd: target.cwd,
       generation: target.generation,
+      serverGeneration: target.serverGeneration,
       connectionState: "connected",
     };
   }
   const ctx = fallback?.context;
   if (!ctx) return null;
-  if (ctx.location === "Local") {
-    return ctx.state === "Ready"
-      ? {
-          kind: "local",
-          paneId: fallback?.paneId,
-          cwd: fallback?.cwd,
-          generation: ctx.generation,
-        }
-      : null;
-  }
+  // A raw Ready pane can be stale after server loss. Only the runtime's
+  // resolved target is executable. Raw SSH metadata may still label an outage.
   if (typeof ctx.location === "object" && ctx.location.Ssh) {
     return {
       kind: "remote",
@@ -139,7 +134,7 @@ export function targetFromRemoteRuntime(
       paneId: fallback?.paneId,
       cwd: fallback?.cwd,
       generation: ctx.generation,
-      connectionState: mapRemoteRuntimeConnectionState(ctx.state),
+      connectionState: ctx.state === "Ready" ? "disconnected" : mapRemoteRuntimeConnectionState(ctx.state),
     };
   }
   return null;
@@ -151,7 +146,7 @@ export function inferProviderFromPane(pane?: {
   readonly title?: string | null;
 }): AgentQuotaProviderId | null {
   if (!pane) return null;
-  const haystacks = [pane.title ?? "", pane.program ?? ""];
+  const haystacks = [pane.program ?? "", pane.title ?? ""];
   for (const h of haystacks) {
     if (/(?:^|[\s/\\:_.-])(antigravity|agy)(?:$|[\s/\\:_.-])/i.test(h)) return "antigravity";
     if (/(?:^|[\s/\\:_.-])claude(?:$|[\s/\\:_.-])/i.test(h)) return "claude";
@@ -198,6 +193,7 @@ function matchesRemoteRuntimeTarget(
     if (active.location.Ssh.host !== requested.hostId) return false;
     if (requested.sessionId && active.location.Ssh.session !== requested.sessionId) return false;
   }
+  if (requested.serverGeneration !== undefined && active.serverGeneration !== requested.serverGeneration) return false;
   if (requested.paneId !== undefined && active.pane !== requested.paneId) return false;
   if (requested.generation !== undefined && active.generation !== requested.generation) return false;
   return true;
@@ -278,7 +274,7 @@ export function createRemoteRuntimeHostAdapter(bridge: RemoteRuntimeBridge): Age
         Math.min(REMOTE_RUNTIME_MAX_TIMEOUT_MS, Math.round(options?.timeoutMs ?? 15_000)),
       );
       const raw = await bridge.runPaneCommand(active, [...argv], timeoutMs);
-      if (options?.signal?.aborted || !raw) return null;
+      if (options?.signal?.aborted || !raw || bridge.getFocusedTarget() !== active) return null;
       return {
         code: raw.code,
         stdout: decodeUtf8Bytes(raw.stdout),

@@ -492,7 +492,6 @@ test("claude: parseClaudeSettingsReadOnly detects absent, installed, foreign, an
   expect(parseClaudeSettingsReadOnly(CLAUDE_SETTINGS_INSTALLED_REX).state).toBe("installed");
   expect(parseClaudeSettingsReadOnly(CLAUDE_SETTINGS_FOREIGN)).toEqual({
     state: "foreign",
-    command: "custom-statusline --compact",
   });
   expect(parseClaudeSettingsReadOnly(CLAUDE_SETTINGS_UNREADABLE)).toEqual({ state: "unreadable" });
   expect(parseClaudeSettingsReadOnly("[]")).toEqual({ state: "unreadable" });
@@ -590,7 +589,7 @@ test("claude: local probe discovers newest valid multi-dir cache, skips symlinks
   expect(res.accountEmail).toBe("claude-user@example.com");
   expect(res.identityConfidence).toBe("verified");
   expect(res.claudeStatusLineState).toBe("foreign");
-  expect(res.claudeForeignCommand).toBe("custom-statusline --compact");
+  expect(JSON.stringify(res)).not.toContain("custom-statusline");
   expect(commands.length).toBe(0);
 });
 
@@ -604,7 +603,7 @@ test("claude: local absent/foreign/unreadable/installed states without cache nev
   );
   expect(foreignRes.availability).toBe("claude_status_line_not_enabled");
   expect(foreignRes.claudeStatusLineState).toBe("foreign");
-  expect(foreignRes.claudeForeignCommand).toBe("custom-statusline --compact");
+  expect(JSON.stringify(foreignRes)).not.toContain("custom-");
 
   // Unreadable JSON settings -> unreadable
   const { fs: unreadableFs } = createFakeFs({
@@ -645,7 +644,7 @@ test("claude: remote probe is strictly read-only, parses all states, and never f
   );
   expect(foreignRes.availability).toBe("claude_status_line_not_enabled");
   expect(foreignRes.claudeStatusLineState).toBe("foreign");
-  expect(foreignRes.claudeForeignCommand).toBe("custom-remote-statusline");
+  expect(JSON.stringify(foreignRes)).not.toContain("custom-");
 
   const absentRes = parseClaudeRemoteOutput(
     CLAUDE_REMOTE_NOT_INSTALLED_ABSENT_PAYLOAD,

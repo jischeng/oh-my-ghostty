@@ -18,7 +18,7 @@ export interface WalkedFileEntry {
   readonly size: number;
 }
 
-export const DEFAULT_LOCAL_TIMEOUT_MS = 18_000;
+export const DEFAULT_LOCAL_TIMEOUT_MS = 20_000;
 export const DEFAULT_REMOTE_TIMEOUT_MS = 25_000;
 
 /**
@@ -26,36 +26,6 @@ export const DEFAULT_REMOTE_TIMEOUT_MS = 25_000;
  */
 export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-/**
- * Builds the POSIX PATH-resolution prelude ported from legacy AgentQuotaRemote.swift.
- * Prepends common macOS/Linux user tool paths and falls back to login-shell PATH
- * discovery using sentinel markers if `binary` is still not found.
- */
-export function resolvePathPrelude(binary: string): string {
-  const safeBin = shellQuote(binary);
-  return [
-    "unset SDKROOT",
-    'PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.volta/bin:$HOME/.local/share/mise/shims:$HOME/.asdf/shims:$PATH"',
-    "export PATH",
-    `if ! command -v ${safeBin} >/dev/null 2>&1; then`,
-    '  _omg_shell="${SHELL:-/bin/sh}"',
-    '  if [ -x "$_omg_shell" ]; then',
-    '    _omg_raw=$("$_omg_shell" -lc \'printf "__OMG_PATH_START__%s__OMG_PATH_END__" "$PATH"\' </dev/null 2>/dev/null || true)',
-    '    case "$_omg_raw" in',
-    "      *__OMG_PATH_START__*__OMG_PATH_END__*)",
-    '        _omg_after="${_omg_raw#*__OMG_PATH_START__}"',
-    '        _omg_login_path="${_omg_after%%__OMG_PATH_END__*}"',
-    '        if [ -n "$_omg_login_path" ]; then',
-    '          PATH="$_omg_login_path:$PATH"',
-    "          export PATH",
-    "        fi",
-    "        ;;",
-    "    esac",
-    "  fi",
-    "fi",
-  ].join("\n");
 }
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -195,17 +165,6 @@ export function redactSensitiveText(text: string, maxLength = 240): string {
     out = `${out.slice(0, Math.max(1, maxLength - 1))}…`;
   }
   return out;
-}
-
-export function formatSafeErrorReason(err: unknown, fallback: string): string {
-  const raw =
-    err instanceof Error
-      ? err.message
-      : typeof err === "string"
-        ? err
-        : "";
-  const cleaned = redactSensitiveText(raw);
-  return cleaned || fallback;
 }
 
 export function joinPath(...segments: string[]): string {

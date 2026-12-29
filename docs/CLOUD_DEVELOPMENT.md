@@ -199,6 +199,31 @@ The last two commands launch the real App under GTK4 + Xvfb and write PNGs to th
   - `/tmp/omg-same-path-test` (`remote-branch`, for local-vs-remote same-path identity conflict tests)
 - **Fault injection:** run `omg-dev ssh-cut 5` from the Cloud host while an `omgd` remote session is active to test real TCP partition & reconnect recovery.
 
+### Independent SSH capacity for parallel worktrees
+
+Use a private host when other worktrees are consuming the shared `omgd`
+session quota. The command starts a short-lived `omgd host` under a fresh
+temporary directory on **omg-ssh-test**, runs the requested suite, then
+checks that this directory was removed. The existing host stays up.
+No shared SSH configuration, network, or other worktree is changed.
+
+```sh
+omg-dev isolated-ssh verify
+omg-dev isolated-ssh test-rust nexd --test remote_reliability_lifecycle
+omg-dev isolated-ssh test-gui tests/remote-reliability-gui.test.tsx
+omg-dev isolated-ssh ssh-omgd-e2e
+```
+
+The [test launcher](../scripts/cloud/isolated-ssh.py) keeps the staged
+revision, OpenSSH authentication, actual viewer, relay and PTYs. A temporary
+test transport replaces only the runtime state path in the bootstrap command
+and refuses an unrecognized command. Rust lifecycle probes query the same
+private socket. The negative unreachable-host case is routed to a local failed
+proxy without a DNS lookup. This exercises session behavior in isolation.
+Run the ordinary `omg-dev ssh-omgd-e2e` as well when testing shared host
+discovery or cold startup. Do not clean up other agents' SSH sessions to
+make room.
+
 ### Linux `LD_LIBRARY_PATH` Note for `omgd`
 
 `crates/nexd` links `ghostty-vt-sys` statically, while `omgd` dynamically loads `$ORIGIN/libghostty-vt.so.1` (OMG's extended `1.0.2-dev` VT runtime). When running `cargo test` from a Zig source build of `ghostty-vt-sys`, Cargo adds `zig-out/lib` (which contains upstream `libghostty-vt.so.1`) to `LD_LIBRARY_PATH`, overriding `omgd`'s ELF `DT_RUNPATH` and causing `VT error -8` (`GHOSTTY_UNSUPPORTED`).

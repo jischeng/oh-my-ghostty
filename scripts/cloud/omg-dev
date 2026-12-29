@@ -91,7 +91,8 @@ export SCCACHE_CACHE_SIZE="\${SCCACHE_CACHE_SIZE:-20G}"
 export ZIG_GLOBAL_CACHE_DIR="$OMG_DEV_ROOT/cache/zig"
 export BUN_INSTALL_CACHE_DIR="$OMG_DEV_ROOT/cache/bun"
 export XDG_CACHE_HOME="$OMG_DEV_ROOT/cache/xdg"
-export OMG_RUNTIME_DIR="$RUNTIME_DIR"
+# Optional for isolated SSH test jobs launched inside the development container.
+export OMG_RUNTIME_DIR="\${OMG_TEST_RUNTIME_DIR:-$RUNTIME_DIR}"
 export OMG_TEST_OMGD="$RUNTIME_DIR/omgd"
 if [[ -z "\${OMG_NO_SCCACHE:-}" ]] && command -v sccache >/dev/null 2>&1; then
   export RUSTC_WRAPPER="sccache"
@@ -547,6 +548,7 @@ Build & Verification (isolated target per worktree, shared Cargo/sccache/libghos
   test-gui [file...]            Run Linux GTK4 GUI tests under Xvfb ('--target linux --headless')
   gui-smoke [out-dir]           Run Linux GTK4 interactive smoke + capture 4 PNG screenshots
   verify                        Run check + test-rust all + test-rust omg-ssh + test-headless
+  isolated-ssh <test command>   Run verify or tests with a private omgd on omg-ssh-test
 
 Worktrees (5+ parallel agents):
   wt list                       List all worktrees
@@ -583,6 +585,7 @@ case "$cmd" in
   test-gui) cmd_test_gui "$@" ;;
   gui-smoke) cmd_gui_smoke "$@" ;;
   verify) cmd_verify "$@" ;;
+  isolated-ssh) cmd_exec env -u LD_LIBRARY_PATH python3 -B scripts/cloud/isolated-ssh.py "$@" ;;
   wt) cmd_wt "$@" ;;
   ssh-test) cmd_ssh_test "$@" ;;
   ssh-omgd-e2e) cmd_ssh_omgd_e2e "$@" ;;

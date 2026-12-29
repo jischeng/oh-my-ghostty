@@ -5,7 +5,7 @@ The upstream notes below describe the Nex baseline. The development app uses
 `omg-nex-dev` for its default data and plugin directories. Upstream publishing
 jobs are disabled here.
 
-For protocol 9, use the [remote runtime guide](docs/remote-runtime.md) to build
+For protocol 10, use the [remote runtime guide](docs/remote-runtime.md) to build
 omgd, package the macOS development app and run the isolated OpenSSH tests.
 The remote runtime is independent of the app installed on the developer's Mac.
 

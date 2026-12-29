@@ -11,20 +11,26 @@
 
 ## 当前进度与下一步
 
-2026 年 12 月 29 日更新。`nex/remote-runtime` 基于 `nex/main` 的 `0a198e97b`，下表中的运行时进度对应这个专题分支。
+### 1.0.0-alpha.2
 
-| 状态 | 已有证据 | 还缺什么 |
+2026 年 12 月 29 日。第二轮基于 Cloud `origin/nex/main` 的 `95d60f3`。以下进展对应同一个主应用。当前交付为开发源码，未发布安装包。
+
+| 功能 | 本轮完成 | 仍需验证或实现 |
 | --- | --- | --- |
-| 开发基线已建立 | `7cb370225` 建立独立分支，`a2a0a127f` 恢复 [OMG 标识](../nsh.json) 与图标并隔离数据 | 正式发行签名、独立安装、升级和回退验证 |
-| 远程开发基础已验证 | [协议 9](remote-runtime.md) 统一上下文、远端分屏继承、独立命令流和运行时打包。[真实 SSH 测试](../crates/nexd/tests/omg_real_ssh.rs) 覆盖 macOS、Linux、断网和主机验证失败 | 跨 `nexd` 重启恢复、首次部署和实际外网环境验证 |
-| Git Inspector 只读版已实现 | `nex/git-inspector` 在协议 9 上接入[右侧面板、变更、历史和 Diff](git-inspector.md)，已验证启停、本地 Git 与 OpenSSH 回环 | 真实外网体验、写操作的目标复核和动态扩展加载 |
+| [内置扩展](../src/extensions/builtins.tsx) | 统一登记 Inspector、底部面板、命令、快捷键、设置和生命周期。Git Diff 使用[只读编辑区](../src/extensions/editor.tsx)。四项可在 Settings → Plugins → Built-in 独立启停 | 新面板继续使用现有入口，按实际需求扩展 |
+| [Quick Input](../src/extensions/quick-input/README.md) | 原生多行输入、按 Pane 隔离的草稿和队列、历史搜索、固定、拖高、中文组词保护。协议 10 在写入交互 PTY 前核对目标、代次、前台和密码态 | SSH 缺少可信前台进程组，仅允许手动发送和手动出队。自动出队限明确开启且能通过系统核验的本地 Agent |
+| [Git Inspector](git-inspector.md) | Git 与 Quota 共用右侧面板，拖宽、窄窗覆盖、切换和收起保留终端及分屏。变更与历史 Diff 可展开，Escape 返回 | 继续只读。暂存、提交等写入操作仍需目标复核 |
+| [Agent Quota](../src/extensions/agent-quota/README.md) | 按目标主机查询 Codex、Claude、Antigravity，只挂载当前服务，支持账号来源、缓存、刷新及断线清空。远端不读取本机报告 | 登录账号在缓存有效期内改变时需要手动刷新。已登录厂商 CLI 的实际数据仍需验收 |
+| [AI Rename](../src/extensions/ai-rename/README.md) | Session、Tab、Pane 使用独立展示名。手动命名优先，显式恢复才清除。默认停用扩展与外部请求。支持命令、设置、受限上下文、冷却、过期结果丢弃 | 需有可识别的 Agent 元数据。未使用真实计费服务 |
+| [远端运行时](remote-runtime.md) | 复用受管 SSH、omgd 和 relay。服务端新增检查式交互输入，保留协议 4–9 的兼容布局。Linux 命令面板可连接受管主机 | 尚未支持跨 nexd 重启恢复、自动安装远端运行时和嵌套 SSH 的受管身份 |
 
-### 建议的实施顺序
+### 如何验收
 
-1. **以窗格上下文为入口。** 宿主已经提供 [focusedPaneTarget](../src/nex/client.ts) 和 [runPaneCommand](../src/nex/actions.ts)。新功能拿不到目标时暂停请求，焦点、连接或目录变更后丢弃旧结果。参考[接入约定](remote-runtime.md)和[测试](../tests/pane-context.test.ts)。
-2. **用一个可关闭的 Git 面板验证插件方案。** 先在两个本地仓库打开终端，切换窗格或目录，查看分支、变更文件和选中文件的只读 Diff。开关侧栏不创建 PTY、不改变分屏比例，关闭后键盘回到原窗格。再接历史和远端查询，暂存与提交前重新校验目标主机和工作树。
-3. **验证远程 Git。** 复用当前 SSH 窗格的 relay，在本地和远端同名目录间切换，确认仓库、Diff 和操作结果都跟随正确目标。继续用真实 SSH 故障测试覆盖挂起和恢复。
-4. **再接 Quick Input。** 两个窗格各写一份草稿并分别排队。切换、关闭或重连时，历史可以查回，待发送内容不会改投其他窗格。
+1. 启动两个本地窗格，在输入区写不同草稿并排队，拖动切换面板后仍可继续输入。查看[主应用测试](../tests/builtin-extensions.test.tsx)，覆盖中文组词、键盘、焦点、启停、关闭、无回显提示、手动命名和恢复。
+2. 打开 Git，查看变更和只读 Diff。切到 Quota 后只有当前主机的数据。关闭或停用面板不能创建或终止 PTY。[主应用模拟模型测试](../tests/ai-rename-app.test.tsx) 还会核对外发请求次数和内容，排除终端文本与未发送的草稿。
+3. Cloud 运行[GTK4 验收脚本](CLOUD_DEVELOPMENT.md#integrated-extension-tests)。本地使用前台程序夹具检查 FIFO 和原始粘贴字节。受管 SSH 与本地分屏共存，在私有代理上断流，核对重连后原 Shell PID、未投递的队列和本地额度隔离。无需中断其他测试的网络。
+4. **留给 macOS**。用独立开发 Bundle 复测系统拼音选词、候选窗与 Enter、菜单快捷键冲突、切换窗口和重开后的焦点、原生拖动与 Liquid Glass。再检查 Keychain 存取和删除、终端 termios、前台进程识别、Mac 打包版 omgd 密码状态与重连。Linux 的模拟平台按键测试无法替代这些检查。
+5. **发布前另行安排**。验证登录真实服务的额度与密钥权限、外网 SSH、实际日常使用、签名、公证、安装、升级和回退。
 
 ## 分支与来源
 
@@ -32,7 +38,7 @@
 | --- | --- |
 | `main` | OMG 0.x。迁移参考点为 `e74d541d4800d96e361f69d3b6178b7daba0296d`，保留原有发布历史 |
 | `nex/main` | OMG 1.x 集成分支，直接从 [huacnlee/nex](https://github.com/huacnlee/nex/commit/a25a96fc0ac45b112dfb47d28723cacdcb1fc1c0) 的 `a25a96fc0ac45b112dfb47d28723cacdcb1fc1c0` 起步 |
-| `nex/<topic>` | 从 `nex/main` 切出，完成后以 `nex/main` 为评审目标。首批建议用 `nex/git-inspector` 和 `nex/remote-runtime` |
+| `nex/<topic>` | 从 `nex/main` 切出，完成后以 `nex/main` 为评审目标。本轮集成分支为 `nex/alpha2` |
 
 两条产品线没有共同祖先。保留 Nex 历史便于比较上游变化。按需提取旧版实现和测试，记录来源并保留适用的许可声明。将来切换默认分支时保留 0.x 历史，避免强推或合并两套无关的目录树。
 
@@ -64,17 +70,19 @@ python3 scripts/test-omg-ssh.py "$PWD/target/omgd/session-runtime"
 | OMG 宿主与 Rust 服务 | 管理 Inspector、底部输入区、编辑区、生命周期和焦点恢复。提供可信的主机与目录信息，统一执行 Git 和文件操作。远端失败时禁止转到本地执行 |
 | 可信功能插件 | 用 NSH / TSX 实现 Git、文件、快速输入等界面并注册命令。插件停用后，基础终端仍可完整使用 |
 
-先以 Git 验证 NSH 扩展能否承载原生界面。独立打包和动态加载尚未验证，现有 Lua 插件继续用于命令、快捷键与自动化。暂缓第三方市场、公开 SDK 和自研渲染器。优先移植旧版的有效交互、协议和测试用例，按需复用代码。
+注册入口为 [builtins.tsx](../src/extensions/builtins.tsx)。按需提供 `inspector`、`bottom`、`preferences` 和 `commands`。仅面板可见时才需要的资源随组件挂载并用 NSH `cleanup` 释放。常驻监听放入 `activate`，关闭时撤销，应用退出时 `dispose`。新增 Files 等模块无须修改 `App.tsx` 的窗口布局。编辑区与当前目标绑定，目标改变或所属面板卸载时释放。现有 Lua 插件继续用于命令、快捷键与自动化，暂缓第三方市场和公开 SDK。
+
+所有扩展沿用 [Nex Pane 上下文](../src/nex/client.ts)。只读工具捕获一次 `focusedPaneTarget()`，将同一目标传入 `runPaneCommand`，失效时丢弃旧结果。交互输入只走 `submitPaneInput`，不以后台 Shell 命令替代输入。标题展示与用户手动名称分开，任何终端标题或路径都不能决定 SSH 身份。
 
 ## 迁移优先级
 
 | 阶段 | 计划范围 |
 | --- | --- |
 | P0 | 最小插件宿主、本地与远程 Git Inspector、Diff、SSH 会话恢复、Quick Input 草稿、队列与历史 |
-| P1 | 文件浏览、Agent 状态与历史、额度、AI 命名和提交信息 |
+| P1 | 文件浏览、Agent 状态、额度、AI 命名和提交信息 |
 | P2 | Workspace 分组与切换、Markdown、轻量编辑、端口转发、移动端兼容性评估 |
 
-Workspace 组织 Nex Session。左右栏宽度、当前工作区随窗口保存，面板显示偏好随 Workspace 保存，分屏布局归 Tab，草稿与队列归 Pane。Git 仓库状态按主机和工作树隔离。
+分屏布局归 Tab，草稿与队列归 Pane。Git 仓库状态按主机和工作树隔离。当前 Inspector 的选择、宽度与开关保存在应用设置。后续 Workspace 组织 Nex Session 时再按工作区保存显示偏好。
 
 ## 开发与发布
 

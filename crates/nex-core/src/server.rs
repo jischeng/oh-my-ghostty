@@ -270,6 +270,7 @@ struct Session {
     id: SessionId,
     #[allow(dead_code)]
     name: String,
+    auto_name: bool,
     tabs: Vec<TabInfo>,
     active_tab: TabId,
     created_at: u64,
@@ -336,6 +337,9 @@ impl State {
             .map(|p| {
                 let mut info = p.info.clone();
                 info.last_output_ms = now.duration_since(p.last_output).as_millis() as u64;
+                if p.status.auth_prompt() {
+                    info.password_input = Some(true);
+                }
                 info
             })
             .collect();
@@ -348,6 +352,7 @@ impl State {
                 .map(|s| SessionInfo {
                     id: s.id,
                     name: s.name.clone(),
+                    auto_name: s.auto_name,
                     tabs: s.tabs.clone(),
                     active_tab: s.active_tab,
                     created_at: s.created_at,
@@ -380,8 +385,12 @@ impl State {
             if p.info.exited.is_some() {
                 continue;
             }
-            let Some(current) = foreground_program(p.master.as_ref()) else { continue };
-            changed |= p.observe_program(&current);
+            let current = foreground_program(p.master.as_ref());
+            if let Some(current) = &current {
+                changed |= p.observe_program(current);
+            }
+            changed |= p.refresh_input();
+            let Some(current) = current else { continue };
             if p.info.program != current {
                 p.info.program = current;
                 if p.program_title.is_none() {
@@ -525,6 +534,7 @@ impl State {
             Some(v) => PaneContext { location: v.location(), state: ConnectionState::Connecting, generation: random_token() },
             None => context,
         };
+        let (password_input, foreground_pid) = context::local_input(pair.master.as_ref(), &context);
         let info = PaneInfo {
             id,
             name: None,
@@ -543,6 +553,9 @@ impl State {
             owner: None,
             last_output_ms: 0,
             at_prompt: false,
+            password_input,
+            foreground_pid,
+            program_status: None,
         };
         self.panes.insert(
             id,
@@ -613,10 +626,13 @@ impl State {
         let pane = self.spawn_pane(cwd, command)?;
         let sid = self.id();
         let tid = self.id();
-        let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| self.fresh_session_name());
+        let name = name.filter(|n| !n.trim().is_empty());
+        let auto_name = name.is_none();
+        let name = name.unwrap_or_else(|| self.fresh_session_name());
         self.sessions.push(Session {
             id: sid,
             name,
+            auto_name,
             tabs: vec![TabInfo::new(tid, pane)],
             active_tab: tid,
             created_at: now_secs(),
@@ -872,7 +888,9 @@ impl State {
                 if name.is_empty() {
                     return Err("a session needs a name".into());
                 }
-                self.session_mut(session).ok_or("no such session")?.name = name;
+                let session = self.session_mut(session).ok_or("no such session")?;
+                session.name = name;
+                session.auto_name = false;
                 self.touch();
                 Reply::Ok
             }
@@ -1178,6 +1196,7 @@ impl State {
                     p.info.bell = false;
                     if matches!(p.info.activity, Activity::Done) {
                         p.status.drop_done();
+                        p.info.program_status = p.status.program_title();
                         let (activity, message) = p.status.summary();
                         p.info.activity = activity;
                         p.info.activity_message = message;
@@ -1522,6 +1541,11 @@ fn process_output(
     let mut st = state.lock();
     let st = &mut *st;
     let Some(p) = st.panes.get_mut(&pane) else { return };
+    // Sample after an idle gap (a new prompt) without adding termios
+    // syscalls on every chunk of a busy output stream.
+    if p.last_output.elapsed() >= Duration::from_millis(100) {
+        st.dirty |= p.refresh_input();
+    }
     p.last_output = Instant::now();
     let mut broadcast: Vec<PaneEvent> = Vec::new();
     if prompt_changed {
@@ -1562,7 +1586,9 @@ fn process_output(
                 let _ = input.send(crate::osc::program_status_query_reply(bel));
             }
             Osc::ProgramStatus(report) => {
+                let auth = p.status.auth_prompt();
                 p.status.apply(report);
+                st.dirty |= auth != p.status.auth_prompt();
                 if sync_activity(p, &mut broadcast) {
                     st.dirty = true;
                 }
@@ -1617,8 +1643,11 @@ fn process_output(
 /// whether the summary changed.
 fn sync_activity(p: &mut Pane, broadcast: &mut Vec<PaneEvent>) -> bool {
     let (activity, message) = p.status.summary();
+    let title = p.status.program_title();
+    let title_changed = p.info.program_status != title;
+    p.info.program_status = title;
     if p.info.activity == activity && p.info.activity_message == message {
-        return false;
+        return title_changed;
     }
     p.info.activity = activity;
     p.info.activity_message = message.clone();
@@ -1639,6 +1668,9 @@ fn pane_exited(state: &Arc<Mutex<State>>, pane: PaneId, code: i32) {
     // signal the process ID it had.
     let keep_open = st.panes.get_mut(&pane).is_some_and(|p| {
         p.info.exited = Some(code);
+        p.info.foreground_pid = None;
+        p.info.password_input = None;
+        p.info.program_status = None;
         p.info.context.state = ConnectionState::Disconnected;
         p.info.context.generation = random_token();
         p.keep_open

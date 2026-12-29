@@ -16,18 +16,19 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// The protocols before this one, newest first. A server still speaks them
 /// to older apps, and an app to an older server still running its
-/// sessions: 8 has no pane context or SSH requests, 7 has no [`Request::MoveTabToSession`], 6 no
+/// sessions: 9 has no checked PTY submissions or title provenance, 8 has
+/// no pane context or SSH requests, 7 has no [`Request::MoveTabToSession`], 6 no
 /// [`ClientMsg::ResizeWithCell`], 5 no hidden panes, 4 no floating panes
 /// either.
-pub const LEGACY_PROTOCOLS: [u32; 5] = [8, 7, 6, 5, 4];
+pub const LEGACY_PROTOCOLS: [u32; 6] = [9, 8, 7, 6, 5, 4];
 
 /// The oldest protocol whose [`Model`] is this one: older ones read and
 /// write it through [`legacy`].
-pub const MODEL_PROTOCOL: u32 = 9;
+pub const MODEL_PROTOCOL: u32 = 10;
 
 /// The largest frame either side accepts (a snapshot of a full scrollback
 /// fits well under this).
@@ -183,6 +184,14 @@ impl PaneContext {
     }
 }
 
+/// Display hint only. Neither the identity nor the title authenticates the
+/// foreground process. Do not substitute the potentially sensitive message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramStatusTitle {
+    pub app: String,
+    pub title: String,
+}
+
 /// A terminal the server runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PaneInfo {
@@ -215,6 +224,11 @@ pub struct PaneInfo {
     /// command ended) — the "idle shell" test closing uses.
     pub at_prompt: bool,
     pub context: PaneContext,
+    /// Canonical no-echo input or omgd's private password flag. None if unknown.
+    pub password_input: Option<bool>,
+    /// Actual local foreground process group leader. Not the SSH viewer PID.
+    pub foreground_pid: Option<u32>,
+    pub program_status: Option<ProgramStatusTitle>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -279,6 +293,8 @@ pub struct SessionInfo {
     /// Panes taken out of the session's tabs that keep running (Rex's
     /// detached blocks), until docked beside a pane again or closed.
     pub hidden: Vec<PaneId>,
+    /// Only the server's default name is eligible for an automatic label.
+    pub auto_name: bool,
 }
 
 /// Everything a client draws its chrome from.
@@ -535,7 +551,7 @@ pub enum ServerMsg {
     Pong { nonce: u64 },
 }
 
-/// Protocols 4–8 have no pane context, 5 has no hidden panes, 4
+/// Protocol 9 lacks the input and naming fields. Protocols 4–8 have no pane context, 5 has no hidden panes, 4
 /// without floating panes either. Only [`ServerMsg::Model`] differs
 /// between them and this one.
 pub mod legacy {
@@ -563,11 +579,11 @@ pub mod legacy {
         at_prompt: bool,
     }
 
-    fn old_pane(p: &PaneInfo) -> Pane8 {
+    fn old_pane(p: &PaneInfo, protocol: u32) -> Pane8 {
         let PaneInfo { id, name, title, mut cwd, program, pid, cols, rows, exited, activity,
-            activity_message, progress, bell, owner, last_output_ms, at_prompt, context } = p.clone();
+            activity_message, progress, bell, owner, last_output_ms, at_prompt, context, .. } = p.clone();
         // Legacy clients use this field as a local new-tab directory.
-        if !context.is_local() {
+        if protocol < 9 && !context.is_local() {
             cwd.clear();
         }
         Pane8 { id, name, title, cwd, program, pid, cols, rows, exited, activity,
@@ -579,7 +595,7 @@ pub mod legacy {
             activity_message, progress, bell, owner, last_output_ms, at_prompt } = p;
         PaneInfo { id, name, title, cwd, program, pid, cols, rows, exited, activity,
             activity_message, progress, bell, owner, last_output_ms, at_prompt,
-            context: PaneContext::unknown() }
+            context: PaneContext::unknown(), password_input: None, foreground_pid: None, program_status: None }
     }
 
     /// A protocol 4 tab: no floats.
@@ -605,66 +621,79 @@ pub mod legacy {
         last_active_at: u64,
     }
 
+    // Postcard tuples have no framing: each old struct plus its appended
+    // fields is byte-for-byte identical to the corresponding wire struct.
+    type Session9 = (Session<TabInfo>, Vec<PaneId>);
+    type Pane9 = (Pane8, PaneContext);
+
     #[derive(Serialize, Deserialize)]
-    struct Model<T> {
+    struct Model<T, P = Pane8> {
         version: u64,
         sessions: Vec<T>,
-        panes: Vec<Pane8>,
+        panes: Vec<P>,
     }
 
     /// `ServerMsg::Model` keeps its variant number (3).
     #[derive(Serialize, Deserialize)]
-    enum Msg<T> {
+    enum Msg<T, P = Pane8> {
         Welcome,
         Rejected,
         Reply,
-        Model(Model<T>),
+        Model(Model<T, P>),
+    }
+
+    fn old_session<T>(s: &SessionInfo, tab: impl Fn(&TabInfo) -> T) -> Session<T> {
+        Session {
+            id: s.id,
+            name: s.name.clone(),
+            tabs: s.tabs.iter().map(tab).collect(),
+            active_tab: s.active_tab,
+            created_at: s.created_at,
+            last_active_at: s.last_active_at,
+        }
+    }
+
+    fn new_session<T>(s: Session<T>, hidden: Vec<PaneId>, tab: impl Fn(T) -> TabInfo) -> SessionInfo {
+        SessionInfo {
+            id: s.id,
+            name: s.name,
+            tabs: s.tabs.into_iter().map(tab).collect(),
+            active_tab: s.active_tab,
+            created_at: s.created_at,
+            last_active_at: s.last_active_at,
+            hidden,
+            auto_name: false,
+        }
     }
 
     fn old_model<T>(model: &super::Model, tab: impl Fn(&TabInfo) -> T) -> Model<Session<T>> {
-        let sessions = model
-            .sessions
-            .iter()
-            .map(|s| Session {
-                id: s.id,
-                name: s.name.clone(),
-                tabs: s.tabs.iter().map(&tab).collect(),
-                active_tab: s.active_tab,
-                created_at: s.created_at,
-                last_active_at: s.last_active_at,
-            })
-            .collect();
-        Model { version: model.version, sessions, panes: model.panes.iter().map(old_pane).collect() }
+        Model {
+            version: model.version,
+            sessions: model.sessions.iter().map(|s| old_session(s, &tab)).collect(),
+            panes: model.panes.iter().map(|p| old_pane(p, 5)).collect(),
+        }
     }
 
     fn new_model<T>(m: Model<Session<T>>, tab: impl Fn(T) -> TabInfo) -> super::Model {
-        let sessions = m
-            .sessions
-            .into_iter()
-            .map(|s| SessionInfo {
-                id: s.id,
-                name: s.name,
-                tabs: s.tabs.into_iter().map(&tab).collect(),
-                active_tab: s.active_tab,
-                created_at: s.created_at,
-                last_active_at: s.last_active_at,
-                hidden: Vec::new(),
-            })
-            .collect();
-        super::Model { version: m.version, sessions, panes: m.panes.into_iter().map(new_pane).collect() }
+        super::Model {
+            version: m.version,
+            sessions: m.sessions.into_iter().map(|s| new_session(s, Vec::new(), &tab)).collect(),
+            panes: m.panes.into_iter().map(new_pane).collect(),
+        }
     }
 
-    /// `ServerMsg::Model(model)` as a frame of `protocol` (4–8). Before 6 hidden
+    /// `ServerMsg::Model(model)` as a frame of `protocol` (4–9). Before 6 hidden
     /// panes are left out; in protocol 4 a focused float reads as its
     /// tab's first pane.
     pub fn model_frame(model: &super::Model, protocol: u32) -> io::Result<Vec<u8>> {
         if protocol >= 6 {
-            let m = Model {
-                version: model.version,
-                sessions: model.sessions.clone(),
-                panes: model.panes.iter().map(old_pane).collect(),
-            };
-            return encode_frame(&Msg::Model(m), 0);
+            let sessions = model.sessions.iter().map(|s| (old_session(s, TabInfo::clone), s.hidden.clone())).collect();
+            let panes = model.panes.iter().map(|p| old_pane(p, protocol));
+            if protocol == 9 {
+                let panes = panes.zip(model.panes.iter().map(|p| p.context.clone())).collect::<Vec<Pane9>>();
+                return encode_frame(&Msg::Model(Model { version: model.version, sessions, panes }), 0);
+            }
+            return encode_frame(&Msg::Model(Model { version: model.version, sessions, panes: panes.collect() }), 0);
         }
         if protocol == 5 {
             return encode_frame(&Msg::Model(old_model(model, TabInfo::clone)), 0);
@@ -680,17 +709,22 @@ pub mod legacy {
         encode_frame(&Msg::Model(m), 0)
     }
 
-    /// A frame's message in `protocol` (4–8): its model gains no
-    /// hidden panes (and in 4, empty floats).
+    /// A frame's message in `protocol` (4–9). Never infer a manual-name
+    /// override, PTY echo state or foreground identity from older peers.
     pub fn decode(buf: &[u8], protocol: u32) -> io::Result<ServerMsg> {
         let bad = |e: postcard::Error| io::Error::new(io::ErrorKind::InvalidData, e);
         if buf.first() != Some(&3) {
             return postcard::from_bytes(buf).map_err(bad);
         }
         let not_model = || io::Error::new(io::ErrorKind::InvalidData, "not a model");
-        let model = if protocol >= 6 {
-            let Msg::Model(m) = postcard::from_bytes::<Msg<SessionInfo>>(buf).map_err(bad)? else { return Err(not_model()) };
-            super::Model { version: m.version, sessions: m.sessions, panes: m.panes.into_iter().map(new_pane).collect() }
+        let sessions = |rows: Vec<Session9>| rows.into_iter().map(|(s, hidden)| new_session(s, hidden, |t| t)).collect();
+        let model = if protocol == 9 {
+            let Msg::Model(m) = postcard::from_bytes::<Msg<Session9, Pane9>>(buf).map_err(bad)? else { return Err(not_model()) };
+            let panes = m.panes.into_iter().map(|(p, context)| PaneInfo { context, ..new_pane(p) }).collect();
+            super::Model { version: m.version, sessions: sessions(m.sessions), panes }
+        } else if protocol >= 6 {
+            let Msg::Model(m) = postcard::from_bytes::<Msg<Session9>>(buf).map_err(bad)? else { return Err(not_model()) };
+            super::Model { version: m.version, sessions: sessions(m.sessions), panes: m.panes.into_iter().map(new_pane).collect() }
         } else if protocol == 5 {
             let Msg::Model(m) = postcard::from_bytes::<Msg<Session<TabInfo>>>(buf).map_err(bad)? else { return Err(not_model()) };
             new_model(m, |t| t)

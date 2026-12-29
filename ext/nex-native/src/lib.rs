@@ -13,6 +13,7 @@ mod disk_access;
 mod draw;
 mod files;
 mod fonts;
+mod git_action;
 mod keys;
 mod launch;
 mod omarchy;
@@ -106,6 +107,11 @@ impl Nex {
         let s = store::store();
         let id = s.add_listener(listener);
         Stop::new(move || store::store().remove_listener(id))
+    }
+
+    /// Execute a typed Git operation against the exact focused pane.
+    pub async fn git_action(target: JsonValue, operation: JsonValue) -> Result<JsonValue, String> {
+        git_action::execute(target, operation).await
     }
 
     /// Sends `text` to `pane`'s program as typed (a command palette's

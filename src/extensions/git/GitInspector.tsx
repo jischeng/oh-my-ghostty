@@ -1,5 +1,6 @@
 import { cleanup, computed, effect, List, signal, Text, untracked, View, type ListRef } from "nsh";
 import { onPaneEvent, focusedPaneId } from "../../nex/client";
+import { GitActions } from "./GitActions";
 import { windowFocused } from "../../state/ui";
 import {
   Icon, IconButton, InspectorContext, InspectorHeading, InspectorHostLabel, InspectorNote,
@@ -144,12 +145,13 @@ export function GitInspector(props: {
   let position = { changes: { y: 0 }, history: { y: 0 } };
   const repoPath = () => readable(data().repo?.root ?? props.source?.cwd ?? "");
   let controller: ReturnType<typeof gitModel> | undefined;
+  let editingMessage = false;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   const reload = () => controller?.refresh(page() === "history");
   const schedule = () => {
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => {
-      if (!data().selection && windowFocused()) void reload();
+      if (!editingMessage && !data().selection && windowFocused()) void reload();
     }, 220);
   };
   effect(() => {
@@ -177,6 +179,7 @@ export function GitInspector(props: {
     controller?.close();
   });
   function switchPage(next: Page) {
+    if (data().loading === "write") return;
     page.set(next);
     if (next === "history") void controller?.history();
     else controller?.changes();
@@ -246,6 +249,10 @@ export function GitInspector(props: {
             ) : <Note text="Working tree clean" />}
         </View>
       )}
+      {props.source?.operate && page() === "changes" ? (
+        <GitActions state={data()} source={props.source} editing={(value) => { editingMessage = value; }}
+          write={(state, action) => void controller?.write(state, action)} />
+      ) : null}
     </View>
   );
 }

@@ -14,6 +14,7 @@ import { AdvancedFontPage, TerminalPage } from "./TerminalPage";
 import { ShortcutsPage, shortcutsMenu } from "./ShortcutsPage";
 import { NotificationsPage, StatusPage } from "./NotificationsPages";
 import { DeveloperPage } from "./DeveloperPage";
+import { builtins, enabled } from "../extensions/builtins";
 import { PluginPage, PluginsPage } from "./PluginsPage";
 import { pluginName } from "../state/plugins";
 import { GeneralPage } from "./GeneralPage";
@@ -46,6 +47,8 @@ export const PAGES: PageDef[] = [
   { id: "status:error", title: "Error", icon: "bell", tone: "notifications", parent: "notifications" },
   { id: "status:done", title: "Done", icon: "bell", tone: "notifications", parent: "notifications" },
   { id: "plugins", title: "Plugins", icon: "plug", tone: "plugins", keywords: "rex lua plugin marketplace actions extensions install diffdeck linear jira homemade" },
+  ...builtins.filter(ext => ext.preferences).map(({id, title}) =>
+    ({ id, title, icon: "plug", tone: "plugins", parent: "plugins" } as const)),
   { id: "remote-hosts", title: "Remote Hosts", icon: "globe", tone: "remote", keywords: "server servers host hosts remote pair pairing revoke unpair address" },
   { id: "developer", title: "Developer", icon: "hammer", tone: "developer", keywords: "diagnostics debug version fps performance frame rate" },
 ];
@@ -118,7 +121,7 @@ function Sidebar() {
   const matches = computed(() => {
     const q = query().trim().toLowerCase();
     if (!q) return null;
-    return PAGES.filter((p) => `${p.title} ${p.keywords ?? ""}`.toLowerCase().includes(q));
+    return PAGES.filter(p => !builtins.some(ext => ext.id === p.id && !enabled(ext))).filter((p) => `${p.title} ${p.keywords ?? ""}`.toLowerCase().includes(q));
   });
   return (
     <View
@@ -163,6 +166,10 @@ function Sidebar() {
   );
 }
 
+function Preferences(props: { ext: (typeof builtins)[number] }) {
+  return props.ext.preferences!();
+}
+
 function Page() {
   const id = () => settingsPage();
   return (
@@ -178,6 +185,9 @@ function Page() {
       {id() === "notifications" ? <NotificationsPage /> : null}
       {id().startsWith("status:") ? <StatusPage kind={id().slice(7) as any} /> : null}
       {id() === "plugins" ? <PluginsPage /> : null}
+      {builtins.filter(ext => ext.preferences).map(ext => (
+        <If when={id() === ext.id}>{() => enabled(ext) ? <Preferences ext={ext} /> : <PluginsPage />}</If>
+      ))}
       {id().startsWith("plugin:") ? <PluginPage id={id().slice(7)} /> : null}
       {id() === "remote-hosts" ? <RemoteHostsPage /> : null}
       {id() === "developer" ? <DeveloperPage /> : null}

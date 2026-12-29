@@ -3,8 +3,7 @@
 // Nothing here needs a terminal or init.lua (which still works, as in Rex).
 
 import { cleanup, computed, effect, openUrl, signal, untracked, View } from "nsh";
-import { setInspectorVisible } from "../inspector/state";
-import { setSetting, settings } from "../state/settings";
+import { builtins, enabled, toggleBuiltIn } from "../extensions/builtins";
 import { agentsInstalled, setAgentIntegration } from "../state/agents";
 import { pluginCommands } from "../state/commands";
 import { catalog, catalogPlugin, loadRegistry, type CatalogPlugin, type PluginField } from "../state/plugin-catalog";
@@ -75,17 +74,18 @@ export function PluginsPage() {
     <View testID="page-plugins">
       <Section title="Built-in">
         <Card>
-          <Row
-            first
-            label="Git Inspector"
-            description="View changes, diffs and recent commits beside the focused terminal."
-            control={
-              <Switch testID="git-enabled" label="Git Inspector" checked={settings().gitInspectorEnabled} onChange={(on) => {
-                if (!on && settings().inspectorVisible) setInspectorVisible(false);
-                setSetting("gitInspectorEnabled", on);
-              }} />
-            }
-          />
+          {builtins.map((ext, i) => (
+            <Row first={i === 0} label={ext.title} description={ext.description} control={
+              <View class="flex-row items-center gap-2">
+                {ext.preferences && enabled(ext) ? (
+                  <IconButton testID={`${ext.id}-settings`} icon="gear" label={`${ext.title} Settings`}
+                    onPress={() => goTo(ext.id)} />
+                ) : null}
+                <Switch testID={`${ext.id}-enabled`} label={ext.title} checked={enabled(ext)}
+                  onChange={on => toggleBuiltIn(ext, on)} />
+              </View>
+            } />
+          ))}
         </Card>
       </Section>
       <Section title="Coding Agents" footnote="Teach Claude Code, Codex, OpenCode and Pi how to use rex.">

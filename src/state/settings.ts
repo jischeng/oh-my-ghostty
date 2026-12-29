@@ -159,6 +159,13 @@ export interface Settings {
   /** The sidebar's width, in points (its edge drags it). */
   sidebarWidth: number;
   gitInspectorEnabled: boolean;
+  quickInputEnabled: boolean;
+  quickInputAutoSend: boolean;
+  quickInputEnterSends: boolean;
+  agentQuotaEnabled: boolean;
+  antigravityManualQuota: boolean;
+  aiRenameEnabled: boolean;
+  inspectorTab: string;
   inspectorVisible: boolean;
   inspectorWidth: number;
   /** The keymap: "default" (Rex's keys) or "omarchy" (Omarchy's Super keys
@@ -278,6 +285,13 @@ export const defaultSettings: Settings = {
   toolbarLayout: "left",
   sidebarWidth: 260,
   gitInspectorEnabled: true,
+  quickInputEnabled: true,
+  quickInputAutoSend: false,
+  quickInputEnterSends: false,
+  agentQuotaEnabled: true,
+  antigravityManualQuota: true,
+  aiRenameEnabled: false,
+  inspectorTab: "git",
   inspectorVisible: false,
   inspectorWidth: 348,
   // Linux (where Omarchy's Hyprland lives) starts on Omarchy's keys; macOS

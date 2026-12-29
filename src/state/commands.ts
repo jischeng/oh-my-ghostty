@@ -5,12 +5,12 @@
 
 import { computed, platform, untracked } from "nsh";
 import { Clipboard, keymap } from "nsh";
-import { toggleGit } from "../inspector/state";
+import { builtinCommands } from "../extensions/builtins";
 import { focusedWindow, Window } from "nsh/desktop";
 import * as A from "../nex/actions";
 import { canMoveToSession, currentSession, currentSessionId, currentTab, focusedPaneId, paneInfo, sessions, tabOfPane } from "../nex/client";
 import { layoutPanes } from "../nex/types";
-import { closeOverlay, diagnosticsOpen, find, hoveredPane, mainWindow, openPalette, overlay, settingsOpen, settingsPage, terminalHasKeyboard, terminalRef } from "./ui";
+import { bottomPanelFocused, closeOverlay, diagnosticsOpen, find, hoveredPane, mainWindow, openPalette, overlay, settingsOpen, settingsPage, terminalHasKeyboard, terminalRef } from "./ui";
 import { DEFAULT_FONT_SIZE, setSetting, settings, type SuperKey } from "./settings";
 import { showToast } from "./toasts";
 import { appVersion, canInstallUpdate, checkForUpdates, installUpdate } from "./updates";
@@ -36,6 +36,8 @@ export interface Command {
   page?: boolean;
   /** Extra words the palette matches. */
   keywords?: string;
+  /** A disabled built-in also releases the key for other bindings. */
+  available?: () => boolean;
   enabled?: () => boolean;
   /** The edit role its key and menu item perform instead while no terminal
    * has the keyboard, so the focused text field gets them. */
@@ -136,7 +138,7 @@ export const commands: Command[] = [
   { id: "session.close", title: "Close Session", group: "Session", palette: true, enabled: () => !!currentSession(), run: () => requestCloseSession(currentSession()!.id) },
   // Tab
   { id: "tab.omgSSH", title: "Connect via OMG SSH...", group: "Tab", palette: true, page: true,
-    keywords: "omgd remote host", enabled: () => platform.os === "macos" && !!currentSession(),
+    keywords: "omgd remote host", enabled: () => (platform.os === "macos" || platform.os === "linux") && !!currentSession(),
     run: () => openPalette({ kind: "omgSSH", session: currentSession()!.id }) },
   { id: "tab.new", title: "New Tab", group: "Tab", mac: ["cmd+t"], other: ["ctrl+shift+t"], palette: true, run: () => A.newTab() },
   { id: "tab.close", title: "Close Tab", group: "Tab", mac: ["cmd+alt+w"], other: ["ctrl+alt+shift+w"], palette: true, enabled: () => !!currentTab(), run: () => requestCloseTab(currentTab()!.id) },
@@ -231,7 +233,7 @@ export const commands: Command[] = [
   { id: "view.fontBigger", title: "Increase Font Size", group: "View", mac: ["cmd+=", "cmd+shift+="], other: ["ctrl+=", "ctrl+shift+="], palette: true, run: () => fontSize(1) },
   { id: "view.fontSmaller", title: "Decrease Font Size", group: "View", mac: ["cmd+-"], other: ["ctrl+-"], palette: true, run: () => fontSize(-1) },
   { id: "view.fontReset", title: "Reset Font Size", group: "View", mac: ["cmd+0"], other: ["ctrl+0"], palette: true, run: () => fontSize(null) },
-  { id: "view.toggleGit", title: "Toggle Git Inspector", group: "View", mac: ["cmd+alt+g"], other: ["ctrl+alt+g"], palette: true, enabled: () => settings().gitInspectorEnabled, keywords: "diff history status changes", run: toggleGit },
+  ...builtinCommands,
   { id: "view.toggleSidebar", title: "Toggle Sidebar", group: "View", mac: ["cmd+/"], other: ["ctrl+shift+/"], palette: true, run: () => toggleSidebar() },
   { id: "view.toggleActivity", title: "Toggle Activity", group: "View", mac: ["cmd+."], other: ["ctrl+shift+."], palette: true, run: () => overlay.set(overlay()?.kind === "activity" ? null : { kind: "activity" }) },
   { id: "view.toggleToolbarLayout", title: "Toggle Toolbar Layout", group: "View", mac: ["cmd+shift+s"], palette: true, run: () => toggleToolbarLayout() },
@@ -344,10 +346,12 @@ export function bindingsOf(c: Command): string[] {
 
 /** A command's keystrokes as bound: Super as the Super key setting has it. */
 export function keysOf(c: Command): string[] {
+  if (c.available && !c.available()) return [];
   const over = settings().shortcuts[c.id];
-  if (over === null) return [];
-  if (typeof over === "string") return [over];
-  return keymapBindings(c, settings().keymap);
+  const keys = over === null ? [] : typeof over === "string" ? [over] : keymapBindings(c, settings().keymap);
+  if (!bottomPanelFocused()) return keys;
+  const reserved = ["mod+enter", "mod+alt+enter"].map(keyId);
+  return keys.filter(key => !reserved.includes(keyId(key)));
 }
 
 /** A command's keystrokes in a keymap: Default is Rex's; Omarchy adds

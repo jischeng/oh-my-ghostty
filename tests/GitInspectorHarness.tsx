@@ -23,7 +23,7 @@ function Demo() {
           <Text onPress={() => target.set(source("cloud"))} testID="remote">Remote</Text>
           <Text onPress={() => target.set(null)} testID="lost">Offline</Text>
         </View>
-        <GitInspector source={target()} unavailable="No target" close={() => target.set(null)} />
+        <GitInspector source={target()} unavailable="No target" />
       </View>
     </Window>
   );

@@ -629,7 +629,7 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
     pressedPane = null;
     if (p == null || panesCovered()) return;
     untracked(() => {
-      setTimeout(() => untracked(panesCovered) || terminalRef(p)?.focus(), 0);
+      setTimeout(() => { if (p === focusedPaneId() && !panesCovered()) terminalRef(p)?.focus(); }, 0);
       const info = paneInfo(p);
       if (info && (info.bell || info.activity === "Done")) A.markSeen(p);
     });

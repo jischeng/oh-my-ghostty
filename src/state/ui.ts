@@ -50,10 +50,14 @@ export const find = signal<FindState | null>(null);
 /** The onboarding is fading out: the panes behind it are in use again. */
 export const onboardingLeaving = signal(false);
 
+/** Built-in content that owns the main window's keyboard. */
+export const bottomPanelFocused = signal(false);
+export const editorOpen = signal(false);
+
 /** Something over the panes has the keyboard: an overlay, the find bar, or
  * the onboarding covering them. The focused pane's terminal takes it back
  * when none has. */
-export const panesCovered = computed(() => overlay() != null || find() != null || (!settings().onboarded && !onboardingLeaving()));
+export const panesCovered = computed(() => bottomPanelFocused() || editorOpen() || overlay() != null || find() != null || (!settings().onboarded && !onboardingLeaving()));
 
 /** The settings window. */
 export const settingsOpen = signal(false);
@@ -111,7 +115,7 @@ export const terminalFocused = signal<number | null>(null);
  * select all) belong to the focused text field, in Settings or the palette. */
 export const terminalHasKeyboard = computed(() => {
   const front = focusedWindow();
-  return terminalFocused() != null && (front == null || front.id === mainWindow()?.id);
+  return !bottomPanelFocused() && !editorOpen() && terminalFocused() != null && (front == null || front.id === mainWindow()?.id);
 });
 
 /** Whether the main window is maximized (its Maximize button restores). */

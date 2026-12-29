@@ -13,7 +13,7 @@ import { registerTabTarget, tabDropKey } from "../state/paneDrag";
 import { TitleBar } from "nsh/base";
 import { Menu, titleBar } from "nsh/desktop";
 import * as A from "../nex/actions";
-import { inspectorOpen, toggleGit } from "../inspector/state";
+import { ExtensionButtons } from "../inspector/Inspector";
 import { canMoveToSession, currentSessionId, currentTab, sessions } from "../nex/client";
 import type { SessionInfo, TabInfo } from "../nex/types";
 import { requestCloseSession, requestCloseTab } from "../state/closing";
@@ -497,9 +497,7 @@ export function SessionSidebar() {
         </View>
       </Scroll>
       <View class="h-10 flex-row items-center px-2 gap-0.5">
-        {settings().gitInspectorEnabled ? (
-          <IconButton variant="toolbar" icon="gitBranch" testID="git-toggle" label={hint("view.toggleGit")} pressed={inspectorOpen()} onPress={toggleGit} />
-        ) : null}
+        <ExtensionButtons hint={hint} />
         <IconButton variant="toolbar" icon="gear" testID="sidebar-settings" label={hint("app.settings")} onPress={() => openSettings()} />
         <View class="flex-1" />
         <IconButton variant="toolbar" icon="stackPlus" testID="sidebar-new-session" label={hint("session.new")} onPress={() => void A.newSession()} />

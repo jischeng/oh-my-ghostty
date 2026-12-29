@@ -6,7 +6,7 @@
 
 import { effect, openUrl, platform, untracked } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
-import { inspectorOpen } from "../inspector/state";
+import { builtinCommands, visiblePanel } from "../extensions/builtins";
 import { currentTab } from "../nex/client";
 import { commands, commandsById, editsField, keyId, keysOf, runCommand } from "./commands";
 import { mainWindow, overlay, recordingShortcut } from "./ui";
@@ -131,7 +131,9 @@ export function appMenuItems(): Item[] {
       submenu: [
         cmd("app.commandPalette"),
         sep,
-        cmd("view.toggleGit", { label: inspectorOpen() ? "Hide Git Inspector" : "Show Git Inspector" }),
+        ...builtinCommands.filter(c => c.available?.() && c.group === "View").map(c =>
+          cmd(c.id, c.id === "view.toggleGit" ? { label: visiblePanel()?.id === "git" ? "Hide Git Inspector" : "Show Git Inspector" } : {})),
+
         cmd("view.toggleSidebar", { label: sidebarOpen() ? "Hide Sidebar" : "Show Sidebar" }),
         cmd("view.toggleToolbarLayout", { label: sidebarOpen() ? "Move Tabs Above Panes" : "Move Tabs to Sidebar" }),
         cmd("view.toggleActivity", { label: overlay()?.kind === "activity" ? "Hide Activity" : "Show Activity" }),
@@ -196,6 +198,7 @@ export function appMenuItems(): Item[] {
     {
       label: "Pane",
       submenu: [
+        ...builtinCommands.filter(c => c.available?.() && c.group !== "View").map(c => cmd(c.id)),
         cmd("pane.zoom", { checked: tab?.zoomed != null }),
         {
           label: "Focus",

@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, List, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, List, signal, Text, untracked, View, type JSX } from "nsh";
 import { onPaneEvent, focusedPaneId } from "../../nex/client";
 import { windowFocused } from "../../state/ui";
 import { Icon, IconButton, middleTruncate, Pressable, Segmented } from "../../ui";
@@ -100,7 +100,11 @@ function Patch(props: { lines: PatchLine[] }) {
   );
 }
 
-export function GitInspector(props: { source: GitSource | null; unavailable: string; close: () => void }) {
+export function GitInspector(props: {
+  source: GitSource | null;
+  unavailable: string;
+  openEditor?: (title: string, render: () => JSX.Element) => void;
+}) {
   const page = signal<Page>("changes");
   const data = signal<GitState>({});
   let controller: ReturnType<typeof gitModel> | undefined;
@@ -153,12 +157,6 @@ export function GitInspector(props: { source: GitSource | null; unavailable: str
   };
   return (
     <View class="flex-1" testID="git-inspector">
-      <View class="h-10 flex-row items-center pl-3 pr-2 gap-1">
-        <Text class="flex-1 text-[13px] font-semibold text-foreground">Git</Text>
-        <IconButton testID="git-refresh" icon="refresh" label="Refresh Git" disabled={!props.source || !!data().loading}
-          onPress={() => { const item = data().selection; if (item) void controller?.select(item); else void reload(); }} />
-        <IconButton testID="git-close" icon="close" label="Close Inspector" onPress={props.close} />
-      </View>
       {props.source ? (
         <View class="px-3 pb-2 gap-1" testID="git-target">
           <View class="flex-row items-center gap-1.5">
@@ -166,6 +164,8 @@ export function GitInspector(props: { source: GitSource | null; unavailable: str
             <Text class="flex-1 text-[13px] font-medium text-foreground line-clamp-1">{data().repo?.branch ?? "Repository"}</Text>
             <Icon name={props.source.remote ? "cloud" : "laptop"} size={12} tone="fg-secondary" />
             <Text class="text-[11px] text-fg-secondary line-clamp-1" style={{ maxWidth: "45%" }}>{props.source.host}</Text>
+            <IconButton testID="git-refresh" icon="refresh" label="Refresh Git" disabled={!!data().loading}
+              onPress={() => { const item = data().selection; if (item) void controller?.select(item); else void reload(); }} />
           </View>
           <Text class="text-[11px] text-fg-secondary line-clamp-1" style={{ userSelect: "text" }}>{middleTruncate(readable(data().repo?.root ?? props.source.cwd), 54)}</Text>
         </View>
@@ -175,6 +175,12 @@ export function GitInspector(props: { source: GitSource | null; unavailable: str
           <View class="flex-row items-center h-9 px-2 gap-1 border-b border-separator">
             <IconButton icon="chevronLeft" testID="git-back" label="Back to Git" onPress={() => controller?.back()} />
             <Text class="flex-1 font-medium text-[12px] text-foreground line-clamp-1" style={{ userSelect: "text" }}>{title()}</Text>
+            {props.openEditor && data().patch?.length ? (
+              <IconButton testID="git-expand" icon="maximize" label="Open Diff in Editor" onPress={() => {
+                const lines = data().patch;
+                if (lines) props.openEditor?.(title(), () => <Patch lines={lines} />);
+              }} />
+            ) : null}
           </View>
           {data().error ? <Note error text={data().error!} /> : data().loading ? <Note text="Loading diff…" /> :
             data().patch?.length ? <Patch lines={data().patch!} /> : <Note text={emptyPatch()} />}

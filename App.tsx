@@ -3,7 +3,7 @@
 // runs). Closing the window detaches; programs keep running in `nexd`.
 
 import { InspectorHost } from "./src/inspector/Inspector";
-import { renderGitInspector } from "./src/inspector/git";
+import { startBuiltins } from "./src/extensions/builtins";
 import { startShellSync } from "./src/state/shell";
 import { cleanup, computed, effect, keymap, mount, platform, setFpsEnabled, signal, untracked, View } from "nsh";
 import { Nex } from "nex-native";
@@ -14,7 +14,7 @@ import * as A from "./src/nex/actions";
 import { applyAppearance } from "./src/state/appearance";
 import { commands, editsField, keyId, keysOf, pluginCommands, pluginOnlyBinds, setFullScreenToggle, setNoticeDismiss } from "./src/state/commands";
 import { cancelPromptIfLeft, runPluginAction, startPlugins } from "./src/state/plugins";
-import { recordingShortcut, terminalHasKeyboard } from "./src/state/ui";
+import { bottomPanelFocused, recordingShortcut, terminalHasKeyboard } from "./src/state/ui";
 import { startNotifications } from "./src/state/notify";
 import { startUpdates } from "./src/state/updates";
 import { startAgentIntegration } from "./src/state/agents";
@@ -89,6 +89,7 @@ function showPane(pane: number) {
 function bindShortcuts() {
   effect(() => {
     settings().shortcuts;
+    bottomPanelFocused();
     // Rex plugins' keys come after Nex's: a key Nex has stays Nex's.
     const fromPlugins = pluginCommands();
     const loose = pluginOnlyBinds();
@@ -243,7 +244,7 @@ function Workspace() {
             class={`flex-1 flex-row ${compactPanes() ? "border-b border-pane-border" : ""}`}
             style={compactPanes() ? undefined : { paddingLeft: 8, paddingRight: 8, paddingTop: 8 }}
           >
-            <InspectorHost panel={renderGitInspector}>
+            <InspectorHost>
               <PaneArea windowControls={ownWindowControls} leadingInset={trafficLightsInset()} titleBar />
               <Onboarding />
             </InspectorHost>
@@ -289,7 +290,7 @@ function Workspace() {
                     }
               }
             >
-              <InspectorHost panel={renderGitInspector}>
+              <InspectorHost>
                 {/* Beside the sidebar the panes' headers are the title bar. On
                     the right, the window's buttons are the sidebar's, and on
                     macOS the traffic lights sit over the first pane's header;
@@ -338,6 +339,7 @@ function App() {
     else open.set(true);
   });
   const settingsLoaded = loadSettings();
+  startBuiltins(settingsLoaded);
   void loadCustomThemes();
   followOmarchyTheme();
   applyAppearance();

@@ -1,11 +1,11 @@
-import { computed, signal } from "nsh";
+import { batch, computed, signal } from "nsh";
 import { focusedPaneId } from "../nex/client";
 import { settings, setSetting } from "../state/settings";
 import { panesCovered, settingsOpen, terminalRef } from "../state/ui";
 
-export const inspectorOpen = computed(() => settings().gitInspectorEnabled && settings().inspectorVisible);
+export const inspectorOpen = computed(() => settings().inspectorVisible);
 export function setInspectorVisible(show: boolean) {
-  setSetting("inspectorVisible", show && settings().gitInspectorEnabled);
+  setSetting("inspectorVisible", show);
   if (!show) {
     endInspectorResize(undefined, true);
     const pane = focusedPaneId();
@@ -15,8 +15,12 @@ export function setInspectorVisible(show: boolean) {
   }
 }
 
-export function toggleGit() {
-  setInspectorVisible(!inspectorOpen());
+export function toggleInspector(id: string) {
+  const close = inspectorOpen() && settings().inspectorTab === id;
+  batch(() => {
+    if (!close) setSetting("inspectorTab", id);
+    setInspectorVisible(!close);
+  });
 }
 
 export const defaultInspectorWidth = 348;

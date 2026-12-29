@@ -1,6 +1,6 @@
-import { computed } from "nsh";
+import { cleanup, computed } from "nsh";
 import { GitInspector } from "../extensions/git/GitInspector";
-import { setInspectorVisible } from "./state";
+import { closeEditor, openEditor } from "../extensions/editor";
 import { focusedPaneId, focusedPaneTarget, paneInfo, status } from "../nex/client";
 import { runPaneCommand } from "../nex/actions";
 import type { GitSource } from "../extensions/git/model";
@@ -30,5 +30,6 @@ function unavailableReason() {
 // The host controls activation, layout and focus. Git
 // receives a pane-bound command runner and the dismissal callback.
 export function renderGitInspector() {
-  return <GitInspector source={source()} unavailable={unavailableReason()} close={() => setInspectorVisible(false)} />;
+  cleanup(closeEditor);
+  return <GitInspector source={source()} unavailable={unavailableReason()} openEditor={openEditor} />;
 }

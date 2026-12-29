@@ -6,7 +6,7 @@
 // actions on the right: Cancel quiet (a faint fill, a hairline and its Esc
 // key), the action that ends something solid red with a white label.
 
-import { cleanup, platform, Text, View, type JSX, type KeyEvent } from "nsh";
+import { cleanup, keymap, platform, Text, View, type JSX } from "nsh";
 import { Dialog as NativeDialog } from "nsh/base";
 import { Button, type ButtonVariant } from "./button";
 import { Icon } from "./icon";
@@ -40,9 +40,7 @@ export function Dialog(props: {
   cleanup(() => dialogsOpen.update((n) => n - 1));
   // NSH owns the focus scope, Escape, and the backdrop. Enter remains
   // Cancel even when the user tabbed to the destructive action.
-  const onKeyDown = (e: KeyEvent) => {
-    if (e.key === "Enter" && !e.isComposing && !e.repeat) props.cancel.run();
-  };
+  cleanup(keymap.bind("enter", () => props.cancel.run(), { when: "always", forFocus: true }));
   const surface = (body: JSX.Element) => (
     <NativeDialog open role="alertdialog" animation="none" accessibilityLabel={props.title}
       accessibilityDescription={props.body} class="m-auto" backdropClass="bg-scrim"
@@ -57,7 +55,7 @@ export function Dialog(props: {
     // sharing the full width as capsules.
     return surface(
       <PanelFrame width={props.width ?? 300} radius={22} testID={props.testID} elevation="dialog">
-        <View class="p-3.5 gap-3" captureKeys={["enter"]} onKeyDown={onKeyDown}>
+        <View class="p-3.5 gap-3">
           {props.icon ? <Icon name={props.icon} size={28} tone={props.iconTone ?? "status-blocked"} /> : null}
           <View class="gap-1">
             <Text role="header" class="text-[13px] font-bold text-foreground">
@@ -79,7 +77,7 @@ export function Dialog(props: {
   return surface(
     <PanelFrame width={props.width ?? 380} testID={props.testID} elevation="dialog">
       {/* The frame pads 6 pt; the footer bleeds to its edges. */}
-      <View captureKeys={["enter"]} onKeyDown={onKeyDown}>
+      <View>
         <View class="flex-row gap-2.5 items-start px-2.5 pt-2.5 pb-3.5">
           {props.icon ? (
             <View class="pt-px">

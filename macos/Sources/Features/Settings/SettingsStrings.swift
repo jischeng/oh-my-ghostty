@@ -403,7 +403,7 @@ struct SettingsStrings: Equatable, Sendable {
         )
     }
 
-    var editorBackgroundModeLabel: String { t("Background", "背景") }
+    var editorBackgroundModeLabel: String { t("Background (Legacy)", "背景（旧版）") }
 
     func editorBackgroundModeTitle(_ mode: EditorBackgroundMode) -> String {
         switch mode {
@@ -417,7 +417,8 @@ struct SettingsStrings: Equatable, Sendable {
         theme == .followTerminal ? t("Follow OMG", "跟随 OMG 的主题设置") : theme.title
     }
     var editorThemeInheritedCaption: String {
-        t("Colors, opacity and effects follow OMG Appearance settings.", "颜色、透明度与毛玻璃跟随 OMG 外观设置。")
+        t("Choose a separate theme to adjust opacity and blur here.",
+          "选择独立主题后可在这里调整不透明度和模糊。")
     }
     var editorAutoClosePairsLabel: String { t("Auto-close Quotes and Brackets", "自动补全引号和括号") }
     var editorCatalogCaption: String {

@@ -645,7 +645,7 @@ final class OhMyGhosttySettings: ObservableObject {
             defaultValue: EditorBackgroundMode.followTerminal.rawValue,
             allowedValues: EditorBackgroundMode.allCases.map(\.rawValue),
             minimum: nil, maximum: nil,
-            description: "Choose whether the editor follows the terminal background or uses the system editor background.",
+            description: "Legacy background preference for older versions. The editor now uses the selected syntax theme.",
             requiresNewWindow: false, category: "editor"),
         .init(
             id: "editor.syntaxTheme", type: .enumeration,

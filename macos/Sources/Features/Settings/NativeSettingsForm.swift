@@ -116,6 +116,40 @@ final class SettingsSecureField: NSSecureTextField, NSTextFieldDelegate {
     func controlTextDidEndEditing(_ obj: Notification) { commit?(stringValue) }
 }
 
+/// Accept the stored fraction as well as the percentage shown to the user.
+/// A bare 1 retains its existing meaning of full opacity.
+final class SettingsOpacityFormatter: Formatter {
+    private let percent: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .percent
+        formatter.maximumFractionDigits = 2
+        return formatter
+    }()
+
+    override func string(for obj: Any?) -> String? {
+        guard let value = obj as? NSNumber else { return nil }
+        return percent.string(from: value)
+    }
+
+    override func getObjectValue(_ obj: AutoreleasingUnsafeMutablePointer<AnyObject?>?,
+                                 for string: String, errorDescription error: AutoreleasingUnsafeMutablePointer<NSString?>?) -> Bool {
+        let input = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let localized = percent.number(from: input), percent.string(from: localized) == input,
+           (0.05...1).contains(localized.doubleValue) {
+            obj?.pointee = localized
+            return true
+        }
+        let suffix = [percent.percentSymbol ?? "%", "%", "％"].first { !$0.isEmpty && input.hasSuffix($0) }
+        let number = input.dropLast(suffix?.count ?? 0).trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: percent.decimalSeparator ?? ".", with: ".")
+        guard let raw = Double(number), raw.isFinite else { return false }
+        let value = suffix != nil || raw > 1 ? raw / 100 : raw
+        guard (0.05...1).contains(value) else { return false }
+        obj?.pointee = NSNumber(value: value)
+        return true
+    }
+}
+
 final class SettingsNumberField: NSStackView, NSTextFieldDelegate {
     let field = NSTextField()
     let stepper = NSStepper()

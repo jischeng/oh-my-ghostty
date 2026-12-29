@@ -276,6 +276,36 @@ struct NativeSettingsTests {
         try send("\u{1b}", 53)
         try await waitForAppKit { controller.isShowing("appearance") }
         #expect(field.stringValue.isEmpty)
+
+        controller.openThemes(light: true)
+        let gallery = try #require(controller.children.compactMap { $0 as? NativeThemeGallery }.first)
+        try send("f", 3, .command)
+        try await waitForAppKit { gallery.searchField.currentEditor() != nil }
+        for (character, code) in [("n", 45), ("o", 31), ("r", 15), ("d", 2)] {
+            try send(character, UInt16(code))
+        }
+        try await waitForAppKit { gallery.searchField.stringValue == "nord" && gallery.previewedTheme == "Nord" }
+        try send("\u{1b}", 53)
+        try await waitForAppKit { gallery.searchField.stringValue.isEmpty && gallery.previewedTheme == nil }
+        #expect(controller.isShowing("themes") && gallery.searchField.currentEditor() != nil)
+        #expect(controller.settings.lightThemeOverride == nil)
+        try send("[", 33, .command)
+        try await waitForAppKit { controller.isShowing("appearance") }
+    }
+
+    @Test func editorOpacityAcceptsStoredFractionsAndDisplayedPercentages() throws {
+        let formatter = SettingsOpacityFormatter()
+        for (input, expected) in [("65%", 0.65), ("65", 0.65), ("0.65", 0.65), ("65％", 0.65),
+                                  ("5%", 0.05), ("1", 1.0), ("100%", 1.0)] {
+            var object: AnyObject?
+            #expect(formatter.getObjectValue(&object, for: input, errorDescription: nil))
+            let value = try #require(object as? NSNumber)
+            #expect(abs(value.doubleValue - expected) < 0.0001)
+        }
+        for input in ["0", "4%", "101%", "NaN", "65%65", ""] {
+            var object: AnyObject?
+            #expect(!formatter.getObjectValue(&object, for: input, errorDescription: nil))
+        }
     }
 
     @Test func nativeEditorShortcutsAndGitActionsPreserveSettings() async throws {
@@ -306,6 +336,12 @@ struct NativeSettingsTests {
         let opacity = try #require(descendants(controller.view).compactMap { $0 as? SettingsNumberField }
             .first { $0.accessibilityLabel() == strings.backgroundOpacityLabel })
         #expect(opacity.field.isEnabled)
+        #expect(opacity.field.formatter is SettingsOpacityFormatter)
+        #expect(opacity.field.stringValue.contains("%"))
+        opacity.stepper.doubleValue = 0.65
+        opacity.stepper.sendAction(opacity.stepper.action, to: opacity.stepper.target)
+        #expect(abs(settings.editorOpacity - 0.65) < 0.001)
+        #expect(opacity.field.stringValue.contains("65"))
         theme.selectItem(at: 0)
         theme.sendAction(theme.action, to: theme.target)
         backgroundMode.selectItem(at: 0) // .followTerminal
@@ -314,11 +350,16 @@ struct NativeSettingsTests {
         #expect(settings.editorThemeName == nil)
         #expect(settings.editorSettings.followsOMG)
         #expect(!opacity.field.isEnabled && !opacity.stepper.isEnabled)
+        let inheritance = try #require(descendants(controller.view).compactMap { $0 as? NSTextField }
+            .first { $0.stringValue == strings.editorThemeInheritedCaption })
+        #expect(!inheritance.isHiddenOrHasHiddenAncestor)
         theme.selectItem(at: theme.numberOfItems - 1)
         theme.sendAction(theme.action, to: theme.target)
         try await Task.sleep(for: .milliseconds(30))
         #expect(!settings.editorSettings.followsOMG)
+        #expect(inheritance.isHiddenOrHasHiddenAncestor)
         #expect(opacity.field.isEnabled && opacity.stepper.isEnabled)
+        #expect(abs(opacity.field.doubleValue - 0.65) < 0.001)
         controller.select(.editor)
         settings.editorFontSize = 25
         try button(strings.resetEditorButton).performClick(nil)

@@ -194,6 +194,41 @@ struct SettingsNavigationTests {
         }
     }
 
+    @Test func galleryKeepsTheSelectedPreviewAndExplainsTheTargetAppearance() throws {
+        try withWindow(.appearance) { controller, _ in
+            controller.openThemes(light: true)
+            let gallery = try #require(controller.children.compactMap { $0 as? NativeThemeGallery }.first)
+            let fields = descendants(gallery.view)
+            let apply = try #require(fields.compactMap { $0 as? NSButton }.first { $0.accessibilityIdentifier() == "settings.theme.apply" })
+            let scope = try #require(fields.compactMap { $0 as? NSSegmentedControl }.first)
+            let grid = try #require(fields.compactMap { $0 as? NSCollectionView }.first)
+            let search = gallery.searchField
+            @MainActor func filter(_ query: String) {
+                search.stringValue = query
+                gallery.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
+            }
+            filter("Nord Light")
+            #expect(gallery.previewedTheme == "Nord Light")
+            filter("Nor")
+            #expect(gallery.previewedTheme == "Nord Light")
+            filter("Nord")
+            #expect(gallery.previewedTheme == "Nord")
+            #expect(apply.title.contains("Light"))
+            scope.selectedSegment = 1
+            scope.sendAction(scope.action, to: scope.target)
+            #expect(apply.title.contains("Dark"))
+            #expect(gallery.previewedTheme == "Nord")
+            #expect(controller.settings.darkThemeOverride == nil && controller.settings.lightThemeOverride == nil)
+            filter("nothing-matches-this-theme")
+            #expect(!apply.isEnabled && grid.selectionIndexPaths.isEmpty)
+            let editor = NSTextView()
+            #expect(gallery.control(search, textView: editor, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+            #expect(search.stringValue.isEmpty && grid.numberOfItems(inSection: 0) > 0)
+            #expect(controller.isShowing("themes"))
+            #expect(controller.settings.darkThemeOverride == nil && controller.settings.lightThemeOverride == nil)
+        }
+    }
+
     @Test func galleryRequiresAnAvailablePreviewAndAppliesOnlyTheChosenScope() throws {
         try withWindow(.appearance) { controller, _ in
             let link = try #require(descendants(controller.view).compactMap { $0 as? NSButton }

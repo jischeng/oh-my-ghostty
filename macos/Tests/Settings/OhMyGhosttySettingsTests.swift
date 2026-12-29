@@ -122,7 +122,7 @@ struct OhMyGhosttySettingsTests {
         let english = SettingsStrings(language: .english)
         let chinese = SettingsStrings(language: .simplifiedChinese)
         #expect(english.quickInputHistoryScopeName(.tab) == "Current Tab")
-        #expect(chinese.quickInputHistoryScopeName(.tab) == "当前 Tab")
+        #expect(chinese.quickInputHistoryScopeName(.tab) == "当前标签页")
         #expect(english.quickInputHistoryRetentionValue(7) == "7 days")
         #expect(chinese.quickInputHistoryRetentionValue(7) == "7 天")
     }

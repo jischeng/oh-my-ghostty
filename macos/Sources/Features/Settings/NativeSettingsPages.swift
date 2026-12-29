@@ -468,7 +468,8 @@ extension NativeSettingsController {
             strings.editorBackgroundModeLabel,
             \.editorBackgroundMode,
             EditorBackgroundMode.allCases.map { ($0, strings.editorBackgroundModeTitle($0)) }
-        )
+        )?.setSubtitle(text("Saved for older versions. Syntax Theme controls the background.",
+                            "供旧版使用。当前背景由代码风格主题决定。"))
         let catalogs = Array(Set(GhosttyThemeCatalog.availableThemes() + [settings.editorThemeName].compactMap { $0 })).sorted()
         let options = [("follow", strings.editorSyntaxThemeTitle(.followTerminal))] +
             catalogs.map { ("catalog:" + $0, $0) } +
@@ -489,13 +490,12 @@ extension NativeSettingsController {
                     EditorSyntaxTheme(rawValue: String(value.dropFirst(8))) ?? .followTerminal
             }
         }
-        form.row(strings.editorSyntaxThemeLabel, control: syntaxPopup)
+        let syntaxRow = form.row(strings.editorSyntaxThemeLabel, control: syntaxPopup)
 
         let opacity = SettingsNumberField(value: settings.editorOpacity, range: 0.05...1, step: 0.05) { [weak settings] in
             settings?.editorOpacity = $0
         }
-        opacity.field.isEnabled = !settings.editorSettings.followsOMG
-        opacity.stepper.isEnabled = !settings.editorSettings.followsOMG
+        opacity.field.formatter = SettingsOpacityFormatter()
         form.row(strings.backgroundOpacityLabel, control: opacity)
 
         let blur = SettingsPopup(
@@ -504,7 +504,6 @@ extension NativeSettingsController {
         ) { [weak settings] in
             settings?.editorBlur = OhMyGhosttyBackgroundBlur.allCases[$0]
         }
-        blur.isEnabled = !settings.editorSettings.followsOMG
         form.row(strings.backgroundBlurLabel, control: blur)
 
         let refreshThemeControls = { [weak self, weak syntaxPopup, weak opacity, weak blur] in
@@ -513,6 +512,8 @@ extension NativeSettingsController {
                 (self.settings.editorSettings.followsOMG ? "follow" : "builtin:" + self.settings.editorSyntaxTheme.rawValue)
             syntaxPopup?.selectItem(at: options.firstIndex { $0.0 == currentSelected } ?? 0)
             let editable = !self.settings.editorSettings.followsOMG
+            let explanation = editable ? "" : self.strings.editorThemeInheritedCaption
+            if (syntaxRow?.subtitleText ?? "") != explanation { syntaxRow?.setSubtitle(explanation) }
             opacity?.field.isEnabled = editable
             opacity?.stepper.isEnabled = editable
             blur?.isEnabled = editable

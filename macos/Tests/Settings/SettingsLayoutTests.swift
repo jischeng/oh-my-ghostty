@@ -250,6 +250,20 @@ struct SettingsLayoutTests {
             }
             #expect(tiles[0].minY == tiles[2].minY && tiles[3].minY > tiles[0].minY)
             #expect((7...9).contains(tiles[1].minX - tiles[0].maxX))
+            let preview = try #require(descendants(of: SettingsTerminalPreview.self, in: gallery.view).first { !$0.compact })
+            #expect(preview.previewScale == 1)
+            settings.fontSizeOverride = 72
+            gallery.searchField.stringValue = "Nord"
+            gallery.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: gallery.searchField))
+            try await Task.sleep(for: .milliseconds(100))
+            controller.view.layoutSubtreeIfNeeded()
+            #expect(preview.font.pointSize == 72)
+            let fiveLines = (preview.font.ascender - preview.font.descender + 6) * 5
+            #expect(preview.previewScale > 0 && preview.previewScale < 1)
+            #expect(fiveLines * preview.previewScale <= preview.bounds.height - 36 + 0.5)
+            #expect(settings.fontSizeOverride == 72)
+            try capture(controller.view, name: "theme-large-" + suffix)
+            settings.fontSizeOverride = nil
             gallery.searchField.stringValue = "not-a-theme-123456"
             gallery.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: gallery.searchField))
             try verify("settings.theme.apply")
@@ -260,6 +274,13 @@ struct SettingsLayoutTests {
             let form = try #require(controller.children.compactMap { $0 as? NativeSettingsForm }.first)
             #expect(controller.view.bounds.width == 1_200)
             #expect(form.stack.bounds.width == 880)
+            window.setContentSize(.init(width: 760, height: 560))
+            controller.select(.editor)
+            controller.view.layoutSubtreeIfNeeded()
+            let editorForm = try #require(controller.children.compactMap { $0 as? NativeSettingsForm }.first)
+            editorForm.scrollTo(controller.strings.editorThemeSection)
+            controller.view.layoutSubtreeIfNeeded()
+            try capture(controller.view, name: "editor-theme-" + suffix)
         }
     }
 

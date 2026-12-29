@@ -52,6 +52,23 @@ final class SettingsTerminalPreview: NSView {
     var cursorStyle: OhMyGhosttyCursorStyle = .block { didSet { needsDisplay = true } }
     var compact = false
     override var isFlipped: Bool { true }
+
+    private static let sampleLines = ["~/project  main", "$ git status --short", " M Sources/App.swift", "✓ All tests passed", "$ "]
+    private static let tileLines = ["~  git status", "  main  ✓", "$ _"]
+    private static let paletteHeight: CGFloat = 22
+    private static let padding: CGFloat = 14
+
+    // Fit the complete terminal sample, reserving a separate strip for ANSI colors.
+    // Keep the actual font preference intact, including its family and point size.
+    var previewScale: CGFloat {
+        guard !compact, bounds.width > 0, bounds.height > 0 else { return 1 }
+        let widest = Self.sampleLines.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        let lineHeight = font.ascender - font.descender + 6
+        let height = CGFloat(Self.sampleLines.count) * lineHeight
+        return max(0, min(1, (bounds.width - 2 * Self.padding) / max(1, widest),
+                          (bounds.height - Self.padding - Self.paletteHeight) / height))
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let sample else { return }
         let outline = NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7)
@@ -61,20 +78,24 @@ final class SettingsTerminalPreview: NSView {
         bounds.fill()
         sample.background.withAlphaComponent(opacity).setFill()
         bounds.fill()
-        let padding: CGFloat = compact ? 8 : 14
+        let padding: CGFloat = compact ? 8 : Self.padding
         let size = compact ? NSFont.monospacedSystemFont(ofSize: 8, weight: .regular) : font
         let lineHeight = size.ascender - size.descender + (compact ? 3 : 6)
-        let lines = compact ? ["~  git status", "  main  ✓", "$ _"] :
-            ["~/project  main", "$ git status --short", " M Sources/App.swift", "✓ All tests passed", "$ "]
+        let lines = compact ? Self.tileLines : Self.sampleLines
+        NSGraphicsContext.saveGraphicsState()
+        let transform = NSAffineTransform()
+        transform.translateX(by: padding, yBy: padding)
+        transform.scale(by: previewScale)
+        transform.concat()
         for (index, text) in lines.enumerated() {
             let color = index == 0 ? sample.colors[4] : index == 2 ? sample.colors[3] :
                 index == 3 ? sample.colors[2] : sample.foreground
-            (text as NSString).draw(at: .init(x: padding, y: padding + CGFloat(index) * lineHeight),
+            (text as NSString).draw(at: .init(x: 0, y: CGFloat(index) * lineHeight),
                 withAttributes: [.font: size, .foregroundColor: color])
         }
         if !compact {
-            let x = padding + ("$ " as NSString).size(withAttributes: [.font: size]).width
-            let y = padding + 4 * lineHeight
+            let x = ("$ " as NSString).size(withAttributes: [.font: size]).width
+            let y = CGFloat(lines.count - 1) * lineHeight
             sample.cursor.setFill()
             let width = ("M" as NSString).size(withAttributes: [.font: size]).width
             let rect: NSRect
@@ -84,6 +105,9 @@ final class SettingsTerminalPreview: NSView {
             default: rect = .init(x: x, y: y, width: width, height: lineHeight - 3)
             }
             if cursorStyle == .blockHollow { NSBezierPath(rect: rect).stroke() } else { rect.fill() }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        if !compact {
             let dot: CGFloat = 8
             for (index, color) in sample.colors.enumerated() {
                 color.setFill()
@@ -105,7 +129,7 @@ private final class SettingsThemeItem: NSCollectionViewItem {
         name.translatesAutoresizingMaskIntoConstraints = false
         name.font = .systemFont(ofSize: 11)
         name.alignment = .center
-        name.lineBreakMode = .byTruncatingTail
+        name.lineBreakMode = .byTruncatingMiddle
         view.addSubview(preview)
         view.addSubview(name)
         NSLayoutConstraint.activate([
@@ -173,10 +197,13 @@ final class NativeThemeGallery: NSViewController, NSCollectionViewDataSource, NS
     override func loadView() {
         view = NSView()
         scope.segmentCount = 2
-        scope.setLabel(strings.t("Light theme", "浅色主题"), forSegment: 0)
-        scope.setLabel(strings.t("Dark theme", "深色主题"), forSegment: 1)
+        scope.setLabel(strings.t("Light", "浅色"), forSegment: 0)
+        scope.setLabel(strings.t("Dark", "深色"), forSegment: 1)
         scope.selectedSegment = opensLight ? 0 : 1
-        scope.setAccessibilityLabel(strings.terminalThemeSection)
+        let target = NSTextField(labelWithString: strings.t("Apply to", "应用到"))
+        target.font = .systemFont(ofSize: 13, weight: .medium)
+        scope.setAccessibilityLabel(target.stringValue)
+        scope.setAccessibilityIdentifier("settings.theme.scope")
         scope.target = self
         scope.action = #selector(changeScope)
         search.placeholderString = strings.t("Find a theme", "搜索主题")
@@ -184,7 +211,7 @@ final class NativeThemeGallery: NSViewController, NSCollectionViewDataSource, NS
         search.setAccessibilityLabel(search.placeholderString)
         search.delegate = self
         search.sendsSearchStringImmediately = true
-        let header = NSStackView(views: [scope, NSView(), search])
+        let header = NSStackView(views: [target, scope, NSView(), search])
         collection.collectionViewLayout = NSCollectionViewCompositionalLayout { _, environment in
             let gap: CGFloat = 8
             let width = environment.container.effectiveContentSize.width
@@ -212,12 +239,13 @@ final class NativeThemeGallery: NSViewController, NSCollectionViewDataSource, NS
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
-        apply.title = strings.t("Use theme", "使用此主题")
         apply.setAccessibilityIdentifier("settings.theme.apply")
         apply.invoke = { [weak self] in self?.applyPreview() }
+        caption.setAccessibilityIdentifier("settings.theme.caption")
         caption.font = .systemFont(ofSize: 12)
         caption.lineBreakMode = .byTruncatingMiddle
         reset.title = strings.t("Use Default", "恢复默认")
+        reset.setAccessibilityIdentifier("settings.theme.reset")
         reset.invoke = { [weak self] in
             guard let self else { return }
             if self.scope.selectedSegment == 0 { self.settings.lightThemeOverride = nil } else { self.settings.darkThemeOverride = nil }
@@ -236,10 +264,11 @@ final class NativeThemeGallery: NSViewController, NSCollectionViewDataSource, NS
         empty.alignment = .centerX
         empty.spacing = 12
         empty.addArrangedSubview(NSTextField(labelWithString: strings.t("No matching themes", "没有找到匹配的主题")))
-        empty.addArrangedSubview(SettingsActionButton(strings.clearSettingsSearch) { [weak self] in
-            self?.search.stringValue = ""
-            self?.filterThemes()
-        })
+        let clear = SettingsActionButton(strings.clearSettingsSearch) { [weak self] in
+            self?.clearSearch()
+        }
+        clear.setAccessibilityIdentifier("settings.theme.clear")
+        empty.addArrangedSubview(clear)
         empty.isHidden = true
         empty.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(empty)
@@ -277,12 +306,27 @@ final class NativeThemeGallery: NSViewController, NSCollectionViewDataSource, NS
         guard (search.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
         filterThemes()
     }
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard control === search, !textView.hasMarkedText(), command == #selector(NSResponder.cancelOperation(_:)),
+              !search.stringValue.isEmpty else { return false }
+        clearSearch()
+        return true
+    }
+
+    private func clearSearch() {
+        search.stringValue = ""
+        filterThemes()
+        view.window?.makeFirstResponder(search)
+    }
+
     private func filterThemes() {
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         filtered = names.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
         collection.reloadData()
         empty.isHidden = !filtered.isEmpty
-        selectTheme(query.isEmpty ? currentTheme : filtered.first)
+        let exact = filtered.first { $0.localizedCaseInsensitiveCompare(query) == .orderedSame }
+        let matchingPreview = previewedTheme.flatMap { filtered.contains($0) ? $0 : nil }
+        selectTheme(query.isEmpty ? currentTheme : exact ?? matchingPreview ?? filtered.first)
     }
     private var currentTheme: String? {
         scope.selectedSegment == 0 ? settings.lightThemeOverride : settings.darkThemeOverride
@@ -324,17 +368,32 @@ final class NativeThemeGallery: NSViewController, NSCollectionViewDataSource, NS
     }
     private func refreshPreview() {
         let current = currentTheme
+        let light = scope.selectedSegment == 0
+        apply.title = light ? strings.t("Use in Light Mode", "用于浅色外观") : strings.t("Use in Dark Mode", "用于深色外观")
+        reset.toolTip = light ? strings.t("Reset the light appearance only", "仅恢复浅色外观的默认主题")
+                              : strings.t("Reset the dark appearance only", "仅恢复深色外观的默认主题")
         reset.isEnabled = current != nil
-        preview.sample = (previewedTheme ?? current).flatMap(sample) ??
+        let selection = previewedTheme ?? current
+        let selectedSample = selection.flatMap(sample)
+        let available = selection == nil || selectedSample != nil
+        preview.sample = selectedSample ??
             SettingsThemeSample(config: (NSApp.delegate as? AppDelegate)?.ghostty.inheritedConfig.config)
         preview.font = settings.fontFamilyOverride.flatMap { NSFont(name: $0, size: settings.fontSizeOverride ?? 13) } ??
             .monospacedSystemFont(ofSize: settings.fontSizeOverride ?? 13, weight: .regular)
         preview.opacity = settings.backgroundOpacityOverride ?? 1
         preview.cursorStyle = settings.cursorStyleOverride ?? .block
-        let name = previewedTheme ?? current ?? strings.t("Terminal default", "终端默认")
-        caption.stringValue = name + (previewedTheme == nil || previewedTheme == current
-            ? strings.t(" · Current", " · 当前使用") : strings.t(" · Preview", " · 预览中"))
-        apply.isEnabled = previewedTheme != nil && previewedTheme != current && previewedTheme.flatMap(sample) != nil
+        let name = selection ?? strings.t("Terminal default", "终端默认")
+        if !available {
+            caption.stringValue = name + strings.t(" · Preview unavailable", " · 无法预览")
+        } else if previewedTheme == nil || previewedTheme == current {
+            caption.stringValue = name + strings.t(" · Current", " · 当前使用")
+        } else {
+            caption.stringValue = name + strings.t(" · Preview", " · 预览中")
+        }
+        caption.toolTip = caption.stringValue
+        preview.toolTip = available ? strings.t("Sample scaled to fit the preview", "示例会根据预览区域缩放")
+                                    : strings.t("Showing the terminal default", "当前展示终端默认主题")
+        apply.isEnabled = previewedTheme != nil && previewedTheme != current && available
         // A pending preview is the page's one primary action.
         apply.bezelColor = apply.isEnabled ? .controlAccentColor : nil
     }

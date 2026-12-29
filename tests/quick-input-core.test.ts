@@ -195,11 +195,9 @@ describe("Per-pane drafts, validation, send & Global Pin", () => {
     ctrl.dispose();
   });
 
-  test("sendNow validates payloads and honors single-line vs multiline preEnterDelayMs", async () => {
+  test("sendNow validates payloads and passes the entire message in one submission", async () => {
     const host = createMockQuickInputHost({ initialPanes: [createMockPane({ paneId: 1 })] });
     const ctrl = createQuickInputController(host, {
-      preEnterDelayMs: 200,
-      multilinePreEnterDelayMs: 250,
       maxPayloadBytes: 32,
     });
     await ctrl.enable();
@@ -230,17 +228,17 @@ describe("Per-pane drafts, validation, send & Global Pin", () => {
     expect(singleRes.ok).toBe(true);
     expect(ctrl.draftText()).toBe("");
     expect(ctrl.visible()).toBe(false);
-    expect(host.deliveries[0].options.preEnterDelayMs).toBe(200);
-    expect(host.deliveries[0].options.useBracketedPaste).toBe(true);
-    expect(host.deliveries[0].options.appendReturn).toBe(true);
+    expect(host.deliveries[0].text).toBe("git status");
+    expect(host.deliveries[0].options.source).toBe("manual");
     expect(host.focusRestores).toEqual([1]);
 
-    // Multiline send uses multilinePreEnterDelayMs.
+    // Newlines are part of one request, never a series of raw Returns.
     ctrl.open();
     ctrl.setDraftText("line 1\nline 2");
     const multiRes = await ctrl.sendNow();
     expect(multiRes.ok).toBe(true);
-    expect(host.deliveries[1].options.preEnterDelayMs).toBe(250);
+    expect(host.deliveries).toHaveLength(2);
+    expect(host.deliveries[1].text).toBe("line 1\nline 2");
 
     ctrl.dispose();
   });
@@ -445,7 +443,7 @@ describe("FIFO Queue operations", () => {
       deliverHandler: () =>
         new Promise((resolve) => {
           resolveDelivery = () =>
-            resolve({ ok: true, deliveredAt: host.now!(), bracketed: true });
+            resolve({ ok: true, deliveredAt: host.now!() });
         }),
     });
     const ctrl = createQuickInputController(host);

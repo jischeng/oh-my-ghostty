@@ -161,8 +161,6 @@ function normalizeConfig(
     maxHistoryTotalBytes: Math.max(1024, Math.round(merged.maxHistoryTotalBytes)),
     maxPayloadBytes: Math.max(1, Math.round(merged.maxPayloadBytes)),
     autoDeliverySettleMs: Math.max(0, Math.round(merged.autoDeliverySettleMs)),
-    preEnterDelayMs: Math.max(0, Math.round(merged.preEnterDelayMs)),
-    multilinePreEnterDelayMs: Math.max(0, Math.round(merged.multilinePreEnterDelayMs)),
     persistenceDebounceMs: Math.max(0, Math.round(merged.persistenceDebounceMs)),
   });
 }
@@ -211,11 +209,11 @@ export function createQuickInputController(
   const visibleSig = signal<boolean>(false);
   const pinnedSig = signal<boolean>(false);
   const focusedSig = signal<boolean>(false);
+  const composing = signal(false);
   const heightModeSig = signal<QuickInputHeightMode>("auto");
   const manualHeightSig = signal<number>(configSig().defaultManualHeight);
 
   const paneVersionSig = signal<number>(0);
-  const explicitTargetPaneIdSig = signal<number | null>(null);
 
   const draftsSig = signal<Readonly<Record<TargetKey, DraftRecord>>>({});
   const queuesSig = signal<Readonly<Record<TargetKey, readonly QueueItem[]>>>({});
@@ -273,11 +271,6 @@ export function createQuickInputController(
 
   const activePane = computed<PaneSnapshot | null>(() => {
     paneVersionSig();
-    const explicitId = explicitTargetPaneIdSig();
-    if (explicitId !== null) {
-      const explicitPane = host.getPane(explicitId);
-      if (explicitPane) return explicitPane;
-    }
     return host.getFocusedPane();
   });
 
@@ -480,8 +473,9 @@ export function createQuickInputController(
 
   function schedulePersist(): void {
     if (disposed) return;
+    const token = lifecycleToken;
     persistence.scheduleSave(buildPersistSnapshot, () => untracked(() => configSig()), (outcome) => {
-      if (disposed) return;
+      if (disposed || lifecycleToken !== token) return;
       if (outcome.error) {
         storageErrorSig.set(outcome.error);
         emitNotice("storage-error", "error", outcome.error);
@@ -671,9 +665,6 @@ export function createQuickInputController(
           agentGate.resetPane(oldPaneId);
           deferredPasswordEvents.delete(oldPaneId);
           wasPasswordLockedByPane.delete(oldPaneId);
-          if (untracked(() => explicitTargetPaneIdSig()) === oldPaneId) {
-            explicitTargetPaneIdSig.set(null);
-          }
           if (untracked(() => editingTargetKeySig()) === oldKey) {
             editingQueueItemIdSig.set(null);
             editingTargetKeySig.set(null);
@@ -772,7 +763,6 @@ export function createQuickInputController(
           deferredPasswordEvents.delete(prevFocused.paneId);
         }
         noticeSig.set(null);
-        explicitTargetPaneIdSig.set(null);
         // Cancel any in-progress queued-item edit without corrupting either pane's draft.
         if (untracked(() => editingQueueItemIdSig()) !== null) {
           editingQueueItemIdSig.set(null);
@@ -781,6 +771,8 @@ export function createQuickInputController(
         }
         queueExpandedSig.set(false);
         historyOpenSig.set(false);
+        historyQuerySig.set("");
+        historyCursorSig.set(0);
         resetArrowNav();
 
         const prevTab = prevFocused?.tabId ?? null;
@@ -804,11 +796,9 @@ export function createQuickInputController(
     });
 
     if (reconnectNoticeNeeded) {
-      emitNotice(
-        "reconnect-requires-confirmation",
-        "warning",
-        "Terminal reconnected; confirm queued messages before delivery.",
-      );
+      if (untracked(guardState).needsConfirmation) {
+        emitNotice("reconnect-requires-confirmation", "warning", guardReasonMessage("generation-mismatch"));
+      }
       schedulePersist();
     }
 
@@ -866,15 +856,8 @@ export function createQuickInputController(
         sensitiveQueueItemIds.has(head.id) || isSensitiveContent(head.text)) return;
 
     // Stale/wrong agent guard against both the live pane session and the queued item's bound agent.
-    if (pane.agentSession) {
-      if (
-        pane.agentSession.agentId !== event.agentId ||
-        pane.agentSession.agentEpoch !== event.agentEpoch
-      ) {
-        return;
-      }
-    }
-    if (head.boundAgentId !== null && event.agentId !== head.boundAgentId) return;
+    if (pane.agentSession.agentId !== event.agentId || pane.agentSession.agentEpoch !== event.agentEpoch ||
+        event.agentId !== head.boundAgentId) return;
     if (head.boundAgentEpoch !== null && event.agentEpoch !== head.boundAgentEpoch) return;
 
     const passwordLocked = isPanePasswordLocked(pane, host);
@@ -940,14 +923,8 @@ export function createQuickInputController(
     const liveHead = untracked(() => queuesSig())[targetKey]?.[0];
     if (!livePane?.agentSession || !liveHead || host.getFocusedPane()?.paneId !== event.paneId) return;
     if (liveHead.id !== expectedItemId || liveHead.text !== expectedItemText) return;
-    if (livePane.agentSession) {
-      if (
-        livePane.agentSession.agentId !== event.agentId ||
-        livePane.agentSession.agentEpoch !== event.agentEpoch
-      ) {
-        return;
-      }
-    }
+    if (livePane.agentSession.agentId !== event.agentId ||
+        livePane.agentSession.agentEpoch !== event.agentEpoch) return;
     if (liveHead.boundAgentId !== null && event.agentId !== liveHead.boundAgentId) return;
     if (liveHead.boundAgentEpoch !== null && event.agentEpoch !== liveHead.boundAgentEpoch) return;
 
@@ -1006,14 +983,8 @@ export function createQuickInputController(
     if (!finalPane?.agentSession || !finalHead || host.getFocusedPane()?.paneId !== event.paneId ||
         finalPane.privateInput || sensitiveQueueItemIds.has(finalHead.id)) return;
     if (finalHead.id !== expectedItemId || finalHead.text !== expectedItemText) return;
-    if (finalPane.agentSession) {
-      if (
-        finalPane.agentSession.agentId !== event.agentId ||
-        finalPane.agentSession.agentEpoch !== event.agentEpoch
-      ) {
-        return;
-      }
-    }
+    if (finalPane.agentSession.agentId !== event.agentId ||
+        finalPane.agentSession.agentEpoch !== event.agentEpoch) return;
 
     const finalCheck = verifyQueueItemDelivery({
       enabled: untracked(() => enabledSig()),
@@ -1070,11 +1041,7 @@ export function createQuickInputController(
     }
 
     const previousStatus = item.status;
-    const isMultiline = item.text.includes("\n");
     const options: DeliveryOptions = {
-      useBracketedPaste: true,
-      appendReturn: true,
-      preEnterDelayMs: isMultiline ? cfg.multilinePreEnterDelayMs : cfg.preEnterDelayMs,
       source,
       queueItemId: item.id,
     };
@@ -1391,13 +1358,13 @@ export function createQuickInputController(
       enabledSig.set(false);
       visibleSig.set(false);
       focusedSig.set(false);
+      composing.set(false);
       queueExpandedSig.set(false);
       historyOpenSig.set(false);
       dispatchingTargetKeySig.set(null);
       editingQueueItemIdSig.set(null);
       editingTargetKeySig.set(null);
       editingDraftSig.set("");
-      explicitTargetPaneIdSig.set(null);
       resetArrowNav();
     });
 
@@ -1423,11 +1390,7 @@ export function createQuickInputController(
 
   function open(opts?: QuickInputOpenOptions): void {
     if (!untracked(() => enabledSig()) || disposed) return;
-    if (opts?.paneId !== undefined) {
-      if (host.getPane(opts.paneId)) {
-        explicitTargetPaneIdSig.set(opts.paneId);
-      }
-    }
+    if (opts?.paneId !== undefined && opts.paneId !== host.getFocusedPane()?.paneId) return;
     paneVersionSig.update((v) => v + 1);
     visibleSig.set(true);
     if (opts?.focus !== false) {
@@ -1465,7 +1428,6 @@ export function createQuickInputController(
       queueExpandedSig.set(false);
       resetArrowNav();
       visibleSig.set(false);
-      explicitTargetPaneIdSig.set(null);
     });
 
     setFocusedInternal(false);
@@ -1511,6 +1473,12 @@ export function createQuickInputController(
     if (!untracked(() => enabledSig()) || disposed) return;
 
     if (untracked(() => editingQueueItemIdSig()) !== null) {
+      const editing = untracked(editingQueueItemIdSig)!;
+      const pane = untracked(activePane);
+      if (pane?.privateInput || isPanePasswordLocked(pane, host)) {
+        sensitiveHistoryIds.add(editing);
+        sensitiveQueueItemIds.add(editing);
+      }
       batch(() => {
         editingDraftSig.set(text);
         historyOpenSig.set(false);
@@ -1522,6 +1490,7 @@ export function createQuickInputController(
     const key = untracked(() => activeTargetKey());
     if (!pane || !key) return;
 
+    noticeSig.set(null);
     const locked = isPanePasswordLocked(pane, host);
     if ((locked || pane.privateInput) && text.length > 0) {
       sensitiveTargetKeys.add(key);
@@ -1570,6 +1539,7 @@ export function createQuickInputController(
   // -------------------------------------------------------------------------
 
   async function sendNow(): Promise<DeliveryResult> {
+    if (untracked(composing)) return { ok: false, reason: "aborted", message: "Finish composing text first." };
     if (!untracked(() => enabledSig()) || disposed) {
       return { ok: false, reason: "disabled", message: guardReasonMessage("disabled") };
     }
@@ -1627,11 +1597,7 @@ export function createQuickInputController(
       serverGeneration: pane.serverGeneration,
       contextGeneration: pane.contextGeneration,
     };
-    const isMultiline = text.includes("\n");
     const options: DeliveryOptions = {
-      useBracketedPaste: true,
-      appendReturn: true,
-      preEnterDelayMs: isMultiline ? cfg.multilinePreEnterDelayMs : cfg.preEnterDelayMs,
       source: "manual",
     };
 
@@ -1680,7 +1646,7 @@ export function createQuickInputController(
       return result;
     }
 
-    const wasPasswordTaintedDraft = sensitiveTargetKeys.has(targetKey);
+    const wasPasswordTaintedDraft = sensitiveTargetKeys.has(targetKey) || pane.privateInput;
     const sensitive =
       wasPasswordTaintedDraft || (cfg.sensitivePersistenceFilter && isSensitiveContent(text));
 
@@ -1736,6 +1702,7 @@ export function createQuickInputController(
   }
 
   function enqueue(): QueueItem | null {
+    if (untracked(composing)) return null;
     if (!untracked(() => enabledSig()) || disposed) return null;
     if (untracked(() => editingQueueItemIdSig()) !== null) return null;
 
@@ -1878,12 +1845,8 @@ export function createQuickInputController(
       return false;
     }
 
+    if (untracked(activeTargetKey) !== found.targetKey) return false;
     batch(() => {
-      if (untracked(() => activeTargetKey()) !== found.targetKey) {
-        if (host.getPane(found.item.boundTarget.paneId)) {
-          explicitTargetPaneIdSig.set(found.item.boundTarget.paneId);
-        }
-      }
       editingQueueItemIdSig.set(id);
       editingTargetKeySig.set(found.targetKey);
       editingDraftSig.set(found.item.text);
@@ -2130,11 +2093,10 @@ export function createQuickInputController(
     if (!items || items.length === 0) return;
 
     // Locate the matching live Ready pane for this targetKey.
-    const candidatePane =
-      host.listPanes().find((p) => paneKey(p) === key) ?? null;
+    const candidatePane = host.getFocusedPane();
 
     if (
-      !candidatePane || host.getFocusedPane()?.paneId !== candidatePane.paneId ||
+      !candidatePane || paneKey(candidatePane) !== key ||
       isPanePasswordLocked(candidatePane, host) ||
       items.some(it => it.boundTarget.paneId !== candidatePane.paneId || !samePaneLocation(it.boundTarget.location, candidatePane.location)) ||
       candidatePane.exited !== null ||
@@ -2559,7 +2521,7 @@ export function createQuickInputController(
     const cfg = untracked(() => configSig());
     const toggleKeys = shortcutToPlatformKeys(cfg.toggleShortcut);
     const historyKeys = shortcutToPlatformKeys(cfg.historyShortcut);
-    const enqueueKeys = shortcutToPlatformKeys(cfg.enqueueShortcut);
+    const canSubmit = () => enabledSig() && visibleSig() && focusedSig() && !historyOpenSig() && !composing() && draftText().trim() !== "";
 
     return [
       {
@@ -2597,11 +2559,9 @@ export function createQuickInputController(
         id: "quickInput.enqueue",
         title: "Queue Quick Input Message",
         group: "Pane",
-        mac: enqueueKeys.mac,
-        other: enqueueKeys.other,
         palette: true,
         keywords: "quick input queue fifo agent",
-        enabled: () => enabledSig() && visibleSig() && guardState().canEnqueue,
+        enabled: () => canSubmit() && guardState().canEnqueue,
         run: () => {
           enqueue();
         },
@@ -2611,7 +2571,7 @@ export function createQuickInputController(
         title: "Send Quick Input Message",
         group: "Pane",
         palette: false,
-        enabled: () => enabledSig() && visibleSig() && guardState().canSendManual,
+        enabled: () => canSubmit() && guardState().canSendManual,
         run: () => {
           void sendNow();
         },
@@ -2622,7 +2582,7 @@ export function createQuickInputController(
         group: "Pane",
         palette: true,
         keywords: "quick input queue pause stop auto delivery",
-        enabled: () => enabledSig() && activeQueue().length > 0,
+        enabled: () => enabledSig() && autoDeliveryEnabled() && !!activeQueue()[0]?.boundAgentId && activeQueue()[0].status === "queued",
         run: () => pauseQueue(),
       },
       {
@@ -2631,7 +2591,7 @@ export function createQuickInputController(
         group: "Pane",
         palette: true,
         keywords: "quick input queue resume auto delivery",
-        enabled: () => enabledSig() && activeQueue().length > 0,
+        enabled: () => enabledSig() && autoDeliveryEnabled() && activeQueue().some(it => it.status === "paused" && !it.requiresConfirmation),
         run: () => resumeQueue(),
       },
       {
@@ -2640,7 +2600,7 @@ export function createQuickInputController(
         group: "Pane",
         palette: true,
         keywords: "quick input queue confirm restored reconnect",
-        enabled: () => enabledSig() && guardState().needsConfirmation,
+        enabled: () => enabledSig() && guardState().needsConfirmation && guardState().canSendManual,
         run: () => confirmRestoredQueue(),
       },
     ];
@@ -2651,6 +2611,8 @@ export function createQuickInputController(
     visible: visibleSig,
     pinned: pinnedSig,
     focused: focusedSig,
+    composing,
+    setComposing: active => composing.set(active),
     heightMode: heightModeSig,
     manualHeight: manualHeightSig,
     activePane,

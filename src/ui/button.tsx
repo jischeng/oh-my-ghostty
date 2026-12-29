@@ -126,6 +126,8 @@ export function IconButton(props: {
   label: string;
   onPress?: () => void;
   variant?: IconButtonVariant;
+  /** A pointer-only control can preserve the current text insertion point. */
+  focusable?: boolean;
   pressed?: boolean;
   disabled?: boolean;
   /** A dim glyph that brightens when active (Find's arrows). */
@@ -144,6 +146,7 @@ export function IconButton(props: {
       tooltip={props.disabled ? undefined : props.label}
       disabled={props.disabled}
       selected={props.pressed}
+      focusable={props.focusable}
       onPress={props.onPress}
       class={liveFills(`items-center justify-center ${v().box} ${props.disabled ? "" : v().live} ${props.pressed ? "bg-toolbar-pressed" : ""}`)}
       style={colorTransition()}

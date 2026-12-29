@@ -168,8 +168,6 @@ function QuickInputHarnessApp() {
   };
 
   const controller = createQuickInputController(bridgedHost, {
-    preEnterDelayMs: 0,
-    multilinePreEnterDelayMs: 0,
     autoDeliverySettleMs: 10,
     persistenceDebounceMs: 20,
   });

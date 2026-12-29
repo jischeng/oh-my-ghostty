@@ -49,19 +49,19 @@ function formatTargetLabel(pane: PaneSnapshot | null, maxChars: number): {
   if (typeof pane.location === "object") {
     return {
       icon: "globe",
-      text: middleTruncate(pane.location.Ssh.host, maxChars),
+      text: middleTruncate(pane.location.Ssh.host, maxChars) + " · #" + pane.paneId,
     };
   }
   if (pane.location === "Unknown") {
     return {
       icon: "warning",
-      text: middleTruncate(pane.title || pane.program || "Unknown pane", maxChars),
+      text: "Unverified · #" + pane.paneId,
     };
   }
-  const label = pane.name || pane.title || pane.program || `Pane ${pane.paneId}`;
+  const label = pane.name || pane.program || "Local";
   return {
     icon: "terminal",
-    text: middleTruncate(label, maxChars),
+    text: middleTruncate(label, maxChars) + " · #" + pane.paneId,
   };
 }
 
@@ -71,7 +71,6 @@ function guardDisplay(guard: DeliveryGuardState): {
   bgClass: string;
   textClass: string;
   message: string;
-  showConfirm: boolean;
 } | null {
   if (guard.isPasswordLocked) {
     return {
@@ -80,7 +79,6 @@ function guardDisplay(guard: DeliveryGuardState): {
       bgClass: "bg-destructive-bg",
       textClass: "text-destructive",
       message: "Password input active in terminal — sending paused",
-      showConfirm: false,
     };
   }
   if (guard.isDisconnected) {
@@ -90,7 +88,6 @@ function guardDisplay(guard: DeliveryGuardState): {
       bgClass: "bg-panel-field-alt",
       textClass: "text-status-blocked",
       message: disconnectMessage(guard.primaryReason),
-      showConfirm: false,
     };
   }
   if (guard.needsConfirmation) {
@@ -99,8 +96,7 @@ function guardDisplay(guard: DeliveryGuardState): {
       tone: "link",
       bgClass: "bg-button-tinted",
       textClass: "text-link",
-      message: "Restored or reconnected queue requires confirmation",
-      showConfirm: true,
+      message: "Check the target before confirming the queue.",
     };
   }
   const reason = guard.primaryReason;
@@ -120,7 +116,6 @@ function guardDisplay(guard: DeliveryGuardState): {
     bgClass: "bg-panel-field-alt",
     textClass: "text-status-blocked",
     message: genericGuardMessage(reason),
-    showConfirm: false,
   };
 }
 
@@ -129,7 +124,7 @@ function disconnectMessage(reason: GuardReason | null): string {
     case "pane-connecting":
       return "Pane is connecting — delivery paused";
     case "pane-reconnecting":
-      return "Pane is reconnecting — offline input will not be replayed";
+      return "Pane is reconnecting. Sending is paused.";
     case "pane-attention":
       return "Remote pane needs authentication";
     case "pane-session-gone":
@@ -190,7 +185,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
   let dragState: { startY: number; startHeight: number; moved: boolean } | null = null;
   let lastHandleTapAt = 0;
 
-  const composing = signal(false);
+  const composing = props.controller.composing;
   const imeDraft = signal("");
   const contentHeight = signal(LINE_HEIGHT_ESTIMATE);
   const selection = signal<SelectionRange>({ start: 0, end: 0 });
@@ -200,6 +195,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
 
   cleanup(() => {
     mounted = false;
+    props.controller.setComposing(false);
     if (suppressCaretTimer != null) clearTimeout(suppressCaretTimer);
   });
 
@@ -240,7 +236,12 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
 
   const isEditing = computed(() => props.controller.editingQueueItemId() != null);
   const guardBanner = computed(() => guardDisplay(props.controller.guardState()));
-  const activeNotice = computed(() => (guardBanner() ? null : props.controller.notice()));
+  const activeNotice = computed(() => {
+    const notice = props.controller.notice();
+    // The empty field and queue count already acknowledge these actions.
+    if (guardBanner() || notice?.code === "sent" || notice?.code === "queued") return null;
+    return notice;
+  });
 
   const layoutMode = computed<"regular" | "compact" | "narrow">(() => {
     const w = props.containerWidth ?? 720;
@@ -286,7 +287,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
   const commitIme = () => {
     if (untracked(composing)) {
       inputRef?.commitComposition();
-      composing.set(false);
+      props.controller.setComposing(false);
     }
   };
 
@@ -565,15 +566,6 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
             <Text class={`flex-1 min-w-0 line-clamp-1 text-[11px] font-medium ${banner().textClass}`}>
               {banner().message}
             </Text>
-            {banner().showConfirm ? (
-              <Button
-                testID="quick-input-guard-confirm"
-                variant="tinted"
-                size="sm"
-                label="Confirm"
-                onPress={() => props.controller.confirmRestoredQueue()}
-              />
-            ) : null}
           </View>
         )}
       </If>
@@ -647,7 +639,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
             if (e.composing && !untracked(composing)) {
               imeDraft.set(untracked(props.controller.draftText));
             }
-            composing.set(e.composing);
+            props.controller.setComposing(e.composing);
           }}
           onContentSizeChange={(e) => {
             if (Number.isFinite(e.size.height) && e.size.height > 0) {
@@ -695,7 +687,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
                 }
               />
             )}
-            {layoutMode() !== "narrow" ? (
+            {layoutMode() !== "narrow" || (props.containerWidth ?? 0) >= 268 ? (
               <Text class="line-clamp-1 min-w-0 shrink text-[11px] text-fg-secondary">
                 {targetMeta().text}
               </Text>

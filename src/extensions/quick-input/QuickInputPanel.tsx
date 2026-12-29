@@ -12,6 +12,7 @@ import type { QuickInputPanelProps } from "./types";
 
 export function QuickInputPanel(props: QuickInputPanelProps) {
   const containerWidth = signal(windowSize().width);
+  const panelHeight = signal(0);
 
   // Register module-level toggle and history shortcuts ONLY while enabled.
   // Disabling or unmounting tears down all bindings immediately.
@@ -73,24 +74,10 @@ export function QuickInputPanel(props: QuickInputPanelProps) {
         onLayout={(e) => {
           if (e.bounds.size.width > 0) {
             containerWidth.set(e.bounds.size.width);
+            panelHeight.set(e.bounds.size.height);
           }
         }}
       >
-        {/* Float history over the panes so search never resizes a live PTY. */}
-        <View class="absolute left-0 right-0" style={{ bottom: "100%" }}>
-        <QuickInputHistory
-          controller={props.controller}
-          open={props.controller.historyOpen()}
-          query={props.controller.historyQuery()}
-          results={props.controller.historyResults()}
-          cursor={props.controller.historyCursor()}
-          insertionMode={props.controller.historyInsertionMode()}
-          scope={props.controller.historyScope()}
-          shareByDirectory={props.controller.historyShareByDirectory()}
-          storageError={props.controller.storageError()}
-        />
-
-        </View>
         <View
           testID="quick-input-surface"
           class={surfaceClass()}
@@ -116,6 +103,20 @@ export function QuickInputPanel(props: QuickInputPanelProps) {
               />
             )}
           </Each>
+        </View>
+        {/* Float history over the panes so search never resizes a live PTY. */}
+        <View class="absolute left-0 right-0" style={{ bottom: windowSize().height - panelHeight() < 360 ? 0 : "100%" }}>
+          <QuickInputHistory
+            controller={props.controller}
+            open={props.controller.historyOpen()}
+            query={props.controller.historyQuery()}
+            results={props.controller.historyResults()}
+            cursor={props.controller.historyCursor()}
+            insertionMode={props.controller.historyInsertionMode()}
+            scope={props.controller.historyScope()}
+            shareByDirectory={props.controller.historyShareByDirectory()}
+            storageError={props.controller.storageError()}
+          />
         </View>
       </View>
     </If>

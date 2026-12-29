@@ -837,7 +837,7 @@ describe("Async race protection & interactive Nex host adapter", () => {
           finishSend = (ok) =>
             resolve(
               ok
-                ? { ok: true, deliveredAt: host.now!(), bracketed: true }
+                ? { ok: true, deliveredAt: host.now!() }
                 : { ok: false, reason: "transport-error", message: "socket broken" },
             );
         }),
@@ -1005,7 +1005,7 @@ describe("Async race protection & interactive Nex host adapter", () => {
     const target = { paneId: 2, targetKey: "ssh:test:uuid", location: model.panes[1].context.location,
       serverGeneration: 4, contextGeneration: "ssh:9" };
     const send = (text: string) => host.deliverText(target, text, {
-      appendReturn: true, useBracketedPaste: true, preEnterDelayMs: 0, source: "manual",
+      source: "manual",
     });
     expect((await send("background")).ok).toBe(false);
     focus = 2;
@@ -1020,7 +1020,7 @@ describe("Async race protection & interactive Nex host adapter", () => {
     let finish!: () => void;
     const host = createMockQuickInputHost({
       initialPanes: [createMockPane({ agentSession: { agentId: "a", agentEpoch: 1, phase: "working", updatedAt: 1 } })],
-      deliverHandler: () => new Promise(resolve => { finish = () => resolve({ ok: true, bracketed: true, deliveredAt: 1 }); }),
+      deliverHandler: () => new Promise(resolve => { finish = () => resolve({ ok: true, deliveredAt: 1 }); }),
     });
     const ctrl = createQuickInputController(host);
     await ctrl.enable();

@@ -1,6 +1,6 @@
 import { cleanup, computed, signal, Text, View, type JSX } from "nsh";
-import { builtins, enabled, panels, selectedPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
-import { quickInput } from "../extensions/quick-input/integration";
+import { bottomPanels, builtins, enabled, panels, selectedPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
+import { bottomPanelFocused, editorOpen } from "../state/ui";
 import { IconButton, Segmented } from "../ui";
 import { EditorHost } from "../extensions/editor";
 import { settings, setSetting } from "../state/settings";
@@ -12,13 +12,15 @@ export function ExtensionButtons(props: { hint: (id: string) => string }) {
   const preferred = computed(() => selectedPanel() ?? panels()[0]);
   return (
     <>
-      {settings().quickInputEnabled ? (
-        <IconButton variant="toolbar" icon="keyboard" testID="quick-input-toggle" label={props.hint("quickInput.toggle")}
-          pressed={quickInput.visible()} onPress={() => quickInput.toggle()} />
-      ) : null}
+      {bottomPanels.map(ext => (
+        <If when={enabled(ext)}>
+          <IconButton variant="toolbar" icon={ext.bottom!.icon} testID={`${ext.id}-toggle`} label={props.hint(ext.bottom!.command)}
+            disabled={editorOpen()} pressed={ext.bottom!.visible()} onPress={ext.bottom!.toggle} />
+        </If>
+      ))}
       <If when={preferred()}>
         {ext => (
-          <IconButton variant="toolbar" icon={ext().inspector!.icon} testID={`${ext().id}-toggle`}
+          <IconButton variant="toolbar" focusable={!bottomPanelFocused()} icon={ext().inspector!.icon} testID={`${ext().id}-toggle`}
             label={props.hint(ext().inspector!.command)} pressed={!!visiblePanel()} onPress={() => toggleInspector(ext().id)} />
         )}
       </If>
@@ -37,19 +39,20 @@ function InspectorHeader() {
         <Text class="text-[13px] font-semibold text-foreground">{selectedPanel()?.inspector?.label}</Text>
       )}
       <View class="flex-1" />
-      <IconButton testID={`${settings().inspectorTab}-close`} icon="close" label="Close Inspector"
+      <IconButton testID={`${settings().inspectorTab}-close`} focusable={!bottomPanelFocused()} icon="close" label="Close Inspector"
         onPress={() => setInspectorVisible(false)} />
     </View>
   );
 }
 
 function BottomPanel(props: { ext: BuiltIn }) {
-  return props.ext.bottom!();
+  return props.ext.bottom!.render();
 }
 
 /** The host owns layout and focus. Only mount a provider while visible. */
 export function InspectorHost(props: { children?: JSX.Element }) {
   const room = signal(0);
+  const bottomHeight = signal(0);
   // Leave space for the terminal and its title bar. Overlay in narrow windows.
   const overlay = computed(() => room() < 600);
   const maxWidth = () => Math.max(0, room() - (overlay() ? 0 : 320));
@@ -65,13 +68,17 @@ export function InspectorHost(props: { children?: JSX.Element }) {
     >
       <View class="flex-1" testID="inspector-content">
         {props.children}
-        {builtins.filter(ext => ext.bottom).map(ext => enabled(ext) ? <BottomPanel ext={ext} /> : null)}
+        <View onLayout={e => bottomHeight.set(e.bounds.size.height)}>
+          {bottomPanels.map(ext => (
+            <If when={enabled(ext)}><BottomPanel ext={ext} /></If>
+          ))}
+        </View>
       </View>
       {visiblePanel() ? (
         <View
           testID="inspector"
-          class={`overflow-hidden bg-chrome border-l border-pane-border ${overlay() ? "absolute right-0 top-0 bottom-0" : ""}`}
-          style={{ width: width() }}
+          class={`overflow-hidden bg-chrome border-l border-pane-border ${overlay() ? "absolute right-0 top-0" : ""}`}
+          style={{ width: width(), bottom: overlay() ? bottomHeight() : undefined }}
         >
           <InspectorHeader />
           {builtins.filter(ext => ext.inspector).map(ext => (
@@ -79,6 +86,7 @@ export function InspectorHost(props: { children?: JSX.Element }) {
           ))}
           <View
             testID="inspector-resize"
+            focusable={false}
             class="absolute top-0 bottom-0 left-0 w-[5px] hover:bg-primary"
             style={{ cursor: "col-resize" }}
             onPressDown={(e) => beginInspectorResize(e.pagePosition.x, width(), maxWidth())}

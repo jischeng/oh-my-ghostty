@@ -135,10 +135,6 @@ export interface QuickInputConfig {
   readonly autoDeliveryEnabled: boolean;
   /** Settle delay (ms) after agent completion before verifying foreground & sending head item. */
   readonly autoDeliverySettleMs: number;
-  /** Settle delay (ms) between single-line text paste and Enter submission. */
-  readonly preEnterDelayMs: number;
-  /** Settle delay (ms) between multiline text paste and Enter submission. */
-  readonly multilinePreEnterDelayMs: number;
   /** Debounce interval (ms) for persisting drafts/queues/preferences to Storage. */
   readonly persistenceDebounceMs: number;
   /** Suppresses persisting drafts/history that match password/secret heuristics or password mode. */
@@ -173,8 +169,6 @@ export const DEFAULT_QUICK_INPUT_CONFIG: Readonly<QuickInputConfig> = Object.fre
   openOnAgentComplete: false,
   autoDeliveryEnabled: true,
   autoDeliverySettleMs: 350,
-  preEnterDelayMs: 200,
-  multilinePreEnterDelayMs: 250,
   persistenceDebounceMs: 500,
   sensitivePersistenceFilter: true,
 });
@@ -432,18 +426,12 @@ export interface DeliveryTargetRequest {
 }
 
 export interface DeliveryOptions {
-  /** Use bracketed paste when supported by the target terminal. */
-  readonly useBracketedPaste: boolean;
-  /** Send Enter after pasting/writing text (honoring `preEnterDelayMs`). */
-  readonly appendReturn: boolean;
-  /** Settle delay (ms) between text write and Enter to avoid TUI paste-burst suppression. */
-  readonly preEnterDelayMs: number;
   readonly source: "manual" | "queue-manual" | "queue-auto";
   readonly queueItemId?: string;
 }
 
 export type DeliveryResult =
-  | { readonly ok: true; readonly deliveredAt: number; readonly bracketed: boolean }
+  | { readonly ok: true; readonly deliveredAt: number }
   | { readonly ok: false; readonly reason: GuardReason | "transport-error" | "aborted"; readonly message: string };
 
 /** P1 extensibility payload for pasted images/files (local temp path or remote upload). */
@@ -512,7 +500,7 @@ export interface QuickInputHost {
 export interface QuickInputOpenOptions {
   /** Focus the composer input on open (default `true`; auto-open on agent events passes `false`). */
   readonly focus?: boolean;
-  /** Explicit pane ID to target instead of the currently focused pane. */
+  /** If supplied, only open while this pane is still focused. */
   readonly paneId?: number;
 }
 
@@ -531,6 +519,7 @@ export interface QuickInputController {
   readonly visible: Accessor<boolean>;
   readonly pinned: Accessor<boolean>;
   readonly focused: Accessor<boolean>;
+  readonly composing: Accessor<boolean>;
   readonly heightMode: Accessor<QuickInputHeightMode>;
   readonly manualHeight: Accessor<number>;
   readonly activePane: Accessor<PaneSnapshot | null>;
@@ -564,6 +553,7 @@ export interface QuickInputController {
   close(opts?: QuickInputCloseOptions): void;
   toggle(): void;
   setFocused(focused: boolean): void;
+  setComposing(active: boolean): void;
   setPinned(pinned: boolean): void;
   togglePin(): void;
 

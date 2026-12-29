@@ -28,7 +28,7 @@ function unavailableReason() {
 }
 
 // The host controls activation, layout and focus. Git
-// receives a pane-bound command runner and the dismissal callback.
+// receives a pane-bound command runner and a read-only editor slot.
 export function renderGitInspector() {
   cleanup(closeEditor);
   return <GitInspector source={source()} unavailable={unavailableReason()} openEditor={openEditor} />;

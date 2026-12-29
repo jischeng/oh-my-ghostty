@@ -125,6 +125,7 @@ export function ShortcutsPage() {
   const groups = computed(() => {
     const q = filter().trim().toLowerCase();
     const match = (c: Command) => {
+      if (c.available && !c.available()) return false;
       if (!q) return true;
       if (fuzzy(q, c.title)) return true;
       // A key: "ctrl+t" finds what it is bound to.

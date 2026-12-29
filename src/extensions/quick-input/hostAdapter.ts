@@ -1,6 +1,7 @@
 // The live adapter sends one checked submission to the interactive PTY.
 // Deterministic fixtures use the same controller contract.
 import { tabPanes, type Model, type PaneEvent, type PaneInfo, type Status } from "../../nex/types";
+import type { submitPaneInput } from "../../nex/actions";
 import type { PaneTarget } from "../../nex/target";
 import type {
   AgentActivityPhase,
@@ -203,7 +204,6 @@ export function createMockQuickInputHost(
       return {
         ok: true,
         deliveredAt: currentTime,
-        bracketed: deliveryOptions.useBracketedPaste,
       };
     },
 
@@ -330,15 +330,14 @@ export interface NexQuickInputHostDeps {
   getStatus(): Status;
   getFocusedPaneId(): number | null;
   getTarget(): PaneTarget | null;
+  acceptsInput?(): boolean;
   subscribeStateChanges: QuickInputHost["subscribePaneChanges"];
   subscribePaneEvents(listener: (event: PaneEvent) => void): () => void;
   restoreTerminalFocus: QuickInputHost["restoreTerminalFocus"];
   onFocusChange: QuickInputHost["onFocusChange"];
   acknowledgeAgentState: QuickInputHost["acknowledgeAgentState"];
   storage: QuickInputStorage;
-  submit(target: PaneTarget, text: string, agent?: string, pid?: number): Promise<
-    "sent" | "password-input" | "agent-not-foreground" | "target-mismatch" | "unsafe-payload" | "delivery-failed"
-  >;
+  submit: typeof submitPaneInput;
 }
 
 const phases: Record<PaneActivity, AgentActivityPhase> = {
@@ -377,7 +376,8 @@ export function createNexQuickInputHost(deps: NexQuickInputHostDeps): QuickInput
       serverInstance: server ? `${server.pid}:${server.started_at}` : undefined,
       cwd: p.cwd, title: p.title, name: p.name, program: p.program,
       pid: p.pid, exited: p.exited, location,
-      readonly: !owner || (server?.protocol ?? 0) < 10,
+      readonly: !owner || (server?.protocol ?? 0) < 10 ||
+        (ctx?.state === "Ready" && (!ctx.generation || !p.cwd || p.password_input == null)),
       connectionState: ctx?.state ?? "Unknown", contextGeneration: ctx?.generation ?? "",
       serverStatus: status.state, serverGeneration: status.generation,
       activity: p.activity, activityMessage: p.activity_message, atPrompt: p.at_prompt,
@@ -406,9 +406,11 @@ export function createNexQuickInputHost(deps: NexQuickInputHostDeps): QuickInput
         const pane = getPane(event.pane);
         const agent = pane?.agentSession;
         if (!pane || !agent || deps.getFocusedPaneId() !== pane.paneId) return;
-        const kind = event.type === "exited" ? "exited" :
-          event.activity === "Done" ? "completed" : event.activity === "Working" ? "working" :
-          event.activity === "Blocked" ? "blocked" : event.activity === "Error" ? "error" : null;
+        // The model uses serde enum names ("Done"), while native events
+        // carry Activity::word() ("done").
+        const word = event.type === "exited" ? "exited" : event.activity.toLowerCase();
+        const kind = word === "done" ? "completed" :
+          word === "exited" || word === "working" || word === "blocked" || word === "error" ? word : null;
         if (kind) listener({
           kind, eventId: `nex-ev-${++eventSeq}`, paneId: pane.paneId, targetKey: paneKey(pane),
           agentId: agent.agentId, agentEpoch: agent.agentEpoch, timestamp: Date.now(), tier: "detector",
@@ -425,7 +427,7 @@ export function createNexQuickInputHost(deps: NexQuickInputHostDeps): QuickInput
       const reason = verifyTargetBindingSnapshot(request, pane, !!pane?.isPasswordInput) ?? validatePayload(text);
       if (reason) return { ok: false, reason, message: "Cannot submit this message to the current terminal." };
       const target = deps.getTarget();
-      if (!target || !pane || target.pane !== request.paneId || target.generation !== request.contextGeneration ||
+      if (deps.acceptsInput?.() === false || !target || !pane || target.pane !== request.paneId || target.generation !== request.contextGeneration ||
           target.serverGeneration !== request.serverGeneration || deps.getFocusedPaneId() !== request.paneId) {
         return { ok: false, reason: "target-mismatch", message: "Select the original terminal to send." };
       }
@@ -437,7 +439,7 @@ export function createNexQuickInputHost(deps: NexQuickInputHostDeps): QuickInput
       // The server rechecks the binding at write time. No raw text fallback,
       // client-side delayed Return or retry after an ambiguous reply.
       const result = await deps.submit(target, text, agent?.source ?? undefined, agent?.foregroundPid ?? undefined);
-      if (result === "sent") return { ok: true, deliveredAt: Date.now(), bracketed: true };
+      if (result === "sent") return { ok: true, deliveredAt: Date.now() };
       if (result === "delivery-failed") return {
         ok: false, reason: "transport-error", message: "Delivery unconfirmed. Check the terminal before retrying.",
       };

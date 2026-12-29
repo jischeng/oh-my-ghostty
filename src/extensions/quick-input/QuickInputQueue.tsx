@@ -94,6 +94,9 @@ function shortBlockLabel(reason: GuardReason | null): string {
 
 export function QuickInputQueue(props: QuickInputQueueProps) {
   const needsConfirmation = computed(() => props.items.some((item) => item.requiresConfirmation));
+  const automatic = computed(() => props.controller.autoDeliveryEnabled() &&
+    props.controller.activePane()?.location === "Local" && !!props.items[0]?.boundAgentId &&
+    props.items[0]?.boundAgentId === props.controller.activePane()?.agentSession?.agentId);
   const hasPaused = computed(() => props.items.some((item) => item.status === "paused"));
   const hasDispatching = computed(() => props.items.some((item) => item.status === "dispatching"));
   const firstPreview = computed(() => {
@@ -141,14 +144,16 @@ export function QuickInputQueue(props: QuickInputQueueProps) {
             />
           </View>
 
-          {needsConfirmation() ? (
+          {needsConfirmation() ? (props.guardState.canSendManual ? (
             <Button
               testID="quick-input-queue-confirm"
               size="sm"
               variant="tinted"
-              label="Confirm & Resume"
+              label={automatic() ? "Confirm & Resume" : "Confirm Queue"}
               onPress={() => props.controller.confirmRestoredQueue()}
             />
+          ) : null) : !automatic() ? (
+            <Text class="text-[11px] text-fg-secondary">Manual</Text>
           ) : hasPaused() ? (
             <Button
               testID="quick-input-queue-resume"
@@ -189,7 +194,7 @@ export function QuickInputQueue(props: QuickInputQueueProps) {
                   const meta = () => statusMeta(item(), isEditing());
                   const canSendNow = () =>
                     !isDispatching() &&
-                    !isEditing() &&
+                    !isEditing() && !item().requiresConfirmation &&
                     props.guardState.canSendManual;
 
                   return (

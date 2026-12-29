@@ -5,7 +5,7 @@ import type { Command } from "../state/commands";
 import { aiRename, AiRenameSettings } from "./ai-rename/integration";
 import { settings, setSetting, type Settings } from "../state/settings";
 import { focusedWindow } from "nsh/desktop";
-import { mainWindow, openSettings } from "../state/ui";
+import { mainWindow, openSettings, editorOpen } from "../state/ui";
 import { renderGitInspector } from "../inspector/git";
 import { inspectorOpen, setInspectorVisible, toggleInspector } from "../inspector/state";
 import { quickInput, QuickInputSettings, renderQuickInput, startQuickInput } from "./quick-input/integration";
@@ -25,7 +25,13 @@ export interface BuiltIn {
   activate?: () => void;
   dispose?: () => void;
   inspector?: { label: string; icon: IconName; command: string; render: () => JSX.Element };
-  bottom?: () => JSX.Element;
+  bottom?: {
+    icon: IconName;
+    command: string;
+    visible: () => boolean;
+    toggle: () => void;
+    render: () => JSX.Element;
+  };
   preferences?: () => JSX.Element;
   commands: Command[];
 }
@@ -42,8 +48,12 @@ export const builtins: BuiltIn[] = [
   },
   {
     id: "quick-input", title: "Quick Input", setting: "quickInputEnabled",
-    description: "Compose multiline messages and keep drafts, queues and history per pane.",
-    activate: startQuickInput, dispose: quickInput.dispose, bottom: renderQuickInput, preferences: QuickInputSettings,
+    description: "Keep multiline drafts, queues and history per pane.",
+    activate: startQuickInput, dispose: quickInput.dispose, preferences: QuickInputSettings,
+    bottom: {
+      icon: "keyboard", command: "quickInput.toggle", visible: quickInput.visible,
+      toggle: quickInput.toggle, render: renderQuickInput,
+    },
     commands: quickInput.getCommandDescriptors().map(c => ({
       ...c,
       // Ctrl+Shift+E is Split Down. Enter variants belong exclusively to
@@ -96,6 +106,7 @@ export const builtins: BuiltIn[] = [
 ];
 
 export const enabled = (ext: BuiltIn) => settings()[ext.setting];
+export const bottomPanels = builtins.filter(ext => ext.bottom);
 export const panels = computed(() => builtins.filter(ext => ext.inspector && enabled(ext)));
 export const selectedPanel = computed(() => panels().find(ext => ext.id === settings().inspectorTab));
 export const visiblePanel = computed(() => inspectorOpen() ? selectedPanel() : undefined);
@@ -110,7 +121,7 @@ export const builtinCommands: Command[] = builtins.flatMap(ext => ext.commands.m
   available: () => enabled(ext),
   enabled: () => {
     const front = focusedWindow();
-    return enabled(ext) && (!front || !mainWindow() || front.id === mainWindow()?.id) && (!c.enabled || c.enabled());
+    return enabled(ext) && !(ext.bottom && editorOpen()) && (!front || !mainWindow() || front.id === mainWindow()?.id) && (!c.enabled || c.enabled());
   },
 })));
 

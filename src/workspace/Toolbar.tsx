@@ -20,7 +20,7 @@ import { requestCloseTab } from "../state/closing";
 import { setSetting, settings } from "../state/settings";
 import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, liftedTab, measureTabsBar, registerTabsBar, tabGrab, tabShiftStyle } from "../state/tabDrag";
 import { newTabWithShell, shellChoices } from "../state/shell";
-import { mainWindow, openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
+import { mainWindow, openPalette, overlay, ownWindowControls, toggleActivity, windowMaximized } from "../state/ui";
 import { color, colorTransition, rowFill, tooltip, translucent, Icon, IconButton, ProgressBar, shortcutLabel, TabIconStack, WindowControls } from "../ui";
 import { sessionTitle, tabProgress, tabTitle, tabTitleParts, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
@@ -261,7 +261,7 @@ export function Toolbar(props: { position?: "above" | "below" }) {
             icon="eye"
             label={hint("view.toggleActivity") || "Show Activity"}
             pressed={overlay()?.kind === "activity"}
-            onPress={() => overlay.set(overlay()?.kind === "activity" ? null : { kind: "activity" })}
+            onPress={toggleActivity}
           />
           <IconButton variant="toolbar" hintSide={side()} hintAlign="end" testID="toolbar-palette" icon="command" label={hint("app.commandPalette")} pressed={overlay()?.kind === "palette"} onPress={() => openPalette()} />
           <View class="flex-row items-center" onContextMenu={shellChoices().length > 0 ? () => shellMenu() : undefined}>

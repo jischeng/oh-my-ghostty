@@ -1,15 +1,12 @@
-// Rex's popover chrome, shared by the Session Switcher, the Command
-// Palette, the Activity popover and the Find bar: an opaque #1c1d20 panel
-// (Liquid Glass under the Glass interface style)
-// with a three-step border (inner highlight, step, outer hairline), 12 pt
-// corners, 6 pt padding, a 30 pt search field and 28 pt rows whose
-// selection is a #0055bf capsule.
+// Popover chrome shared by the Session Switcher, Command Palette, Activity
+// and Find. Reserve saturated colour for the active edge and status marks.
 
-import { cleanup, computed, keymap, reduceMotion, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, context, effect, keymap, reduceMotion, Scroll, signal, Text, View, windowSize, type JSX, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 import type { InputRef } from "nsh";
 import { Icon, type IconTone } from "./icon";
-import { color, duration, motion, paneGlassEdge, popTransition, shadow } from "./tokens";
+import { IconButton } from "./button";
+import { color, duration, motion, paneGlassEdge, popTransition, rowFill, shadow, size } from "./tokens";
 import { frosted, glassOn, translucent } from "./glass";
 export { Keycap } from "./marks";
 import type { IconName } from "./icons";
@@ -88,13 +85,14 @@ export function PanelSearch(props: {
    * over it; the glass or panel shows through. */
   header?: boolean;
   testID?: string;
-  trailing?: JSX.Element;
 }) {
+  let field: InputRef | undefined;
   const input = (size: string) => (
     <Input
-      ref={props.ref}
+      ref={r => { field = r; props.ref?.(r); }}
       testID={props.testID}
-      class={`flex-1 ${size} text-foreground`}
+      accessibilityLabel={props.placeholder}
+      class={`flex-1 min-w-0 ${size} text-foreground`}
       style={{ backgroundColor: "transparent", borderWidth: 0, padding: 0 }}
       placeholder={props.placeholder}
       value={props.value}
@@ -106,23 +104,91 @@ export function PanelSearch(props: {
       onSubmit={() => props.onSubmit?.()}
     />
   );
+  const clear = () => props.value ? (
+    <IconButton testID={props.testID ? `${props.testID}-clear` : undefined} icon="errorCircle" size={12}
+      label="Clear search" focusable={false} hintAlign="end" onPress={() => {
+        props.onChange("");
+        field?.focus();
+      }} />
+  ) : null;
   if (props.header) {
     return (
       <View class="-mx-1.5 -mt-1.5 h-[42px] flex-row items-center gap-2 px-4 border-b border-panel-separator">
         <Icon name={props.icon ?? "search"} size={15} tone="panel-glyph" />
         {input("text-[14px]")}
-        {props.trailing}
+        {clear()}
       </View>
     );
   }
   return (
     <View
-      class={`h-[30px] flex-row items-center gap-2 px-2.5 ${glassOn() ? "" : props.alt ? "bg-panel-field-alt" : "bg-panel-field"} ${props.capsule ? "rounded-full" : "rounded-[8px]"}`}
+      class={`h-[30px] flex-row items-center min-w-0 gap-1.5 pl-2.5 pr-0.5 ${glassOn() ? "" : props.alt ? "bg-panel-field-alt" : "bg-panel-field"} ${props.capsule ? "rounded-full" : "rounded-[8px]"}`}
       style={glassOn() ? { backgroundColor: translucent(color(props.alt ? "panel-field-alt" : "panel-field"), 0.55) } : undefined}
     >
       <Icon name={props.icon ?? "search"} size={14} tone="panel-glyph" />
       {input("text-[13px]")}
-      {props.trailing}
+      <View class="w-6 h-6 shrink-0">{clear()}</View>
+    </View>
+  );
+}
+
+// Only the results scroll. Leave the filter, panel padding, optional footer
+// and an outer margin visible at either edge of the window.
+const PanelViewport = context<(() => number) | null>(null);
+
+export function PanelResults(props: {
+  testID: string;
+  edge: number;
+  query: string;
+  footer?: number;
+  rowHeight?: number;
+  children?: JSX.Element;
+}) {
+  const height = signal(0);
+  const room = () => windowSize().height - props.edge - 8
+    - 2 * (size.panelPadding + 1) - size.panelField - 6 - (props.footer ?? 0);
+  const limit = () => {
+    const available = Math.max(size.panelRow, room());
+    return props.rowHeight ? Math.floor(available / props.rowHeight) * props.rowHeight : available;
+  };
+  const watch = () => {
+    props.query;
+    return height();
+  };
+  return (
+    <Scroll testID={props.testID} style={{ maxHeight: limit() }}
+      onLayout={e => height.set(e.bounds.size.height)}>
+      <PanelViewport.Provider value={watch}>{props.children}</PanelViewport.Provider>
+    </Scroll>
+  );
+}
+
+/** Common selection and keyboard reveal for menu rows and activity reports.
+ * Virtual lists (the palette) own their own scrolling. */
+export function PanelItem(props: {
+  label: string;
+  selected?: boolean;
+  onPress?: () => void;
+  onHover?: () => void;
+  height?: number;
+  testID?: string;
+  role?: "button" | "menuitem";
+  children?: JSX.Element;
+}) {
+  const selected = computed(() => !!props.selected);
+  const visibleHeight = PanelViewport();
+  let row: ViewRef | undefined;
+  if (visibleHeight) effect(() => {
+    if (selected() && visibleHeight() > 0) row?.reveal({ vertical: "nearest", animated: false });
+  });
+  return (
+    <View ref={r => { row = r; }} testID={props.testID} role={props.role ?? "menuitem"}
+      accessibilityLabel={props.label} accessibilityState={{ selected: selected() }}
+      class={`flex-row items-center rounded-(--radius-row) px-2.5 gap-2 ${selected() ? "" : "hover:bg-panel-hover"}`}
+      style={{ height: props.height ?? size.panelRow, backgroundColor: selected() ? rowFill(true) : undefined }}
+      onPress={props.onPress} onMouseEnter={props.onHover}>
+      {selected() ? <View class="absolute left-0.5 w-[2px] h-3.5 bg-ring rounded-full" /> : null}
+      {props.children}
     </View>
   );
 }
@@ -163,46 +229,38 @@ export function PanelRow(props: {
     trailingReturn: computed(() => !!props.trailingReturn),
   };
   return (
-    <View
-      testID={props.testID}
-      role="menuitem"
-      accessibilityLabel={props.label}
-      class={`flex-row items-center rounded-[8px] px-2.5 gap-2 ${sel() ? "bg-selection-row" : "hover:bg-panel-hover"}`}
-      style={{ height: props.height ?? 28 }}
-      onPress={props.onPress}
-      onMouseEnter={props.onHover}
-    >
+    <PanelItem testID={props.testID} label={props.label} selected={sel()}
+      height={props.height} onPress={props.onPress} onHover={props.onHover}>
       {has.column() ? (
         // One leading column: a row's check, or its icon (New Session), so
         // every label starts at the same x.
         <View class="w-[16px] items-center">
           {has.check() ? (
-            <Icon name="check" size={14} strokeWidth={2.5} tone={sel() ? "selection-row-foreground" : "foreground"} />
+            <Icon name="check" size={14} strokeWidth={2.5} tone="foreground" />
           ) : has.icon() ? (
-            <Icon name={props.icon!} size={14} tone={sel() ? "selection-row-foreground" : (props.iconTone ?? "fg-secondary")} />
+            <Icon name={props.icon!} size={14} tone={props.iconTone ?? "fg-secondary"} />
           ) : null}
         </View>
       ) : has.icon() ? (
-        <Icon name={props.icon!} size={14} tone={sel() ? "selection-row-foreground" : (props.iconTone ?? "fg-secondary")} />
+        <Icon name={props.icon!} size={14} tone={props.iconTone ?? "fg-secondary"} />
       ) : null}
       <Highlighted
         text={props.label}
         matches={props.matches}
-        class={`flex-1 text-[13px] ${props.bold ? "font-semibold" : "font-medium"} ${sel() ? "text-selection-row-foreground" : "text-foreground"}`}
-        selected={sel()}
+        class={`flex-1 min-w-0 text-[13px] text-foreground ${props.bold ? "font-semibold" : "font-medium"}`}
       />
-      {has.trailingCheck() ? <Icon name="check" size={14} strokeWidth={2.5} tone={sel() ? "selection-row-foreground" : "fg-secondary"} /> : null}
+      {has.trailingCheck() ? <Icon name="check" size={14} strokeWidth={2.5} tone="fg-secondary" /> : null}
       {has.detail() ? (
-        <Text class={`line-clamp-1 text-[11px] max-w-[45%] ${sel() ? "text-shortcut-selected" : "text-shortcut"}`}>
+        <Text class="line-clamp-1 text-[11px] max-w-[45%] text-fg-secondary">
           {props.detail}
         </Text>
       ) : null}
       {has.shortcut() ? (
-        <Text class={`text-[12px] ${sel() ? "text-shortcut-selected" : "text-shortcut"}`}>{props.shortcut}</Text>
+        <Text class="text-[12px] text-fg-secondary">{props.shortcut}</Text>
       ) : null}
-      {has.chevron() ? <Icon name="chevronRight" size={13} tone={sel() ? "shortcut-selected" : "panel-placeholder"} /> : null}
-      {has.trailingReturn() ? <Icon name="returnKey" size={13} tone={sel() ? "selection-row-foreground" : "shortcut"} /> : null}
-    </View>
+      {has.chevron() ? <Icon name="chevronRight" size={13} tone="fg-secondary" /> : null}
+      {has.trailingReturn() ? <Icon name="returnKey" size={13} tone="fg-secondary" /> : null}
+    </PanelItem>
   );
 }
 

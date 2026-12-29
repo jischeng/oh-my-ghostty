@@ -1,7 +1,7 @@
 // The search stays anchored to its pane, but is drawn above the pane grid.
 // Even a 60 pt split must leave the input and the Close control reachable.
 import { cleanup, computed, effect, keymap, signal, Text, untracked, View, type InputRef } from "nsh";
-import { find, terminalRef } from "../state/ui";
+import { cancelOverlay, find, terminalRef } from "../state/ui";
 import { glassOn, IconButton, PanelFrame, PreserveInputFocus, SearchField, size, tooltip } from "../ui";
 
 export function FindBar(props: {
@@ -16,10 +16,8 @@ export function FindBar(props: {
   const step = (backwards: boolean) => {
     if (matches()) terminalRef(props.pane)?.findNext(backwards);
   };
-  // PaneArea restores focus only if the same pane is still active and free.
-  const close = () => find.set(null);
   cleanup(keymap.bind({
-    escape: close,
+    escape: cancelOverlay,
     "shift+enter": () => step(true),
   }, { when: "always", overFocused: true }));
 
@@ -75,7 +73,7 @@ export function FindBar(props: {
               disabled={!matches()} onPress={() => step(true)} />
             <IconButton testID="find-next" variant="pane" icon="chevronDown" label="Next Match" hintAlign="end"
               disabled={!matches()} onPress={() => step(false)} />
-            <IconButton testID="find-close" variant="pane" icon="close" label="Close Find" tooltip="Close Find (Esc)" hintAlign="end" onPress={close} />
+            <IconButton testID="find-close" variant="pane" icon="close" label="Close Find" tooltip="Close Find (Esc)" hintAlign="end" onPress={cancelOverlay} />
           </View>
         </PreserveInputFocus.Provider>
       </View>

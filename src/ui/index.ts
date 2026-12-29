@@ -24,7 +24,7 @@ export {
   type ProgramKind,
   type StackLayerGeom,
 } from "./program-icon";
-export { PanelFrame, PanelSearch, PanelRow, PanelSeparator, PanelHeader, PANEL_HEADER, Highlighted, EmptyRow, shortcutLabel } from "./panel";
+export { PanelFrame, PanelSearch, PanelResults, PanelItem, PanelRow, PanelSeparator, PanelHeader, PANEL_HEADER, Highlighted, EmptyRow, shortcutLabel } from "./panel";
 export { Dialog, type DialogAction } from "./dialog";
 export { HeroIcon, StepCard, TileCaption, CardRule, StepButton, BackButton, KeyCombo, keyParts, type HeroTone } from "./onboarding";
 export { SchemeArt, InterfaceStyleArt, PaneStyleArt, AnimationArt, ThemeArt } from "./art";

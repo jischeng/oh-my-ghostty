@@ -37,6 +37,30 @@ export function closeOverlay() {
   overlay.set(null);
 }
 
+// A cancelled popover can return to the input it interrupted. Choosing a
+// command uses closeOverlay() instead, leaving focus to that command.
+let resumeInput: (() => void) | undefined;
+
+export function onOverlayCancel(resume: () => void) {
+  resumeInput = resume;
+  return () => {
+    if (resumeInput === resume) resumeInput = undefined;
+  };
+}
+
+export function cancelOverlay() {
+  const resume = resumeInput;
+  if (overlay()) closeOverlay();
+  else if (find()) find.set(null);
+  else return;
+  resume?.();
+}
+
+export function toggleActivity() {
+  if (overlay()?.kind === "activity") cancelOverlay();
+  else overlay.set({ kind: "activity" });
+}
+
 /** Find: open in a pane, with its query and results. */
 export interface FindState {
   pane: number;

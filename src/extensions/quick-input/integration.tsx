@@ -1,7 +1,7 @@
 import { cleanup, computed, effect, Storage, untracked, View } from "nsh";
 import { focusedPaneId, focusedPaneTarget, model, onPaneEvent, status } from "../../nex/client";
 import { markSeen, submitPaneInput } from "../../nex/actions";
-import { bottomPanelFocused, editorOpen, find, overlay, panesCovered, settingsOpen, terminalRef, windowFocused, dialogsOpen, terminalFocused } from "../../state/ui";
+import { bottomPanelFocused, editorOpen, find, onOverlayCancel, overlay, panesCovered, settingsOpen, terminalRef, windowFocused, dialogsOpen, terminalFocused } from "../../state/ui";
 import { settings, setSetting } from "../../state/settings";
 import { Card, Row, Section, Switch } from "../../ui";
 import { createQuickInputController } from "./controller";
@@ -50,13 +50,24 @@ export function startQuickInput() {
     const submitMode = enter() ? "enter" : "mod+enter";
     untracked(() => quickInput.updateConfig({ submitMode, autoDeliveryEnabled }));
   });
+  // Capture once on entry. Typing in Find changes its result count, and
+  // navigating the palette changes pages without starting a new visit.
+  const interrupted = computed(() => !!overlay() || !!find());
   effect(() => {
-    if (overlay() || find() || editorOpen()) {
-      untracked(() => {
-        quickInput.closeHistory();
-        quickInput.setFocused(false);
-      });
-    }
+    const preview = editorOpen();
+    if (!interrupted() && !preview) return;
+    untracked(() => {
+      const pane = focusedPaneId();
+      if (!preview && pane != null && quickInput.visible() && quickInput.focused()) {
+        cleanup(onOverlayCancel(() => {
+          if (pane === focusedPaneId() && quickInput.visible() && !panesCovered() && !dialogsOpen() && !settingsOpen()) {
+            quickInput.setFocused(true);
+          }
+        }));
+      }
+      quickInput.closeHistory();
+      quickInput.setFocused(false);
+    });
   });
   effect(() => {
     // Clicking a terminal while history is open releases the search field

@@ -10,13 +10,12 @@ import { currentSessionId, model, tabOfPane } from "../nex/client";
 import type { Activity, PaneInfo } from "../nex/types";
 import { fuzzyFilter } from "../state/fuzzy";
 import { settings } from "../state/settings";
-import { closeOverlay } from "../state/ui";
-import { ACTIVITY_TONE, color, PanelFrame, PanelHeader, PanelSearch, ProgramTile } from "../ui";
+import { cancelOverlay, closeOverlay, ownWindowControls } from "../state/ui";
+import { ACTIVITY_TONE, color, Icon, PanelFrame, PanelHeader, PanelItem, PanelResults, PanelSearch, ProgramTile, size } from "../ui";
 import { age, paneTitle, sessionTitle } from "../workspace/titles";
 import { barHeight, sidebarOpen, sidebarSide, sidebarWidth } from "../workspace/Sidebar";
-import { ownWindowControls } from "../state/ui";
 
-const POPOVER_WIDTH = 301;
+const POPOVER_WIDTH = size.activityWidth;
 
 function anchor() {
   if (sidebarOpen()) {
@@ -29,11 +28,13 @@ function anchor() {
   return { right: platform.os === "macos" ? 70 : 210, top: 43 };
 }
 
-const ORDER: Activity[] = ["Blocked", "Error", "Working", "Done"];
+const ORDER: Activity[] = ["Blocked", "Error", "Working", "Done", "Idle"];
 
 export function ActivityPopover() {
   const filter = signal("");
-  const selected = signal(0);
+  // Keep the keyboard selection on the same pane as reports arrive.
+  const cursor = signal<number | null>(null);
+  const position = computed(anchor);
 
   const groups = computed(() => {
     const panes = model().panes.filter((p) => p.activity !== "Idle" || (settings().includeIdle && p.bell));
@@ -41,6 +42,13 @@ export function ActivityPopover() {
     return ORDER.map((a) => ({ activity: a, panes: visible.filter((p) => p.activity === a) })).filter((g) => g.panes.length > 0);
   });
   const flat = computed(() => groups().flatMap((g) => g.panes));
+
+  const selected = computed(() => flat().find(p => p.id === cursor()) ?? flat()[0]);
+  const move = (delta: number) => {
+    const rows = flat();
+    const at = rows.indexOf(selected());
+    cursor.set(rows[Math.max(0, Math.min(rows.length - 1, at + delta))]?.id ?? null);
+  };
 
   const show = (p: PaneInfo) => {
     const where = tabOfPane(p.id);
@@ -54,42 +62,47 @@ export function ActivityPopover() {
   cleanup(
     keymap.bind(
       {
-        up: () => selected.set(Math.max(0, selected() - 1)),
-        down: () => selected.set(Math.min(flat().length - 1, selected() + 1)),
-        enter: () => flat()[selected()] && show(flat()[selected()]),
-        escape: closeOverlay,
+        up: () => move(-1),
+        down: () => move(1),
+        enter: () => selected() && show(selected()),
+        escape: cancelOverlay,
       },
       { when: "always", repeat: true, overFocused: true },
     ),
   );
 
   return (
-    <View class="absolute inset-0" onPress={closeOverlay}>
+    <View class="absolute inset-0" onPress={cancelOverlay}>
       {/* By the eye that opened it: in the sidebar's title bar (on the left,
           its left edge under the button; on the right, the buttons are at
           the sidebar's inner edge), else at the tab bar's right end, under
           it above the panes or over it below them. */}
-      <View class="absolute" style={anchor()}>
+      <View class="absolute" style={position()}>
         <PanelFrame width={POPOVER_WIDTH} testID="activity-popover">
           <View onPress={() => {}}>
-            {groups().length === 0 ? (
-              <View class="justify-center px-3" style={{ height: 44 }}>
-                <Text class="text-[13px] text-fg-muted">No programs are working or waiting.</Text>
-              </View>
-            ) : (
-              <Each of={groups()} key={(g) => g.activity}>
-                {(g) => (
-                  <View class="mb-1">
-                    <PanelHeader title={g().activity} />
-                    <Each of={g().panes} key={(p) => p.id}>
-                      {(p) => <ActivityRow pane={p()} selected={flat()[selected()]?.id === p().id} onPress={() => show(p())} />}
-                    </Each>
-                  </View>
-                )}
-              </Each>
-            )}
+            <PanelSearch testID="activity-filter" placeholder="Filter activity" icon="filter" value={filter()}
+              onChange={value => { filter.set(value); cursor.set(null); }} />
             <View class="mt-1.5">
-              <PanelSearch testID="activity-filter" placeholder="Filter" icon="filter" capsule alt autoFocus={false} value={filter()} onChange={(v) => filter.set(v)} />
+              <PanelResults testID="activity-list" edge={position().top ?? position().bottom!} query={filter()}>
+                {groups().length === 0 ? (
+                  <View class="justify-center px-3" style={{ height: size.activityRow }}>
+                    <Text class="text-[13px] text-fg-secondary">
+                      {filter().trim() ? "No matching activity" : "No programs are working or waiting."}
+                    </Text>
+                  </View>
+                ) : (
+                  <Each of={groups()} key={g => g.activity}>
+                    {g => (
+                      <View class="mb-1">
+                        <PanelHeader title={g().activity === "Idle" ? "Bells" : g().activity} />
+                        <Each of={g().panes} key={p => p.id}>
+                          {p => <ActivityRow pane={p()} selected={selected()?.id === p().id} onPress={() => show(p())} />}
+                        </Each>
+                      </View>
+                    )}
+                  </Each>
+                )}
+              </PanelResults>
             </View>
           </View>
         </PanelFrame>
@@ -102,29 +115,24 @@ function ActivityRow(props: { pane: PaneInfo; selected: boolean; onPress: () => 
   const where = () => tabOfPane(props.pane.id);
   const tone = () => ACTIVITY_TONE[props.pane.activity];
   return (
-    <View
-      role="button"
-      accessibilityLabel={`${paneTitle(props.pane)}, ${props.pane.activity}`}
-      class={`h-[44px] flex-row items-center gap-2.5 px-2.5 rounded-[10px] ${props.selected ? "bg-selection-row" : "hover:bg-panel-field-alt"}`}
-      onPress={props.onPress}
-    >
+    <PanelItem testID={`activity-pane-${props.pane.id}`} role="button" height={size.activityRow}
+      label={`${paneTitle(props.pane)}, ${props.pane.activity === "Idle" ? "Bell" : props.pane.activity}`}
+      selected={props.selected} onPress={props.onPress}>
       <ProgramTile pane={props.pane} size={22} />
-      <View class="flex-1 gap-0.5">
-        <Text class={`line-clamp-1 text-[13px] font-semibold ${props.selected ? "text-selection-row-foreground" : "text-foreground"}`}>
-          {paneTitle(props.pane)}
-        </Text>
-        <Text class={`line-clamp-1 text-[11px] ${props.selected ? "text-shortcut-selected" : "text-fg-muted"}`}>
+      <View class="flex-1 min-w-0 gap-0.5">
+        <Text class="line-clamp-1 text-[13px] font-medium text-foreground">{paneTitle(props.pane)}</Text>
+        <Text class="line-clamp-1 text-[11px] text-fg-secondary">
           {props.pane.activity_message || sessionTitle(where()?.session)}
         </Text>
       </View>
-      <View class="items-end gap-1">
-        {props.pane.activity === "Working" ? (
+      <View class="items-end gap-1 shrink-0">
+        {props.pane.activity === "Idle" ? <Icon name="bell" size={12} tone="fg-secondary" /> : props.pane.activity === "Working" ? (
           <View class="flex-row gap-[3px]">
             {[0, 1, 2].map((i) => (
               <View
                 class="w-1 h-1 rounded-full"
                 style={{
-                  backgroundColor: color(props.selected ? "selection-row-foreground" : tone()),
+                  backgroundColor: color(tone()),
                   animationName: "pulse",
                   animationDuration: 1200,
                   animationDelay: i * 200,
@@ -134,11 +142,10 @@ function ActivityRow(props: { pane: PaneInfo; selected: boolean; onPress: () => 
             ))}
           </View>
         ) : (
-          <View class="w-2 h-2 rounded-full" style={{ backgroundColor: color(props.selected ? "selection-row-foreground" : tone()) }} />
+          <View class="w-2 h-2 rounded-full" style={{ backgroundColor: color(tone()) }} />
         )}
-        <Text class={`text-[11px] ${props.selected ? "text-shortcut-selected" : "text-fg-muted"}`}>{age(props.pane.last_output_ms)}</Text>
+        <Text class="text-[11px] text-fg-secondary" style={{ fontVariant: ["tabular-nums"] }}>{age(props.pane.last_output_ms)}</Text>
       </View>
-    </View>
+    </PanelItem>
   );
 }
-

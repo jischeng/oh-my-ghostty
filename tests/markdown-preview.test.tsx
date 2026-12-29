@@ -37,7 +37,7 @@ test("renders an already loaded remote Markdown document offline, then returns t
     await app.waitFor("id:viewer-find-input");
     expect(app.shows("id:doc-editor")).toBe(true);
     await app.type("id:viewer-find-input", "Verification");
-    await app.waitUntil(() => app.texts("id:viewer-find-count").join("").endsWith("/1"));
+    await app.waitUntil(() => /^(?:1 match|(?:\d+|–)\/1)$/.test(app.texts("id:viewer-find-count").join("")));
     expect(app.texts("id:reads").join("")).toBe("1");
   } finally { app.dispose(); }
 }, 30000);

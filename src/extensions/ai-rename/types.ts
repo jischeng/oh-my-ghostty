@@ -626,6 +626,8 @@ export interface ModelTitleGenerator {
 /** Injectable secret store (e.g. macOS Keychain host adapter or in-memory test store).
  * API keys live here exclusively and are never written to `StorageHost`. */
 export interface SecretStoreHost {
+  /** A credential kept only for this activation cannot authorize the next one. */
+  ephemeral?: boolean;
   has(key: string): Promise<boolean>;
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;
@@ -651,6 +653,7 @@ export interface HttpResponseLike {
   status: number;
   ok: boolean;
   headers?: { get(name: string): string | null };
+  body?: ReadableStream<Uint8Array> | null;
   text(): Promise<string>;
   arrayBuffer?(): Promise<ArrayBuffer>;
 }

@@ -725,6 +725,8 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
   let disposed = false;
   let saveTimer: TimerHandle | null = null;
   let pendingPersist: Promise<void> = Promise.resolve();
+  let presenceEpoch = 0;
+  const ephemeralKeys = new Set<string>();
 
   function notify(next: AiRenameConfig, meta: ConfigChangeMeta) {
     if (disposed) return;
@@ -740,6 +742,8 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
 
   function serializeForStorage(cfg: AiRenameConfig): string {
     // Explicitly pick only non-secret fields to guarantee API keys never serialize.
+    const provider = resolveActiveProvider(cfg);
+    const ephemeral = provider && ephemeralKeys.has(secretKeyForProvider(provider));
     const safe: AiRenameConfig = {
       enabled: cfg.enabled,
       mode: cfg.mode,
@@ -747,7 +751,7 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
       language: cfg.language,
       maxWidth: cfg.maxWidth,
       customPrompt: redactContext(cfg.customPrompt),
-      allowExternalRequests: cfg.allowExternalRequests,
+      allowExternalRequests: cfg.allowExternalRequests && !ephemeral,
       providers: cfg.providers.map((p) => ({
         id: p.id,
         name: p.name,
@@ -810,6 +814,7 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
 
   async function refreshSecretPresence(): Promise<Record<string, boolean>> {
     const providers = configSig().providers;
+    const revision = ++presenceEpoch;
     const entries = await Promise.all(
       providers.map(async (p) => {
         try {
@@ -822,7 +827,7 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
     );
     const map: Record<string, boolean> = {};
     for (const [id, present] of entries) map[id] = present;
-    if (!disposed && providers === configSig().providers) secretPresenceSig.set(map);
+    if (!disposed && revision === presenceEpoch) secretPresenceSig.set(map);
     return map;
   }
 
@@ -927,8 +932,12 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
     if (!key) throw new Error("Save the provider before entering an API key.");
     if (!trimmed) {
       await secrets.delete(key);
+      ephemeralKeys.delete(key);
       if (!disposed && key === keyForId(id)) {
+        presenceEpoch++;
         secretPresenceSig.update((prev) => ({ ...prev, [id]: false }));
+        // Clearing a key also revokes permission to send without it.
+        if (resolveActiveProvider(configSig())?.id === id) update({ allowExternalRequests: false }, "secretDeleted");
         notify(configSig(), { reason: "secretDeleted", secretChanged: true });
       }
       return;
@@ -937,7 +946,10 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
       throw new Error("API key must not contain control characters or line breaks.");
     }
     await secrets.set(key, trimmed);
+    if (secrets.ephemeral) ephemeralKeys.add(key);
     if (!disposed && key === keyForId(id)) {
+      presenceEpoch++;
+      if (secrets.ephemeral) schedulePersist();
       secretPresenceSig.update((prev) => ({ ...prev, [id]: true }));
       notify(configSig(), { reason: "secretUpdated", secretChanged: true });
     }
@@ -981,8 +993,14 @@ export function createAiRenameConfigStore(options: AiRenameConfigStoreOptions = 
     if (!provider || !cfg.route) return null;
     const model = cfg.route.model.trim();
     if (!model) return null;
-    const apiKey = (await getProviderApiKey(provider.id)) ?? "";
-    if (disposed || cfg !== configSig()) return null;
+    let apiKey: string;
+    try {
+      apiKey = (await secrets.get(secretKeyForProvider(provider)))?.trim() ?? "";
+    } catch {
+      // Denial of Keychain access never turns into an anonymous request.
+      return null;
+    }
+    if (disposed || cfg !== configSig() || (!apiKey && secretPresenceSig()[provider.id])) return null;
     return {
       providerId: provider.id,
       providerName: provider.name,

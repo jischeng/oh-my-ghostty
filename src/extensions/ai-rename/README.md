@@ -1,172 +1,40 @@
-# OMG 1.x AI Rename Extension (`src/extensions/ai-rename`)
+# OMG 1.x AI Rename
 
-Standalone, independently toggleable, pure TypeScript/TSX AI title-naming extension for OMG 1.x (Nex / NSH). Built strictly from `src/ui` design-system primitives and `theme.json` semantic tokens without modifying shared host files or adding a Rust crate.
+AI Rename 是编译进应用的内置扩展。在 Settings → Plugins → Built-in 中启用并进入设置。外部请求默认关闭。无需配置模型即可使用 Agent 报告的标题。扩展停用后，窗口、侧栏、标签、窗格、会话切换器和命令面板恢复 Nex 原有的命名方式。
 
----
+## 标题归属
 
-## 1. Architecture & Core Guarantees
+- **手动名称始终优先。** Session 使用服务端记录的名称来源。只有协议 10 明确标记 `auto_name` 的会话才允许显示自动标题，旧协议和用户自定义名称保持原样。即使手动名称与默认名称相同，也会保留。
+- **自动会话名** 取会话内按标签及布局顺序出现的第一个可用自动标题。切换焦点不会单独改变会话名。Tab 和 Pane 显示当前上下文的名称，受管 SSH 保留主机及连接状态提示。
+- **手动恢复** 每次只清一个名称。有手动 Tab 名时先清 Tab，否则清当前 Pane。可以使用普通的 Rename Tab / Rename Pane → Restore Default Title，或 AI Rename 中的 Restore Auto-Naming。重新生成、超时、重连、禁用和迟到的请求都不能清除手动名称。
+- **来源** 为 [协议 10](../../../docs/remote-runtime.md) 顶层 OSC 7501 中已知 Agent 提供的 `app` 和显式 `title`，不采用子任务或 `msg`。本机识别到 Codex、Claude Code、Pi 或 OMP 前台程序时，还可在本地显示清洗后的装饰性 OSC 0/2 标题。普通 Shell、无可用元数据、密码输入、未知状态和断线均沿用 Nex 的显示逻辑。
+- **生命周期** 由 [integration.tsx](integration.tsx) 提供启停、释放、设置子页和命令动作。[live.ts](live.ts) 用现有 `resolveTarget` 绑定主机、服务连接代次、窗格、PTY、目录、前台进程组和报告标题。上下文变化时废弃旧请求。展示标题通过 [titleProvider](../../workspace/titles.ts) 提供，自动命名不会给服务端的手动名称字段写值。
 
-### Strict 4-Slot Title Separation
-The extension keeps four title slots strictly isolated so background updates never clobber user intent or terminal state:
+## 设置与外部请求
 
-1. **Slot 1 — Manual user title (`manualTitle` / `manualLocked`)**: Owned exclusively by explicit user rename actions. Always wins over automatic titles and locks background AI/native writes until the user triggers **Restore Auto-Naming** or an explicit forced **Regenerate Title** succeeds.
-2. **Slot 2 — AI display title (`source: "generated" | "prompt"`)**: Stored in `TitleStore` separately from manual overrides and PTY state, preserving `supersededNativeTitle` and `isUserRequested` across mode switches.
-3. **Slot 3 — Agent native title (`source: "native"`)**: Agent-reported session titles (e.g., Claude `custom-title`/`ai-title`, Codex `thread_name`, OSC 7501 `program_status.title`). Explicit CLI user renames (`isUserRenamed: true`, e.g., `/rename`) always win even when `alwaysUseAI` is enabled.
-4. **Slot 4 — Terminal program title (`pane.title`, `pane.program`, `pane.cwd`)**: Untouched by AI/native store writes; used only as a fallback when higher-priority slots are absent.
+| 功能 | 行为 |
+| --- | --- |
+| Off | 暂停自动命名。仍可手动请求生成标题 |
+| Agent Only | 使用 Agent 原生标题 |
+| Generate | 优先使用原生标题。打开 Always prefer AI 后可自动精简已报告的标题 |
+| Regenerate Title | 只作用于当前未手动命名、具备可用 Agent 元数据的窗格。需要已配置并授权的服务 |
+| Test Connection | 以固定示例请求测试已保存的模型服务。会产生真实请求，可能计费 |
 
-### 5-Tier Title Precedence (`resolver.ts`)
-1. **User manual title** (`tabManualTitle` > focused `paneManualTitle`)
-2. **Stored conversation title** (`TitleStore`, gated by `mode`: `off` | `native` | `generate`, with rank `prompt < generated < native` and `alwaysUseAI` override semantics)
-3. **Agent-decorated terminal title** (`stripAgentDecoratedTerminalTitle`, only when store has no visible title, `mode !== "off"`, and binding scope is verified)
-4. **Split-tab sibling fallback** (focus-ordered sibling panes, skipping manually named panes)
-5. **Fallback chain** (restored non-agent title -> meaningful terminal program title -> directory / `host › ~/dir` -> process name -> `"Terminal"`)
+可选服务为 OpenAI 兼容接口或 Anthropic Messages。使用服务时先保存 Base URL、模型和可选 API key，再明确开启 Allow external AI requests。更换协议、主机或代理路径会重置授权。密钥按服务和实际请求地址隔离。macOS 使用开发应用专属的 Keychain 命名空间，Linux 和 Windows 只在内存中保留至本次启用结束，使用临时密钥的外发授权也同时失效。通用插件接口无法读取这些密钥。
 
-### Strict Local vs Remote Session Identity Isolation
-- Every conversation record is keyed by `${scopeKey}::${agent}::${conversationId}` where `scopeKey` is `"local"` or `"remote:<host>"`.
-- Identical `(agent, conversationId)` values on `local`, `remote:hostA`, and `remote:hostB` never collide or cross-read.
-- Unverified / disconnected scopes (`{ kind: "unknown" }`) or invalid conversation IDs never bind, never fetch seeds, and never trigger external AI calls.
+请求上下文限于过滤后的 Agent 显式标题、项目目录末级名称、语言和自定义样式指令。终端回滚、命令、Quick Input、活动消息、个人配置文件、其他插件密钥以及装饰性 OSC 0/2 标题不会被采集到模型请求里。敏感路径、凭据和不可见控制字符会被拒绝或清洗。当前没有跨进程可信的 Agent 对话 ID，应用只在内存缓存最近 128 条临时标题，不写入持久会话历史。
 
-### Privacy Opt-In, Redaction & Resilience
-- **Explicit opt-in gate**: `allowExternalRequests` defaults to `false`. Zero external HTTP calls occur until the extension is enabled, a valid provider/model route is saved, and the user explicitly enables external AI requests.
-- **Secret isolation**: API keys live exclusively in `SecretStoreHost` and are never written to `StorageHost` / config JSON.
-- **14-rule secret redactor + sensitive path scrubber**: PEM keys, URL userinfo, Bearer tokens, JWTs, Anthropic/OpenAI/Slack/GitHub/GitLab/AWS/Google/npm tokens, generic `key`/`token`/`password`/`secret` assignments, `~/.ssh`, `.aws`, `.gnupg`, `.kube`, `.env*`, `/etc/shadow`, and home directory usernames are redacted before leaving the process or entering fallback titles.
-- **Bounded concurrency & circuit breaker**: `maxInFlight = 2`, `maxQueueDepth = 64` (priority queue for forced manual requests), 401/403 `auth_blocked` latch (resets on endpoint or API-key rotation), 3-failure 300s pause cooldown (`empty_output`/`truncated_output` exempt), 256 KiB response cap, 3xx redirect refusal, private-network-only plain `http://` allowlist, single OpenAI 400 `max_completion_tokens` retry, and local secret-redacted `.prompt` fallback whenever external AI is unavailable.
-- **Legacy compatibility**: `importLegacyOmgConfig` and `importLegacyRexConfig` provide pure read-only migration parsers for OMG 0.x `settings.json` and `rex-ai-rename` JSON formats without reading disk or importing plaintext keys.
+自动生成等待状态稳定，默认工作中 3 秒、完成后 1.5 秒。每个 Pane 每分钟最多自动请求一次，全应用每分钟最多自动请求 6 次。手动生成和连接测试共享每秒一次的限制。并发默认 2，队列默认 64，连续失败 3 次暂停 5 分钟，认证错误等待端点或密钥变化。默认超时 15 秒，拒绝 HTTP 重定向，响应上限 256 KiB。若 OpenAI 兼容接口明确要求 `max_completion_tokens`，一次生成可带一次参数兼容重试。
 
----
+## 验证
 
-## 2. Module Layout
-
-```text
-src/extensions/ai-rename/
-├── index.ts                      # Public exports, createAiRenameExtension(), createDefaultAiRenameHost()
-├── types.ts                      # Scope keys, 4-slot model, config/status schemas, injectable Host interfaces
-├── config.ts                     # NSH signal-backed config store, clamping/validation, SecretStoreHost, legacy importers
-├── redactor.ts                   # 14-rule secret redactor, sensitive path scrubber, XML tag escaper, UTF-8 byte truncation
-├── sanitizer.ts                  # Unicode grapheme width (CJK/emoji), 3-pass markdown/prefix/punct sanitizer, local fallback cleaner
-├── endpoint.ts                   # Base URL validation, OpenAI/Anthropic HTTP client (fetch + AbortController + 400 retry)
-├── service.ts                    # Opt-in ModelTitleGenerator: prompt/XML framing, priority queue, circuit breaker
-├── store.ts                      # Scope-isolated TitleStore (rank monotonicity, 90d/2000 pruning, version>1 read-only guard)
-├── resolver.ts                   # Pure 4-slot / 5-tier resolvePaneTitle() & resolveTabTitle()
-├── coordinator.ts                # Lifecycle state machine: triggers, coalescing, grace window, race guards, clean teardown
-├── host-adapters.ts              # Default Nex read-only adapters + in-memory/conservative/mock host builders
-├── ui/
-│   ├── AiRenameSettingsPage.tsx  # Native src/ui Settings view (toggles, mode, language, width, prompt, provider, status)
-│   └── AiRenameActions.tsx       # Native src/ui quick actions (Manual Regenerate, Restore Auto-Naming, status copy)
-└── README.md                     # Integration guide, Host API checklist, verification commands, unwired host gaps
-```
-
----
-
-## 3. Required Host Interface Checklist
-
-| Host Interface | Status in Current Nex Host | Default Provided Here | Notes / Gap |
-| --- | --- | --- | --- |
-| `WorkspaceHost` | **Available** (`src/nex/client.ts`, `nex-native`) | `createNexWorkspaceHost()` | Wraps `model`, `focusedPaneId`, `paneInfo`, `tabOfPane`, `onPaneEvent`, `Nex.paneText`, `showToast` read-only. |
-| `StorageHost` | **Available** (`nsh` `Storage`) | `createDefaultStorageHost()` | Persists non-secret config (`omg.ai-rename.config.v1`) and titles (`omg.ai-rename.titles.v1`). |
-| `HttpHost` | **Available** (global `fetch`) | `createDefaultHttpHost()` | Uses NSH native `fetch` (`NSURLSession` / `HttpURLConnection`) with `AbortController` and `redirect: "manual"`. |
-| `ClockHost` | **Available** (global timers) | `createSystemClockHost()` | Uses `Date.now` / `setTimeout` / `clearTimeout`; injectable for deterministic tests. |
-| `TitleSlotHost` | **Missing in host** | `createInMemoryTitleSlotHost()` | `PaneInfo`/`TabInfo` currently have only one `name` slot (`src/nex/types.ts`, `src/workspace/titles.ts`). Host must wire separate Slot 1 manual override vs Slot 2 AI display rendering + tab focus order. |
-| `AgentSessionHost` | **Missing in host** | `createNullAgentSessionHost()` | Host does not yet expose verified remote host identity (`local` vs `remote:host` vs `unknown`), agent conversation binding (`agent`, `conversationId`), or transcript/SQLite `ConversationTitleSeed` lookup. |
-| `SecretStoreHost` | **Partially missing in host** | `createMemorySecretStoreHost()` | `nex-native` exposes `hasPluginSecret` and `setPluginSecret` (macOS Keychain), but intentionally omits a `getPluginSecret` read method required for outbound Authorization headers. |
-
----
-
-## 4. Concrete Host Integration Example
-
-When integrating into the host app (outside this standalone branch), wire the extension once at app startup, mount the Settings page under Settings, and delegate tab/pane title resolution to `extension.resolveTabTitle`:
-
-### A. App Startup (`App.tsx` — host wiring)
-```ts
-import { createAiRenameExtension } from "./src/extensions/ai-rename";
-
-export const aiRename = createAiRenameExtension({
-  host: {
-    // WorkspaceHost, StorageHost, HttpHost, and ClockHost default to Nex/NSH adapters.
-    // Inject real host bridges once available:
-    titleSlots: hostTitleSlotAdapter,       // implements TitleSlotHost (4-slot bridge)
-    agentSessions: hostAgentSessionAdapter, // implements AgentSessionHost (local + omgd remote)
-    secrets: hostKeychainSecretAdapter,     // implements SecretStoreHost (get/set/has/delete)
-  },
-  locale: () => navigatorLocaleOrSetting(),
-});
-
-// During App startup:
-void aiRename.start();
-
-// On app shutdown / plugin disable:
-// aiRename.disable(); // pauses & unsubscribes cleanly
-// aiRename.dispose(); // permanent teardown
-```
-
-### B. Settings Window (`src/settings/SettingsWindow.tsx` — host wiring)
-```tsx
-import { AiRenameSettingsPage } from "../extensions/ai-rename";
-import { aiRename } from "../../App";
-
-// Inside SettingsWindow's Page switcher:
-{id() === "ai-rename" ? <AiRenameSettingsPage {...aiRename.getSettingsProps()} /> : null}
-```
-
-### C. Tab / Pane Title Presentation (`src/workspace/titles.ts` — host wiring)
-```ts
-import type { TabInfo } from "../nex/types";
-import type { TitleParts } from "./titles";
-import { aiRename } from "../../App";
-
-export function resolvedTabTitleParts(tab: TabInfo): TitleParts {
-  const resolved = aiRename.resolveTabTitle(tab.id);
-  return {
-    main: resolved.title,
-    detail: resolved.isNamed ? resolved.subtitle : "",
-  };
-}
-```
-
-### D. Command Palette / Context Menu Actions (`src/state/commands.ts` — host wiring)
-```ts
-// Manual regenerate on active tab:
-await aiRename.regenerateFocusedTab();
-
-// Restore automatic naming (clears manual lock & re-evaluates):
-await aiRename.restoreAutoNamingFocusedTab();
-
-// Batch rename all unlocked tabs in workspace:
-await aiRename.regenerateAllTabs();
-```
-
----
-
-## 5. Standalone Verification & Test Commands
-
-Run checks and tests serially in this worktree with isolated `NEX_HOME` and `XDG_CONFIG_HOME` (`NEX_NO_DAEMON=1`) so host sessions and user configs are never touched:
+在独立 Cloud worktree 中运行。自动测试只使用临时 PTY、模拟 HTTP 和测试密钥。
 
 ```sh
-# 1. Static Rust + TypeScript verification
-nsh check
-
-# 2. Isolated AI Rename test suites (unit + headless UI)
-TMP_NEX="$(mktemp -d)"
-trap 'rm -rf "$TMP_NEX"' EXIT
-NEX_HOME="$TMP_NEX/nex" XDG_CONFIG_HOME="$TMP_NEX/xdg" NEX_NO_DAEMON=1 \
-  nsh test \
-    tests/ai-rename-sanitizer.test.ts \
-    tests/ai-rename-service.test.ts \
-    tests/ai-rename-coordinator.test.ts \
-    tests/ai-rename-extension.test.ts \
-    tests/ai-rename-settings.test.tsx
+omg-dev check
+omg-dev test-headless tests/ai-rename-*.test.ts tests/ai-rename-*.test.tsx
+omg-dev test-rust nex-native
+omg-dev test-gui tests/fixtures/ai-rename/SettingsVisual.test.tsx
 ```
 
-*(If `nsh` is not on your default `PATH`, invoke it via the installed NSH 0.11.1 toolchain binary directly.)*
-
----
-
-## 6. Not Yet Live-Wired / Unfinished Host Integration Items
-
-All core logic, state machines, HTTP protocol handling, sanitizer/redactor rules, and native `src/ui` Settings components are implemented and tested end-to-end against injectable adapters and fixtures. The following items intentionally remain unwired because modifying shared host/core files is out of scope for this standalone plugin branch:
-
-1. **Host 4-slot tab/pane storage & chrome rendering**: `src/workspace/titles.ts`, `src/workspace/Toolbar.tsx`, `src/workspace/Sidebar.tsx`, `src/workspace/Panes.tsx`, and `crates/nex-core/src/proto.rs` have not been modified. Live rendering currently requires a host `TitleSlotHost` adapter backed by separate manual vs AI title slots.
-2. **Real agent session discovery & transcript seed reading**: `createNullAgentSessionHost()` returns `scope: { kind: "unknown" }` and `null` seeds by default. Wiring live Claude/Codex/Pi/OpenCode/Hermes/Antigravity session ID discovery, WAL/JSONL transcript parsing, and OSC 7501 `program_status` plumbing requires the host's upcoming Agent History + Remote Runtime (`omgd`) integration.
-3. **Verified remote host identity from `nexd omg-ssh`**: Local vs remote scope isolation is fully enforced in `types.ts`, `store.ts`, `resolver.ts`, and `coordinator.ts`, but live propagation of verified remote host identity from `crates/nexd/src/omg_ssh.rs` into `PaneAgentBinding.scope` awaits host remote-runtime plumbing.
-4. **OS Keychain secret retrieval (`SecretStoreHost.get`)**: `ext/nex-native` currently exposes `hasPluginSecret` and `setPluginSecret` without a read API; live host wiring should connect `SecretStoreHost` to an explicit OS Keychain read/write/delete bridge.
-5. **Host Settings navigation & Command Palette registration**: `SettingsWindow.tsx`, `App.tsx`, and `src/state/commands.ts` have not been edited; `AiRenameSettingsPage` and `AiRenameActions` are verified standalone via `tests/fixtures/ai-rename/SettingsHarness.tsx`.
+[真实 PTY 测试](../../../tests/ai-rename-live.test.tsx) 覆盖自动会话名、手动覆盖、启停、模拟提供方、迟到响应及本地和 SSH 上下文隔离。macOS 需进一步验证开发应用的 Keychain 存取及删除、系统权限交互、原生窗口和快捷键。真实服务商计费请求与外部主机不在 Cloud 自动验证范围内。基于历史 JSONL、SQLite 或 Hook 的持久对话身份和原生 `/rename` 来源识别仍待 Agent History 提供。

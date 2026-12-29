@@ -231,6 +231,8 @@ export function extractProjectName(
   const base = (slashIdx >= 0 ? normalized.slice(slashIdx + 1) : normalized).trim();
   if (!base || base === "." || base === ".." || base === "/" || base === "~") return null;
   if (SENSITIVE_BASENAMES.has(base.toLowerCase())) return null;
+  if (redactContext(normalized).includes(REDACTED_PLACEHOLDER)) return null;
+  if (/[\x00-\x1f\x7f<>@]|[\w-]{36,}/.test(base)) return null;
   return base;
 }
 

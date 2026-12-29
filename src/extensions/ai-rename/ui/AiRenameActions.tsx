@@ -70,7 +70,7 @@ export function describeRuntimeStatus(status: AiRenameRuntimeStatus): RuntimeSta
       badgeLabel: "Disabled",
       badgeTone: "neutral",
       title: "AI Rename is disabled",
-      detail: "Background naming and manual regeneration are paused.",
+      detail: "All requests are paused.",
     };
   }
 
@@ -135,7 +135,7 @@ export function describeRuntimeStatus(status: AiRenameRuntimeStatus): RuntimeSta
       badgeTone: "neutral",
       title: "External AI opt-in is off",
       detail:
-        "Provider is saved, but outbound requests stay blocked until you allow external AI requests. Using local fallback.",
+        "Enable requests for AI summaries.",
     };
   }
 
@@ -160,7 +160,7 @@ export function describeRuntimeStatus(status: AiRenameRuntimeStatus): RuntimeSta
       badgeLabel: "Manual Only",
       badgeTone: "neutral",
       title: "Background naming is off",
-      detail: "Use Manual Regenerate when you want to generate a title on demand.",
+      detail: "Regenerate titles on demand.",
     };
   }
 
@@ -171,7 +171,7 @@ export function describeRuntimeStatus(status: AiRenameRuntimeStatus): RuntimeSta
       badgeLabel: "Agent Only",
       badgeTone: "neutral",
       title: "Using agent native titles",
-      detail: "Shows titles reported by coding agents without calling an external model.",
+      detail: "No automatic model requests.",
     };
   }
 
@@ -181,7 +181,7 @@ export function describeRuntimeStatus(status: AiRenameRuntimeStatus): RuntimeSta
     badgeLabel: "Local Fallback",
     badgeTone: "neutral",
     title: "Using local fallback titles",
-    detail: "Configure a provider and enable external AI opt-in below to summarize with an LLM.",
+    detail: "Agent titles stay on this device.",
   };
 }
 
@@ -299,7 +299,7 @@ export function AiRenameActions(props: AiRenameActionsProps) {
           first={!props.currentTabLabel}
           disabled={!canRegenerate()}
           label="Regenerate current title"
-          description="Requires an agent-reported title and an enabled provider."
+          description="Needs a reported title and provider."
           control={
             <Button
               testID="ai-rename-action-regenerate"
@@ -314,7 +314,7 @@ export function AiRenameActions(props: AiRenameActionsProps) {
         <Row
           disabled={!props.enabled() || !locked()}
           label="Restore automatic naming"
-          description="Clears the tab name, or the focused pane name if the tab is unnamed."
+          description="Remove the visible manual name."
           control={
             <Button
               testID="ai-rename-action-restore-auto"
@@ -344,7 +344,7 @@ export function AiRenameActions(props: AiRenameActionsProps) {
   return (
     <Section
       title={props.sectionTitle ?? "Quick Actions"}
-      footnote="Only Restore Auto-Naming clears a manual name."
+      footnote="Restore clears a tab name first, then a pane name if you use it again."
     >
       {content}
     </Section>

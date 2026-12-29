@@ -172,15 +172,16 @@ describe("AiRenameSettingsPage & AiRenameActions", () => {
   test("rejects remote plain-HTTP base URL inline and never transitions to AI Ready", async () => {
     const app = await openSettings();
     try {
-      await app.press("id:ai-rename-allow-external");
-      await app.waitUntil(() => readStoredConfig(app).allowExternalRequests === true);
+      expect(app.enabled("id:ai-rename-allow-external")).toBe(false);
+      await app.type("id:ai-rename-api-key", "old-key");
       await app.type("id:ai-rename-base-url", "http://api.openai.com/v1");
+      expect(app.value("id:ai-rename-api-key")).toBe("");
       await app.type("id:ai-rename-model-id", "gpt-4o-mini");
       await app.press("id:ai-rename-save-provider");
 
       await app.waitFor("text:Plain HTTP is only allowed for loopback, private, or local hosts.");
       expect(app.shows("text:AI Ready")).toBe(false);
-      expect(readStoredConfig(app).providers).toEqual([]);
+      expect(app.storage()[AI_RENAME_CONFIG_STORAGE_KEY]).toBe(undefined);
       expect(readStoredConfig(app).route ?? null).toBeNull();
     } finally {
       app.dispose();

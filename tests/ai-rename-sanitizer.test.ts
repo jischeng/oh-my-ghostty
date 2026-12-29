@@ -223,6 +223,9 @@ describe("AISecretRedactor (14 OMG rules + sensitive paths)", () => {
     expect(extractProjectName("/root")).toBeNull();
     expect(extractProjectName("/custom/home", "/custom/home")).toBeNull();
     expect(extractProjectName("/Users/alice/.ssh")).toBeNull();
+    expect(extractProjectName("/Users/alice/.ssh/confidential")).toBeNull();
+    expect(extractProjectName("/home/bob/.env.production")).toBeNull();
+    expect(extractProjectName("/home/bob/token=secrettoken")).toBeNull();
   });
 
   test("cleanPromptSeedText strips injected XML wrappers, skill bodies, and attachments", () => {

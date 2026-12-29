@@ -12,7 +12,7 @@ import { fuzzyFilter } from "../state/fuzzy";
 import { settings } from "../state/settings";
 import { sessionTitle } from "../workspace/titles";
 import { sidebarHidden } from "../workspace/Sidebar";
-import { closeOverlay } from "../state/ui";
+import { cancelOverlay, closeOverlay } from "../state/ui";
 import { PanelFrame, PanelRow, PanelSearch, PanelSeparator, shortcutLabel, size } from "../ui";
 
 export function SessionSwitcher() {
@@ -66,7 +66,7 @@ export function SessionSwitcher() {
   const bindings: Record<string, () => void> = {
     up: () => move(-1),
     down: () => move(1),
-    escape: closeOverlay,
+    escape: cancelOverlay,
     enter: runSelected,
   };
   for (let i = 1; i <= 9; i++) {
@@ -85,7 +85,7 @@ export function SessionSwitcher() {
   const left = () => Math.max(3, titleBar().left + 8 + (sidebarHidden() ? 34 : 0) - 7);
 
   return (
-    <View class="absolute inset-0" onPress={closeOverlay}>
+    <View class="absolute inset-0" onPress={cancelOverlay}>
       <View class="absolute" style={settings().toolbarLayout === "below" ? { left: 3, bottom: 42 } : { left: left(), top: 42 }}>
         <PanelFrame width={size.switcherWidth} testID="session-switcher">
           <View onPress={() => {}}>

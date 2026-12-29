@@ -10,7 +10,7 @@ import { currentSessionId, model, tabOfPane } from "../nex/client";
 import type { Activity, PaneInfo } from "../nex/types";
 import { fuzzyFilter } from "../state/fuzzy";
 import { settings } from "../state/settings";
-import { closeOverlay } from "../state/ui";
+import { cancelOverlay, closeOverlay } from "../state/ui";
 import { ACTIVITY_TONE, color, PanelFrame, PanelHeader, PanelSearch, ProgramTile } from "../ui";
 import { age, paneTitle, sessionTitle } from "../workspace/titles";
 import { barHeight, sidebarOpen, sidebarSide, sidebarWidth } from "../workspace/Sidebar";
@@ -57,14 +57,14 @@ export function ActivityPopover() {
         up: () => selected.set(Math.max(0, selected() - 1)),
         down: () => selected.set(Math.min(flat().length - 1, selected() + 1)),
         enter: () => flat()[selected()] && show(flat()[selected()]),
-        escape: closeOverlay,
+        escape: cancelOverlay,
       },
       { when: "always", repeat: true, overFocused: true },
     ),
   );
 
   return (
-    <View class="absolute inset-0" onPress={closeOverlay}>
+    <View class="absolute inset-0" onPress={cancelOverlay}>
       {/* By the eye that opened it: in the sidebar's title bar (on the left,
           its left edge under the button; on the right, the buttons are at
           the sidebar's inner edge), else at the tab bar's right end, under

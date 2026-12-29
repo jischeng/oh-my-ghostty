@@ -208,7 +208,7 @@ export function mix(a: string, b: string, t: number): string {
 
 /** A terminal ground darkened behind an overlay (Find). */
 export function shaded(background: string): string {
-  return mix(background, "#000000", 0.45);
+  return mix(background, "#000000", luminance(background) > 0.45 ? 0.055 : 0.3);
 }
 
 export function luminance(c: string): number {

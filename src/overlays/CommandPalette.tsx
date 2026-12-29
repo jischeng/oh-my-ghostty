@@ -19,7 +19,7 @@ import { fuzzyFilter } from "../state/fuzzy";
 import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { builtInThemes } from "../state/themes";
-import { closeOverlay, overlay, terminalRef, type PalettePage } from "../state/ui";
+import { cancelOverlay, closeOverlay, overlay, terminalRef, type PalettePage } from "../state/ui";
 import { answerPrompt, pluginPrompt } from "../state/plugins";
 import { Icon } from "../ui";
 import { EmptyRow, Keycap, PANEL_HEADER, PanelFrame, PanelHeader, PanelRow, PanelSearch, shortcutLabel } from "../ui";
@@ -361,7 +361,7 @@ export function CommandPalette() {
   const back = () => {
     const p = page();
     if (p.kind !== "commands") overlay.set({ kind: "palette" });
-    else closeOverlay();
+    else cancelOverlay();
   };
   // Over the focused view: the terminal binds these keys itself while it
   // has the keyboard, and its bindings would otherwise win.
@@ -417,7 +417,7 @@ export function CommandPalette() {
   return (
     <View
       class="absolute inset-0"
-      onPress={closeOverlay}
+      onPress={cancelOverlay}
       testID="palette-backdrop"
       onLayout={(e) => {
         const h = e?.bounds?.size?.height;

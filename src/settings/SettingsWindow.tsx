@@ -40,7 +40,7 @@ export const PAGES: PageDef[] = [
   { id: "themes", title: "Themes", icon: "palette", tone: "themes", keywords: "color theme dark light tint" },
   { id: "terminal", title: "Terminal", icon: "terminal", tone: "terminal", keywords: "font cursor blink thickness rounded smooth force contrast palette bold option alt keyboard scrolling selection links" },
   { id: "terminal:font", title: "Advanced Font Settings", icon: "terminal", tone: "terminal", parent: "terminal", keywords: "character spacing fallback fonts" },
-  { id: "shortcuts", title: "Shortcuts", icon: "command", tone: "shortcuts", keywords: "keys keybinding record" },
+  { id: "shortcuts", title: "Shortcuts", icon: "command", tone: "shortcuts", keywords: "keys keybinding record right sidebar inspector switch panels number modifier option" },
   { id: "notifications", title: "Notifications", icon: "bell", tone: "notifications", keywords: "activity sounds status working blocked error done" },
   { id: "status:working", title: "Working", icon: "bell", tone: "notifications", parent: "notifications" },
   { id: "status:blocked", title: "Blocked", icon: "bell", tone: "notifications", parent: "notifications" },

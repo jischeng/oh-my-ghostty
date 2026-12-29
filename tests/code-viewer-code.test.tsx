@@ -281,6 +281,7 @@ test("a narrow code preview keeps Find, invalid input and Go to Line within the 
   const app = await openCodeHarness();
   try {
     await app.waitFor("id:cv-editor");
+    const naturalTitle = app.layout("id:cv-title")!.width;
     await app.keyboard.press("cmd+f");
     await app.waitFor("id:viewer-find-input");
     const width = () => app.layout("id:viewer-find-input")!.width;
@@ -291,7 +292,9 @@ test("a narrow code preview keeps Find, invalid input and Go to Line within the 
     for (const w of [520, 420, 360, 320]) {
       await app.setViewport(w, 640);
       const right = app.layout("id:cv")!.x + app.layout("id:cv")!.width;
-      for (const id of ["cv-title", "cv-close-btn", "viewer-find-input", "viewer-find-count", "viewer-find-close"]) {
+      expect(app.layout("id:cv-title")!.width).toBeGreaterThanOrEqual(naturalTitle - 1);
+      for (const id of ["cv-title", "cv-close-btn", "cv-find-btn", "cv-wrap-btn", "cv-copy-btn",
+        "cv-whitespace-btn", "cv-goto-btn", "viewer-find-input", "viewer-find-count", "viewer-find-close"]) {
         const frame = app.layout("id:" + id)!;
         expect(frame.clipped).toBe(false);
         expect(frame.x + frame.width).toBeLessThanOrEqual(right + 1);

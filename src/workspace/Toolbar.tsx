@@ -10,6 +10,7 @@ import { registerTabTarget, tabDropKey } from "../state/paneDrag";
 import { TitleBar } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import * as A from "../nex/actions";
+import { InspectorButton } from "../inspector/InspectorButton";
 import { ExtensionButtons } from "../inspector/Inspector";
 import { currentSession, currentTab, paneInfo, sessions } from "../nex/client";
 import type { TabInfo } from "../nex/types";
@@ -19,7 +20,7 @@ import { requestCloseTab } from "../state/closing";
 import { setSetting, settings } from "../state/settings";
 import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, liftedTab, measureTabsBar, registerTabsBar, tabGrab, tabShiftStyle } from "../state/tabDrag";
 import { newTabWithShell, shellChoices } from "../state/shell";
-import { mainWindow, openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
+import { mainWindow, openPalette, overlay, ownWindowControls, toggleActivity, windowMaximized } from "../state/ui";
 import { color, colorTransition, rowFill, tooltip, translucent, Icon, IconButton, ProgressBar, shortcutLabel, TabIconStack, WindowControls } from "../ui";
 import { sessionTitle, tabProgress, tabTitle, tabTitleParts, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
@@ -260,7 +261,7 @@ export function Toolbar(props: { position?: "above" | "below" }) {
             icon="eye"
             label={hint("view.toggleActivity") || "Show Activity"}
             pressed={overlay()?.kind === "activity"}
-            onPress={() => overlay.set(overlay()?.kind === "activity" ? null : { kind: "activity" })}
+            onPress={toggleActivity}
           />
           <IconButton variant="toolbar" hintSide={side()} hintAlign="end" testID="toolbar-palette" icon="command" label={hint("app.commandPalette")} pressed={overlay()?.kind === "palette"} onPress={() => openPalette()} />
           <View class="flex-row items-center" onContextMenu={shellChoices().length > 0 ? () => shellMenu() : undefined}>
@@ -278,6 +279,7 @@ export function Toolbar(props: { position?: "above" | "below" }) {
               <IconButton variant="menu" hintSide={side()} hintAlign="end" testID="toolbar-new-tab-shell" icon="chevronDown" label="New Tab with Shell" onPress={() => shellMenu()} />
             ) : null}
           </View>
+          {!below() && !hidden() ? <InspectorButton toolbar /> : null}
         </View>
         {/* Off macOS the window draws its own buttons, at the bar's end. */}
         {ownWindowControls && !below() ? <WindowControls class="self-start" maximized={windowMaximized()} height={40} /> : null}

@@ -244,8 +244,8 @@ function Workspace() {
             class={`flex-1 flex-row ${compactPanes() ? "border-b border-pane-border" : ""}`}
             style={compactPanes() ? undefined : { paddingLeft: 8, paddingRight: 8, paddingTop: 8 }}
           >
-            <InspectorHost titleBar>
-              <PaneArea windowControls={ownWindowControls} leadingInset={trafficLightsInset()} titleBar />
+            <InspectorHost titleBar windowControls={ownWindowControls}>
+              <PaneArea leadingInset={trafficLightsInset()} titleBar />
               <Onboarding />
             </InspectorHost>
           </View>
@@ -290,7 +290,8 @@ function Workspace() {
                     }
               }
             >
-              <InspectorHost titleBar={inSidebar()}>
+              <InspectorHost titleBar={inSidebar()}
+                windowControls={inSidebar() && (layoutMode() === "left" || !sidebarOpen()) && ownWindowControls}>
                 {/* Beside the sidebar the panes' headers are the title bar. On
                     the right, the window's buttons are the sidebar's, and on
                     macOS the traffic lights sit over the first pane's header;
@@ -299,7 +300,6 @@ function Workspace() {
                   // Not `barRoom`, which changes as the slide starts: becoming the
                   // title bar makes a header's views anew, and in the slide's
                   // animation the old ones would fade out and the new ones in.
-                  windowControls={inSidebar() && (layoutMode() === "left" || !sidebarOpen()) && ownWindowControls}
                   titleBar={inSidebar()}
                   leadingInset={inSidebar() && (layoutMode() === "right" || !sidebarOpen()) ? trafficLightsInset() : 0}
                 />

@@ -1244,7 +1244,7 @@ export function DiffViewer(props: DiffViewerProps) {
         tools={() => canRenderDiff() ? (
           <View class={`flex-row items-center gap-1.5 min-w-0 ${stackToolbar() ? "flex-wrap pb-1" : ""}`}>
             <View class="shrink-0">
-              <InspectorTabs testID={`${rootId()}-layout`} level="view" label="Diff Layout"
+              <InspectorTabs testID={`${rootId()}-layout`} label="Diff Layout"
                 options={LAYOUTS} value={layoutPreference()} onChange={mode => layoutPreference.set(mode)} />
             </View>
             <View class="flex-row gap-0.5 items-center">

@@ -1,10 +1,11 @@
 // What this window shows besides the server's model: which overlay is
 // open, find state, the terminal refs by pane, and focus bookkeeping.
 
-import { computed, platform, signal, untracked } from "nsh";
+import { cleanup, computed, effect, linkedSignal, platform, signal, untracked } from "nsh";
 import { focusedWindow, Window, type WindowRef } from "nsh/desktop";
 import type { NexTerminalRef } from "nex-native";
 import { settings } from "./settings";
+import { focusedPaneId } from "../nex/client";
 
 export type Overlay =
   | { kind: "palette"; page?: PalettePage }
@@ -36,6 +37,42 @@ export function closeOverlay() {
   overlay.set(null);
 }
 
+// A cancelled popover can return to the input it interrupted. Choosing a
+// command uses closeOverlay() instead, leaving focus to that command.
+// A palette above Find can itself be above the composer. Each layer
+// unregisters with its scope. Only the most recent owner takes focus.
+const inputReturns = new Set<() => void>();
+
+export function onOverlayCancel(resume: () => void) {
+  inputReturns.add(resume);
+  return () => { inputReturns.delete(resume); };
+}
+
+const popupOpen = computed(() => !!overlay());
+
+export function resumeAfterPopup(isFocused: () => boolean, resume: () => void) {
+  effect(() => {
+    if (!popupOpen() || !untracked(isFocused)) return;
+    const pane = untracked(focusedPaneId);
+    cleanup(onOverlayCancel(() => {
+      if (pane === focusedPaneId() && !dialogsOpen() && !settingsOpen()) resume();
+    }));
+  });
+}
+
+export function cancelOverlay() {
+  const resume = [...inputReturns].at(-1);
+  if (overlay()) closeOverlay();
+  else if (find()) find.set(null);
+  else return;
+  resume?.();
+}
+
+export function toggleActivity() {
+  if (overlay()?.kind === "activity") cancelOverlay();
+  else overlay.set({ kind: "activity" });
+}
+
 /** Find: open in a pane, with its query and results. */
 export interface FindState {
   pane: number;
@@ -43,9 +80,14 @@ export interface FindState {
   regex: boolean;
   count: number;
   current: number;
+  focusRequest: number;
 }
 
-export const find = signal<FindState | null>(null);
+// A hidden search in a previous tab must never hold the keyboard.
+export const find = linkedSignal<FindState | null>(() => {
+  focusedPaneId();
+  return null;
+});
 
 /** The onboarding is fading out: the panes behind it are in use again. */
 export const onboardingLeaving = signal(false);

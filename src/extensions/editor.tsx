@@ -3,7 +3,7 @@
 import { cleanup, effect, keymap, signal, untracked, View, type JSX, type ViewRef } from "nsh";
 import { focusedPaneTarget } from "../nex/client";
 import type { PaneTarget } from "../nex/target";
-import { editorOpen, overlay } from "../state/ui";
+import { dialogsOpen, editorOpen, overlay } from "../state/ui";
 
 interface Editor {
   target: PaneTarget;
@@ -27,15 +27,20 @@ export function openEditor(target: PaneTarget, render: Editor["render"]) {
 
 function Content(props: { item: Editor; top: number }) {
   let ref: ViewRef | undefined;
+  // Bind once, before the viewer mounts. Rebinding when the palette closes
+  // would put this Escape ahead of a still-open Find or Go to Line bar.
+  cleanup(keymap.bind("escape", () => {
+    if (!overlay() && !dialogsOpen()) closeEditor();
+  }, { when: "always", overFocused: true }));
   effect(() => {
     if (props.item.target !== focusedPaneTarget()) {
       untracked(closeEditor);
       return;
     }
-    if (overlay()) return;
-    const timer = setTimeout(() => ref?.focus(), 0);
+    const timer = setTimeout(() => {
+      if (!overlay() && !dialogsOpen()) ref?.focus();
+    }, 0);
     cleanup(() => clearTimeout(timer));
-    cleanup(keymap.bind("escape", closeEditor, { when: "always", overFocused: true }));
   });
   return (
     <View class="absolute left-0 right-0 bottom-0 bg-pane rounded-(--radius-pane) overflow-hidden" style={{ top: props.top }} testID="extension-editor"

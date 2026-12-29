@@ -14,7 +14,7 @@ import { bindingsOf, commandsById, openSettings } from "../state/commands";
 import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, lifted, liftedTab, measureTabsBar, registerTabsBar, sessionShiftStyle, tabGrab, tabShiftStyle, type TabPlace } from "../state/tabDrag";
 import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
-import { mainWindow, openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
+import { mainWindow, openPalette, overlay, ownWindowControls, toggleActivity, windowMaximized } from "../state/ui";
 import { color, colorTransition, Count, duration, Icon, IconButton, InspectorGrip, motion, rowFill, sidebarBevel, tooltip, translucent, WindowControls, shortcutLabel, size, StatusDot, TabIconStack } from "../ui";
 import { sessionTitle, tabActivity, tabTitle, tabTitleParts, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
@@ -469,7 +469,7 @@ export function SessionSidebar() {
               icon="eye"
               label={hint("view.toggleActivity", "Show Activity")}
               pressed={overlay()?.kind === "activity"}
-              onPress={() => overlay.set(overlay()?.kind === "activity" ? null : { kind: "activity" })}
+              onPress={toggleActivity}
             />
           ) : null}
           {showPalette() ? (

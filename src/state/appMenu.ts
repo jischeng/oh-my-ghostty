@@ -132,7 +132,8 @@ export function appMenuItems(): Item[] {
         cmd("app.commandPalette"),
         sep,
         ...builtinCommands.filter(c => c.available?.() && c.group === "View").map(c =>
-          cmd(c.id, c.id === "view.toggleGit" ? { label: visiblePanel()?.id === "git" ? "Hide Git Inspector" : "Show Git Inspector" } : {})),
+          cmd(c.id, c.id === "view.toggleInspector" ? { label: visiblePanel() ? "Hide Right Sidebar" : "Show Right Sidebar" }
+            : c.id === "view.toggleGit" ? { label: visiblePanel()?.id === "git" ? "Hide Git Inspector" : "Show Git Inspector" } : {})),
 
         cmd("view.toggleSidebar", { label: sidebarOpen() ? "Hide Sidebar" : "Show Sidebar" }),
         cmd("view.toggleToolbarLayout", { label: sidebarOpen() ? "Move Tabs Above Panes" : "Move Tabs to Sidebar" }),

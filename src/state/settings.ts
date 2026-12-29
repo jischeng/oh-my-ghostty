@@ -28,6 +28,8 @@ export type StatusKind = "working" | "blocked" | "error" | "done";
 export type Sound = "attention" | "warning" | "error" | "success" | "ready" | "loading" | "tap";
 export type CloseConfirm = "always" | "ifRunning" | "never";
 export type FontStyle = "regular" | "italic" | "bold" | "boldItalic";
+export const inspectorModifiers = ["alt", "ctrl", "alt+shift", "ctrl+shift", "cmd+alt", "off"] as const;
+export type InspectorModifier = typeof inspectorModifiers[number];
 export type SuperKey = "super" | "alt" | "ctrl" | "shift" | "ctrl+shift";
 export type RenderBoldItalic = "both" | "boldOnly" | "italicOnly" | "neither";
 
@@ -166,6 +168,9 @@ export interface Settings {
   agentQuotaEnabled: boolean;
   antigravityManualQuota: boolean;
   aiRenameEnabled: boolean;
+  /** User order includes disabled panels so enabling one restores its place. */
+  inspectorOrder: string[];
+  inspectorModifier: InspectorModifier;
   inspectorTab: string;
   inspectorVisible: boolean;
   inspectorWidth: number;
@@ -293,6 +298,8 @@ export const defaultSettings: Settings = {
   agentQuotaEnabled: true,
   antigravityManualQuota: true,
   aiRenameEnabled: false,
+  inspectorOrder: [],
+  inspectorModifier: "alt",
   inspectorTab: "git",
   inspectorVisible: false,
   inspectorWidth: 348,
@@ -379,6 +386,10 @@ export async function loadSettings(): Promise<void> {
       // was on by default, saved with every other setting: a saved value is
       // no one's choice, and turning it on in Nex now is.
       if ((stored.revision ?? 1) < 9) delete stored.agentIntegration;
+      if (!inspectorModifiers.includes(stored.inspectorModifier) ||
+          (platform.os !== "macos" && stored.inspectorModifier === "cmd+alt")) {
+        delete stored.inspectorModifier;
+      }
       stored.revision = 9;
       settings.set(merge(defaultSettings, stored));
     }

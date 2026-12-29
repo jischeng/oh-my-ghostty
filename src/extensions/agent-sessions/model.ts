@@ -100,10 +100,21 @@ export function readTool(update: ObjectValue, previous?: Tool): Tool {
   };
 }
 
+// An adapter can restart its call counter each turn. Never borrow inputs
+// or replace a diff from an earlier prompt, including replayed history.
+function currentTool(rows: Row[], id: unknown): number {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.kind === "user") break;
+    if (row.kind === "tool" && row.tool.id === id) return i;
+  }
+  return -1;
+}
+
 export function permission(id: Id, params: ObjectValue, rows: Row[]): Permission | null {
   const u = object(params.toolCall);
   if (!string(u.toolCallId)) return null;
-  const prior = rows.find(r => r.kind === "tool" && r.tool.id === u.toolCallId);
+  const prior = rows[currentTool(rows, u.toolCallId)];
   const tool = readTool(u, prior?.kind === "tool" ? prior.tool : undefined);
   const options = objects(params.options).map(o => ({
     id: string(o.optionId), name: string(o.name), kind: string(o.kind),
@@ -137,7 +148,7 @@ export function timeline(rows: Row[], update: ObjectValue, replay: boolean): Row
     case "tool_call":
     case "tool_call_update": {
       if (!string(update.toolCallId)) return rows;
-      const at = rows.findIndex(r => r.kind === "tool" && r.tool.id === update.toolCallId);
+      const at = currentTool(rows, update.toolCallId);
       const prior = rows[at];
       if (prior?.kind !== "tool") return [...rows, { id, kind: "tool", tool: readTool(update) }];
       const next = rows.slice();

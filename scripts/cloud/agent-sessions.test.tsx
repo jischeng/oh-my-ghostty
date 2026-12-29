@@ -101,3 +101,64 @@ test("small light pane retains send, history and the approval choices", async ()
     throw e;
   } finally { app.dispose(); }
 }, 40000);
+
+test("minimum 520 × 320 window with sidebar and a pinned Quick Input draft", async () => {
+  const app = await open("../../App.tsx", {
+    width: 520, height: 320, storage: agentSettings({
+      sidebarVisible: true, toolbarLayout: "left", sidebarWidth: 260, paneStyle: "comfortable", colorScheme: "dark",
+    }),
+  });
+  const shot = async (name: string) => {
+    await app.wait(350);
+    await app.screenshot(root + "min-" + name + ".png");
+  };
+  const inside = (id: string) => {
+    const rect = app.layout("id:" + id)!;
+    expect(rect.x).toBeGreaterThanOrEqual(0);
+    expect(rect.y).toBeGreaterThanOrEqual(0);
+    expect(rect.x + rect.width).toBeLessThanOrEqual(520);
+    expect(rect.y + rect.height).toBeLessThanOrEqual(320);
+  };
+  try {
+    await app.waitFor("id:pane-terminal", { timeout: 20000 });
+    await app.wait(350);
+    await app.press("id:quick-input-toggle");
+    await app.press("id:quick-input-pin");
+    await app.type("id:quick-input-editor", "Continue in the terminal.");
+    await shot("terminal");
+    inside("agent-sessions-toggle");
+    inside("sidebar-new-session");
+    await app.press("id:agent-sessions-toggle");
+    await app.waitFor("id:agent-input");
+    await shot("welcome");
+    inside("agent-connect");
+    expect(app.count("id:quick-input-editor")).toBe(0);
+    await app.press("id:agent-connect");
+    await app.waitFor("id:agent-options");
+    await app.type("id:agent-input", "approve");
+    await shot("draft");
+    await app.press("id:agent-send");
+    await app.waitFor("id:agent-approval");
+    await shot("permission");
+    inside("agent-permission-allow_once");
+    inside("agent-permission-reject_once");
+    inside("agent-permission-more");
+    await app.press("id:agent-permission-more");
+    await app.chooseMenuItem("Always allow");
+    await app.waitFor("id:confirm-close");
+    await app.press("id:confirm-keep");
+    await app.waitFor("id:agent-approval");
+    await app.press("id:agent-permission-reject_once");
+    await app.waitFor("id:agent-markdown");
+    await shot("reply");
+    await app.press("id:agent-hide");
+    await app.waitFor("id:pane-terminal");
+    await app.waitFor("id:quick-input-editor");
+    expect(app.value("id:quick-input-editor")).toBe("Continue in the terminal.");
+    await shot("restored");
+  } catch (e) {
+    console.log(app.texts().join(" · ").slice(-680));
+    await shot("failed");
+    throw e;
+  } finally { app.dispose(); }
+}, 45000);

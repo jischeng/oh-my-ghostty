@@ -88,7 +88,7 @@ function Call(props: { tool: Tool; expanded: boolean; toggle: () => void }) {
     t().status === "pending" ? "Pending" : t().status === "failed" ? "Failed" : t().status === "cancelled" ? "Stopped" : t().status;
   const summary = () => (
     <View class="flex-1 flex-row items-center gap-2 min-w-0">
-      <Icon name={toolIcons[t().kind] ?? "hammer"} size={13} tone="fg-secondary" />
+      <Icon name={Object.hasOwn(toolIcons, t().kind) ? toolIcons[t().kind] : "hammer"} size={13} tone="fg-secondary" />
       <Text class="flex-1 text-[12px] text-foreground line-clamp-1">{t().title}</Text>
       {t().edits.length ? <Text class="text-[11px] text-link">Diff</Text> : null}
       <Icon name={t().status === "completed" ? "check" : t().status === "failed" ? "warning" : "dot"} size={11} tone={tone()} />

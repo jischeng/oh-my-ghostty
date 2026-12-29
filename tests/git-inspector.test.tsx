@@ -23,6 +23,34 @@ test("a local diff cannot stay on screen after SSH focus or a disconnect", async
   app.dispose();
 });
 
+test("Git groups adjacent dates and returns to the same row only for the current pane", async () => {
+  const app = await open("./GitInspectorHarness.tsx", { width: 306, height: 460, platform: "macos" });
+  try {
+    await app.waitFor("id:git-file-0");
+    await app.press("id:git-tabs-history");
+    await app.waitFor("id:git-commit-3");
+    expect(app.accessibility("id:git-tabs-history")?.selected).toBe(true);
+    expect(app.count("text:2026-12-29")).toBe(1);
+    expect(app.count("text:2026-12-28")).toBe(1);
+    await app.scroll("id:git-history", 355);
+    await app.waitFor("id:git-commit-9");
+    const row = () => app.layout("id:git-commit-9");
+    const y = row()!.y;
+    await app.press("id:git-commit-9");
+    await app.waitFor("text:+Local-line");
+    await app.press("id:git-back");
+    await app.waitUntil(() => Math.abs((row()?.y ?? -1000) - y) <= 2);
+    await app.press("id:git-tabs-changes");
+    await app.waitFor("id:git-file-0");
+    await app.press("id:git-tabs-history");
+    await app.waitUntil(() => Math.abs((row()?.y ?? -1000) - y) <= 2);
+    await app.press("id:remote");
+    await app.waitFor("text:cloud-main");
+    await app.waitFor("id:git-commit-0");
+    expect(app.layout("id:git-commit-0")!.clipped).toBe(false);
+  } finally { app.dispose(); }
+});
+
 test("showing and resizing Git preserves live terminals and restores their full width", async () => {
   const app = await open("../App.tsx", { platform: "macos", width: 1230, height: 680, storage: settings({}) });
   await app.waitFor("id:pane-terminal", { timeout: 20000 });
@@ -32,6 +60,13 @@ test("showing and resizing Git preserves live terminals and restores their full 
   await app.waitUntil(() => app.layout("id:inspector")?.width === 348);
   expect(app.count("id:pane-terminal")).toBe(1);
   expect(app.layout("id:inspector-content")!.width).toBe(before - 348);
+  const grip = app.layout("id:inspector-grip")!;
+  const edge = app.layout("id:inspector-resize")!;
+  expect(edge.width).toBe(8);
+  expect(grip.width).toBe(2);
+  expect(grip.height).toBe(32);
+  expect(app.layout("id:inspector-surface")!.x).toBe(edge.x + edge.width);
+  expect(app.accessibility("id:inspector-tabs-git")?.selected).toBe(true);
   await app.drag("id:inspector-resize", { x: -50, y: 0 }, { hold: 100 });
   await app.waitUntil(() => app.layout("id:inspector")?.width === 398);
   await app.waitUntil(() => JSON.parse(app.storage()[key] ?? "{}").inspectorWidth === 398);

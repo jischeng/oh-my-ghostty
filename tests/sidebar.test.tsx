@@ -35,3 +35,36 @@ test("narrowing the macOS sidebar hides secondary titlebar buttons instead of cl
   expect(app.shows("id:toolbar-activity")).toBe(false);
   expect(app.shows("id:toolbar-palette")).toBe(false);
 });
+
+test("numbered tabs follow selection in a scrolling sidebar and a crowded tab bar", async () => {
+  const app = await open("../App.tsx", {
+    platform: "macos", width: 520, height: 340,
+    storage: { "nex.settings.v1": JSON.stringify({
+      onboarded: true, askFullDiskAccess: false, revision: 9, animationStyle: "off", showTabNumbers: true,
+    }) },
+  });
+  try {
+    await app.waitFor("id:sidebar-tab-0", { timeout: 20000 });
+    for (let i = 1; i < 12; i++) {
+      await app.keyboard.press("cmd+t");
+      await app.waitUntil(() => app.accessibility(`id:sidebar-tab-${i}`)?.selected === true);
+    }
+    const visible = (id: string) => app.layout("id:" + id)?.clipped === false;
+    expect(visible("sidebar-tab-11")).toBe(true);
+    expect(visible("sidebar-tab-0")).toBe(false);
+    await app.keyboard.press("cmd+1");
+    await app.waitUntil(() => visible("sidebar-tab-0"));
+    expect(app.texts("id:sidebar-session-count-0")).toEqual(["12"]);
+    await app.keyboard.press("cmd+9");
+    await app.waitUntil(() => visible("sidebar-tab-11"));
+    await app.press("id:hide-sidebar");
+    await app.waitUntil(() => visible("tab-number-11"));
+    expect(app.texts("id:tab-number-11")).toEqual(["12"]);
+    await app.keyboard.press("cmd+1");
+    await app.waitUntil(() => visible("tab-0"));
+    expect(visible("tab-11")).toBe(false);
+    await app.keyboard.press("cmd+9");
+    await app.waitUntil(() => visible("tab-11"));
+    expect(app.count("id:pane-terminal")).toBe(1);
+  } finally { app.dispose(); }
+}, 45000);

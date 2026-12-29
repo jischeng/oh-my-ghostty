@@ -10,6 +10,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { shortcutLabel } from "./panel";
 import { color, colorTransition } from "./tokens";
+import { tooltip } from "./tooltip";
 
 export type HeroTone = "brand" | "appearance" | "keyboard";
 
@@ -88,7 +89,7 @@ export function BackButton(props: { onPress: () => void; label?: string }) {
   return (
     <BaseButton
       accessibilityLabel={props.label ?? "Back"}
-      tooltip={props.label ?? "Back"}
+      tooltip={tooltip(props.label ?? "Back")}
       onPress={props.onPress}
       class="w-[30px] h-[30px] rounded-full items-center justify-center bg-toolbar-pressed hover:bg-tab-hover active:bg-segment-track focus-visible:outline-2 focus-visible:outline-ring"
       style={colorTransition()}

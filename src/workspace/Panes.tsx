@@ -17,7 +17,7 @@ import { requestClosePane } from "../state/closing";
 import { BASE_LINE, blinkPeriod, settings } from "../state/settings";
 import { showToast } from "../state/toasts";
 import { dialogsOpen, find, openPalette, overlay, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, windowMaximized, hoveredPane } from "../state/ui";
-import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, WindowControls, AppMark, Button, popTransition, paneGlassEdge, radius, paneGlassOutline, paneGlassGlow, glassGlow, GLOW_DEPTH, ProgramGlyph, shadow } from "../ui";
+import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, WindowControls, AppMark, Button, popTransition, paneGlassEdge, radius, paneGlassOutline, paneGlassGlow, glassGlow, GLOW_DEPTH, ProgramGlyph, shadow, tooltip } from "../ui";
 import { FindBar } from "../overlays/FindBar";
 import { computeRects, dragShares, withShares, type DividerRect } from "./layout";
 import { panesSliding, sidebarRoom, sidebarRoomTakes } from "./Sidebar";
@@ -116,6 +116,7 @@ function PaneCard(props: {
 }) {
   let ref: NexTerminalRef | undefined;
   const info = () => paneInfo(props.id);
+  const title = computed(() => paneTitleParts(info()));
   const focused = () => props.tab.focused === props.id;
   const multi = () => !!props.floating || layoutPanes(props.tab.layout).length > 1;
   const zoomed = () => props.tab.zoomed === props.id;
@@ -248,6 +249,7 @@ function PaneCard(props: {
               its title drags the window as the rest of the header does. */}
           <View
             testID="pane-title"
+            tooltip={tooltip([title().main, title().detail].filter(Boolean).join(" · "), "bottom")}
             class={`flex-row items-center gap-1.5 h-6 px-1.5 -ml-1.5 rounded-[6px] shrink ${multi() ? (glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover") : ""}`}
             style={colorTransition()}
             desktop={{ windowDrag: multi() ? false : props.titleBar ? true : undefined }}
@@ -266,7 +268,7 @@ function PaneCard(props: {
             }}
           >
             <ProgramGlyph pane={info()} size={13} />
-            <TitleLabel fit class="shrink" parts={paneTitleParts(info())} />
+            <TitleLabel fit strong={focused()} class="shrink" parts={title()} />
           </View>
           <View class="flex-1" />
           {info()?.progress != null ? <Text class="text-[11px] text-fg-muted">{`${info()!.progress}%`}</Text> : null}
@@ -274,10 +276,12 @@ function PaneCard(props: {
           {focused() || hovered() ? (
             // No gap: the 24 pt buttons are 24 pt apart (Rex).
             <View class="flex-row items-center">
-              <IconButton variant="pane" icon="splitRight" label={labelWith("Split Right", "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
-              <IconButton variant="pane" icon="splitDown" label={labelWith("Split Down", "pane.splitDown")} onPress={() => A.split(props.id, "Down")} />
+              <IconButton variant="pane" hintSide="bottom" hintAlign="end" icon="splitRight" label={labelWith("Split Right", "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
+              <IconButton variant="pane" hintSide="bottom" hintAlign="end" icon="splitDown" label={labelWith("Split Down", "pane.splitDown")} onPress={() => A.split(props.id, "Down")} />
               <IconButton
                 variant="pane"
+                hintSide="bottom"
+                hintAlign="end"
                 icon={zoomed() ? "unzoom" : "zoom"}
                 size={12.5}
                 active={zoomed()}
@@ -285,7 +289,7 @@ function PaneCard(props: {
                 disabled={!multi()}
                 onPress={() => A.zoom(props.id)}
               />
-              <IconButton testID="pane-close" variant="pane" icon="close" label={labelWith("Close Pane", "pane.close")} disabled={!multi()} onPress={() => requestClosePane(props.id)} />
+              <IconButton testID="pane-close" variant="pane" hintSide="bottom" hintAlign="end" icon="close" label={labelWith("Close Pane", "pane.close")} disabled={!multi()} onPress={() => requestClosePane(props.id)} />
             </View>
           ) : null}
           {props.windowControls ? <WindowControls class="self-start ml-1" maximized={windowMaximized()} height={HEADER} /> : null}
@@ -465,9 +469,9 @@ function Divider(props: { d: DividerRect; onDragStart: (d: DividerRect, at: numb
       class="absolute"
       style={{ left: props.d.x, top: props.d.y, width: props.d.w, height: props.d.h, cursor: horizontal() ? "col-resize" : "row-resize" }}
       onPressDown={(e: any) => props.onDragStart(props.d, horizontal() ? e.pagePosition?.x ?? e.position.x : e.pagePosition?.y ?? e.position.y)}
-      onPress={(e: any) => {
+      onPress={(e) => {
         // A double press balances the split, as Rex does.
-        if (e?.clicks === 2) A.balance(currentTab()!.id);
+        if (e.clickCount === 2) A.balance(currentTab()!.id);
       }}
     >
       {/* Compact: the 1 pt gap between panes is drawn as a hairline, or

@@ -114,6 +114,7 @@ export function QuickInputQueue(props: QuickInputQueueProps) {
         <View class="h-7 px-2 flex-row items-center gap-1.5">
           <View
             testID="quick-input-queue-toggle"
+            focusable={!props.controller.focused()}
             role="button"
             accessibilityLabel={`Queue (${props.items.length})`}
             accessibilityState={{ expanded: props.expanded }}
@@ -131,7 +132,7 @@ export function QuickInputQueue(props: QuickInputQueueProps) {
               {`Queue · ${props.items.length}`}
             </Text>
             {!props.expanded && firstPreview() ? (
-              <Text class="flex-1 min-w-0 line-clamp-1 text-[11px] text-fg-muted">
+              <Text class="flex-1 min-w-0 line-clamp-1 text-[11px] text-fg-secondary">
                 {firstPreview()}
               </Text>
             ) : (
@@ -210,7 +211,7 @@ export function QuickInputQueue(props: QuickInputQueueProps) {
                       style={colorTransition()}
                     >
                       <Text
-                        class="w-5 text-[11px] font-mono text-fg-muted"
+                        class="w-5 text-[11px] font-mono text-fg-secondary"
                         style={{ fontVariant: ["tabular-nums"] }}
                       >
                         {`#${index() + 1}`}
@@ -237,26 +238,31 @@ export function QuickInputQueue(props: QuickInputQueueProps) {
                       ) : null}
 
                       <View class="flex-row items-center">
-                        <IconButton
-                          testID={`quick-input-queue-up-${index()}`}
-                          variant="pane"
-                          icon="arrowUp"
-                          size={12}
-                          disabled={isFirst() || isDispatching() || isDispatchLockedUp()}
-                          label="Move Queue Item Up"
-                          onPress={() => props.controller.moveQueueItem(item().id, "up")}
-                        />
-                        <IconButton
-                          testID={`quick-input-queue-down-${index()}`}
-                          variant="pane"
-                          icon="arrowDown"
-                          size={12}
-                          disabled={isLast() || isDispatching()}
-                          label="Move Queue Item Down"
-                          onPress={() => props.controller.moveQueueItem(item().id, "down")}
-                        />
+                        <If when={props.items.length > 1}>
+                          <IconButton
+                            testID={`quick-input-queue-up-${index()}`}
+                            hintAlign="end"
+                            variant="pane"
+                            icon="arrowUp"
+                            size={12}
+                            disabled={isFirst() || isDispatching() || isDispatchLockedUp()}
+                            label="Move Queue Item Up"
+                            onPress={() => props.controller.moveQueueItem(item().id, "up")}
+                          />
+                          <IconButton
+                            testID={`quick-input-queue-down-${index()}`}
+                            hintAlign="end"
+                            variant="pane"
+                            icon="arrowDown"
+                            size={12}
+                            disabled={isLast() || isDispatching()}
+                            label="Move Queue Item Down"
+                            onPress={() => props.controller.moveQueueItem(item().id, "down")}
+                          />
+                        </If>
                         <IconButton
                           testID={`quick-input-queue-edit-${index()}`}
+                          hintAlign="end"
                           variant="pane"
                           icon="pencil"
                           size={12}
@@ -267,6 +273,7 @@ export function QuickInputQueue(props: QuickInputQueueProps) {
                         />
                         <IconButton
                           testID={`quick-input-queue-send-${index()}`}
+                          hintAlign="end"
                           variant="pane"
                           icon="play"
                           size={12}
@@ -276,6 +283,7 @@ export function QuickInputQueue(props: QuickInputQueueProps) {
                         />
                         <IconButton
                           testID={`quick-input-queue-cancel-${index()}`}
+                          hintAlign="end"
                           variant="pane"
                           icon="close"
                           size={12}

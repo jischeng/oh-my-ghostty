@@ -4,7 +4,7 @@
 // enabled and tears down cleanly when disabled or unmounted.
 
 import { cleanup, computed, effect, keymap, signal, View, windowSize } from "nsh";
-import { color, frosted, glassOn, paneGlassOutline } from "../../ui";
+import { color, frosted, glassOn, paneGlassOutline, PreserveInputFocus, translucent } from "../../ui";
 import { QuickInputComposer } from "./QuickInputComposer";
 import { QuickInputHistory } from "./QuickInputHistory";
 import { QuickInputQueue } from "./QuickInputQueue";
@@ -59,66 +59,70 @@ export function QuickInputPanel(props: QuickInputPanelProps) {
   });
 
   const surfaceStyle = computed(() => {
-    if (!glassOn()) return undefined;
+    const active = props.controller.focused() && !props.controller.historyOpen();
+    const focus = active ? `inset 0 0 0 1px ${translucent(color("ring"), 0.55)}` : undefined;
+    if (!glassOn()) return { borderColor: active ? color("ring") : color("pane-border") };
     return {
       ...frosted(color("panel"), "popover"),
-      boxShadow: paneGlassOutline(),
+      boxShadow: focus ?? paneGlassOutline(),
     };
   });
 
   return (
     <If when={props.controller.enabled() && props.controller.visible()}>
-      <View
-        testID={props.testID ?? "quick-input-panel"}
-        class={props.compact ? "w-full" : "w-full pt-1.5"}
-        onLayout={(e) => {
-          if (e.bounds.size.width > 0) {
-            containerWidth.set(e.bounds.size.width);
-            panelHeight.set(e.bounds.size.height);
-          }
-        }}
-      >
+      <PreserveInputFocus.Provider value={props.controller.focused}>
         <View
-          testID="quick-input-surface"
-          class={surfaceClass()}
-          style={surfaceStyle()}
+          testID={props.testID ?? "quick-input-panel"}
+          class={props.compact ? "w-full" : "w-full pt-2"}
+          onLayout={(e) => {
+            if (e.bounds.size.width > 0) {
+              containerWidth.set(e.bounds.size.width);
+              panelHeight.set(e.bounds.size.height);
+            }
+          }}
         >
-          <QuickInputQueue
-            controller={props.controller}
-            items={props.controller.activeQueue()}
-            editingItemId={props.controller.editingQueueItemId()}
-            guardState={props.controller.guardState()}
-            expanded={props.controller.queueExpanded()}
-            onToggleExpanded={() => props.controller.toggleQueueExpanded()}
-          />
+          <View
+            testID="quick-input-surface"
+            class={surfaceClass()}
+            style={surfaceStyle()}
+          >
+            <QuickInputQueue
+              controller={props.controller}
+              items={props.controller.activeQueue()}
+              editingItemId={props.controller.editingQueueItemId()}
+              guardState={props.controller.guardState()}
+              expanded={props.controller.queueExpanded()}
+              onToggleExpanded={() => props.controller.toggleQueueExpanded()}
+            />
 
-          {/* Each target gets a fresh native input. Marked text, selection
-              and late input events must not migrate to the next pane. */}
-          <Each of={[props.controller.activeTargetKey() ?? ""]} key={(key) => key}>
-            {() => (
-              <QuickInputComposer
-                controller={props.controller}
-                containerWidth={containerWidth()}
-                maxHeight={maxComposerHeight()}
-              />
-            )}
-          </Each>
+            {/* Each target gets a fresh native input. Marked text, selection
+                and late input events must not migrate to the next pane. */}
+            <Each of={[props.controller.activeTargetKey() ?? ""]} key={(key) => key}>
+              {() => (
+                <QuickInputComposer
+                  controller={props.controller}
+                  containerWidth={containerWidth()}
+                  maxHeight={maxComposerHeight()}
+                />
+              )}
+            </Each>
+          </View>
+          {/* Float history over the panes so search never resizes a live PTY. */}
+          <View class="absolute left-0 right-0 max-w-[660px]" style={{ bottom: windowSize().height - panelHeight() < 360 ? 0 : "100%" }}>
+            <QuickInputHistory
+              controller={props.controller}
+              open={props.controller.historyOpen()}
+              query={props.controller.historyQuery()}
+              results={props.controller.historyResults()}
+              cursor={props.controller.historyCursor()}
+              insertionMode={props.controller.historyInsertionMode()}
+              scope={props.controller.historyScope()}
+              shareByDirectory={props.controller.historyShareByDirectory()}
+              storageError={props.controller.storageError()}
+            />
+          </View>
         </View>
-        {/* Float history over the panes so search never resizes a live PTY. */}
-        <View class="absolute left-0 right-0" style={{ bottom: windowSize().height - panelHeight() < 360 ? 0 : "100%" }}>
-          <QuickInputHistory
-            controller={props.controller}
-            open={props.controller.historyOpen()}
-            query={props.controller.historyQuery()}
-            results={props.controller.historyResults()}
-            cursor={props.controller.historyCursor()}
-            insertionMode={props.controller.historyInsertionMode()}
-            scope={props.controller.historyScope()}
-            shareByDirectory={props.controller.historyShareByDirectory()}
-            storageError={props.controller.storageError()}
-          />
-        </View>
-      </View>
+      </PreserveInputFocus.Provider>
     </If>
   );
 }

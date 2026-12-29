@@ -10,6 +10,7 @@ import { glassControl, glassOn } from "./glass";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { colorTransition } from "./tokens";
+import { tooltip } from "./tooltip";
 
 function Half(props: { icon: IconName; label: string; disabled: boolean; onPress: () => void; side: "l" | "r"; testID?: string }) {
   // Each half lights a circle of its own when hovered or pressed, inset in
@@ -18,7 +19,7 @@ function Half(props: { icon: IconName; label: string; disabled: boolean; onPress
     <BaseButton
         testID={props.testID}
         accessibilityLabel={props.label}
-        tooltip={props.disabled ? undefined : props.label}
+        tooltip={props.disabled ? undefined : tooltip(props.label)}
         disabled={props.disabled}
         onPress={props.onPress}
         class={`w-[29px] h-[29px] rounded-full items-center justify-center ${props.disabled ? "" : "hover:bg-segment-selected active:bg-segment-track"}`}

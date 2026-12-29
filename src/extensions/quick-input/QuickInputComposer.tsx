@@ -20,9 +20,9 @@ import {
   color,
   Icon,
   IconButton,
-  middleTruncate,
   shortcutLabel,
   StatusDot,
+  tooltip,
   type ColorToken,
   type IconName,
 } from "../../ui";
@@ -41,15 +41,15 @@ const BANNER_HEIGHT = 26;
 const INPUT_VERTICAL_PADDING = 12;
 const LINE_HEIGHT_ESTIMATE = 20;
 
-function formatTargetLabel(pane: PaneSnapshot | null, maxChars: number): {
+function formatTargetLabel(pane: PaneSnapshot | null): {
   icon: IconName;
   text: string;
 } {
   if (!pane) return { icon: "warning", text: "No pane" };
   if (typeof pane.location === "object") {
     return {
-      icon: "globe",
-      text: middleTruncate(pane.location.Ssh.host, maxChars) + " · #" + pane.paneId,
+      icon: "server",
+      text: pane.location.Ssh.host + " · #" + pane.paneId,
     };
   }
   if (pane.location === "Unknown") {
@@ -61,7 +61,7 @@ function formatTargetLabel(pane: PaneSnapshot | null, maxChars: number): {
   const label = pane.name || pane.program || "Local";
   return {
     icon: "terminal",
-    text: middleTruncate(label, maxChars) + " · #" + pane.paneId,
+    text: label + " · #" + pane.paneId,
   };
 }
 
@@ -456,21 +456,21 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
     });
   });
 
-  const targetMeta = computed(() =>
-    formatTargetLabel(
-      props.controller.activePane(),
-      layoutMode() === "regular" ? 28 : layoutMode() === "compact" ? 18 : 12,
-    ),
-  );
+  const targetMeta = computed(() => formatTargetLabel(props.controller.activePane()));
+  const sendKey = () => props.controller.config().submitMode === "enter" ? "Enter" : shortcutLabel("mod+enter");
+  const sendLabel = () => isEditing() ? "Save" : "Send";
+  const queueHint = () => {
+    const key = shortcutLabel(props.controller.config().enqueueShortcut);
+    const label = isEditing() ? "Save & Move to End" : "Queue";
+    return key ? `${label} (${key})` : label;
+  };
 
   const placeholderText = computed(() => {
     const cfg = props.controller.config();
     if (isEditing()) return "Edit queued message…";
-    const sendHint =
-      cfg.submitMode === "enter"
-        ? "Enter to send, Shift+Enter for newline"
-        : `${shortcutLabel("mod+enter") ?? "Cmd+Enter"} to send`;
-    return layoutMode() === "narrow" ? "Write a prompt…" : `Write a prompt… (${sendHint})`;
+    if (cfg.submitMode === "enter") return "Write a prompt… (Shift+Enter for a new line)";
+    if (layoutMode() === "narrow") return `Write a prompt… (${sendKey()} to send)`;
+    return "Write a prompt…";
   });
 
   return (
@@ -494,9 +494,10 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
       {/* Top-edge drag handle for manual height resize (double-click resets auto-grow) */}
       <View
         testID="quick-input-resize-handle"
+        focusable={!props.controller.focused()}
         role="adjustable"
         accessibilityLabel="Resize Quick Input height"
-        class="items-center justify-center"
+        class="group items-center justify-center"
         style={{ height: RESIZE_HANDLE_HEIGHT, cursor: "row-resize" }}
         onPressDown={(e) => {
           const y = e.pagePosition?.y ?? e.position.y;
@@ -529,7 +530,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
           lastHandleTapAt = 0;
         }}
       >
-        <View class="w-8 h-[2px] rounded-full bg-separator opacity-70" />
+        <View class="w-8 h-[2px] rounded-full bg-fg-secondary opacity-25 group-hover:opacity-75" />
       </View>
 
       {/* Editing queued item strip */}
@@ -597,7 +598,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
       </If>
 
       {/* Native multiline text editor */}
-      <View class="flex-1 min-h-0 px-2.5 py-1.5">
+      <View class="flex-1 min-h-0 px-3 py-1.5">
         <Input
           ref={(r) => {
             inputRef = r;
@@ -664,31 +665,25 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
 
       {/* Compact restrained action footer */}
       <View
-        class="px-2 flex-row items-center gap-1 border-t border-panel-separator"
+        class="px-2 flex-row items-center gap-1"
         style={{ height: FOOTER_HEIGHT }}
       >
         {/* Leading target context + Pin + History + Reset height */}
         <View class="flex-1 min-w-0 flex-row items-center gap-1">
           <View
             testID="quick-input-target"
+            accessibilityLabel={targetMeta().text}
+            tooltip={tooltip(targetMeta().text)}
             class="flex-row items-center gap-1.5 min-w-0 shrink px-1"
           >
-            {props.controller.activePane() &&
-            props.controller.activePane()!.activity !== "Idle" ? (
+            <Icon name={targetMeta().icon} size={13}
+              tone={props.controller.guardState().isDisconnected ? "status-blocked" : "fg-secondary"} />
+            {layoutMode() === "regular" && props.controller.activePane() &&
+              props.controller.activePane()!.activity !== "Idle" ? (
               <StatusDot activity={props.controller.activePane()!.activity} size={6} />
-            ) : (
-              <Icon
-                name={targetMeta().icon}
-                size={12}
-                tone={
-                  props.controller.guardState().isDisconnected
-                    ? "status-blocked"
-                    : "fg-secondary"
-                }
-              />
-            )}
+            ) : null}
             {layoutMode() !== "narrow" || (props.containerWidth ?? 0) >= 268 ? (
-              <Text class="line-clamp-1 min-w-0 shrink text-[11px] text-fg-secondary">
+              <Text class="line-clamp-1 min-w-0 shrink text-[12px] font-medium text-foreground" style={{ textOverflow: "ellipsis-middle" }}>
                 {targetMeta().text}
               </Text>
             ) : null}
@@ -718,6 +713,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
             pressed={props.controller.historyOpen()}
             disabled={isEditing()}
             label="Quick Input History"
+            tooltip="Quick Input History (Ctrl+R)"
             onPress={() => props.controller.toggleHistory()}
           />
 
@@ -739,9 +735,10 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
             <Button
               testID="quick-input-enqueue"
               variant="quiet"
-              size="sm"
+              size="inline"
               icon="layers"
-              label={isEditing() ? "Move End" : "Queue"}
+              label={isEditing() ? "Move to End" : "Queue"}
+              hintAlign="end" tooltip={queueHint()}
               disabled={!canSecondaryAction()}
               onPress={handleSecondarySubmit}
             />
@@ -753,6 +750,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
               size={13}
               disabled={!canSecondaryAction()}
               label={isEditing() ? "Save & Move to End" : "Enqueue"}
+              hintAlign="end" tooltip={queueHint()}
               onPress={handleSecondarySubmit}
             />
           )}
@@ -765,16 +763,18 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
               size={13}
               active={canPrimaryAction()}
               disabled={!canPrimaryAction()}
-              label={isEditing() ? "Save" : "Send"}
+              label={sendLabel()}
+              hintAlign="end" tooltip={`${sendLabel()} (${sendKey()})`}
               onPress={() => void handlePrimarySubmit()}
             />
           ) : (
             <Button
               testID="quick-input-send"
               variant="primary"
-              size="sm"
-              icon="returnKey"
-              label={isEditing() ? "Save" : "Send"}
+              size="inline"
+              label={sendLabel()}
+              hintAlign="end" tooltip={`${sendLabel()} (${sendKey()})`}
+              trailing={<Text class="text-[11px] font-medium text-primary-foreground opacity-85">{sendKey()}</Text>}
               disabled={!canPrimaryAction()}
               onPress={() => void handlePrimarySubmit()}
             />
@@ -786,6 +786,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
             icon="close"
             size={13}
             label="Close Quick Input"
+            hintAlign="end"
             onPress={() => {
               commitIme();
               props.controller.close({ restoreFocus: true, preserveDraft: true });

@@ -2,12 +2,18 @@
 // capsule buttons in their variants, icon buttons for the toolbar, pane
 // headers and popovers, and link buttons.
 
-import { Text, type JSX } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { context, Text, type JSX } from "nsh";
+import { Button as BaseButton, type Align, type Placement } from "nsh/base";
 import { Icon, type IconTone } from "./icon";
 import type { IconName } from "./icons";
 import { colorTransition } from "./tokens";
 import { glassOn } from "./glass";
+import { tooltip } from "./tooltip";
+
+/** Pointer actions in an editor's accessory panels must leave typed keys
+ * in the active input. Provide the accessor itself so changing focus never
+ * remounts the input, a live plugin or a row under the pointer. */
+export const PreserveInputFocus = context<() => boolean>(() => false);
 
 /** Hover and press fills: the solid tokens in Classic; under Glass a
  * see-through wash of the foreground, so the glass shows through them. */
@@ -37,7 +43,7 @@ export type ButtonVariant =
   /** Green on a green tint: the update notice's Relaunch Now. */
   | "success";
 
-export type ButtonSize = "sm" | "md" | "lg" | "dialog";
+export type ButtonSize = "sm" | "md" | "lg" | "dialog" | "inline";
 
 const VARIANT: Record<ButtonVariant, { box: string; text: string; icon: IconTone }> = {
   secondary: { box: "bg-button hover:bg-segment-selected active:bg-segment-track", text: "text-foreground", icon: "foreground" },
@@ -52,6 +58,7 @@ const VARIANT: Record<ButtonVariant, { box: string; text: string; icon: IconTone
 
 const SIZE: Record<ButtonSize, { h: string; px: string; text: string; shape: string }> = {
   sm: { h: "h-[22px]", px: "px-2.5", text: "text-[12px]", shape: "rounded-full" },
+  inline: { h: "h-6", px: "px-2", text: "text-[12px]", shape: "rounded-(--radius-field)" },
   md: { h: "h-6", px: "px-3", text: "text-[13px]", shape: "rounded-full" },
   lg: { h: "h-[30px] min-w-[84px]", px: "px-4", text: "text-[13px] font-medium", shape: "rounded-full" },
   /** Dialog footers: 28 pt, softly squared, as the dialog's own corners. */
@@ -65,12 +72,15 @@ export function Button(props: {
   size?: ButtonSize;
   icon?: IconName;
   disabled?: boolean;
+  focusable?: boolean;
   testID?: string;
   tooltip?: string;
+  hintAlign?: Align;
   grow?: boolean;
   /** After the label: a key hint (a dialog's Esc). */
   trailing?: JSX.Element;
 }) {
+  const preserve = PreserveInputFocus();
   const v = () => VARIANT[props.variant ?? "secondary"];
   const s = () => SIZE[props.size ?? "md"];
   return (
@@ -78,8 +88,9 @@ export function Button(props: {
       testID={props.testID}
       accessibilityLabel={props.label}
       disabled={props.disabled}
+      focusable={props.focusable ?? (preserve() ? false : undefined)}
       onPress={props.onPress}
-      tooltip={props.tooltip}
+      tooltip={tooltip(props.tooltip, "top", props.hintAlign)}
       class={`flex-row items-center justify-center gap-1.5 ${s().shape} ${s().h} ${props.variant === "link" ? "" : s().px} ${v().box} ${
         props.disabled ? "opacity-45" : ""
       } ${props.grow ? "flex-1" : ""} focus-visible:outline-2 focus-visible:outline-ring`}
@@ -124,6 +135,9 @@ const ICON_VARIANT: Record<IconButtonVariant, { box: string; live: string; size:
 export function IconButton(props: {
   icon: IconName;
   label: string;
+  tooltip?: string;
+  hintSide?: Placement;
+  hintAlign?: Align;
   onPress?: () => void;
   variant?: IconButtonVariant;
   /** A pointer-only control can preserve the current text insertion point. */
@@ -138,15 +152,16 @@ export function IconButton(props: {
   size?: number;
   testID?: string;
 }) {
+  const preserve = PreserveInputFocus();
   const v = () => ICON_VARIANT[props.variant ?? "plain"];
   return (
     <BaseButton
       testID={props.testID}
       accessibilityLabel={props.label}
-      tooltip={props.disabled ? undefined : props.label}
+      tooltip={props.disabled ? undefined : tooltip(props.tooltip ?? props.label, props.hintSide, props.hintAlign)}
       disabled={props.disabled}
       selected={props.pressed}
-      focusable={props.focusable}
+      focusable={props.focusable ?? (preserve() ? false : undefined)}
       onPress={props.onPress}
       class={liveFills(`items-center justify-center ${v().box} ${props.disabled ? "" : v().live} ${props.pressed ? "bg-toolbar-pressed" : ""}`)}
       style={colorTransition()}
@@ -161,11 +176,14 @@ export function IconButton(props: {
 }
 
 /** A capsule that holds other content and presses (pills, chips). */
-export function Pressable(props: { children?: JSX.Element; onPress?: () => void; class?: string; label: string; testID?: string; selected?: boolean }) {
+export function Pressable(props: { children?: JSX.Element; onPress?: () => void; class?: string; label: string; tooltip?: string; hintAlign?: Align; testID?: string; selected?: boolean }) {
+  const preserve = PreserveInputFocus();
   return (
     <BaseButton
       testID={props.testID}
+      focusable={preserve() ? false : undefined}
       accessibilityLabel={props.label}
+      tooltip={tooltip(props.tooltip, "top", props.hintAlign)}
       selected={props.selected}
       onPress={props.onPress}
       class={props.class}

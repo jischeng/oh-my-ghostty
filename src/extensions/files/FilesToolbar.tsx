@@ -5,10 +5,9 @@
 // down to 220px narrow Inspector panels with zero horizontal overflow.
 
 import { platform, Text, View, type FontVariantName, type InputRef } from "nsh";
-import { Button as BaseButton, Input, Tooltip } from "nsh/base";
-import { colorTransition, glassOn, middleTruncate } from "../../ui";
+import { Button as BaseButton, Input } from "nsh/base";
+import { colorTransition, IconButton, InspectorContext, InspectorHostLabel, InspectorRefresh, tooltip } from "../../ui";
 import { FilesIcon } from "./FilesIcon";
-import type { FilesGlyphName } from "./icons";
 import { sanitizeDisplayName } from "./paths";
 import type { FilesState, PathBreadcrumb } from "./types";
 
@@ -17,57 +16,6 @@ const TABULAR_NUMS: { fontVariant: FontVariantName[] } = {
 };
 
 const NARROW_BREAKPOINT = 256;
-
-function tooltipBubble(text: string | undefined) {
-  if (!text) return undefined;
-  return (
-    <Tooltip class="rounded-[6px] border border-panel-border bg-panel px-2 py-1">
-      <Text class="text-[11px] text-popover-foreground">{text}</Text>
-    </Tooltip>
-  );
-}
-
-/** Compact 22x22 toolbar icon button with fixed frame (zero layout jitter). */
-function ToolbarAction(props: {
-  icon: FilesGlyphName;
-  label: string;
-  onPress?: () => void;
-  disabled?: boolean;
-  active?: boolean;
-  size?: number;
-  testID: string;
-}) {
-  const hoverCls = () =>
-    glassOn()
-      ? "hover:bg-glass-hover active:bg-glass-pressed"
-      : "hover:bg-tab-hover active:bg-toolbar-pressed";
-  return (
-    <BaseButton
-      testID={props.testID}
-      accessibilityLabel={props.label}
-      tooltip={props.disabled ? undefined : tooltipBubble(props.label)}
-      disabled={props.disabled}
-      selected={props.active}
-      onPress={props.onPress}
-      class={`w-[22px] h-[22px] rounded-[5px] items-center justify-center shrink-0 ${
-        props.disabled ? "" : hoverCls()
-      } ${props.active ? "bg-button-tinted" : ""}`}
-      style={{ flexShrink: 0, ...colorTransition() }}
-    >
-      <FilesIcon
-        name={props.icon}
-        size={props.size ?? 13}
-        tone={
-          props.disabled
-            ? "pane-icon-disabled"
-            : props.active
-              ? "primary"
-              : "pane-icon"
-        }
-      />
-    </BaseButton>
-  );
-}
 
 /** Compact clickable breadcrumbs showing the tail segments when navigated away. */
 function BreadcrumbTrail(props: {
@@ -115,7 +63,7 @@ function BreadcrumbTrail(props: {
             <BaseButton
               testID={`files-breadcrumb-${idx}`}
               accessibilityLabel={`Open directory ${crumb.path}`}
-              tooltip={tooltipBubble(crumb.path)}
+              tooltip={tooltip(crumb.path, "bottom", "end")}
               disabled={isLast()}
               onPress={() => props.onNavigate(crumb.path)}
               class={`px-1 h-[18px] rounded-[4px] justify-center min-w-0 ${
@@ -187,151 +135,50 @@ export function FilesToolbar(props: FilesToolbarProps) {
 
   return (
     <View testID="files-header" class="w-full min-w-0 border-b border-separator">
-      {/* Row 1: Current directory title (+ inline SSH badge on wider panels) + action icons */}
-      <View class="h-9 flex-row items-center pl-2.5 pr-1.5 gap-1 min-w-0">
-        <View
-          class="flex-1 flex-row items-center gap-1.5 min-w-0 overflow-hidden"
-          style={{ flexShrink: 1, minWidth: 0 }}
-          tooltip={tooltipBubble(props.state.rootPath ?? undefined)}
-        >
-          <FilesIcon
-            name={
-              !hasTarget()
-                ? isRemote()
-                  ? "cloudOff"
-                  : "folder"
-                : "folderOpen"
-            }
-            size={14}
-            tone={hasTarget() ? "status-working" : "fg-muted"}
-          />
-          <Text
-            testID="files-root-name"
-            role="header"
-            class="text-[13px] font-semibold text-foreground"
-            style={{
-              flexShrink: 1,
-              minWidth: 0,
-              numberOfLines: 1,
-              textOverflow: "ellipsis",
-            }}
-          >
+      <InspectorContext
+        title={<>
+          <FilesIcon name={hasTarget() ? "folderOpen" : isRemote() ? "cloudOff" : "folder"} size={14} tone="fg-secondary" />
+          <Text testID="files-root-name" role="header"
+            class="flex-1 text-[13px] font-semibold text-foreground line-clamp-1"
+            style={{ textOverflow: "ellipsis-middle" }}
+            tooltip={tooltip(props.state.rootPath ?? undefined, "bottom", "end")}>
             {headerTitle()}
           </Text>
-          <If when={!narrow() && isRemote() ? hostLabel() : null}>
-            {(host) => (
-              <View
-                testID="files-host-badge"
-                class={`flex-row items-center gap-1 px-1.5 h-[18px] rounded-[4px] shrink-0 ${
-                  hasTarget() ? "bg-button-tinted" : "bg-destructive-bg"
-                }`}
-                style={{ flexShrink: 0, maxWidth: 112 }}
-                tooltip={tooltipBubble(
-                  hasTarget()
-                    ? `SSH host: ${host()}`
-                    : `SSH host: ${host()} (unavailable)`,
-                )}
-              >
-                <FilesIcon
-                  name={hasTarget() ? "cloud" : "cloudOff"}
-                  size={10}
-                  tone={hasTarget() ? "link" : "status-error"}
-                />
-                <Text
-                  class={`text-[10px] font-medium ${
-                    hasTarget() ? "text-link" : "text-status-error"
-                  }`}
-                  style={{
-                    flexShrink: 1,
-                    minWidth: 0,
-                    numberOfLines: 1,
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {middleTruncate(host(), 14)}
-                </Text>
-              </View>
-            )}
-          </If>
-        </View>
-
-        {/* Action buttons: fixed-size slots prevent jitter across state changes */}
-        <View class="flex-row items-center gap-0.5 shrink-0" style={{ flexShrink: 0 }}>
-          <ToolbarAction
-            testID="files-action-parent"
-            icon="arrowUp"
-            label="Parent Directory (..)"
-            disabled={!hasTarget() || !props.state.canNavigateUp}
-            onPress={props.onParent}
-          />
-          <ToolbarAction
-            testID="files-action-hidden"
-            icon={props.state.showHidden ? "eye" : "eyeOff"}
+        </>}
+        actions={<>
+          <InspectorRefresh testID="files-refresh-slot" buttonTestID="files-action-refresh"
+            label="Refresh Files" isRefreshing={props.state.refreshing}
+            disabled={!hasTarget() || props.state.rootLoading} onPress={props.onRefresh} />
+          {props.showClose ? (
+            <IconButton testID="files-action-close" variant="pane" icon="close" label="Close Files Inspector"
+              hintSide="bottom" hintAlign="end" onPress={props.onClose} />
+          ) : null}
+        </>}
+      >
+        <View class="flex-row items-center gap-1">
+          {isRemote() || hasTarget() ? (
+            <View class="flex-1 flex-row min-w-0">
+              <InspectorHostLabel testID={isRemote() ? "files-host-badge" : "files-local-host"}
+                host={isRemote() ? hostLabel() || "Remote" : "Local"} remote={isRemote()}
+                unavailable={!hasTarget()} ownLine />
+            </View>
+          ) : null}
+          <IconButton testID="files-action-parent" variant="pane" icon="arrowUp" label="Parent Directory (..)"
+            disabled={!hasTarget() || !props.state.canNavigateUp} hintAlign="end" onPress={props.onParent} />
+          <IconButton testID="files-action-hidden" variant="pane" icon={props.state.showHidden ? "eye" : "eyeOff"}
             label={props.state.showHidden ? "Hide Hidden Files" : "Show Hidden Files"}
-            active={props.state.showHidden}
-            disabled={!hasTarget()}
-            onPress={props.onToggleHidden}
-          />
-          <ToolbarAction
-            testID="files-action-collapse"
-            icon="collapseAll"
-            label="Collapse All Folders"
-            disabled={!hasTarget() || props.state.expandedPaths.length === 0}
-            onPress={props.onCollapseAll}
-          />
-          <ToolbarAction
-            testID="files-action-refresh"
-            icon={props.state.refreshing ? "spinner" : "refresh"}
-            label="Refresh Files"
-            disabled={!hasTarget() || props.state.refreshing || props.state.rootLoading}
-            onPress={props.onRefresh}
-          />
-          <If when={props.showClose}>
-            <ToolbarAction
-              testID="files-action-close"
-              icon="close"
-              label="Close Files Inspector"
-              onPress={props.onClose}
-            />
-          </If>
+            active={props.state.showHidden} pressed={props.state.showHidden} disabled={!hasTarget()}
+            hintAlign="end" onPress={props.onToggleHidden} />
+          <IconButton testID="files-action-collapse" variant="pane" icon="collapseAll" label="Collapse All Folders"
+            hintAlign="end" disabled={!hasTarget() || props.state.expandedPaths.length === 0} onPress={props.onCollapseAll} />
         </View>
-      </View>
-
-      {/* Compact SSH host strip on narrow panels (< 256px) so header never crowds */}
-      <If when={narrow() && isRemote() ? hostLabel() : null}>
-        {(host) => (
-          <View
-            testID="files-host-badge"
-            class="flex-row items-center gap-1.5 px-2.5 pb-1 min-w-0"
-            tooltip={tooltipBubble(`SSH host: ${host()}`)}
-          >
-            <FilesIcon
-              name={hasTarget() ? "cloud" : "cloudOff"}
-              size={11}
-              tone={hasTarget() ? "link" : "status-error"}
-            />
-            <Text
-              class={`flex-1 text-[11px] font-medium ${
-                hasTarget() ? "text-link" : "text-status-error"
-              }`}
-              style={{
-                flexShrink: 1,
-                minWidth: 0,
-                numberOfLines: 1,
-                textOverflow: "ellipsis-middle",
-              }}
-            >
-              {host()}
-            </Text>
-          </View>
-        )}
-      </If>
+      </InspectorContext>
 
       {/* Navigated-away breadcrumb context + one-click return to pane cwd */}
       <If when={hasTarget() && props.state.isNavigatedAway}>
         <View
           testID="files-nav-context"
-          class="flex-row items-center gap-1 px-2 pb-1.5 min-w-0"
+          class="flex-row items-center gap-1 px-3 pb-1.5 min-w-0"
         >
           <BreadcrumbTrail
             breadcrumbs={props.state.breadcrumbs}
@@ -345,7 +192,7 @@ export function FilesToolbar(props: FilesToolbarProps) {
                 ? `Return to pane directory ${props.state.paneCwd}`
                 : "Return to pane directory"
             }
-            tooltip={tooltipBubble(
+            tooltip={tooltip(
               props.state.paneCwd
                 ? `Return to cwd: ${props.state.paneCwd}`
                 : "Return to pane cwd",
@@ -367,10 +214,10 @@ export function FilesToolbar(props: FilesToolbarProps) {
 
       {/* Compact filename filter / search bar (visible whenever target is ready) */}
       <If when={hasTarget()}>
-        <View class="px-2 pb-2 pt-0.5 min-w-0">
+        <View class="px-3 pb-2 min-w-0">
           <View
             testID="files-search-bar"
-            class="h-[26px] flex-row items-center gap-1.5 px-2 rounded-[6px] bg-field border border-field-border min-w-0"
+            class="h-7 flex-row items-center gap-1.5 px-1.5 rounded-(--radius-field) bg-field border border-field-border focus-within:border-ring min-w-0"
           >
             <FilesIcon name="search" size={12} tone="fg-placeholder" />
             <Input
@@ -413,48 +260,18 @@ export function FilesToolbar(props: FilesToolbarProps) {
                 </Text>
                 <If when={props.state.searchMatchCount > 1}>
                   <View class="flex-row items-center shrink-0" style={{ flexShrink: 0 }}>
-                    <BaseButton
-                      testID="files-search-prev"
-                      accessibilityLabel="Previous match"
-                      tooltip={tooltipBubble("Previous match")}
-                      onPress={props.onSearchPrev}
-                      class="w-[18px] h-[18px] rounded-[4px] items-center justify-center hover:bg-tab-hover"
-                    >
-                      <FilesIcon name="arrowUp" size={11} tone="fg-secondary" />
-                    </BaseButton>
-                    <BaseButton
-                      testID="files-search-next"
-                      accessibilityLabel="Next match"
-                      tooltip={tooltipBubble("Next match")}
-                      onPress={props.onSearchNext}
-                      class="w-[18px] h-[18px] rounded-[4px] items-center justify-center hover:bg-tab-hover"
-                    >
-                      <FilesIcon name="arrowDown" size={11} tone="fg-secondary" />
-                    </BaseButton>
+                    <IconButton testID="files-search-prev" variant="pane" icon="arrowUp" size={12}
+                      label="Previous match" hintAlign="end" focusable={false} onPress={props.onSearchPrev} />
+                    <IconButton testID="files-search-next" variant="pane" icon="arrowDown" size={12}
+                      label="Next match" hintAlign="end" focusable={false} onPress={props.onSearchNext} />
                   </View>
                 </If>
-                <BaseButton
-                  testID="files-search-locate"
-                  accessibilityLabel="Search subfolders (depth ≤ 2)"
-                  tooltip={tooltipBubble("Search subfolders (depth ≤ 2)")}
-                  onPress={props.onLocateShallow}
-                  class="w-[18px] h-[18px] rounded-[4px] items-center justify-center hover:bg-tab-hover"
-                >
-                  <FilesIcon
-                    name={props.state.shallowLocate?.loading ? "spinner" : "locate"}
-                    size={11}
-                    tone={props.state.shallowLocate ? "link" : "fg-secondary"}
-                  />
-                </BaseButton>
-                <BaseButton
-                  testID="files-search-clear"
-                  accessibilityLabel="Clear filter"
-                  tooltip={tooltipBubble("Clear filter (Esc)")}
-                  onPress={props.onSearchClear}
-                  class="w-[18px] h-[18px] rounded-[4px] items-center justify-center hover:bg-tab-hover"
-                >
-                  <FilesIcon name="close" size={11} tone="fg-muted" />
-                </BaseButton>
+                <IconButton testID="files-search-locate" variant="pane" size={12}
+                  icon={props.state.shallowLocate?.loading ? "spinner" : "locate"}
+                  active={!!props.state.shallowLocate} hintAlign="end" focusable={false}
+                  label="Search subfolders (depth ≤ 2)" onPress={props.onLocateShallow} />
+                <IconButton testID="files-search-clear" variant="pane" icon="close" size={12}
+                  label="Clear filter" tooltip="Clear filter (Esc)" hintAlign="end" onPress={props.onSearchClear} />
               </View>
             </If>
           </View>

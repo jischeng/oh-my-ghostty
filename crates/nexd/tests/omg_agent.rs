@@ -322,6 +322,21 @@ fn explicit_ids_and_local_jobs_use_the_owning_server() {
     ] {
         assert!(!desk.run(args).status.success(), "{args:?}");
     }
+    // The old skill may still be installed and select the compatibility
+    // shim. Reject ignored server flags and never create a local tab in
+    // place of the requested split.
+    let rex = |args: &[&str]| desk.cli("rex").env_remove("REX_SERVER").args(args).output().unwrap();
+    ok(rex(&["ls", "--json"]));
+    for args in [
+        &["run", "-s", sid, "--host", HOST, "--", "true"][..],
+        &["run", "-s", sid, "-S", HOST, "--", "true"],
+        &["-S", "", "run", "-s", sid, "--", "true"],
+        &["run", "-s", sid, "-b", bid, "--", "true"],
+        &["run", "-s", "missing", "-b", bid, "--split", "right", "--", "true"],
+    ] {
+        let output = rex(args);
+        assert!(!output.status.success() && output.stdout.is_empty(), "{args:?}: {output:?}");
+    }
     assert_eq!(size(), before);
     assert!(
         !desk

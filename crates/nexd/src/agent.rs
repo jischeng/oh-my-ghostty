@@ -83,6 +83,11 @@ pub fn run(words: &[String], server: Option<String>, json_flag: bool) -> Result<
     if let Some(name) = empty_target(&args) {
         return fail(format!("rex {command}: {name} is empty"), 2);
     }
+    // A misplaced Rex server flag used to be silently discarded. An
+    // explicit destination must never turn into a local invocation.
+    if args.has("-S") || args.has("--server") || args.has("--host") {
+        return fail("put a Rex endpoint before the command, or use omg exec for a managed SSH pane", 2);
+    }
     let json = json_flag || args.has("--json");
     match command {
         "skill" if args.words.first().map(String::as_str) == Some("show") => return skill(&args),
@@ -284,9 +289,14 @@ fn print_json(v: &Json) {
 
 impl Cx {
     fn connect(server: Option<String>, json: bool) -> Result<Cx, Fail> {
+        let explicit_server = server.is_some();
         let endpoint = endpoint(server)?;
         let client = Client::connect(&endpoint).map_err(|e| (format!("could not reach the server at {endpoint}: {e}"), 1))?;
-        let me = std::env::var("REX_BLOCK").ok().and_then(|b| full_id("block", &b));
+        let me = if explicit_server {
+            None
+        } else {
+            std::env::var("REX_BLOCK").ok().and_then(|b| full_id("block", &b))
+        };
         Ok(Cx { client, json, me })
     }
 
@@ -479,8 +489,11 @@ impl Cx {
     }
 
     fn run(&mut self, args: &Args) -> Result<i32, Fail> {
-        if args.command.is_empty() {
+        if !args.words.is_empty() || args.command.is_empty() {
             return fail("run: give the command after --, as in run -- make", 2);
+        }
+        if args.get(&["-b", "--block"]).is_some() && !args.has("--split") {
+            return fail("run: a block target requires --split", 2);
         }
         let label = args.get(&["--label"]);
         let block = block_layout(args, label)?;
@@ -489,7 +502,7 @@ impl Cx {
         let (sid, created) = match session_q {
             Some(q) => match self.find_session(q)? {
                 Some(sid) => (sid, None),
-                None if full_id("session", q).is_none() => {
+                None if !args.has("--split") && full_id("session", q).is_none() => {
                     // A session that doesn't exist yet: create it, running
                     // the command.
                     let created = self.call(
@@ -833,7 +846,7 @@ fn wrap_command(command: &[String], env: &[String], shell: Option<&str>, interac
 fn empty_target(args: &Args) -> Option<&str> {
     args.options
         .iter()
-        .find(|(k, v)| matches!(k.as_str(), "-b" | "--block" | "-s" | "--session") && v.as_deref().is_some_and(str::is_empty))
+        .find(|(k, v)| matches!(k.as_str(), "-b" | "--block" | "-s" | "--session" | "--split") && v.as_deref().is_none_or(str::is_empty))
         .map(|(k, _)| k.as_str())
 }
 

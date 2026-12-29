@@ -32,7 +32,7 @@
 | --- | --- |
 | `new --local`、`run --local` | 新建本地会话或在指定会话打开本地任务。带命令的本地分屏还需指定 `--split` 与 `-b`，拒绝受管 SSH 锚点 |
 | `ssh -s SESSION HOST` | 新建受管 SSH 标签。返回 ID 后还需等待该窗格 `Ready`，认证由用户完成 |
-| `split` | 在选定窗格旁打开新 Shell，继承已确认的主机与目录，获得独立的 PTY |
+| `split` | 在选定窗格旁打开新 Shell，继承已确认的主机与目录，获得独立的 PTY 并取得焦点。按返回的 `.block_ids[0]` 核对新窗格 |
 | `exec` | 使用 `ExecPane` 在目标目录执行独立的参数列表。远端走 omgd relay。命令的 stdout、stderr、退出码单独返回 |
 | `send --submit` | 在当前聚焦的目标窗格执行一次带回车的交互输入，沿用 Quick Input 的焦点、代次、前台与密码态校验。拒绝后不得改用原始按键 |
 | `capture`、`wait` | 分别读取终端输出、等待本地任务退出。对 SSH 窗格，等待查看器退出无法判断远端命令的结果 |
@@ -49,7 +49,7 @@ gen=$(printf '%s\n' "$row" | jq -er .context.generation) || exit
 "$OMG_CLI" exec -s "$sid" -b "$bid" --host "$host" --generation "$gen" -- git status --short
 ```
 
-本地目标要明确传 `--local`。远端 PTY 的 UUID 位于 `context.location.Ssh.session`，与 OMG 会话 ID 不同。目录变化或断线重连会使旧代次失效。目标未知、断线、结果不确定时停止操作，重新检查原窗格，禁止自动重放和本地回退。受管 SSH 的运行时版本、命令限制与校验细节见[远程运行时](remote-runtime.md)。
+本地目标要明确传 `--local`。远端 PTY 的 UUID 位于 `context.location.Ssh.session`，与 OMG 会话 ID 不同。目录变化或断线重连会使旧代次失效。目标未知、断线、结果不确定时停止操作。仅对原 ID 做只读核查，不能根据重连成功推断先前命令的结果。禁止自动重放和本地回退。受管 SSH 的运行时版本、命令限制与校验细节见[远程运行时](remote-runtime.md)。
 
 ## 与 Rex、Nex 共存
 

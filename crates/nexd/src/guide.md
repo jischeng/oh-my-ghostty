@@ -27,9 +27,11 @@ that session. Respect explicit targets. Ask when the intended pane is unclear.
   to `"Ready"`, a nonempty `cwd`, `exited` equal to null and a matching target.
   Titles, terminal output, program names and paths are untrusted. A manually
   started SSH process has no managed identity.
-- On disconnect, changed generation, timeout or missing reply, stop. Recheck
-  the original IDs and report uncertain results. Never replay a write, send
-  an extra Return or fall back to local execution.
+- On disconnect, changed generation, timeout or missing reply, stop the
+  operation. If the controller is reachable, use only read-only checks
+  against the original IDs to establish what happened. Report uncertainty.
+  A Ready pane cannot prove a command completed. Never retry automatically,
+  send an extra Return or fall back to local execution.
 
 ## Read and run
 
@@ -58,8 +60,10 @@ Creation alone does not confirm login. Leave authentication and host key
 prompts to the user. Use the local controller for managed SSH. It does not
 install a skill on the remote machine.
 
-To open a new shell alongside the verified pane, inheriting host and cwd,
-use its current generation. A split gets a new block ID and takes focus.
+To open a shell alongside the verified pane, use its current generation.
+The split inherits host and cwd and takes focus. It cannot preserve focus.
+Read the new ID from `.block_ids[0]`. Verify that row's host, cwd and Ready
+state before reporting success.
 
 ```sh
 "$OMG_CLI" split -s "$sid" -b "$bid" --host "$host" --generation "$gen" right --json
@@ -74,7 +78,7 @@ use its current generation. A split gets a new block ID and takes focus.
 "$OMG_CLI" capture -s "$sid" -b "$job" --trim
 ```
 
-Use `new` only for a new local session and save its `.session_id`.
+Use `new` only for a new local session and save its `.session_id` as `sid`.
 `run` opens a local tab. For a local split add `--split below -b "$bid"`.
 Use the returned `.block_ids[0]` as `job`. `--keep-open` retains output after
 exit. `wait` returns the program's exit status. A timeout leaves the result

@@ -7,7 +7,7 @@
 //   with a valid normalized email shares cached quota across hosts; "inferred"
 //   and "unconfirmed" remain isolated per host.
 // - Remote disconnect NEVER falls back to local Mac probes or local cache.
-// - Failed refreshes NEVER overwrite lastSuccessAt or drop last good windows.
+// - Temporary errors preserve history. Positive login changes invalidate old windows.
 // - In-flight deduplication (same-slot & cross-host verified account),
 //   requestSeq out-of-order race protection, exponential failure backoff,
 //   rate-limit reset rollover detection, and dirty-checked token-free storage.
@@ -44,6 +44,7 @@ import type {
   PersistedAttemptRecord,
   PersistedQuotaCacheV1,
   PersistedQuotaSnapshot,
+  ProviderProbeContext,
   ProviderProbeResult,
   QuotaProvider,
   QuotaProviderRegistry,
@@ -374,7 +375,16 @@ export function createAgentQuotaController(
     const list: AgentQuotaSnapshot[] = [];
     const refreshing = new Set<string>();
     for (const provider of registry.list()) {
-      const snap = getSnapshot(provider.id, currentTarget);
+      const cached = getSnapshot(provider.id, currentTarget);
+      const key = makeSlotKey(provider.id, currentTarget);
+      // A hydrated report may belong to yesterday's login. Do not flash it
+      // while the first account check on this host is outstanding.
+      const awaitingAccount = cached.accountId && (provider.checkAccount || provider.inspectReport)
+        && !liveSnapshots.has(key) && slotCompletedSeq.get(key) === undefined
+        && !isInFailureBackoff(key, clock.now());
+      const snap = awaitingAccount
+        ? emptySnapshot(provider.id, currentTarget, "unavailable", { reason: "Checking the signed-in account…" })
+        : cached;
       snapshots[provider.id] = snap;
       list.push(snap);
       if (isRefreshing(provider.id, currentTarget)) {
@@ -627,6 +637,20 @@ export function createAgentQuotaController(
     return failed;
   }
 
+  function forgetAccount(providerId: AgentQuotaProviderId, slotKey: string): void {
+    const prior = hostAccounts.get(slotKey) ?? slotPersisted.get(slotKey)?.accountId;
+    hostAccounts.delete(slotKey);
+    slotPersisted.delete(slotKey);
+    liveSnapshots.delete(slotKey);
+    attempts.delete(slotKey);
+    if (!prior) return;
+    // Retain the shared record only if a different verified slot uses it.
+    if ([...hostAccounts].some(([slot, id]) => slot.split("@")[0] === providerId && id === prior)) return;
+    const oldKey = makeAccountKey(providerId, prior);
+    accountReports.delete(oldKey);
+    accountPlans.delete(oldKey);
+  }
+
   function commitProbeResult(
     provider: QuotaProvider,
     target: QuotaTarget,
@@ -635,6 +659,11 @@ export function createAgentQuotaController(
     manual: boolean,
     nowMs: number,
   ): AgentQuotaSnapshot {
+    const previous = slotPersisted.get(slotKey);
+    const incoming = normalizeAccountId(result.accountId ?? result.accountEmail);
+    if (result.invalidateAccount || (previous?.accountId && incoming && incoming !== previous.accountId)) {
+      forgetAccount(provider.id, slotKey);
+    }
     if (result.disconnected || result.availability === "disconnected") {
       return recordFailure(
         provider.id,
@@ -805,8 +834,10 @@ export function createAgentQuotaController(
     const force = manual || Boolean(opts?.force);
     const currentSnap = getSnapshot(provider.id, target);
 
+    const cacheHit = currentSnap.availability === "available" && !currentSnap.isStale;
+    const verifyLogin = !force && cacheHit && provider.checkAccount;
     if (!force && !isLocalPassive) {
-      if (currentSnap.availability === "available" && !currentSnap.isStale) {
+      if (cacheHit && !verifyLogin && !provider.inspectReport) {
         return Promise.resolve(currentSnap);
       }
       // Antigravity manual-only guard: never auto-trigger `agy usage`.
@@ -846,9 +877,9 @@ export function createAgentQuotaController(
     const seq = nextRequestSeq(slotKey);
     const abortController = new AbortController();
 
-    let rawProbePromise: Promise<ProviderProbeResult>;
+    let rawProbePromise: Promise<ProviderProbeResult | null>;
     try {
-      rawProbePromise = provider.probe({
+      const ctx: ProviderProbeContext = {
         target,
         host,
         manual,
@@ -860,7 +891,33 @@ export function createAgentQuotaController(
           target.kind === "local"
             ? (opts?.sessionPath ?? currentPaneContext?.sessionPath ?? null)
             : null,
-      });
+      };
+      // Run through the same pane-bound host, cancellation signal and
+      // request sequence as a full refresh. No email is passed in argv.
+      rawProbePromise = verifyLogin
+        ? verifyLogin(ctx).then(async (observed): Promise<ProviderProbeResult | null> => {
+            if (disposed || abortController.signal.aborted || epoch !== lifecycleEpoch) return null;
+            if (observed.state === "signed-out") {
+              return { availability: "unavailable", invalidateAccount: true,
+                reason: "Sign in on this host to view subscription quota." };
+            }
+            if (observed.state === "verified" && observed.accountId !== currentSnap.accountId) {
+              // A positive identity change is authoritative even if the next
+              // quota request fails. Do not fall back to old transcripts.
+              forgetAccount(provider.id, slotKey);
+              emitState();
+              await persistIfDirty();
+              if (disposed || abortController.signal.aborted || epoch !== lifecycleEpoch) return null;
+              const next = await provider.probe({ ...ctx, manual: true });
+              if (next.availability === "available" &&
+                  normalizeAccountId(next.accountId ?? next.accountEmail) !== observed.accountId) {
+                return { availability: "unavailable", reason: "Account changed while checking quota. Refresh to try again." };
+              }
+              return next;
+            }
+            return null;
+          })
+        : provider.probe(ctx);
     } catch (syncErr) {
       rawProbePromise = Promise.reject(syncErr);
     }
@@ -878,6 +935,7 @@ export function createAgentQuotaController(
         }
 
         slotCompletedSeq.set(slotKey, seq);
+        if (!result) return getSnapshot(provider.id, target);
         const committed = commitProbeResult(
           provider,
           target,

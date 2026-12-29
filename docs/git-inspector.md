@@ -1,10 +1,10 @@
 # Git Inspector
 
-点击右上角的侧栏按钮或按 **⌘⇧B**，打开或收起上次使用的面板。Windows 和 Linux 使用 **Ctrl+Shift+B**。在 **Settings → Interface → Right sidebar** 调整面板顺序、启停面板或恢复默认顺序。面板开关与 **Plugins → Built-in** 同步。
+点击右上角的侧栏按钮或按 **⌘⇧B** 打开或收起上次使用的面板。Windows 和 Linux 使用 **Ctrl+Shift+B**。用 **Settings → Plugins → Built-in** 启停面板。
 
-默认顺序为 **Git、Files、Quota**。macOS 上 **⌥1、⌥2、⌥3** 对应从左到右启用的面板，再按一次收起当前面板。自定义快捷键优先。Omarchy 把 Option 用作 Super 时，数字键仍然切换标签。原来的 **⌘⌥G** 和 **⌘⌥U** 可直接切换 Git 和 Quota。
-
-也可以从 View 菜单或命令面板选择 **Toggle Git Inspector**。Windows 和 Linux 的快捷键为 **Ctrl+Alt+G**。面板只在有可信执行目标时查询仓库。
+- 顶部胶囊默认按 **Git、Files、Quota** 排列。拖动调整顺序，按 Esc 或拖出标签区取消。右键可以左右移动或恢复默认顺序。键盘焦点在标签上时，按 Ctrl+Shift+← 或 Ctrl+Shift+→ 调整位置。
+- 在 **Settings → Shortcuts → Right Sidebar** 选择一次修饰键。默认用 ⌥ 或 Alt 加数字，按启用面板的可见顺序切换，再按一次收起。选择 Off 可关闭数字切换。已有命令占用的组合会在这里提示，避免抢占终端标签页的快捷键。
+- 从 View 菜单或命令面板选择 **Toggle Git Inspector** 也可打开 Git。macOS 用 ⌘⌥G，其他平台用 Ctrl+Alt+G。面板只在有可信执行目标时查询仓库。
 
 - **Changes** 将改动按暂存、未暂存、未跟踪和冲突分组。同一文件有两组变更时，分别打开查看。行号对应删除前或添加后的文件。
 - **History** 从本次刷新时的 HEAD 取最近 40 条记录。相邻同日的提交共用日期，保留 Git 返回顺序。细线连接当前日期下的提交，不表示分支拓扑。点一条提交查看 Diff，合并提交与第一父提交比较。未创建首个提交时历史为空。

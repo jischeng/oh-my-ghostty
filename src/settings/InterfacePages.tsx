@@ -101,8 +101,6 @@ export function InterfacePage() {
           />
           <Row label="Toolbar behavior" control={<PopupSelect label="Toolbar behavior" value={s().toolbarBehavior} options={VISIBILITY.filter((v) => v.value !== "showOnHover")} onChange={(v) => setSetting("toolbarBehavior", v)} />} />
           <DisclosureRow label="Customize tabs" onPress={() => goTo("tabs")} testID="customize-tabs" />
-          <DisclosureRow label="Right sidebar" description="Choose panels and change their order."
-            testID="customize-inspector" onPress={() => goTo("inspector")} />
         </Card>
       </Section>
       <Section title="Panes">

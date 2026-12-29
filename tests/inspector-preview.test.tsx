@@ -36,6 +36,7 @@ test("a filtered file hands Find and Escape to the preview without losing its fi
     await app.waitFor("id:git-inspector");
     await app.press("id:inspector-tabs-files");
     await app.waitFor(file, { timeout: 10000 });
+    await app.press("id:files-action-search");
     await app.type(filter, "previ");
     await app.waitFor("id:files-search-count");
     await cancelPalette();
@@ -72,6 +73,7 @@ test("a filtered file hands Find and Escape to the preview without losing its fi
     await app.type(filter, ".");
     expect(app.value(filter)).toBe("preview.");
     await app.keyboard.press("escape");
-    await app.waitUntil(() => app.value(filter) === "");
+    await app.waitUntil(() => !app.shows(filter));
+    expect(app.shows("id:files-action-search")).toBe(true);
   } finally { app.dispose(); }
 }, 40000);

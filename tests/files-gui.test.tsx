@@ -156,12 +156,26 @@ test("GTK4 visual & interactive verification across Dark, Light, Narrow 220px, L
     assertNoHorizontalOverflow(app);
     await app.wait(250);
     await captureShot(app, "05-real-remote-ssh.png");
+    const treeY = app.layout("id:files-tree-container")!.y;
+    await app.press("id:files-action-search");
+    await app.waitFor("id:files-search-input");
+    for (const key of "note") await app.keyboard.press(key);
+    await app.waitFor("id:files-search-count");
+    expect(app.texts("id:files-host-badge").join("")).toContain("omg-ssh-test");
+    expect(app.layout("id:files-tree-container")!.y).toBe(treeY);
+    await app.wait(240);
+    await captureShot(app, "05a-remote-search.png");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:files-action-search");
+    await app.waitFor("label:File README.md");
 
     // 6. Context menu open & search/filter active (on Showcase tree):
     await app.press("id:gui-btn-showcase");
+    await app.waitFor("text:ssh:closed", { timeout: 8000 });
     await app.waitFor("label:File README.md", { timeout: 8_000 });
     await app.press("label:Folder src");
     await app.waitFor("label:File App.tsx", { timeout: 5_000 });
+    await app.press("id:files-action-search");
     await app.type("id:files-search-input", "file");
     await app.waitFor("id:files-search-count", { timeout: 5_000 });
     await app.waitFor("label:File file2.ts", { timeout: 5_000 });
@@ -181,7 +195,7 @@ test("GTK4 visual & interactive verification across Dark, Light, Narrow 220px, L
     await app.press("id:gui-btn-rapid-switch");
     await app.waitFor("id:files-error-state", { timeout: 8_000 });
     expect(app.texts("id:files-error-state").join(" ")).toContain("Remote command failed");
-    expect(app.value("id:files-search-input")).toBe("");
+    expect(app.shows("id:files-search-input")).toBe(false);
     expect(app.shows("label:File README.md")).toBe(false);
     assertNoHorizontalOverflow(app);
     await app.wait(250);

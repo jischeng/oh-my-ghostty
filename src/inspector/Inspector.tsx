@@ -1,9 +1,10 @@
 import { cleanup, computed, Scroll, signal, View, type JSX } from "nsh";
-import { bottomPanels, builtins, enabled, panels, preferredPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
+import { bottomPanels, builtins, enabled, movePanel, panels, preferredPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
 import { InspectorButton, WorkspaceButtonsInset } from "./InspectorButton";
 import { bottomPanelFocused, editorOpen, find, windowMaximized } from "../state/ui";
-import { IconButton, InspectorGrip, InspectorHeader, PreserveInputFocus, size, WindowControls } from "../ui";
+import { IconButton, InspectorGrip, InspectorHeader, PreserveInputFocus, shortcutLabel, size, WindowControls } from "../ui";
 import { EditorHost } from "../extensions/editor";
+import { inspectorNumbers } from "../state/commands";
 import { settings, setSetting } from "../state/settings";
 import { beginInspectorResize, defaultInspectorWidth, endInspectorResize, inspectorWidth, moveInspectorResize, setInspectorVisible } from "./state";
 
@@ -28,7 +29,11 @@ function BottomPanel(props: { ext: BuiltIn }) {
 
 /** The host owns layout and focus. Only mount a provider while visible. */
 export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolean; windowControls?: boolean }) {
-  const options = computed(() => panels().map(p => ({ value: p.id, label: p.inspector!.label, icon: p.inspector!.icon })));
+  const options = computed(() => panels().map((p, i) => {
+    const number = inspectorNumbers()[i];
+    return { value: p.id, label: p.inspector!.label, icon: p.inspector!.icon,
+      shortcut: number && !number.conflict ? shortcutLabel(number.key) ?? undefined : undefined };
+  }));
   // Comfortable panes have a one-point border (padding under glass)
   // outside the header. Compact panes start at the window edge.
   const edge = () => settings().paneStyle === "compact" ? 0 : 1;
@@ -82,6 +87,7 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
             <View testID="inspector-surface"
               class={`flex-1 overflow-hidden bg-sidebar border-pane-border ${compact() ? "border-l" : "border rounded-(--radius-pane)"}`}>
               <InspectorHeader inset={docked() ? buttonsWidth() : 0} options={options()} value={settings().inspectorTab}
+                onMove={movePanel} onReset={settings().inspectorOrder.length ? () => setSetting("inspectorOrder", []) : undefined}
                 onChange={id => setSetting("inspectorTab", id)} onClose={() => setInspectorVisible(false)} />
               {/* Keep the provider mounted while the composer grows. A very
                   short overlay can scroll its controls below the fixed header. */}

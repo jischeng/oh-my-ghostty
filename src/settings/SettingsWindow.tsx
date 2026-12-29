@@ -9,7 +9,6 @@ import { Window, type WindowRef } from "nsh/desktop";
 import { ownWindowControls, settingsOpen, settingsPage } from "../state/ui";
 import { AppIcon, color, glassBackdrop, glassOn, sidebarBevel, glassSurface, IconButton, NavPill, SearchField, secondaryWindowMaterial, WindowControls, type IconName } from "../ui";
 import { InterfacePage, PanesPage, TabsPage } from "./InterfacePages";
-import { InspectorPage } from "./InspectorPage";
 import { ThemesPage } from "./ThemesPage";
 import { AdvancedFontPage, TerminalPage } from "./TerminalPage";
 import { ShortcutsPage, shortcutsMenu } from "./ShortcutsPage";
@@ -38,12 +37,11 @@ export const PAGES: PageDef[] = [
   { id: "general", title: "General", icon: "gear", tone: "general", keywords: "update version check install automatic about github nsh app icon dock status agent activity" },
   { id: "interface", title: "Interface", icon: "window", tone: "interface", keywords: "appearance color scheme toolbar panes animation" },
   { id: "tabs", title: "Tabs", icon: "window", tone: "interface", parent: "interface", keywords: "tab icons fill numbers" },
-  { id: "inspector", title: "Right Sidebar", icon: "window", tone: "interface", parent: "interface", keywords: "inspector panels order shortcuts git quota files" },
   { id: "panes", title: "Panes", icon: "window", tone: "interface", parent: "interface", keywords: "padding fade focus follows mouse closing" },
   { id: "themes", title: "Themes", icon: "palette", tone: "themes", keywords: "color theme dark light tint" },
   { id: "terminal", title: "Terminal", icon: "terminal", tone: "terminal", keywords: "font cursor blink thickness rounded smooth force contrast palette bold option alt keyboard scrolling selection links" },
   { id: "terminal:font", title: "Advanced Font Settings", icon: "terminal", tone: "terminal", parent: "terminal", keywords: "character spacing fallback fonts" },
-  { id: "shortcuts", title: "Shortcuts", icon: "command", tone: "shortcuts", keywords: "keys keybinding record" },
+  { id: "shortcuts", title: "Shortcuts", icon: "command", tone: "shortcuts", keywords: "keys keybinding record right sidebar inspector switch panels number modifier option" },
   { id: "notifications", title: "Notifications", icon: "bell", tone: "notifications", keywords: "activity sounds status working blocked error done" },
   { id: "status:working", title: "Working", icon: "bell", tone: "notifications", parent: "notifications" },
   { id: "status:blocked", title: "Blocked", icon: "bell", tone: "notifications", parent: "notifications" },
@@ -180,7 +178,6 @@ function Page() {
       {id() === "general" ? <GeneralPage /> : null}
       {id() === "interface" ? <InterfacePage /> : null}
       {id() === "tabs" ? <TabsPage /> : null}
-      {id() === "inspector" ? <InspectorPage /> : null}
       {id() === "panes" ? <PanesPage /> : null}
       {id() === "themes" ? <ThemesPage /> : null}
       {id() === "terminal" ? <TerminalPage /> : null}

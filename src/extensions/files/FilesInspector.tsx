@@ -35,7 +35,7 @@ import {
   type FileContextMenuTarget,
 } from "./FileContextMenu";
 import { FILE_ROW_HEIGHT, FileRow } from "./FileRow";
-import { FilesToolbar } from "./FilesToolbar";
+import { FilesSearchNavigation, FilesToolbar } from "./FilesToolbar";
 import { createNexFilesHostAdapter } from "./host";
 import { FilesIcon } from "./FilesIcon";
 import { resolveShallowMatchIcon, type FilesGlyphName } from "./icons";
@@ -458,6 +458,7 @@ export function FilesInspector(props: FilesInspectorProps) {
     props.onFocusChange?.(focused);
   };
   const searchFocused = signal(false);
+  const searchOpen = signal(false);
   const contextMenu = signal<FileContextMenuTarget | null>(null);
   const contextMenuIndex = signal(0);
   const transientNotice = signal<string | null>(null);
@@ -506,6 +507,7 @@ export function FilesInspector(props: FilesInspectorProps) {
   const ctrl = () => activeController();
   const state = () => ctrl().state();
   const rows = () => ctrl().rows();
+  const showSearch = computed(() => searchOpen() || !!state().searchQuery);
 
   const panelWidth = () => props.width ?? measuredSize().width;
   const effectiveBounds = () => ({
@@ -531,6 +533,11 @@ export function FilesInspector(props: FilesInspectorProps) {
     if (changed) {
       untracked(() => {
         if (contextMenu()) contextMenu.set(null);
+        if (searchOpen()) {
+          searchOpen.set(false);
+          searchFocused.set(false);
+          setPanelFocused(false);
+        }
       });
     }
   });
@@ -586,11 +593,33 @@ export function FilesInspector(props: FilesInspectorProps) {
   };
 
   const focusSearchField = () => {
+    if (!state().target || props.keyboardSuspended) return;
     contextMenu.set(null);
+    setPanelFocused(true);
+    if (!searchOpen()) {
+      searchOpen.set(true); // The mounted field takes focus.
+    } else {
+      searchInputRef?.focus();
+      searchInputRef?.setSelection(0, state().searchQuery.length);
+    }
+  };
+
+  const closeSearch = () => {
+    ctrl().clearSearch();
+    searchOpen.set(false);
+    searchInputRef = undefined;
+    focusPanelRoot();
+  };
+
+  // Restore the panel's ownership synchronously, before the pending
+  // terminal focus check runs and before AppKit delivers the focus event.
+  resumeAfterPopup(searchFocused, () => {
+    if (!searchOpen() || !state().target) return;
     setPanelFocused(true);
     searchFocused.set(true);
     searchInputRef?.focus();
-  };
+  });
+  resumeAfterPopup(() => panelFocused() && !searchFocused(), focusPanelRoot);
 
   // Restore the panel's ownership synchronously, before the pending
   // terminal focus check runs and before AppKit delivers the focus event.
@@ -669,7 +698,7 @@ export function FilesInspector(props: FilesInspectorProps) {
   const handleSearchSubmit = () => {
     const current = untracked(state);
     if (!current.searchQuery.trim()) {
-      focusPanelRoot();
+      closeSearch();
       return;
     }
     if (current.searchMatchCount > 0) {
@@ -685,6 +714,7 @@ export function FilesInspector(props: FilesInspectorProps) {
     const owner = ctrl();
     const target = owner.state().target;
     owner.clearSearch();
+    searchOpen.set(false);
     // Expanding an ancestor can cross a pane switch or an unmount.
     // Never hand the old path to a controller for the new host.
     if (!await owner.revealPath(match.path) || owner !== ctrl() || owner.state().target !== target) return;
@@ -734,12 +764,7 @@ export function FilesInspector(props: FilesInspectorProps) {
       }, { when: "always", overFocused: true });
       bind("escape", dismissMenuAndRefocus, { when: "always", overFocused: true });
     } else if (inSearch) {
-      bind("escape", () => {
-        if (untracked(state).searchQuery || untracked(state).shallowLocate) {
-          ctrl().clearSearch();
-        }
-        focusPanelRoot();
-      }, { when: "always", overFocused: true });
+      bind("escape", closeSearch, { when: "always", overFocused: true });
       bind("down", () => {
         focusPanelRoot();
         const next = ctrl().selectNext();
@@ -783,8 +808,8 @@ export function FilesInspector(props: FilesInspectorProps) {
       bind("mod+f", focusSearchField, { when: "always", forFocus: true, overFocused: true });
       bind("escape", () => {
         const s = untracked(state);
-        if (s.searchQuery || s.shallowLocate) {
-          ctrl().clearSearch();
+        if (searchOpen() || s.searchQuery || s.shallowLocate) {
+          closeSearch();
           return;
         }
         setPanelFocused(false);
@@ -845,6 +870,9 @@ export function FilesInspector(props: FilesInspectorProps) {
         state={state()}
         panelWidth={panelWidth()}
         showClose={showCloseButton()}
+        searchOpen={showSearch()}
+        onSearchOpen={focusSearchField}
+        onSearchClose={closeSearch}
         searchInputRef={(r) => {
           searchInputRef = r;
         }}
@@ -859,17 +887,8 @@ export function FilesInspector(props: FilesInspectorProps) {
         onSearchSubmit={handleSearchSubmit}
         onSearchClear={() => {
           ctrl().clearSearch();
-          focusPanelRoot();
+          searchInputRef?.focus();
         }}
-        onSearchPrev={() => {
-          const prev = ctrl().prevSearchMatch();
-          if (prev) requestScrollReveal();
-        }}
-        onSearchNext={() => {
-          const next = ctrl().nextSearchMatch();
-          if (next) requestScrollReveal();
-        }}
-        onLocateShallow={() => void ctrl().locateShallow()}
         onSearchFocus={() => {
           setPanelFocused(true);
           searchFocused.set(true);
@@ -940,10 +959,7 @@ export function FilesInspector(props: FilesInspectorProps) {
                             label="Clear filter"
                             variant="secondary"
                             size="sm"
-                            onPress={() => {
-                              ctrl().clearSearch();
-                              focusPanelRoot();
-                            }}
+                            onPress={closeSearch}
                           />
                         </CenterState>
                       </If>
@@ -1040,32 +1056,46 @@ export function FilesInspector(props: FilesInspectorProps) {
       </View>
 
       {/* Subtle status / action feedback footer */}
-      <If when={state().actionError || transientNotice() || footerSummary()}>
+      <If when={state().actionError || transientNotice() || footerSummary() || state().searchQuery.trim()}>
         <View
           testID="files-footer"
           class="h-7 flex-row items-center px-3 border-t border-separator min-w-0 shrink-0"
           style={{ flexShrink: 0 }}
         >
-          <Text
-            testID="files-footer-text"
-            tooltip={tooltip(state().actionError ?? transientNotice() ?? footerSummary(), "top", "end")}
-            class={`flex-1 text-[11px] ${
-              state().actionError
-                ? "text-destructive"
-                : transientNotice()
-                  ? "text-link font-medium"
-                  : "text-fg-secondary"
-            }`}
-            style={{
-              ...TABULAR_NUMS,
-              flexShrink: 1,
-              minWidth: 0,
-              numberOfLines: 1,
-              textOverflow: "ellipsis",
-            }}
-          >
-            {state().actionError ?? transientNotice() ?? footerSummary()}
-          </Text>
+          {state().searchQuery.trim() && !state().actionError && !transientNotice() ? (
+            <FilesSearchNavigation state={state()}
+              onSearchPrev={() => {
+                const prev = ctrl().prevSearchMatch();
+                if (prev) requestScrollReveal();
+              }}
+              onSearchNext={() => {
+                const next = ctrl().nextSearchMatch();
+                if (next) requestScrollReveal();
+              }}
+              onLocateShallow={() => void ctrl().locateShallow()}
+            />
+          ) : (
+            <Text
+              testID="files-footer-text"
+              tooltip={tooltip(state().actionError ?? transientNotice() ?? footerSummary(), "top", "end")}
+              class={`flex-1 text-[11px] ${
+                state().actionError
+                  ? "text-destructive"
+                  : transientNotice()
+                    ? "text-link font-medium"
+                    : "text-fg-secondary"
+              }`}
+              style={{
+                ...TABULAR_NUMS,
+                flexShrink: 1,
+                minWidth: 0,
+                numberOfLines: 1,
+                textOverflow: "ellipsis",
+              }}
+            >
+              {state().actionError ?? transientNotice() ?? footerSummary()}
+            </Text>
+          )}
         </View>
       </If>
 

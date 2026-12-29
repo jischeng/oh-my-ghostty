@@ -237,7 +237,7 @@ export function GitInspector(props: {
       ) : (
         <View class="flex-1">
           <View class="px-3 border-b border-separator flex-row">
-            <InspectorTabs level="view" testID="git-tabs" value={page()} options={tabs} label="Git view"
+            <InspectorTabs testID="git-tabs" value={page()} options={tabs} label="Git view"
               onChange={switchPage} />
           </View>
           {data().error ? <Note error text={data().error!} /> : !data().repo ? <Note text="Reading repository…" /> :

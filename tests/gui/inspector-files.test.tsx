@@ -1,4 +1,5 @@
 // Native GTK and AppKit acceptance without touching a real file or login.
+import { platform } from "nsh";
 import { expect, open, test } from "nsh/test";
 
 for (const mode of ["light", "dark"] as const) {
@@ -19,8 +20,18 @@ for (const mode of ["light", "dark"] as const) {
       await app.setViewport(220, 510);
       await app.wait(200);
       const input = "id:files-search-input";
+      const before = app.layout("id:files-tree-container")!;
+      expect(app.count(input)).toBe(0);
+      const tools = app.layout("id:files-tools")!;
+      await app.screenshot(`.nsh/inspector-rest-${mode}.png`);
+      await app.press("id:files-action-search");
+      await app.waitFor(input);
+      expect(app.layout("id:files-search-bar")!.width).toBe(tools.width);
+      expect(app.layout("id:files-tree-container")!.y).toBe(before.y);
       const width = app.layout(input)!.width;
-      await app.type(input, "t");
+      await app.keyboard.press("t");
+      expect(app.value(input)).toBe("t");
+      expect(app.layout("id:files-tree-container")!.y).toBe(before.y);
       await app.waitFor("id:files-search-count");
       expect(app.layout(input)!.width).toBe(width);
       for (const id of ["inspector-tabs-git", "inspector-tabs-files", "inspector-tabs-agent-quota",
@@ -32,8 +43,74 @@ for (const mode of ["light", "dark"] as const) {
       expect(png.length).toBeGreaterThan(1024);
       await app.press("id:files-search-clear");
       await app.waitFor("label:File README.md");
+      await app.press("id:files-search-close");
+      await app.waitFor("id:files-action-search");
+      expect(app.layout("id:files-tree-container")!.y).toBe(before.y);
       await app.press("id:files-close");
       await app.waitUntil(() => !app.shows("id:files-inspector"));
     } finally { app.dispose(); }
   });
 }
+
+test("the panel capsule previews reordering without selecting the dragged tab", async () => {
+  const app = await open("../inspector.harness.tsx", {
+    width: 348, height: 520, colorScheme: "dark",
+    storage: { "nex.settings.v1": JSON.stringify({
+      onboarded: true, revision: 9, colorScheme: "dark", interfaceStyle: "classic", animationStyle: "snappy",
+    }) },
+  });
+  try {
+    await app.waitFor("id:git-file-0");
+    await app.press("id:inspector-tabs-files");
+    await app.waitFor("id:files-action-search");
+    await app.wait(360);
+    await app.screenshot(".nsh/inspector-wide.png");
+    if (platform.os === "linux") {
+      await app.dragAndHold("id:inspector-tabs-git", "id:inspector-tabs-agent-quota");
+      await app.waitFor("id:inspector-drop-line");
+      await app.wait(280);
+      await app.screenshot(".nsh/inspector-drag.png");
+      await app.drop();
+    } else {
+      await app.drag("id:inspector-tabs-git", "id:inspector-tabs-agent-quota");
+    }
+    await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "FilesQuotaGit");
+    expect(app.accessibility("id:inspector-tabs-files")?.selected).toBe(true);
+    await app.wait(340);
+    await app.screenshot(".nsh/inspector-dropped.png");
+    await app.press("id:files-action-search");
+    await app.keyboard.press("r");
+    await app.waitFor("id:files-search-count");
+    await app.drag("id:inspector-tabs-files", "id:inspector-tabs-agent-quota");
+    await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "QuotaFilesGit");
+    expect(app.value("id:files-search-input")).toBe("r");
+    await app.wait(340);
+    await app.screenshot(".nsh/inspector-search.png");
+  } finally { app.dispose(); }
+});
+
+
+test("glass retains panel names and the tree position in the compact toolbar", async () => {
+  const app = await open("../inspector.harness.tsx", {
+    width: 300, height: 460, colorScheme: "dark",
+    storage: { "nex.settings.v1": JSON.stringify({
+      onboarded: true, revision: 9, colorScheme: "dark", interfaceStyle: "glass", animationStyle: "natural",
+    }) },
+  });
+  try {
+    await app.waitFor("id:git-file-0");
+    await app.press("id:inspector-tabs-files");
+    await app.waitFor("id:files-action-search");
+    await app.wait(420);
+    await app.screenshot(".nsh/inspector-glass.png");
+    const y = app.layout("id:files-tree-container")!.y;
+    await app.press("id:files-action-search");
+    await app.keyboard.press("r");
+    await app.waitFor("id:files-search-count");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:files-action-search");
+    expect(app.layout("id:files-tree-container")!.y).toBe(y);
+    expect(app.texts("id:inspector-tabs").join("")).toBe("GitFilesQuota");
+    expect(app.layout("id:inspector-tabs-agent-quota")!.clipped).toBe(false);
+  } finally { app.dispose(); }
+});

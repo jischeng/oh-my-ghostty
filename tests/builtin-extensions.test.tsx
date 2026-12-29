@@ -161,13 +161,14 @@ test("Files preserves the draft for toolbar actions and accepts typing only afte
     await app.waitFor("id:files-action-refresh");
     await app.keyboard.press("c");
     expect(app.value(qi)).toBe("abc");
-    await app.type("id:files-search-input", "s");
+    await app.press("id:files-action-search");
+    await app.keyboard.press("s");
     await app.wait(100);
     await app.keyboard.press("x");
     expect(app.value("id:files-search-input")).toBe("sx");
     expect(app.value(qi)).toBe("abc");
     await app.keyboard.press("escape");
-    expect(app.value("id:files-search-input")).toBe("");
+    expect(app.shows("id:files-search-input")).toBe(false);
     await app.press("id:files-close");
     await app.waitUntil(() => !app.shows("id:inspector"));
     await command(app, "view.toggleFiles", "files inspector");

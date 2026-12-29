@@ -32,6 +32,7 @@ function Harness() {
   applyAppearance();
   const panel = signal<typeof options[number]["value"]>("git");
   const closed = signal(false);
+  const ordered = signal([...options]);
   const files = createMockFilesHostAdapter({
     initialTarget: { cwd, pane: 1, location: "Local", generation: "one", serverGeneration: 1 },
     async runPaneCommand(_, args) {
@@ -46,7 +47,14 @@ function Harness() {
     <Window id="main" title="Inspector">
       <View class="flex-1 bg-sidebar" testID="inspector-stage">
         <If when={!closed()}>
-          <InspectorHeader options={options} value={panel()} onChange={panel.set} onClose={() => closed.set(true)} />
+          <InspectorHeader options={ordered()} value={panel()} onChange={panel.set} onClose={() => closed.set(true)}
+            onMove={(from, to) => {
+              const next = ordered().slice();
+              const index = (value: string) => next.findIndex(o => o.value === value);
+              next.splice(index(to), 0, next.splice(index(from), 1)[0]);
+              ordered.set(next);
+            }}
+            onReset={() => ordered.set([...options])} />
           <If when={panel() === "git"}><GitInspector source={source} unavailable="Offline" /></If>
           <If when={panel() === "files"}><FilesInspector adapter={adapter} /></If>
           <If when={panel() === "agent-quota"}>

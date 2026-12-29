@@ -240,6 +240,8 @@ describe("FilesInspector UI", () => {
   test("filename filter, match count/jump, and bounded depth<=2 shallow locate", async () => {
     const app = await openHarness("dark");
     try {
+      expect(app.count("id:files-search-input")).toBe(0);
+      await app.press("id:files-action-search");
       await app.type("id:files-search-input", "file");
       await app.waitFor("id:files-search-count");
       expect(app.texts("id:files-search-count")[0]).toBe("2");
@@ -278,6 +280,7 @@ describe("FilesInspector UI", () => {
     const app = await openHarness("dark");
     try {
       await app.press("id:btn-toggle-delay");
+      await app.press("id:files-action-search");
       await app.type("id:files-search-input", "deep-helper");
       await app.press("id:files-search-locate");
       await app.waitFor("id:files-shallow-result-0");
@@ -289,7 +292,7 @@ describe("FilesInspector UI", () => {
       await app.waitFor("text:SlowExpand");
       await app.wait(0);
       expect(app.texts("id:telemetry-open")).toEqual(["open:none"]);
-      expect(app.value("id:files-search-input")).toBe("");
+      expect(app.count("id:files-search-input")).toBe(0);
       expect(app.shows("label:File deep-helper.ts")).toBe(false);
     } finally {
       app.dispose();
@@ -344,12 +347,17 @@ describe("FilesInspector UI", () => {
       for (const ch of "readme") await app.keyboard.press(ch);
       await app.waitUntil(() => app.value("id:files-search-input") === "readme", { timeout: 5000 });
       await app.keyboard.press("escape");
-      await app.waitUntil(() => app.value("id:files-search-input") === "", { timeout: 5000 });
+      await app.waitFor("id:files-action-search");
+      expect(app.count("id:files-search-input")).toBe(0);
+      await app.keyboard.press("cmd+f");
+      await app.waitFor("id:files-search-input");
+      await app.keyboard.press("escape");
+      await app.waitFor("id:files-action-search");
 
       // Focus external terminal input: typing '/' and 'down' must NOT hijack terminal input
       await app.type("id:external-terminal-input", "ls /tmp");
       expect(app.value("id:external-terminal-input")).toBe("ls /tmp");
-      expect(app.value("id:files-search-input")).toBe("");
+      expect(app.count("id:files-search-input")).toBe(0);
     } finally {
       app.dispose();
     }
@@ -451,6 +459,11 @@ describe("FilesInspector UI", () => {
       await app.wait(50);
       assertNoHorizontalOverflow(app);
 
+      const y = app.layout("id:files-tree-container")!.y;
+      const tools = app.layout("id:files-tools")!;
+      await app.press("id:files-action-search");
+      expect(app.layout("id:files-search-bar")!.width).toBe(tools.width);
+      expect(app.layout("id:files-tree-container")!.y).toBe(y);
       const fieldWidth = app.layout("id:files-search-input")!.width;
       expect(fieldWidth).toBeGreaterThan(116);
       await app.type("id:files-search-input", "file");
@@ -458,7 +471,11 @@ describe("FilesInspector UI", () => {
       expect(app.layout("id:files-search-input")!.width).toBe(fieldWidth);
       expect(app.layout("id:files-row-label-0")!.width).toBe(app.layout("id:files-row-label-1")!.width);
       assertNoHorizontalOverflow(app);
+      expect(app.layout("id:files-tree-container")!.y).toBe(y);
       await app.press("id:files-search-clear");
+      expect(app.value("id:files-search-input")).toBe("");
+      await app.press("id:files-search-close");
+      expect(app.layout("id:files-tree-container")!.y).toBe(y);
       await app.press("id:files-action-parent");
       await app.waitFor("id:files-nav-context");
       assertNoHorizontalOverflow(app);

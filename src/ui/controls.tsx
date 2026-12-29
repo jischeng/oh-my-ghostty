@@ -4,13 +4,13 @@
 // raised selected segment), Stepper (number field with steppers), Slider
 // (accent fill, white pill knob) and TextField (focus ring).
 
-import { Text, View, type InputRef, type JSX } from "nsh";
+import { cleanup, reduceMotion, signal, Text, View, type InputRef, type JSX } from "nsh";
 import { IconButton } from "./button";
 import { Input, NumberInput, Select, Slider as BaseSlider, Switch as BaseSwitch, Toggle, ToggleGroup } from "nsh/base";
 import { glassOn, translucent } from "./glass";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
-import { color, colorTransition, selectedGlass, shadow } from "./tokens";
+import { color, colorTransition, duration, motion, selectedGlass, shadow } from "./tokens";
 
 export function Switch(props: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; testID?: string }) {
   return (
@@ -91,14 +91,20 @@ export function PopupSelect<T extends string>(props: {
   );
 }
 
+/** The same track frames value selectors and the Inspector's native tab list. */
+export const segmentTrack = () => `flex-row items-center h-7 rounded-full ${
+  glassOn() ? "p-px border border-glass-highlight" : "p-0.5 bg-segment-track"
+}`;
+export const segmentSurface = () => glassOn() ? { backgroundColor: translucent(color("segment-track"), 0.5) } : undefined;
+
 /** A pill-shaped segmented control (Toolbar layout, Pane style, Animation). */
 export function Segmented<T extends string>(props: { value: T; options: Option<T>[]; onChange: (v: T) => void; label: string; testID?: string; fullWidth?: boolean }) {
   return (
     <ToggleGroup
       accessibilityLabel={props.label}
       testID={props.testID}
-      class={`flex-row items-center h-7 rounded-full gap-0.5 ${glassOn() ? "p-px border border-glass-highlight" : "p-0.5 bg-segment-track"} ${props.fullWidth ? "w-full" : ""}`}
-      style={glassOn() ? { backgroundColor: translucent(color("segment-track"), 0.5) } : undefined}
+      class={`${segmentTrack()} gap-0.5 ${props.fullWidth ? "w-full" : ""}`}
+      style={segmentSurface()}
     >
       {props.options.map((o) => {
         const active = () => o.value === props.value;
@@ -283,7 +289,19 @@ export function SearchField(props: {
   onClear?: () => void;
   clearTestID?: string;
   clearLabel?: string;
+  /** An inline search can give its toolbar back when the query is empty. */
+  onDismiss?: () => void;
+  dismissTestID?: string;
 }) {
+  // An inline field replaces its toolbar without moving any neighbours.
+  // Reveal its final bounds from the trailing search button. The input
+  // is live on the first frame, including for the keyboard shortcut.
+  const reveal = props.onDismiss && !reduceMotion() && duration(motion.hover) > 0;
+  const open = signal(!reveal);
+  if (reveal) {
+    const timer = setTimeout(() => open.set(true), 16);
+    cleanup(() => clearTimeout(timer));
+  }
   const toolbar = () => props.variant === "toolbar";
   const frame = () => {
     if (toolbar()) return `pl-2 pr-0.5 gap-1 rounded-(--radius-field) bg-field border ${
@@ -293,7 +311,11 @@ export function SearchField(props: {
       ? "bg-search-field border border-transparent" : "bg-field border border-field-border"}`;
   };
   return (
-    <View class={`h-7 flex-row items-center min-w-0 ${frame()}`}>
+    <View class={`h-7 flex-row items-center min-w-0 ${frame()}`}
+      style={reveal ? {
+        clipPath: open() ? "inset(0 0 0 0 round 6px)" : "inset(0 0 0 calc(100% - 28px) round 6px)",
+        transitionProperty: "clip-path", transitionTimingFunction: motion.easeOut, transitionDuration: duration(motion.hover),
+      } : undefined}>
       <Icon name="search" size={13} tone="fg-placeholder" />
       <Input
         ref={props.inputRef}
@@ -315,7 +337,9 @@ export function SearchField(props: {
       {props.onClear ? (
         <View class="w-6 h-6 shrink-0">
           {props.value ? <IconButton testID={props.clearTestID} icon="errorCircle" size={12} focusable={false}
-            label={props.clearLabel ?? "Clear search"} hintAlign="end" hintSide="bottom" onPress={props.onClear} /> : null}
+            label={props.clearLabel ?? "Clear search"} hintAlign="end" hintSide="bottom" onPress={props.onClear} />
+            : props.onDismiss ? <IconButton testID={props.dismissTestID} icon="close" size={13} variant="pane" focusable={false}
+              label="Close Search" tooltip="Close Search (Esc)" hintAlign="end" hintSide="bottom" onPress={props.onDismiss} /> : null}
         </View>
       ) : null}
     </View>

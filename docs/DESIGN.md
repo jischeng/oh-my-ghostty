@@ -84,6 +84,12 @@ Use the system UI font at 13 for body text, 11 for captions and 15 bold for page
 
 Native context menus (tab, pane, terminal) use `Menu.popup` from `nsh/desktop`, as Rex uses the system's menus.
 
+## Inspector
+
+The top-level panel tabs share the 28 pt segmented track. The 24 pt selection follows the active panel. Narrow layouts remove the icons before shortening a label. View selectors inside a plugin keep their underline. Dragging reorders enabled panels without activating them. Keep disabled IDs in their stored slots and resolve shortcuts from the visible order.
+
+Files reserves a single 28 pt row for the directory actions or an expanded filter. Never let the search count change the field width or push the tree down. Keep the host visible in a remote filter. The magnifier and Escape must both work with reduced motion.
+
 ## Icons
 
 OMG has four icon families. Each has one job; don't borrow one for another.

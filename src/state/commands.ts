@@ -5,7 +5,7 @@
 
 import { computed, platform, untracked } from "nsh";
 import { Clipboard, keymap } from "nsh";
-import { builtinCommands } from "../extensions/builtins";
+import { builtinCommands, panels } from "../extensions/builtins";
 import { focusedWindow, Window } from "nsh/desktop";
 import * as A from "../nex/actions";
 import { canMoveToSession, currentSession, currentSessionId, currentTab, focusedPaneId, focusedPaneTarget, paneInfo, sessions, tabOfPane } from "../nex/client";
@@ -30,6 +30,8 @@ export interface Command {
   other?: string[];
   /** Windows' own, in place of `other`'s. */
   windows?: string[];
+  /** Number keys for panel commands follow the visible Inspector order. */
+  inspectorPanel?: boolean;
   /** Shown in the Command Palette. */
   palette?: boolean;
   /** Opens a palette page of its own (a chevron in the list). */
@@ -331,21 +333,31 @@ async function copyDebugInfo() {
   showToast({ kind: "success", title: "Debug info copied" }, 2500);
 }
 
-/** A command's keystrokes on this platform, with the user's override. */
-/** A command's keystrokes as shown: Omarchy's say Super, whatever key the
- * Super key setting has stand in for it. */
-export function bindingsOf(c: Command): string[] {
+// Saved shortcuts are aliases for named commands. Moving a panel must
+// never move a user-recorded shortcut to another command.
+function commandKeys(c: Command, display: boolean): string[] {
   const over = settings().shortcuts[c.id];
   if (over === null) return [];
   if (typeof over === "string") return [over];
-  return keymapBindings(c, settings().keymap, settings().superKey, true);
+  return keymapBindings(c, settings().keymap, settings().superKey, display);
 }
 
-/** A command's keystrokes as bound: Super as the Super key setting has it. */
+function resolvedKeys(c: Command, display: boolean): string[] {
+  const base = commandKeys(c, display);
+  if (!c.inspectorPanel) return base;
+  const slot = inspectorNumbers().find(entry => entry.id === c.id);
+  if (!slot?.key || slot.conflict) return base;
+  return [slot.key, ...base.filter(k => keyId(k) !== keyId(slot.key))];
+}
+
+/** Omarchy's display spelling remains Super even with a stand-in. */
+export function bindingsOf(c: Command): string[] {
+  return resolvedKeys(c, true);
+}
+
 export function keysOf(c: Command): string[] {
   if (c.available && !c.available()) return [];
-  const over = settings().shortcuts[c.id];
-  const keys = over === null ? [] : typeof over === "string" ? [over] : keymapBindings(c, settings().keymap);
+  const keys = resolvedKeys(c, false);
   if (!bottomPanelFocused()) return keys;
   const reserved = ["mod+enter", "mod+alt+enter"].map(keyId);
   return keys.filter(key => !reserved.includes(keyId(key)));
@@ -468,6 +480,30 @@ export const OMARCHY: Record<string, string[]> = {
   "pane.focusNext": ["alt+tab"],
   "pane.focusPrevious": ["alt+shift+tab"],
 };
+
+/** Numbering is positional. Do not claim a key already owned by another
+ * command (including Tab shortcuts and Omarchy's remapped Super key).
+ * Skipping a busy key leaves the other panel numbers stable. */
+export const inspectorNumbers = computed(() => {
+  const modifier = settings().inspectorModifier;
+  const entries = panels().slice(0, 9).map((ext, index) => ({
+    id: ext.inspector!.command, label: ext.inspector!.label,
+    key: modifier === "off" ? "" : `${modifier}+${index + 1}`,
+    conflict: "",
+  }));
+  if (modifier === "off" || !entries.length) return entries;
+  const numbered = new Map(entries.map(entry => [keyId(entry.key), entry]));
+  for (const command of commands) {
+    if (command.available && !command.available()) continue;
+    for (const key of commandKeys(command, false)) {
+      if (!/\+[1-9]$/.test(key)) continue;
+      const entry = numbered.get(keyId(key));
+      if (!entry || command.id === entry.id || entry.conflict) continue;
+      entry.conflict = command.title;
+    }
+  }
+  return entries;
+});
 
 export const commandsById = new Map(commands.map((c) => [c.id, c]));
 

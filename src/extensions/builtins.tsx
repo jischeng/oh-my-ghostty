@@ -150,14 +150,17 @@ export function toggleRightSidebar() {
   if (panel) toggleInspector(panel.id);
 }
 
-export function movePanel(id: string, by: -1 | 1) {
-  const ids = orderedPanels().map(ext => ext.id);
-  const i = ids.indexOf(id);
-  const to = i + by;
-  if (i < 0 || to < 0 || to >= ids.length) return;
-  ids.splice(i, 1);
-  ids.splice(to, 0, id);
-  setSetting("inspectorOrder", ids);
+/** Drop into another visible slot. An extension disabled in Plugins keeps
+ * its saved position, even when its neighbours move across it. */
+export function movePanel(id: string, destination: string) {
+  const visible = panels().map(ext => ext.id);
+  const from = visible.indexOf(id);
+  const to = visible.indexOf(destination);
+  if (from < 0 || to < 0 || from === to) return;
+  visible.splice(from, 1);
+  visible.splice(to, 0, id);
+  let index = 0;
+  setSetting("inspectorOrder", orderedPanels().map(ext => enabled(ext) ? visible[index++] : ext.id));
 }
 
 export function toggleBuiltIn(ext: BuiltIn, on: boolean) {
@@ -178,16 +181,7 @@ export const builtinCommands: Command[] = [{
   run: toggleRightSidebar,
 }, ...builtins.flatMap(ext => ext.commands.map(c => ({
   ...c,
-  // Option-number follows the visible order. Keep each panel's original
-  // named shortcut too. Explicit overrides still go through keysOf().
-  get mac() {
-    if (ext.inspector?.command !== c.id) return c.mac;
-    const slot = panels().indexOf(ext) + 1;
-    if (slot < 1 || slot > 9) return c.mac;
-    // Omarchy can already use Option-number for tabs.
-    if (settings().keymap === "omarchy" && settings().superKey === "alt") return c.mac;
-    return [`alt+${slot}`, ...(c.mac ?? [])];
-  },
+  inspectorPanel: ext.inspector?.command === c.id,
   available: () => enabled(ext),
   enabled: () => enabled(ext) && !(ext.bottom && editorOpen()) && mainWindowActive() && (!c.enabled || c.enabled()),
 })))];

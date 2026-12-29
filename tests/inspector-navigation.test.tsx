@@ -72,7 +72,7 @@ test("opening a docked panel does not move the sidebar or system buttons", async
   }
 });
 
-test("Option numbers switch and close panels, reorder live, and preserve Quick Input", async () => {
+test("dragging moves only the slot, updates the number keys and leaves the draft alone", async () => {
   const app = await workspace();
   const saved = () => JSON.parse(app.storage()[key] ?? "{}");
   try {
@@ -81,75 +81,137 @@ test("Option numbers switch and close panels, reorder live, and preserve Quick I
     await app.type("id:quick-input-editor", "unsent");
     await app.keyboard.press("alt+1");
     await app.waitFor("id:git-inspector");
-    await app.keyboard.press("alt+2");
-    await app.waitFor("id:files-inspector");
-    await app.keyboard.press("alt+3");
-    await app.waitFor("id:agent-quota-inspector");
-    await app.keyboard.press("alt+3");
-    await app.waitUntil(() => !app.count("id:inspector"));
-    expect(app.value("id:quick-input-editor")).toBe("unsent");
-    await app.keyboard.press("cmd+shift+b");
-    await app.waitFor("id:agent-quota-inspector");
-    await app.keyboard.press("cmd+,");
-    await app.waitFor("id:settings-nav-interface");
-    await app.press("id:settings-nav-interface");
-    await app.press("text:Right sidebar");
-    await app.waitFor("id:page-inspector");
-    expect(app.count("id:chip-view.toggleInspector")).toBe(1);
-    await app.press("id:inspector-up-agent-quota");
-    await app.waitUntil(() => saved().inspectorOrder?.[1] === "agent-quota");
-    await app.press("id:inspector-up-agent-quota");
+    await app.dragAndHold("id:inspector-tabs-agent-quota", "id:inspector-tabs-git", { hold: 100 });
+    await app.waitFor("id:inspector-drop-line");
+    expect(app.shows("id:git-inspector")).toBe(true);
+    expect(app.count("id:agent-quota-inspector")).toBe(0);
+    await app.drop();
     await app.waitUntil(() => saved().inspectorOrder?.[0] === "agent-quota");
-    const row = (id: string) => app.layout(`id:inspector-row-${id}`)!.y;
-    expect(row("agent-quota")).toBeLessThan(row("git"));
-    expect(app.texts("id:inspector-tabs").join("")).toContain("QuotaGitFiles");
-    await app.keyboard.press("alt+2");
-    expect(app.count("id:git-inspector")).toBe(0);
-    await app.keyboard.press("cmd+w");
-    await app.waitUntil(() => !app.count("id:settings-window"));
+    expect(saved().inspectorOrder).toEqual(["agent-quota", "git", "files"]);
+    expect(app.accessibility("id:inspector-tabs-git")?.selected).toBe(true);
+    expect(app.layout("id:inspector-tabs-agent-quota")!.x).toBeLessThan(app.layout("id:inspector-tabs-git")!.x);
+    await app.keyboard.press("x");
+    expect(app.value("id:quick-input-editor")).toBe("unsentx");
+    await app.keyboard.press("alt+3");
+    await app.waitFor("id:files-inspector");
     await app.keyboard.press("alt+2");
     await app.waitFor("id:git-inspector");
     await app.keyboard.press("alt+1");
+    await app.waitFor("id:agent-quota-inspector");
+    await app.keyboard.press("alt+1");
+    await app.waitUntil(() => !app.count("id:inspector"));
+    await app.keyboard.press("cmd+shift+b");
     await app.waitFor("id:agent-quota-inspector");
     await app.keyboard.press("cmd+alt+g");
     await app.waitFor("id:git-inspector");
-    await app.keyboard.press("cmd+shift+b");
-    await app.waitUntil(() => !app.count("id:inspector"));
-    expect(app.value("id:quick-input-editor")).toBe("unsent");
+    expect(app.value("id:quick-input-editor")).toBe("unsentx");
   } finally { app.dispose(); }
 }, 35000);
 
-test("stored order drops stale and duplicate IDs, skips disabled panels and resets", async () => {
-  const app = await workspace({ inspectorOrder: ["missing", "agent-quota", "agent-quota"] });
+test("releasing outside the capsule cancels, and a context menu can move or reset a panel", async () => {
+  const app = await workspace({ inspectorVisible: true, inspectorTab: "files" });
   try {
-    await app.keyboard.press("alt+1");
-    await app.waitFor("id:agent-quota-inspector");
-    await app.keyboard.press("cmd+,");
-    await app.waitFor("id:settings-search");
-    await app.type("id:settings-search", "inspector");
-    await app.press("id:settings-nav-inspector");
-    await app.waitFor("id:page-inspector");
-    expect(app.count("id:inspector-row-agent-quota")).toBe(1);
-    await app.press("id:inspector-enabled-agent-quota");
-    await app.waitUntil(() => !app.count("id:inspector"));
-    await app.press("id:inspector-reset");
-    await app.waitUntil(() => JSON.parse(app.storage()[key] ?? "{}").inspectorOrder?.length === 0);
-    expect(app.layout("id:inspector-row-git")!.y).toBeLessThan(app.layout("id:inspector-row-agent-quota")!.y);
-    await app.keyboard.press("cmd+w");
-    await app.waitUntil(() => !app.count("id:settings-window"));
-    await app.keyboard.press("alt+1");
-    await app.waitFor("id:git-inspector");
+    await app.waitFor("id:files-action-search");
+    await app.drag("id:inspector-tabs-files", { x: -70, y: 90 }, { hold: 100 });
+    expect(app.shows("id:inspector-drop-line")).toBe(false);
+    expect(app.texts("id:inspector-tabs").join("")).toBe("GitFilesQuota");
+    await app.rightClick("id:inspector-tabs-files");
+    await app.chooseMenuItem("Move Right");
+    await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "GitQuotaFiles");
+    expect(app.shows("id:files-inspector")).toBe(true);
+    await app.rightClick("id:inspector-tabs-git");
+    await app.chooseMenuItem("Reset Panel Order");
+    await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "GitFilesQuota");
+    expect(app.shows("id:files-inspector")).toBe(true);
   } finally { app.dispose(); }
 });
 
-test("disabled panels release keys and a custom shortcut takes precedence", async () => {
-  const app = await workspace({ agentQuotaEnabled: false, filesInspectorEnabled: false, shortcuts: { "view.toggleGit": "cmd+shift+9" } });
+test("reordering skips disabled panels and keeps their saved positions on re-enable", async () => {
+  const app = await workspace({ filesInspectorEnabled: false, inspectorOrder: ["missing", "git", "files", "files", "agent-quota"] });
+  try {
+    await app.keyboard.press("alt+2");
+    await app.waitFor("id:agent-quota-inspector");
+    await app.drag("id:inspector-tabs-agent-quota", "id:inspector-tabs-git", { hold: 100 });
+    await app.waitUntil(() => JSON.parse(app.storage()[key] ?? "{}").inspectorOrder?.[0] === "agent-quota");
+    expect(JSON.parse(app.storage()[key]).inspectorOrder).toEqual(["agent-quota", "files", "git"]);
+    await app.keyboard.press("cmd+,");
+    await app.waitFor("id:settings-nav-plugins");
+    await app.press("id:settings-nav-plugins");
+    await app.press("id:files-enabled");
+    await app.keyboard.press("cmd+w");
+    await app.waitUntil(() => !app.count("id:settings-window"));
+    await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "QuotaFilesGit");
+    await app.keyboard.press("alt+2");
+    await app.waitFor("id:files-inspector");
+    await app.keyboard.press("alt+2");
+    await app.waitUntil(() => !app.count("id:inspector"));
+  } finally { app.dispose(); }
+});
+
+test("one modifier in Shortcuts controls all panels, including after reopening", async () => {
+  const app = await workspace();
+  try {
+    await app.keyboard.press("cmd+,");
+    await app.waitFor("id:settings-nav-interface");
+    await app.press("id:settings-nav-interface");
+    expect(app.count("id:customize-inspector")).toBe(0);
+    await app.type("id:settings-search", "right sidebar");
+    await app.waitFor("id:settings-nav-shortcuts");
+    await app.press("id:settings-nav-shortcuts");
+    await app.waitFor("id:inspector-modifier");
+    for (const id of ["toggleGit", "toggleFiles", "toggleQuota", "toggleInspector"]) {
+      expect(app.count(`id:chip-view.${id}`)).toBe(0);
+    }
+    expect(app.texts("id:inspector-number-shortcuts").join("")).toContain("⌥2 Files");
+    await app.press("id:inspector-modifier");
+    await app.press("text:Control (⌃)");
+    await app.waitUntil(() => JSON.parse(app.storage()[key] ?? "{}").inspectorModifier === "ctrl");
+    expect(app.texts("id:inspector-number-shortcuts").join("")).toContain("⌃2 Files");
+    await app.keyboard.press("ctrl+1");
+    expect(app.count("id:inspector")).toBe(0);
+    await app.keyboard.press("cmd+w");
+    await app.waitUntil(() => !app.count("id:settings-window"));
+    await app.keyboard.press("alt+2");
+    expect(app.count("id:inspector")).toBe(0);
+    await app.keyboard.press("ctrl+2");
+    await app.waitFor("id:files-inspector");
+    await app.keyboard.press("ctrl+3");
+    await app.waitFor("id:agent-quota-inspector");
+    await app.keyboard.press("ctrl+1");
+    await app.waitFor("id:git-inspector");
+    await app.keyboard.press("ctrl+1");
+    await app.waitUntil(() => !app.count("id:inspector"));
+    const next = await workspace(JSON.parse(app.storage()[key]));
+    try {
+      await next.keyboard.press("ctrl+2");
+      await next.waitFor("id:files-inspector");
+    } finally { next.dispose(); }
+  } finally { app.dispose(); }
+}, 40000);
+
+test("custom aliases keep working, disabled panels give up their slots and a conflicting number is skipped", async () => {
+  const app = await workspace({ agentQuotaEnabled: false, shortcuts: { "view.toggleGit": "cmd+shift+9", "view.toggleSidebar": "alt+1" } });
   try {
     await app.keyboard.press("alt+1");
-    await app.keyboard.press("alt+2");
+    expect(app.count("id:inspector")).toBe(0);
+    await app.keyboard.press("alt+3");
     expect(app.count("id:inspector")).toBe(0);
     await app.keyboard.press("cmd+shift+9");
     await app.waitFor("id:git-inspector");
+    await app.keyboard.press("alt+2");
+    await app.waitFor("id:files-inspector");
+  } finally { app.dispose(); }
+});
+
+test("number shortcuts can be turned off without disabling commands or the sidebar toggle", async () => {
+  const app = await workspace({ inspectorModifier: "off", shortcuts: { "view.toggleInspector": "cmd+shift+9" } });
+  try {
+    await app.keyboard.press("alt+2");
+    expect(app.count("id:inspector")).toBe(0);
+    await app.keyboard.press("cmd+alt+f");
+    await app.waitFor("id:files-inspector");
+    await app.keyboard.press("cmd+shift+9");
+    await app.waitUntil(() => !app.count("id:inspector"));
   } finally { app.dispose(); }
 });
 

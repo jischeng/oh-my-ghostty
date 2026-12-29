@@ -86,7 +86,7 @@ python3 scripts/test-omg-ssh.py "$PWD/target/omgd/session-runtime"
 | P1 | 文件浏览、Agent 状态、额度、AI 命名和提交信息 |
 | P2 | Workspace 分组与切换、Markdown、轻量编辑、端口转发、移动端兼容性评估 |
 
-分屏布局归 Tab，草稿与队列归 Pane。Git 仓库状态按主机和工作树隔离。当前 Inspector 的选择、顺序、宽度与开关保存在应用设置。后续 Workspace 组织 Nex Session 时再按工作区保存显示偏好。
+分屏布局归 Tab，草稿与队列归 Pane。Git 仓库状态按主机和工作树隔离。当前 Inspector 的选择、顺序、数字快捷键修饰键、宽度与开关保存在应用设置。拖动右栏标签调整顺序，在 Shortcuts 选择数字快捷键，在 Plugins 启停插件。后续 Workspace 组织 Nex Session 时再按工作区保存显示偏好。
 
 ## 开发与发布
 

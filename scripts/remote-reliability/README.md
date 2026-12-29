@@ -54,7 +54,12 @@ cd /home/chengjisheng/omg-dev/worktrees/remote-reliability
 omg-dev exec env -u LD_LIBRARY_PATH python3 scripts/remote-reliability/run_all.py --json-out /tmp/omg-remote-reliability-full.json
 ```
 
-Individual full commands:
+The churn check measures remote records before fixture cleanup. The host normally
+acknowledges a pending close before its five-second termination grace period ends.
+Missing or still-active records for explicitly closed panes fail the benchmark.
+For a quota regression run, pass `--close-pane-cycles 66` to `bench_churn.py`.
+
+Individual full commands follow.
 
 ```sh
 # 1. 36-cycle churn (20 ClosePane + 12 clean exit + 4 mid-flight close)

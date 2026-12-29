@@ -7,8 +7,8 @@ import { cleanup, Clipboard, computed, effect, LayoutAnimation, openUrl, signal,
 import { Menu } from "nsh/desktop";
 import { NexTerminal, type NexTerminalRef } from "nex-native";
 import * as A from "../nex/actions";
-import { currentSession, currentTab, focusedPaneId, paneInfo } from "../nex/client";
-import { layoutPanes, type TabInfo } from "../nex/types";
+import { currentSession, currentTab, focusedPaneId, paneInfo, status } from "../nex/client";
+import { layoutPanes, sshTarget, type TabInfo } from "../nex/types";
 import { terminalTheme, appearance } from "../state/appearance";
 import { mix, shaded } from "../state/themes";
 import { bindingsOf, commandsById, openFind } from "../state/commands";
@@ -54,6 +54,12 @@ function shortcutOf(id: string): string | undefined {
  * Ctrl+V for an image. */
 function terminalMenu(pane: number, hasSelection: boolean, programSelects: boolean, at?: { x: number; y: number }) {
   const multi = (currentTab() ? layoutPanes(currentTab()!.layout).length : 1) > 1;
+  const info = paneInfo(pane);
+  const ssh = sshTarget(info);
+  const server = status();
+  const unavailable = !!ssh && (server.state !== "connected" || info?.context.state !== "Ready");
+  const canRetry = ssh && server.state === "connected" && info?.exited == null &&
+    (info?.context.state === "Reconnecting" || info?.context.state === "Attention");
   return Menu.popup(
     [
       {
@@ -65,18 +71,25 @@ function terminalMenu(pane: number, hasSelection: boolean, programSelects: boole
       { label: "Paste", shortcut: shortcutOf("pane.paste"), onSelect: () => commandsById.get("pane.paste")!.run() },
       { label: "Select All", onSelect: () => terminalRef(pane)?.selectAll() },
       { type: "separator" },
-      { label: "Split Right", shortcut: shortcutOf("pane.splitRight"), onSelect: () => A.split(pane, "Right") },
-      { label: "Split Left", shortcut: shortcutOf("pane.splitLeft"), onSelect: () => A.split(pane, "Left") },
-      { label: "Split Down", shortcut: shortcutOf("pane.splitDown"), onSelect: () => A.split(pane, "Down") },
-      { label: "Split Up", shortcut: shortcutOf("pane.splitUp"), onSelect: () => A.split(pane, "Up") },
+      ...(canRetry ? [
+        { label: "Retry SSH Connection", onSelect: () => {
+          if (status().state === "connected" && status().generation === server.generation &&
+              paneInfo(pane)?.context.generation === info.context.generation) void A.retrySsh(pane);
+        } },
+        { type: "separator" as const },
+      ] : []),
+      { label: "Split Right", disabled: unavailable, shortcut: shortcutOf("pane.splitRight"), onSelect: () => A.split(pane, "Right") },
+      { label: "Split Left", disabled: unavailable, shortcut: shortcutOf("pane.splitLeft"), onSelect: () => A.split(pane, "Left") },
+      { label: "Split Down", disabled: unavailable, shortcut: shortcutOf("pane.splitDown"), onSelect: () => A.split(pane, "Down") },
+      { label: "Split Up", disabled: unavailable, shortcut: shortcutOf("pane.splitUp"), onSelect: () => A.split(pane, "Up") },
       ...(paneInfo(pane)?.context.location !== "Local"
         ? [{ label: "Split with Local Shell", onSelect: () => A.splitLocal(pane) }]
         : []),
       { label: "Zoom Pane", shortcut: shortcutOf("pane.zoom"), disabled: !multi, onSelect: () => A.zoom(pane) },
       { type: "separator" },
       { label: "Find…", shortcut: shortcutOf("find.find"), onSelect: () => openFind() },
-      { label: "Go to Directory…", shortcut: shortcutOf("pane.goToDirectory"), onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: false }) },
-      { label: "Insert Path…", shortcut: shortcutOf("pane.insertPath"), onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: true }) },
+      { label: "Go to Directory…", disabled: unavailable, shortcut: shortcutOf("pane.goToDirectory"), onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: false }) },
+      { label: "Insert Path…", disabled: unavailable, shortcut: shortcutOf("pane.insertPath"), onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: true }) },
       { label: "Rename Pane…", onSelect: () => openPalette({ kind: "renamePane", pane }) },
       { type: "separator" },
       { label: "Close Pane", shortcut: shortcutOf("pane.close"), onSelect: () => requestClosePane(pane) },

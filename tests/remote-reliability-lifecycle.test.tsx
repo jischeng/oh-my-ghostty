@@ -15,9 +15,7 @@ import { resolveTarget, executeTarget, type PaneTarget } from "../src/nex/target
 import { localDirectory, sshTarget, type PaneInfo } from "../src/nex/types";
 import { paneTitleParts, paneTitle } from "../src/workspace/titles";
 import { gitModel, type GitSource, type GitState } from "../src/extensions/git/model";
-import { requestClosePane } from "../src/state/closing";
-import { setSetting } from "../src/state/settings";
-import { confirmClose } from "../src/state/ui";
+import { closeScope, programName } from "../src/state/closing";
 import {
   SSH_TEST_HOST,
   connectRemoteTab,
@@ -25,6 +23,9 @@ import {
   exitRemoteTabsCleanly,
   headlessSettings,
   makeLocalPane,
+  makeModel,
+  makeSession,
+  makeTab,
   makeServerInfo,
   makeSshPane,
   makeStatus,
@@ -334,12 +335,8 @@ describe("Remote Runtime Lifecycle (Real omg-ssh-test + omgd)", () => {
   );
 
   test(
-    "[TS-BUG-9] close confirmation dialog for SSH pane displays local viewer program/untrusted title instead of trusted SSH host identity",
+    "SSH close confirmation names the verified host; cancellation restores the keyboard",
     async () => {
-      // Root cause: src/state/closing.ts:34-37 uses `p?.name || p?.title || p?.program` instead of
-      // `paneTitle(p)`, so closing a managed SSH pane names `"omgd"` (or untrusted remote OSC title)
-      // rather than the trusted SSH host identity (`omg-ssh-test`).
-      const ASSERT_FIXED = await readAssertFixed();
       const app = await open("../App.tsx", {
         platform: "macos",
         width: 1200,
@@ -366,23 +363,14 @@ describe("Remote Runtime Lifecycle (Real omg-ssh-test + omgd)", () => {
         await app.waitFor("id:confirm-close", { timeout: 8_000 });
         const dialogText = app.texts("id:confirm-close").join(" ");
 
-        // Cancel the close dialog (avoiding ClosePane / BUG-RR-01 72h remote session retention)
-        // and cleanly exit the remote shell with `exit 0` BEFORE asserting (so OMG_ASSERT_FIXED=1
-        // failures also leave 0 leaked remote shells on omg-ssh-target).
+        expect(dialogText).toContain(SSH_TEST_HOST);
         await app.press("id:confirm-keep");
         await app.waitFor("id:confirm-close", { state: "gone", timeout: 5_000 });
-        await app.press("id:pane-header");
-        await app.wait(200);
-        await app.type("id:pane-terminal", "exit 0");
-        await app.keyboard.press("enter");
+        // Do not click or focus a terminal. The original pane must receive
+        // a raw keystroke immediately after cancelling.
+        await app.wait(80);
+        for (const key of ["e", "x", "i", "t", "enter"]) await app.keyboard.press(key);
         await app.waitUntil(() => !app.shows(createdTab!), { timeout: 15_000 });
-
-        if (ASSERT_FIXED) {
-          expect(dialogText).toContain(SSH_TEST_HOST);
-        } else {
-          // Characterization: dialog names the local viewer (`omgd`) or remote OSC title, not the trusted SSH host.
-          expect(dialogText.includes(SSH_TEST_HOST)).toBe(false);
-        }
       } finally {
         if (createdTab) {
           await exitRemoteTabsCleanly(app, [createdTab], SSH_TEST_HOST);
@@ -444,40 +432,14 @@ describe("Client Disconnect/Reconnect & Daemon Restart Recovery (State & Contrac
     expect(await inFlight).toBeNull();
   });
 
-  test("[TS-BUG-2] paneTitleParts/paneTitle ignore server disconnected status while store.rs retains stale Ready model", async () => {
-    // Root cause:
-    // 1. ext/nex-native/src/store.rs:416-430 sets status.state="disconnected" on ClientEvent::Closed
-    //    without clearing or marking stale `self.model`.
-    // 2. src/workspace/titles.ts:52-68 (`sshTitle`, `paneTitleParts`, `paneTitle`) only reads
-    //    `p.context.state` and never checks `status().state`, and neither Panes.tsx nor Toolbar.tsx
-    //    renders any server-disconnected state, leaving a false-connected "host · /remote/cwd" header.
-    const ASSERT_FIXED = await readAssertFixed();
-    const remotePane: PaneInfo = makeSshPane(SSH_TEST_HOST, "sess-uuid-disconnect", {
-      id: 2,
-      cwd: "/home/omgtest/repos/demo-repo",
-    });
-    const disconnectedStatus = makeStatus({
-      state: "disconnected",
-      message: "The server closed the connection.",
-      generation: 1,
-    });
-
-    // Target resolution DOES fail closed when server is disconnected.
-    expect(resolveTarget(null, remotePane, disconnectedStatus)).toBeNull();
-
-    // Title formatting (used directly by PaneCard & Toolbar) has no server-status parameter
-    // and continues presenting the stale Ready cwd as if connected.
-    const parts = paneTitleParts(remotePane);
-    const full = paneTitle(remotePane);
-    if (ASSERT_FIXED) {
-      expect(parts.detail).not.toBe("/home/omgtest/repos/demo-repo");
-    } else {
-      expect(parts).toEqual({
-        main: SSH_TEST_HOST,
-        detail: "/home/omgtest/repos/demo-repo",
-      });
-      expect(full).toBe(`${SSH_TEST_HOST} · /home/omgtest/repos/demo-repo`);
+  test("SSH titles hide the previous working directory until the server reconnects", () => {
+    const remote = makeSshPane();
+    for (const state of ["disconnected", "connecting"] as const) {
+      expect(resolveTarget(null, remote, makeStatus({ state }))).toBeNull();
+      expect(paneTitleParts(remote, state)).toEqual({ main: SSH_TEST_HOST, detail: "Server disconnected" });
+      expect(paneTitle(remote, state)).toBe(`${SSH_TEST_HOST} · Server disconnected`);
     }
+    expect(paneTitleParts(remote, "connected").detail).toBe(remote.cwd);
   });
 
   test("daemon restart recovery clears stale remote Git state and transitions cleanly to fresh server generation", async () => {
@@ -532,32 +494,32 @@ describe("Client Disconnect/Reconnect & Daemon Restart Recovery (State & Contrac
     expect(targetAfter).not.toBe(targetBefore);
   });
 
-  test("[TS-BUG-3] requestClosePane binds raw numeric pane ID with no serverGeneration/contextGeneration guard", async () => {
-    // Root cause: src/state/closing.ts:39-43 (`requestClosePane`) binds `() => A.closePane(pane)`
-    // with no serverGeneration or pane contextGeneration check, and confirmClose is never
-    // invalidated on server disconnect/restart. If Daemon #1 restarts as Daemon #2 (reusing pane ID 1),
-    // confirming the still-open dialog closes Daemon #2's brand-new pane 1.
-    const ASSERT_FIXED = await readAssertFixed();
-    setSetting("closeConfirm", "always");
-    confirmClose.set(null);
-
-    try {
-      requestClosePane(1);
-      const pending = confirmClose();
-      expect(pending).not.toBeNull();
-      const hasGenerationGuard =
-        pending !== null &&
-        ("serverGeneration" in pending || "generation" in pending || "paneGeneration" in pending);
-
-      if (ASSERT_FIXED) {
-        expect(hasGenerationGuard).toBe(true);
-      } else {
-        // Characterization: confirmClose holds only { title, body, confirm, run } with raw numeric pane ID.
-        expect(hasGenerationGuard).toBe(false);
-        expect(pending?.confirm).toBe("Close Pane");
-      }
-    } finally {
-      confirmClose.set(null);
+  test("old close confirmations cannot cross restarts, reattachments or membership changes", () => {
+    const remote = makeSshPane(SSH_TEST_HOST, "session-A", { id: 2, title: "untrusted OSC title" });
+    const local = makeLocalPane({ id: 1 });
+    const tab = makeTab(4, 2, [1, 2]);
+    const session = makeSession(8, "work", [tab]);
+    const initial = makeModel([session], [local, remote]);
+    const server = makeStatus({ generation: 7 });
+    expect(programName(remote)).toBe(`SSH session on ${SSH_TEST_HOST}`);
+    for (const target of [{ pane: 2 }, { tab: 4 }, { session: 8 }]) {
+      const scope = closeScope(target, initial, server)!;
+      expect(scope.current(initial, server)).toBe(true);
+      expect(scope.current(initial, { ...server, state: "disconnected" })).toBe(false);
+      expect(scope.current(initial, { ...server, generation: 8 })).toBe(false);
+      const changed = { ...remote, context: { ...remote.context, generation: "replacement" } };
+      expect(scope.current({ ...initial, panes: [local, changed] }, server)).toBe(false);
+      const replaced = makeSshPane(SSH_TEST_HOST, "session-B", { id: 2 });
+      expect(scope.current({ ...initial, panes: [local, replaced] }, server)).toBe(false);
+      expect(scope.current({ ...initial, panes: [local] }, server)).toBe(false);
+      expect(scope.current({ ...initial, panes: [local, { ...remote, title: "new title" }] }, server)).toBe(true);
     }
+    const hidden = makeLocalPane({ id: 9 });
+    const more = makeModel([{ ...session, hidden: [9] }], [local, remote, hidden]);
+    expect(closeScope({ tab: 4 }, initial, server)!.current(more, server)).toBe(false);
+    expect(closeScope({ session: 8 }, initial, server)!.current(more, server)).toBe(false);
+    expect(closeScope({ pane: 2 }, initial, server)!.current(more, server)).toBe(true);
+    const extra = makeModel([{ ...session, tabs: [makeTab(4, 2, [1, 2, 9])] }], [local, remote, hidden]);
+    expect(closeScope({ tab: 4 }, initial, server)!.current(extra, server)).toBe(false);
   });
 });

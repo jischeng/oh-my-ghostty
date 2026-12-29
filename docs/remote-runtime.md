@@ -10,6 +10,13 @@ OMG 1.0.0-alpha.2 使用宿主协议 **10**，沿用协议 9 的远程运行时�
 4. **Go to Directory...** 和 **Insert Path...** 在已连接的 SSH 窗格中通过 omgd 查询远端。目录补全只依赖远端的 POSIX Shell，选择后写入引用过的路径，不自动按回车。
 5. 断线后等自动重连。重连期间不接收普通终端输入，也不执行命令或继承分屏。出现 `Attention` 时先核对主机公钥和登录配置，再选择 **Retry SSH Connection**。命令只重试当前 relay 的连接，不会重试先前提交的操作。
 
+### 主动关闭、断线和退出
+
+- 主动关闭受管窗格、标签或会话时，服务端立即停止接收对应窗格的输入并更新布局。负责每个查看器的线程用其私有 relay 发送一次指定远端 PTY UUID 的关闭请求。其他窗格可以继续工作。命令行手动运行的普通 SSH 不受此机制管理。
+- 远端返回 `pending` 说明已记录关闭意图，进程仍可在宽限期内退出。默认宽限期为 5 秒。`closed` 表示已结束。曾经连通的查看器最多等待 45 秒让原 relay 收到回执，首次连接和服务停止时等待时间缩短。长时间离线或 relay 不可用时，远端进程仍可能保留至其过期时间。不要根据本地标签消失判断远端进程已结束。
+- 网络断开、退出前端和停止 `nexd` 都不会单独触发远端关闭。重连期间可以在窗格右键菜单选择 **Retry SSH Connection**。如果首次连接失败并退出，保留原窗格和错误输出，便于核对登录配置和主机密钥。
+- 关闭确认显示受管主机。确认期间若服务器连接、窗格代次或即将关闭的窗格集合发生变化，旧确认失效。取消后回到原来的输入区域。
+
 **远端前提**　目标账户需要已安装同一 `revision` 的 omgd。连接不会自动部署或升级远端，也不会改 SSH 配置。默认使用系统 `/usr/bin/ssh`。在普通 Shell 里手动运行的 `ssh` 等进程没有受管 relay，识别到后其上下文会变成 `Unknown`。需要远程工具联动时请通过命令面板建立受管连接。
 
 ## 开发和打包
@@ -102,6 +109,16 @@ omg-dev test-rust nex-core -- quick_input submission:: protocol_
 omg-dev test-rust nex-native stats::tests
 omg-dev ssh-omgd-e2e
 omg-dev test-rust nexd --test quick_input_ssh -- --ignored
+```
+
+以下测试核对关闭范围、断线期间的请求和远端回收。压测在测试清理前按本次 UUID 统计，连续 66 次主动关闭覆盖 64 个活跃会话名额的边界。
+
+```sh
+omg-dev test-rust nexd --test remote_reliability_lifecycle -- lifecycle_close_pane lifecycle_tab_and_session
+omg-dev test-rust nexd --test remote_reliability_faults -- fault_pane_switch_and_close_during_reconnect
+omg-dev test-headless tests/closing.test.tsx tests/remote-reliability-lifecycle.test.tsx
+omg-dev exec cargo build --manifest-path crates/nexd/Cargo.toml
+omg-dev exec env -u LD_LIBRARY_PATH python3 -B scripts/remote-reliability/bench_churn.py --close-pane-cycles 66 --clean-exit-cycles 4 --midflight-cycles 2
 ```
 
 Cloud 的测试运行时为 `f5befa0053a96cb10078`。macOS 构建使用另一锁定版本，还需验证其私有密码标记、原生终端的回显探测、前台进程识别、中文输入法选词与实际 SSH 重连。以下为本机独立打包和回环验证命令。

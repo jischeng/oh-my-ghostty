@@ -471,8 +471,7 @@ fn lifecycle_nexd_restart_recovery_characterization() {
 }
 
 #[test]
-fn lifecycle_close_pane_local_cleanup_and_remote_session_characterization() {
-    // Characterizes what happens locally AND remotely on Request::ClosePane for an SSH pane.
+fn lifecycle_close_pane_releases_local_viewer_and_remote_pty() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
     let ssh = SshFixture::new("omg-life-close", proxy.port());
@@ -530,74 +529,59 @@ fn lifecycle_close_pane_local_cleanup_and_remote_session_characterization() {
         "local viewer PID {local_viewer_pid} still alive after ClosePane"
     );
 
-    // Inspect remote omgd session record after ClosePane.
-    thread::sleep(Duration::from_millis(500));
-    let rec = remote_session_record(&uuid).expect("remote omgd session record after ClosePane");
-    eprintln!(
-        "After ClosePane on SSH pane: remote UUID={uuid} ended={} pid={} alive={}",
-        rec["ended"],
-        rec["pid"],
-        remote_pid_alive(remote_pid)
-    );
-    // Cleanup guard closes our UUID on Drop so omg-ssh-target stays completely clean.
+    assert_remote_closed(&uuid);
+    assert!(!remote_pid_alive(remote_pid), "shell {remote_pid} survived close");
 }
 
 #[test]
-#[ignore = "Reproduces BUG-RR-01: ClosePane/CloseTab on an SSH pane kills local viewer without calling omgd close-local, orphaning unreachable remote PTY for 72h"]
-fn repro_bug_close_pane_orphans_unreachable_remote_pty() {
+fn lifecycle_tab_and_session_close_do_not_affect_other_remote_shells() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
-    let ssh = SshFixture::new("omg-repro-close", proxy.port());
+    let ssh = SshFixture::new("omg-life-bulk", proxy.port());
     let cleanup = RemoteCleanup::new();
-    let tag = unique_suffix();
-    let work_dir = format!("/tmp/omg-rel-repro-close-{tag}");
-    cleanup.track_remote_dir(work_dir.clone());
-
     let server = start_test_server(Some(ssh.config.clone()));
-    let (client, rx) = connect_client(&server);
-    let (_mon, events) = connect_client(&server);
-
-    let Reply::Session(session, _, _) = request_reply(
-        &client,
-        &rx,
-        Request::CreateSession {
-            name: Some("repro-close".into()),
-            cwd: None,
-            command: None,
-        },
-    ) else {
-        panic!();
+    let (client, replies) = connect_client(&server);
+    let (_reader, events) = connect_client(&server);
+    let call = |op| request_reply(&client, &replies, op);
+    let create = || {
+        let Reply::Session(id, _, _) = call(Request::CreateSession {
+            name: None, cwd: None, command: None,
+        }) else { panic!("create session") };
+        id
     };
-    let Reply::Tab(_, pane) = request_reply(
-        &client,
-        &rx,
-        Request::NewSshTab {
-            session,
-            after: None,
-            host: "omg-repro-close".into(),
-        },
-    ) else {
-        panic!();
+    let attach = |pane| {
+        client.send(ClientMsg::Attach { pane });
+        let info = wait_pane_state(&events, pane, ConnectionState::Ready, Duration::from_secs(20));
+        cleanup.track_pane(&info)
     };
-    client.send(ClientMsg::Attach { pane });
-    let info = wait_pane_state(&events, pane, ConnectionState::Ready, Duration::from_secs(20));
-    let uuid = cleanup.track_pane(&info);
-    send_line(&client, pane, &format!("mkdir -p '{work_dir}' && echo $$ > '{work_dir}/pid'"));
-    let remote_pid: u32 = wait_marker_file(&client, &rx, &info, &format!("{work_dir}/pid"), Duration::from_secs(10))
-        .parse()
-        .unwrap();
+    let new_tab = |session| {
+        let Reply::Tab(tab, pane) = call(Request::NewSshTab {
+            session, after: None, host: "omg-life-bulk".into(),
+        }) else { panic!("open remote tab") };
+        (tab, pane, attach(pane))
+    };
 
-    assert_eq!(request_reply(&client, &rx, Request::ClosePane { pane }), Reply::Ok);
-    wait_model_where(&events, Duration::from_secs(5), "pane removed", |m| m.pane(pane).is_none());
-    thread::sleep(Duration::from_secs(1));
+    let group = create();
+    let (tab, first, uuid_a) = new_tab(group);
+    let Reply::Pane(second) = call(split_req(first, SplitDirection::Right)) else {
+        panic!("split remote tab")
+    };
+    let uuid_b = attach(second);
+    let (_, _, uuid_c) = new_tab(group);
+    let (_, _, other) = new_tab(create());
+    let live_pid = |uuid: &str| remote_session_record(uuid).unwrap()["pid"].as_u64().expect("live shell");
+    let survivor_pid = live_pid(&other);
 
-    let rec = remote_session_record(&uuid).expect("remote session record");
-    assert!(
-        !rec["ended"].is_null() && !remote_pid_alive(remote_pid),
-        "BUG-RR-01 reproduced: explicit ClosePane discarded UUID {uuid} without closing remote PTY (remote pid={remote_pid} still alive, ended={}, detached_ttl_seconds={})",
-        rec["ended"],
-        rec["policy"]["detached_ttl_seconds"]
-    );
+    let start = Instant::now();
+    assert_eq!(call(Request::CloseTab { tab }), Reply::Ok);
+    assert_eq!(call(Request::CloseSession { session: group }), Reply::Ok);
+    assert!(start.elapsed() < Duration::from_secs(2), "close blocked on the remote host");
+    // Shutdown must finish queued explicit closes but only detach the survivor.
+    drop(server);
+    for uuid in [uuid_a, uuid_b, uuid_c] {
+        assert_remote_closed(&uuid);
+    }
+    assert_eq!(live_pid(&other), survivor_pid);
 }
 
 #[test]

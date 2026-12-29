@@ -199,6 +199,31 @@ The last two commands launch the real App under GTK4 + Xvfb and write PNGs to th
   - `/tmp/omg-same-path-test` (`remote-branch`, for local-vs-remote same-path identity conflict tests)
 - **Fault injection:** run `omg-dev ssh-cut 5` from the Cloud host while an `omgd` remote session is active to test real TCP partition & reconnect recovery.
 
+### Independent SSH capacity for parallel worktrees
+
+Use a private host when other worktrees are consuming the shared `omgd`
+session quota. The command starts a short-lived `omgd host` under a fresh
+temporary directory on **omg-ssh-test**, runs the requested suite, then
+checks that this directory was removed. The existing host stays up.
+No shared SSH configuration, network, or other worktree is changed.
+
+```sh
+omg-dev isolated-ssh verify
+omg-dev isolated-ssh test-rust nexd --test remote_reliability_lifecycle
+omg-dev isolated-ssh test-gui tests/remote-reliability-gui.test.tsx
+omg-dev isolated-ssh ssh-omgd-e2e
+```
+
+The [test launcher](../scripts/cloud/isolated-ssh.py) keeps the staged
+revision, OpenSSH authentication, actual viewer, relay and PTYs. A temporary
+test transport replaces only the runtime state path in the bootstrap command
+and refuses an unrecognized command. Rust lifecycle probes query the same
+private socket. The negative unreachable-host case is routed to a local failed
+proxy without a DNS lookup. This exercises session behavior in isolation.
+Run the ordinary `omg-dev ssh-omgd-e2e` as well when testing shared host
+discovery or cold startup. Do not clean up other agents' SSH sessions to
+make room.
+
 ### Linux `LD_LIBRARY_PATH` Note for `omgd`
 
 `crates/nexd` links `ghostty-vt-sys` statically, while `omgd` dynamically loads `$ORIGIN/libghostty-vt.so.1` (OMG's extended `1.0.2-dev` VT runtime). When running `cargo test` from a Zig source build of `ghostty-vt-sys`, Cargo adds `zig-out/lib` (which contains upstream `libghostty-vt.so.1`) to `LD_LIBRARY_PATH`, overriding `omgd`'s ELF `DT_RUNPATH` and causing `VT error -8` (`GHOSTTY_UNSUPPORTED`).
@@ -228,7 +253,38 @@ Using `omg-dev` avoids this in two ways:
 
 ---
 
-## 8. Starting a New Codex Agent Directly on Cloud
+## 8. Starting an Agent
+
+### Mac session with a Cloud worktree
+
+The agent can stay on the Mac. Start it in the OMG 1.x checkout, read the
+project instructions, then use a private Rex session on Cloud for development.
+Each agent keeps its own session ID and worktree. The branch checked out by
+another Mac session does not select the Cloud base.
+
+```sh
+rex hosts
+root=/home/chengjisheng/omg-dev
+topic=my-unique-topic
+session=$(rex -S cloud new "omg-$topic" -c "$root/repo" --json | jq -er .session_id)
+rex -S cloud run -s "$session" --focus=false --keep-open --wait --json -c "$root/repo" -- \
+  bash -ec 'git fetch --no-tags origin nex/main && git worktree add --no-track -b "nex/$1" "../worktrees/$1" origin/nex/main' bash "$topic"
+```
+
+Use the returned `block_ids[0]` for `block`. Repeat this pattern with the
+worktree directory for all further commands, recording each new block ID.
+
+```sh
+rex -S cloud capture -s "$session" -b "$block" --trim --unwrap
+rex -S cloud run -s "$session" --focus=false --keep-open --wait --json \
+  -c "$root/worktrees/$topic" -- omg-dev status
+```
+
+Close finished command windows with their returned `window_id` when no
+longer needed. Keep the session alive while builds are running. Push verified
+commits to Cloud's local `origin` and use section 9 for Mac acceptance.
+
+### Agent running directly on Cloud
 
 1. On Cloud create a fresh worktree with a unique name. Pre-provisioned slots are optional. Use a direct child of `worktrees/` so the container can select a dedicated Cargo target directory.
 

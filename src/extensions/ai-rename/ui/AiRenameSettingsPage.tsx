@@ -113,6 +113,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
     draftApiKey().trim().length > 0;
 
   const statusInfo = () => describeRuntimeStatus(props.status());
+  const canConsent = () => enabled() && !!props.configStore.activeProvider() && !providerDirty() && !savingProvider();
 
   const saveProvider = async () => {
     if (!enabled() || savingProvider()) return;
@@ -248,7 +249,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
             first={props.managed}
             disabled={!enabled()}
             label="Naming mode"
-            description="Off keeps automatic naming paused."
+            description="Off pauses naming."
             control={
               <Segmented<TitleNamingMode>
                 testID="ai-rename-mode"
@@ -284,7 +285,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
             first
             disabled={!enabled()}
             label="Title language"
-            description="Reply language requested when generating AI titles."
+            description="Language for AI titles."
             control={
               <PopupSelect<TitleLanguage>
                 testID="ai-rename-language"
@@ -343,19 +344,23 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
 
       <Section
         title="External AI Provider"
-        footnote="Requests are off by default. Changing the endpoint requires fresh consent. Terminal text, command history and drafts stay private."
+        footnote={platform.os === "macos"
+          ? "Changing the endpoint resets consent. Terminal output, commands and drafts stay private."
+          : "Disabling AI Rename or quitting clears the API key. Changing the endpoint resets consent. Terminal output, commands and drafts stay private."}
       >
         <Card>
           <Row
             first
-            disabled={!enabled()}
+            disabled={!canConsent() && !cfg().allowExternalRequests}
             label="Allow external AI requests"
-            description="Share filtered agent titles, the project folder name and your custom prompt with this provider."
+            description={canConsent() || cfg().allowExternalRequests
+              ? "Share filtered agent titles, the project folder name and your custom prompt with this provider."
+              : "Save a provider below before enabling requests."}
             control={
               <Switch
                 testID="ai-rename-allow-external"
                 label="Allow external AI requests"
-                disabled={!enabled()}
+                disabled={!enabled() || (!canConsent() && !cfg().allowExternalRequests)}
                 checked={cfg().allowExternalRequests}
                 onChange={(v) => props.configStore.setAllowExternalRequests(v)}
               />
@@ -372,6 +377,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
                 options={PROVIDER_KIND_OPTIONS}
                 onChange={(v) => {
                   if (!enabled()) return;
+                  if (v !== kind()) draftApiKey.set("");
                   draftKind.set(v);
                   providerFeedback.set(null);
                 }}
@@ -381,7 +387,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
           <Row
             disabled={!enabled()}
             label="Base URL"
-            description="HTTPS endpoint, or private/loopback HTTP for local servers."
+            description="HTTPS or private HTTP."
             control={
               <TextField
                 testID="ai-rename-base-url"
@@ -392,6 +398,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
                 placeholder={kind() === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1"}
                 onChange={(v) => {
                   if (!enabled()) return;
+                  if (v !== baseUrl()) draftApiKey.set("");
                   draftBaseUrl.set(v);
                   providerFeedback.set(null);
                 }}
@@ -422,7 +429,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
           <Row
             disabled={!enabled()}
             label="API key"
-            description={platform.os === "macos" ? "Stored in Keychain for this endpoint." : "Kept in memory until you disable AI Rename or quit."}
+            description={platform.os === "macos" ? "In Keychain." : "In memory only."}
             control={
               <TextField
                 testID="ai-rename-api-key"

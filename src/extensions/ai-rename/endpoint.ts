@@ -3,7 +3,7 @@
 // Pure TypeScript faithful to OMG's AIEndpoint.swift + AIHTTPClient.swift and
 // Rex's ai_title.py proxy/security fixes.
 
-import { redactSecrets, utf8ByteLength } from "./redactor";
+import { redactContext, utf8ByteLength } from "./redactor";
 import type {
   AiProviderKind,
   ClockHost,
@@ -91,6 +91,7 @@ export interface CompleteTitleParams {
   readonly maxOutputTokens?: number;
   readonly timeoutMs?: number;
   readonly maxResponseBytes?: number;
+  readonly isCurrent?: () => boolean;
   readonly signal?: AbortSignal;
 }
 
@@ -573,10 +574,9 @@ export function parseAnthropicResponse(payload: unknown): ParsedModelResponse {
  */
 export function formatErrorDetail(rawBody: string, apiKey?: string | null): string | undefined {
   if (!rawBody) return undefined;
-  const collapsed = rawBody.slice(0, 4096).replace(/\s+/g, " ").trim();
-  if (!collapsed) return undefined;
-  const redacted = redactSecrets(collapsed, apiKey);
-  return redacted.slice(0, 300);
+  // Redact before truncating, including keys that cross a slice boundary.
+  const clean = redactContext(rawBody, apiKey).replace(/\s+/g, " ").trim();
+  return clean.slice(0, 300) || undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -649,6 +649,7 @@ export function createAiHttpClient(options: AiHttpClientOptions = {}): AiHttpCli
       }
 
       if (response.status >= 300 && response.status < 400) {
+        controller.abort();
         throw new AiHttpError(
           "redirected",
           "The AI endpoint answered with a redirect, which is refused.",
@@ -660,6 +661,7 @@ export function createAiHttpClient(options: AiHttpClientOptions = {}): AiHttpCli
       if (contentLengthHeader) {
         const declaredBytes = Number(contentLengthHeader);
         if (Number.isFinite(declaredBytes) && declaredBytes > maxResponseBytes) {
+          controller.abort();
           throw new AiHttpError(
             "response_too_large",
             "The AI endpoint response was too large.",
@@ -669,7 +671,32 @@ export function createAiHttpClient(options: AiHttpClientOptions = {}): AiHttpCli
       }
 
       let bodyText: string;
-      if (typeof response.arrayBuffer === "function") {
+      if (response.body) {
+        // No Content-Length (including chunked responses) must not mean
+        // buffering an entire untrusted response before enforcing the cap.
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let size = 0;
+        bodyText = "";
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > maxResponseBytes) {
+              void reader.cancel().catch(() => {});
+              controller.abort();
+              throw new AiHttpError("response_too_large", "The AI endpoint response was too large.", {
+                httpStatus: response.status,
+              });
+            }
+            bodyText += decoder.decode(value, { stream: true });
+          }
+          bodyText += decoder.decode();
+        } finally {
+          reader.releaseLock();
+        }
+      } else if (typeof response.arrayBuffer === "function") {
         const buf = await response.arrayBuffer();
         if (buf.byteLength > maxResponseBytes) {
           throw new AiHttpError(
@@ -706,8 +733,7 @@ export function createAiHttpClient(options: AiHttpClientOptions = {}): AiHttpCli
       if (timedOut) {
         throw new AiHttpError("timeout", "The AI endpoint request timed out.");
       }
-      const message = err instanceof Error ? err.message : String(err);
-      throw new AiHttpError("network", message || "Network error calling AI endpoint.");
+      throw new AiHttpError("network", "Could not reach the AI endpoint.");
     } finally {
       if (timer !== null) {
         clock.clearTimeout(timer);
@@ -813,6 +839,7 @@ export function createAiHttpClient(options: AiHttpClientOptions = {}): AiHttpCli
         field === "max_tokens" &&
         firstResp.bodyText.includes("max_completion_tokens")
       ) {
+        if (params.isCurrent?.() === false) throw new AiHttpError("cancelled", "Request was cancelled.");
         completionTokensModels.add(cacheKey);
         field = "max_completion_tokens";
         const retryReq = buildHttpRequest(

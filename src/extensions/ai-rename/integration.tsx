@@ -13,7 +13,7 @@ import {
 import { createLiveAgentSessions, decoratedTitle } from "./live";
 
 function secrets(): SecretStoreHost {
-  if (platform.os !== "macos") return createMemorySecretStoreHost();
+  if (platform.os !== "macos") return { ...createMemorySecretStoreHost(), ephemeral: true };
   return {
     has: (id) => Nex.hasPluginSecret("com.jischeng.omg.nex.dev." + id),
     get: (id) => Nex.aiRenameKey(id),
@@ -90,7 +90,7 @@ function disable() {
   current = null;
   ready.set(null);
   if (untracked(titleProvider) === runtime.title) titleProvider.set(null);
-  pendingSave = runtime.ext.configStore.flush();
+  pendingSave = Promise.all([pendingSave, runtime.ext.configStore.flush()]).then(() => {});
   runtime.ext.dispose();
   runtime.titleStore.dispose();
 }

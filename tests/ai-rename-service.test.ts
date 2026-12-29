@@ -1045,3 +1045,69 @@ describe("AI Rename live request boundaries", () => {
     service.dispose();
   });
 });
+
+test("a streamed provider reply honors its byte limit even without a Content-Length", async () => {
+  let cancelled = false;
+  const client = createAiHttpClient({
+    http: {
+      async fetch() {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) { controller.enqueue(new Uint8Array(100)); },
+          cancel() { cancelled = true; },
+        });
+        return { ok: true, status: 200, body, text: async () => "" };
+      },
+    },
+  });
+  await expect(client.completeTitle({
+    endpoint: makeEndpoint(), system: "system", user: "user", maxResponseBytes: 64,
+  })).rejects.toMatchObject({ code: "response_too_large" });
+  expect(cancelled).toBe(true);
+});
+
+test("an ephemeral or denied credential never silently resumes with an anonymous request", async () => {
+  const storage = createMemoryStorageHost();
+  const settings = {
+    providers: [{ id: "demo", kind: "openai" as const, name: "Demo", baseURL: "https://provider.invalid", enabled: true, models: [{ id: "model" }] }],
+    route: { kind: "provider" as const, providerId: "demo", model: "model" }, allowExternalRequests: true,
+  };
+  const config = createAiRenameConfigStore({
+    storage, secrets: { ...createMemorySecretStoreHost(), ephemeral: true }, initialConfig: settings,
+  });
+  await config.setProviderApiKey("demo", "temporary-key");
+  expect((await config.resolveEndpoint())?.apiKey).toBe("temporary-key");
+  await config.flush();
+  config.dispose();
+  const reopened = createAiRenameConfigStore({ storage, secrets: createMemorySecretStoreHost() });
+  await reopened.load();
+  expect(reopened.config().allowExternalRequests).toBe(false);
+  expect(await reopened.resolveEndpoint()).toBeNull();
+  reopened.dispose();
+
+  const denied = createAiRenameConfigStore({
+    storage: createMemoryStorageHost(),
+    secrets: { ...createMemorySecretStoreHost(), get: async () => { throw new Error("denied"); } },
+    initialConfig: settings,
+  });
+  const { http, requests } = createMockHttp(() => makeResponse(200, openAiBody("Unexpected")));
+  const service = createAiTitleService({ configStore: denied, http });
+  expect((await service.generateTitle(makeRequest())).status).toBe("unconfigured");
+  expect(requests).toHaveLength(0);
+  service.dispose();
+  denied.dispose();
+});
+
+test("a target that disappears during an HTTP 400 reply never receives a compatibility retry", async () => {
+  let current = true;
+  const { http, requests } = createMockHttp(() => {
+    current = false;
+    return makeResponse(400, "use max_completion_tokens");
+  });
+  const service = createAiTitleService({
+    getConfig: () => makeEnabledConfig(), resolveEndpoint: async () => makeEndpoint(), http,
+  });
+  const outcome = await service.generateTitle(makeRequest({ isCurrent: () => current }));
+  expect(outcome.status).toBe("rejected_or_cancelled");
+  expect(requests).toHaveLength(1);
+  service.dispose();
+});

@@ -668,6 +668,24 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
         };
       }
 
+      const limited = (): TitleGenerationOutcome | null => {
+        const now = clock.now();
+        if (force) {
+          return lastManualStart !== undefined && now - lastManualStart < 1_000
+            ? { status: "paused", reason: "Wait a second before requesting another title." }
+            : null;
+        }
+        if (request.paneId === undefined) return null;
+        for (const [pane, at] of automaticStarts) {
+          if (now - at >= 60_000) automaticStarts.delete(pane);
+        }
+        return automaticStarts.has(request.paneId) || automaticStarts.size >= 6
+          ? { status: "rejected_or_cancelled", reason: "Automatic naming rate limit reached." }
+          : null;
+      };
+      // Avoid unnecessary Keychain reads for repeated status events.
+      const initialLimit = limited();
+      if (initialLimit) return initialLimit;
       const rawEndpoint = await resolveEndpointRaw(force);
       if (stale()) {
         return { status: "rejected_or_cancelled", reason: "Request cancelled." };
@@ -758,7 +776,9 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
           return { status: "disabled", reason: "Naming mode changed while queued." };
         }
 
-        const latestRaw = await resolveEndpointRaw(force);
+        // The observable config store invalidates this epoch on every edit
+        // or key rotation. External resolvers still require a second check.
+        const latestRaw = options.configStore && !options.resolveEndpoint ? rawEndpoint : await resolveEndpointRaw(force);
         if (stale()) {
           return { status: "rejected_or_cancelled", reason: "Request cancelled." };
         }
@@ -808,21 +828,10 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
           targetKind: request.targetKind ?? "tab",
         });
 
-        const now = clock.now();
-        if (force) {
-          if (lastManualStart !== undefined && now - lastManualStart < 1_000) {
-            return { status: "paused", reason: "Wait a second before requesting another title." };
-          }
-          lastManualStart = now;
-        } else if (request.paneId !== undefined) {
-          for (const [pane, at] of automaticStarts) {
-            if (now - at >= 60_000) automaticStarts.delete(pane);
-          }
-          if (automaticStarts.has(request.paneId) || automaticStarts.size >= 6) {
-            return { status: "rejected_or_cancelled", reason: "Automatic naming rate limit reached." };
-          }
-          automaticStarts.set(request.paneId, now);
-        }
+        const limit = limited();
+        if (limit) return limit;
+        if (force) lastManualStart = clock.now();
+        else if (request.paneId !== undefined) automaticStarts.set(request.paneId, clock.now());
 
         const controller = new AbortController();
         activeControllers.add(controller);
@@ -836,6 +845,7 @@ export function createAiTitleService(options: AiTitleServiceOptions = {}): AiTit
             user: userMessage,
             maxOutputTokens: latestTarget.maxOutputTokens || latestCfg.maxOutputTokens,
             timeoutMs: latestCfg.requestTimeoutMs,
+            isCurrent: () => !stale(),
             signal: controller.signal,
           });
 

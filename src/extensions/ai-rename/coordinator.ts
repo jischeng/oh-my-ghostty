@@ -1406,7 +1406,8 @@ export function createAiRenameCoordinator(
             existing?.source === "generated" &&
             existing.supersededNativeTitle === normalizedNative;
 
-          if (!flight.forced && !cfgPost.alwaysUseAI) {
+          const localOnly = seed.nativeTitleSource === "program_status" && !isExternalAiReady(cfgPost);
+          if (!flight.forced && (!cfgPost.alwaysUseAI || localOnly)) {
             if (matchesSuperseded) {
               if (flags.canLocalizeGenerated) {
                 await executeModelGeneration(flight, {
@@ -1791,6 +1792,7 @@ export function createAiRenameCoordinator(
     }
 
     invalidateSettledState();
+    lastError = null;
     abortAllFlights("configuration_changed");
     modelGenerator.onConfigChanged?.();
 

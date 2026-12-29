@@ -16,7 +16,7 @@ import { measureTabTargets, setPaneDragHandlers, tabDropKey, tabTargetAt } from 
 import { requestClosePane } from "../state/closing";
 import { BASE_LINE, blinkPeriod, settings } from "../state/settings";
 import { showToast } from "../state/toasts";
-import { dialogsOpen, find, openPalette, overlay, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, hoveredPane } from "../state/ui";
+import { dialogsOpen, find, openPalette, overlay, paneInputCovered, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, hoveredPane } from "../state/ui";
 import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, AppMark, Button, popTransition, paneGlassEdge, radius, paneGlassOutline, paneGlassGlow, glassGlow, GLOW_DEPTH, ProgramGlyph, shadow, tooltip } from "../ui";
 import { WorkspaceButtonsInset } from "../inspector/InspectorButton";
 import { FindBar } from "../overlays/FindBar";
@@ -661,8 +661,9 @@ export function PaneArea(props: { leadingInset?: number; titleBar?: boolean }) {
     // The server has answered (or moved the focus itself): a press waits
     // no longer.
     pressedPane = null;
-    if (p == null || panesCovered()) return;
+    if (p == null || paneInputCovered()) return;
     untracked(() => {
+      if (panesCovered()) return;
       setTimeout(() => { if (p === focusedPaneId() && !dialogsOpen() && !panesCovered()) terminalRef(p)?.focus(); }, 0);
       const info = paneInfo(p);
       if (info && (info.bell || info.activity === "Done")) A.markSeen(p);

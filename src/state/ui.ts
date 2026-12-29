@@ -130,7 +130,11 @@ export const confirmClose = signal<{
 /** Something over the panes has the keyboard: an overlay, the find bar, or
  * the onboarding covering them. The focused pane's terminal takes it back
  * when none has. */
-export const panesCovered = computed(() => dialogsOpen() > 0 || confirmClose() != null || bottomPanelFocused() || inspectorFocused() || editorOpen() || overlay() != null || find() != null || (!settings().onboarded && !onboardingLeaving()));
+// Native dialogs restore the interrupted control themselves. Dismissing a
+// dialog must not schedule a second focus change into the underlying PTY.
+export const paneInputCovered = computed(() => bottomPanelFocused() || inspectorFocused() || editorOpen() ||
+  overlay() != null || find() != null || (!settings().onboarded && !onboardingLeaving()));
+export const panesCovered = computed(() => dialogsOpen() > 0 || confirmClose() != null || paneInputCovered());
 
 /** The settings window. */
 export const settingsOpen = signal(false);

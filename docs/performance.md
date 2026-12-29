@@ -3,6 +3,53 @@
 How fast Rex NSH moves terminal output from a program to the screen, how that is measured, and what changed to
 make it faster. Every number here comes from benchmarks in the repo; the commands to rerun them are at the end.
 
+## OMG 1.0 的 Linux GTK4 基准
+
+2026 年 12 月 29 日，Cloud 隔离开发容器。应用基线为 `275f975`，测试脚本为 `e0f85d0`。运行 [固定负载](../scripts/performance/workload.ts) 和 [采样器](../scripts/performance/run.py) 得到 [8 轮原始记录](../scripts/performance/linux-2026-12-29.json)，共 400 个界面事件和 3,402 个进程树采样点。以下时间包含 NSH 自动化驱动、输入和等待目标控件的耗时，不能当作键盘到屏幕的硬件延迟或帧时间。
+
+### 结论
+
+- 48 次切换中，两组 P95 均约为 315 ms。四个窗格持续输出时，应用进程的 CPU 中位数分别为 43.81% 和 43.21%（100% 代表一个逻辑核）。打开再关闭命令面板的 P95 从 669 ms 到 797 ms。机器在共享编译，不能由这四对样本断定差别完全由插件引起。
+- 大 Diff 是值得下一步拆开测的操作。启用组完成 20 次 Diff 打开，P50 为 1,154 ms。应用峰值 RSS 中位数从关闭组 349.55 MiB 到启用组 387.29 MiB。启用组第一次打开到第二次打开的最近采样分别增加约 30 MiB，第三次至第五次的读数趋于稳定。两组初始 RSS 都在约 198 MiB，查看大 Diff 后才出现主要差距。建议对采集输出、跨语言传递、解析与列表挂载分别计时，并对照仅启用但不看 Diff 的一组。本次未调整产品逻辑，也未把内存保留认定为泄漏。
+- 退出后首次、0.5 秒和 2 秒三个检查点，8 轮中已跟踪的存活进程、僵尸进程、RSS、FD、线程数均为零。采样无法捕获短于采样间隔且从未被观察到的进程。
+
+### 实测延迟
+
+单位为 ms，每格依次为 P50、P95、P99，分位数使用 [远端审计的线性插值算法](../scripts/remote-reliability/metrics.py)。样本数为每组总数。只有启用组有 Git Inspector，命令行耗时只作为生成原始 Diff 的参考。
+
+| 操作 | 样本数 | 内置插件关闭 | 内置插件启用 |
+| --- | ---: | ---: | ---: |
+| 出现首个终端 | 4 | 1687 / 2052 / 2082 | 1411 / 2912 / 3104 |
+| 新建标签 | 20 | 374 / 466 / 490 | 395 / 505 / 514 |
+| 切换到指定目录的标签 | 48 | 257 / 315 / 359 | 264 / 315 / 336 |
+| 目录补全出现首个子目录 | 20 | 480 / 549 / 559 | 466 / 527 / 631 |
+| 空闲时开关命令面板 | 32 | 592 / 670 / 683 | 604 / 776 / 801 |
+| 持续输出时开关命令面板 | 48 | 586 / 669 / 715 | 611 / 797 / 847 |
+| 命令行生成 Diff | 20 | 13 / 19 / 31 | 12 / 36 / 36 |
+| Inspector 出现首个改动 | 4 | — | 423 / 461 / 467 |
+| Inspector 打开 12,005 行 Diff | 20 | — | 1154 / 1344 / 1386 |
+
+### 资源与复测
+
+| 统计范围 | 关闭组 | 启用组 |
+| --- | ---: | ---: |
+| 应用进程持续输出期间平均 CPU 的中位数 | 43.81% | 43.21% |
+| 完整测试进程树同期平均 CPU 的中位数 | 47.63% | 47.11% |
+| 应用进程工作阶段峰值 RSS 的中位数 | 349.55 MiB | 387.29 MiB |
+| 进程树工作阶段峰值 RSS 的中位数 | 666.74 MiB | 703.10 MiB |
+| 应用进程最大 FD / 线程 | 47 / 129 | 47 / 129 |
+| 进程树最大 FD / 线程 | 135 / 173 | 134 / 172 |
+
+1. Ubuntu 24.04.5，AMD EPYC-Genoa，容器上限 20 vCPU / 28 GiB，进程亲和范围 32 个逻辑核，1 分钟系统负载约 19.8–31.1。NSH 0.11.1、Rust 1.101.0、Git 2.43.0、Python 3.12.3，GTK4 开发版、Xvfb、Cairo 软件渲染，窗口 1440 × 850。预热后每轮启动独立应用、Shell、设置和临时仓库。顺序为关、开、开、关、开、关、关、开。Git、Quick Input、Quota 和 AI Rename 一起切换，未使用真实付费服务。仅启用组执行 Inspector 交互，查看后关闭。
+2. 每轮 6 标签，按固定顺序切换 12 次。目录含 5,000 个子目录，补全测试到首项出现。Diff 把 6,000 行全替换，420,119 字节。4 个 PTY 各写入 1,050 个 2,016 字节的彩色中文块，目标间隔 20 ms，持续 21 秒。每个输出期间的面板操作都校验与四个写入区间同时重叠。
+3. 采样器复用远端审计的 /proc 读取与 CPU 计算。每次采样后等待 150 ms，两组实际间隔中位数均为 176 ms。应用进程内嵌会话服务器，进程树另含 NSH 驱动、Xvfb、Shell 和负载进程。树的 RSS 简单相加可能重复计入共享页。原始记录的时间为 Unix 毫秒，CPU 为累计 tick，内存为 KiB。基准本身不连接 SSH。
+
+```sh
+omg-dev exec python3 scripts/performance/run.py --summarize scripts/performance/linux-2026-12-29.json
+omg-dev exec python3 scripts/performance/run.py --pilot --out .nsh/pilot
+omg-dev exec python3 scripts/performance/run.py --out .nsh/performance
+```
+
 ## The path output takes
 
 ```text

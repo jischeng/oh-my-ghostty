@@ -4,6 +4,7 @@
 import { cleanup, computed, effect, linkedSignal, platform, signal, untracked } from "nsh";
 import { focusedWindow, Window, type WindowRef } from "nsh/desktop";
 import type { NexTerminalRef } from "nex-native";
+import { inPaneView, visibleView } from "../extensions/pane";
 import { settings } from "./settings";
 import { focusedPaneId } from "../nex/client";
 import type { IconName } from "../ui/icons";
@@ -132,7 +133,7 @@ export const confirmClose = signal<{
  * when none has. */
 // Native dialogs restore the interrupted control themselves. Dismissing a
 // dialog must not schedule a second focus change into the underlying PTY.
-export const paneInputCovered = computed(() => bottomPanelFocused() || inspectorFocused() || editorOpen() ||
+export const paneInputCovered = computed(() => inPaneView() || bottomPanelFocused() || inspectorFocused() || editorOpen() ||
   overlay() != null || find() != null || (!settings().onboarded && !onboardingLeaving()));
 export const panesCovered = computed(() => dialogsOpen() > 0 || confirmClose() != null || paneInputCovered());
 
@@ -167,7 +168,7 @@ export function unregisterTerminal(pane: number, ref: NexTerminalRef) {
 }
 
 export function terminalRef(pane: number | null | undefined): NexTerminalRef | undefined {
-  return pane == null ? undefined : terminals.get(pane);
+  return pane == null || visibleView(pane) ? undefined : terminals.get(pane);
 }
 
 /** The pane under the pointer, if any: Super+Enter splits it rather than
@@ -197,7 +198,7 @@ export const terminalFocused = signal<number | null>(null);
  * select all) belong to the focused text field, in Settings or the palette. */
 export const terminalHasKeyboard = computed(() => {
   const front = focusedWindow();
-  return dialogsOpen() === 0 && !bottomPanelFocused() && !inspectorFocused() && !editorOpen() && terminalFocused() != null && (front == null || front.id === mainWindow()?.id);
+  return dialogsOpen() === 0 && !inPaneView() && !bottomPanelFocused() && !inspectorFocused() && !editorOpen() && terminalFocused() != null && (front == null || front.id === mainWindow()?.id);
 });
 
 /** Whether the main window is maximized (its Maximize button restores). */

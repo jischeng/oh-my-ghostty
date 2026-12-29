@@ -1,6 +1,8 @@
 // Trusted, statically linked extensions. Commands use Nex's command table,
 // preferences use its Settings and the same pane target drives every slot.
 import { cleanup, computed, effect, signal, untracked, type JSX } from "nsh";
+import { inPaneView } from "./pane";
+import { agentSessions } from "./agent-sessions/integration";
 import type { Command } from "../state/commands";
 import { aiRename, AiRenameSettings } from "./ai-rename/integration";
 import { settings, setSetting, type Settings } from "../state/settings";
@@ -27,6 +29,7 @@ export interface BuiltIn {
   activate?: () => void;
   dispose?: () => void;
   inspector?: { label: string; icon: IconName; command: string; render: () => JSX.Element };
+  pane?: { icon: IconName; command: string; visible: () => boolean; toggle: () => void };
   bottom?: {
     icon: IconName;
     command: string;
@@ -41,6 +44,7 @@ export interface BuiltIn {
 }
 
 export const builtins: BuiltIn[] = [
+  agentSessions,
   {
     id: "git", title: "Git Inspector", setting: "gitInspectorEnabled",
     description: "View changes, diffs and recent commits beside the focused terminal.",
@@ -122,6 +126,7 @@ export const builtins: BuiltIn[] = [
 export const enabled = (ext: BuiltIn) => settings()[ext.setting];
 export const sidebarHeaders = builtins.filter(ext => ext.sidebarHeader);
 export const tabMenuItems = (tab: number) => builtins.flatMap(ext => ext.tabMenu && enabled(ext) ? [ext.tabMenu(tab)] : []);
+export const panePanels = builtins.filter(ext => ext.pane);
 export const bottomPanels = builtins.filter(ext => ext.bottom);
 // Persist IDs, not positions. Ignore stale IDs, keep disabled entries in
 // place and append newly installed panels in registration order.
@@ -183,7 +188,7 @@ export const builtinCommands: Command[] = [{
   ...c,
   inspectorPanel: ext.inspector?.command === c.id,
   available: () => enabled(ext),
-  enabled: () => enabled(ext) && !(ext.bottom && editorOpen()) && mainWindowActive() && (!c.enabled || c.enabled()),
+  enabled: () => enabled(ext) && !(ext.bottom && inPaneView()) && !((ext.bottom || ext.pane) && editorOpen()) && mainWindowActive() && (!c.enabled || c.enabled()),
 })))];
 
 export function startBuiltins(settingsLoaded: Promise<void>) {

@@ -7,6 +7,7 @@
 //! The server, the protocol and the emulation are `nex-core`'s, shared
 //! with `nexd`.
 
+mod acp;
 mod app_icon;
 mod children;
 mod disk_access;
@@ -34,7 +35,7 @@ pub use terminal::{NexTerminal, NexTerminalApi, NexTerminalEvent, NexTerminalPro
 /// What the nshm exports to TSX.
 #[native_module("nex-native")]
 fn native(registry: &mut Registry) {
-    registry.register::<NexTerminal>().module::<Nex>().module::<stats::Diagnostics>();
+    registry.register::<NexTerminal>().module::<Nex>().module::<acp::Acp>().module::<stats::Diagnostics>();
 }
 
 /// Changes the plugins' files off the engine's thread, then loads them

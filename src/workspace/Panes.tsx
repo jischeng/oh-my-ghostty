@@ -19,6 +19,7 @@ import { showToast } from "../state/toasts";
 import { dialogsOpen, find, openPalette, overlay, paneInputCovered, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, hoveredPane } from "../state/ui";
 import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, AppMark, Button, popTransition, paneGlassEdge, radius, paneGlassOutline, paneGlassGlow, glassGlow, GLOW_DEPTH, ProgramGlyph, shadow, tooltip } from "../ui";
 import { WorkspaceButtonsInset } from "../inspector/InspectorButton";
+import { visibleView } from "../extensions/pane";
 import { FindBar } from "../overlays/FindBar";
 import { computeRects, dragShares, withShares, type DividerRect } from "./layout";
 import { panesSliding, sidebarRoom, sidebarRoomTakes } from "./Sidebar";
@@ -70,6 +71,11 @@ function terminalMenu(pane: number, hasSelection: boolean, programSelects: boole
       },
       { label: "Paste", shortcut: shortcutOf("pane.paste"), onSelect: () => commandsById.get("pane.paste")!.run() },
       { label: "Select All", onSelect: () => terminalRef(pane)?.selectAll() },
+      ...(hasSelection && pane === focusedPaneId() ? [...commandsById.values()]
+        .filter(c => c.terminalSelection && (!c.enabled || c.enabled()))
+        .map(c => ({ label: c.title, shortcut: shortcutOf(c.id), onSelect: () => {
+          if (pane === focusedPaneId() && (!c.enabled || c.enabled())) c.run();
+        } })) : []),
       { type: "separator" },
       ...(canRetry ? [
         { label: "Retry SSH Connection", onSelect: () => {
@@ -134,6 +140,17 @@ function PaneCard(props: {
   let ref: NexTerminalRef | undefined;
   const info = () => paneInfo(props.id);
   const title = computed(() => paneTitleParts(info()));
+  const view = computed(() => visibleView(props.id));
+  const overTerminal = signal(false);
+  const filesOver = signal(false);
+  effect(() => {
+    if (view()) untracked(() => {
+      if (ref) unregisterTerminal(props.id, ref);
+      if (terminalFocused() === props.id) terminalFocused.set(null);
+      overTerminal.set(false);
+      filesOver.set(false);
+    });
+  });
   const focused = () => props.tab.focused === props.id;
   const multi = () => !!props.floating || layoutPanes(props.tab.layout).length > 1;
   const zoomed = () => props.tab.zoomed === props.id;
@@ -141,8 +158,6 @@ function PaneCard(props: {
   // Hovered: over its terminal (which says so itself: the pointer over a
   // native view is the view's, and its parent may hear a leave as the
   // pointer goes into it), or over the rest of the pane.
-  const overTerminal = signal(false);
-  const filesOver = signal(false);
   const overPane = signal(false);
   const hovered = computed(() => !dividing() && (overTerminal() || overPane()));
   effect(() => {
@@ -156,6 +171,7 @@ function PaneCard(props: {
     if (ref) unregisterTerminal(props.id, ref);
     if (hoveredPane() === props.id) hoveredPane.set(null);
     if (terminalFocused() === props.id) terminalFocused.set(null);
+    if (ref) unregisterTerminal(props.id, ref);
   });
   const headerRoom = () => props.w - (props.leadingInset ?? 0) - (props.trailingInset ?? 0);
   const headerShown = () => {
@@ -261,7 +277,7 @@ function PaneCard(props: {
           // too) drags the window, a click there still focuses the pane.
           desktop={{ windowDrag: props.titleBar ? true : undefined }}
           onPress={() => A.focusPane(props.id)}
-          onContextMenu={() => terminalMenu(props.id, !!selectedPanes()[props.id], false)}
+          onContextMenu={() => { if (!view()) terminalMenu(props.id, !!selectedPanes()[props.id], false); }}
         >
           {/* The title: what the pane drags by (elsewhere, Super-drag on the
               terminal), lit on hover (Rex). A lone pane has nowhere to go:
@@ -286,7 +302,7 @@ function PaneCard(props: {
               if (!e.cancelled) props.onDragEnd?.({ x: e.origin.x + e.translation.x, y: e.origin.y + e.translation.y });
             }}
           >
-            <ProgramGlyph pane={info()} size={13} />
+            <ProgramGlyph pane={info()} kind={view()?.program()} size={13} />
             <TitleLabel fit strong={focused()} class="shrink" parts={title()} />
           </View>
           <View class="flex-1" />
@@ -320,6 +336,10 @@ function PaneCard(props: {
           ) : null}
         </View>
       ) : null}
+      <Each of={view() ? [view()!] : []} key={v => v.key}>
+        {v => v().render()}
+      </Each>
+      <If when={!view()}>{() => (
       <NexTerminal
         ref={(r) => {
           ref = r;
@@ -408,6 +428,7 @@ function PaneCard(props: {
         }}
         onSearchResults={(e) => find.update((f) => (f && f.pane === props.id ? { ...f, count: e.count, current: e.current } : f))}
       />
+      )}</If>
       {/* Where files dragged in will go. */}
       {filesOver() ? <View testID="pane-file-drop" class="pointer-events-none absolute inset-0 rounded-(--radius-pane) border-2 border-ring" /> : null}
       {glassOn() && !compact() && !lit() && !props.floating && panesSliding() ? <SlidingEdges ground={paneTheme().background} /> : null}

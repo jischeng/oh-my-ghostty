@@ -176,6 +176,11 @@ export interface Settings {
   /** User order includes disabled panels so enabling one restores its place. */
   inspectorOrder: string[];
   inspectorModifier: InspectorModifier;
+  agentSessionsEnabled: boolean;
+  agentDefault: string;
+  agentCustomCommand: string;
+  agentExpandTools: boolean;
+  agentReviewMode: boolean;
   inspectorTab: string;
   inspectorVisible: boolean;
   inspectorWidth: number;
@@ -309,6 +314,11 @@ export const defaultSettings: Settings = {
   aiRenameEnabled: false,
   inspectorOrder: [],
   inspectorModifier: "alt",
+  agentSessionsEnabled: true,
+  agentDefault: "codex",
+  agentCustomCommand: "",
+  agentExpandTools: false,
+  agentReviewMode: true,
   inspectorTab: "git",
   inspectorVisible: false,
   inspectorWidth: 348,

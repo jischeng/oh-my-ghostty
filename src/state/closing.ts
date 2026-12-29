@@ -1,5 +1,6 @@
 // Ask before ending a busy program. A confirmation applies only to the
 // exact panes the user saw, even when another client edits the layout.
+import { paneView } from "../extensions/pane";
 import { Nex } from "nex-native";
 import * as A from "../nex/actions";
 import { model, sessions, status } from "../nex/client";
@@ -77,11 +78,13 @@ function ask(target: Target, title: string, confirm: string, run: () => void) {
     ? (model().sessions.find(s => s.id === target.session)?.tabs.length ?? 0)
       - (sessions().find(s => s.id === target.session)?.tabs.length ?? 0)
     : 0;
-  if (other <= 0 && (!panes.length || mode === "never" || (mode === "ifRunning" && !panes.some(busy)))) {
+  const views = panes.map(p => paneView(p.id));
+  const active = views.filter(v => v?.active());
+  if (other <= 0 && (!panes.length || mode === "never" || (mode === "ifRunning" && !active.length && !panes.some(busy)))) {
     run();
     return;
   }
-  const valid = () => current(model(), status());
+  const valid = () => current(model(), status()) && panes.every((p, i) => paneView(p.id) === views[i]);
   const running = panes.filter(p => p.exited == null);
   const what = running.length === 1 ? programName(running[0]) : `${running.length} programs`;
   const offline = running.some(p => sshTarget(p) && p.context.state !== "Ready");
@@ -89,7 +92,8 @@ function ask(target: Target, title: string, confirm: string, run: () => void) {
     offline ? `Close ${what}? Remote programs may keep running while disconnected.` :
     `${what} will end.${"pane" in target && panes.length === 1 ? " Programs in other panes keep running." : ""}`;
   const extra = other > 0 ? " This includes " + (other === 1 ? "one tab" : other + " tabs") + " in other groups." : "";
-  confirmClose.set({ title, body: body + extra, confirm, valid, run: () => { if (valid()) run(); } });
+  const agent = active.length ? " This will also end " + active.map(v => v!.name).join(", ") + "." : "";
+  confirmClose.set({ title, body: body + extra + agent, confirm, valid, run: () => { if (valid()) run(); } });
 }
 
 export function requestClosePane(pane: number) {

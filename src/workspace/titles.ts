@@ -3,6 +3,7 @@
 
 import { signal } from "nsh";
 import { homedir } from "os";
+import { paneView, visibleView } from "../extensions/pane";
 import { paneInfo, status } from "../nex/client";
 import type { Activity, PaneInfo, SessionInfo, Status, TabInfo } from "../nex/types";
 import { sshTarget, tabPanes } from "../nex/types";
@@ -12,7 +13,7 @@ import { sshTarget, tabPanes } from "../nex/types";
 export const titleProvider = signal<((pane: PaneInfo) => string | null) | null>(null);
 
 function displayName(p: PaneInfo): string | null {
-  return p.name || titleProvider()?.(p) || null;
+  return p.name || visibleView(p.id)?.title() || titleProvider()?.(p) || null;
 }
 
 /** Never infer an automatic session name from its spelling. Older servers
@@ -168,7 +169,7 @@ export function tabTooltip(tab: TabInfo): string {
 /** The most urgent activity among a tab's panes. */
 export function tabActivity(tab: TabInfo): Activity {
   const order: Activity[] = ["Blocked", "Error", "Working", "Done", "Idle"];
-  const acts = tabPanes(tab).map((id) => paneInfo(id)?.activity ?? "Idle");
+  const acts = tabPanes(tab).flatMap((id) => [paneInfo(id)?.activity ?? "Idle", paneView(id)?.activity() ?? "Idle"]);
   for (const a of order) if (acts.includes(a)) return a;
   return "Idle";
 }

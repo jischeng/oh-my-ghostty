@@ -1,5 +1,6 @@
 import { cleanup, computed, Scroll, signal, View, type JSX } from "nsh";
-import { bottomPanels, builtins, enabled, movePanel, panels, preferredPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
+import { inPaneView } from "../extensions/pane";
+import { panePanels, bottomPanels, builtins, enabled, movePanel, panels, preferredPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
 import { InspectorButton, WorkspaceButtonsInset } from "./InspectorButton";
 import { bottomPanelFocused, editorOpen, find, windowMaximized } from "../state/ui";
 import { IconButton, InspectorGrip, InspectorHeader, PreserveInputFocus, shortcutLabel, size, WindowControls } from "../ui";
@@ -12,11 +13,17 @@ import { beginInspectorResize, defaultInspectorWidth, endInspectorResize, inspec
 export function ExtensionButtons(props: { hint: (id: string) => string; above?: boolean; right?: boolean }) {
   return (
     <>
+      {panePanels.map(ext => (
+        <If when={enabled(ext)}>
+          <IconButton variant="toolbar" icon={ext.pane!.icon} testID={ext.id + "-toggle"} label={props.hint(ext.pane!.command)}
+            disabled={editorOpen()} pressed={ext.pane!.visible()} onPress={ext.pane!.toggle} />
+        </If>
+      ))}
       {bottomPanels.map(ext => (
         <If when={enabled(ext)}>
           <IconButton variant="toolbar" icon={ext.bottom!.icon} testID={`${ext.id}-toggle`} label={props.hint(ext.bottom!.command)}
             hintSide={props.above ? "bottom" : "top"} hintAlign={props.right ? "end" : "start"}
-            disabled={editorOpen()} pressed={ext.bottom!.visible()} onPress={ext.bottom!.toggle} />
+            disabled={editorOpen() || inPaneView()} pressed={ext.bottom!.visible()} onPress={ext.bottom!.toggle} />
         </If>
       ))}
     </>
@@ -67,7 +74,7 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
         <WorkspaceButtonsInset.Provider value={paneInset}>{props.children}</WorkspaceButtonsInset.Provider>
         <View onLayout={e => bottomHeight.set(e.bounds.size.height)}>
           {bottomPanels.map(ext => (
-            <If when={enabled(ext)}><BottomPanel ext={ext} /></If>
+            <If when={enabled(ext) && !inPaneView()}><BottomPanel ext={ext} /></If>
           ))}
         </View>
       </View>

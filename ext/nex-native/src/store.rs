@@ -163,6 +163,10 @@ pub fn store() -> Rc<Store> {
 }
 
 impl Store {
+    pub(crate) fn generation(&self) -> u32 {
+        self.generation.get()
+    }
+
     pub fn connected(&self) -> bool {
         self.conn.borrow().is_some()
     }

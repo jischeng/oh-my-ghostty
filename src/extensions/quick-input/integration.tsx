@@ -1,5 +1,6 @@
 import { cleanup, computed, effect, Storage, untracked, View } from "nsh";
 import { focusedPaneId, focusedPaneTarget, model, onPaneEvent, status } from "../../nex/client";
+import { inPaneView } from "../pane";
 import { markSeen, submitPaneInput } from "../../nex/actions";
 import { bottomPanelFocused, editorOpen, find, onOverlayCancel, overlay, panesCovered, settingsOpen, terminalRef, windowFocused, dialogsOpen, terminalFocused } from "../../state/ui";
 import { settings, setSetting } from "../../state/settings";
@@ -13,7 +14,7 @@ const host = createNexQuickInputHost({
   getStatus: status,
   getFocusedPaneId: focusedPaneId,
   getTarget: focusedPaneTarget,
-  acceptsInput: () => windowFocused() && !editorOpen() && !find() && !overlay() && !dialogsOpen(),
+  acceptsInput: () => windowFocused() && !inPaneView() && !editorOpen() && !find() && !overlay() && !dialogsOpen(),
   subscribePaneEvents: onPaneEvent,
   subscribeStateChanges(listener) {
     // Owned by the activation scope. Don't read controller state into
@@ -54,7 +55,7 @@ export function startQuickInput() {
   // navigating the palette changes pages without starting a new visit.
   const interrupted = computed(() => !!overlay() || !!find());
   effect(() => {
-    const preview = editorOpen();
+    const preview = editorOpen() || inPaneView();
     if (!interrupted() && !preview) return;
     untracked(() => {
       const pane = focusedPaneId();

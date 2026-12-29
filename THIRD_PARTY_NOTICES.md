@@ -14,6 +14,14 @@ Nex incorporates or supports the following third-party assets and components. Al
 - **Source**: https://ghostty.org
 - **License**: MIT License
 
+## OMG SSH session runtime
+
+The build imports the session runtime and its matching VT library from OMG commit
+`e74d541d4800d96e361f69d3b6178b7daba0296d`. The distributed bundle includes
+`LICENSE.ghostty` (MIT), `LICENSE.herdr` (Apache-2.0), `LICENSE.termio` (MIT)
+and `THIRD-PARTY-NOTICES` with attribution for the inline viewer and relay code.
+See [the runtime build](scripts/build-omgd.py) for the pinned source and archive check.
+
 ## Lucide Icons
 
 - **Source**: https://lucide.dev

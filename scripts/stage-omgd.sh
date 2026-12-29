@@ -2,8 +2,14 @@
 # Copy a trusted OMG runtime beside the development nexd, never into an app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-source_dir="${1:-/Applications/OMG.app/Contents/Resources/session-runtime}"
-destination=crates/nexd/target/Resources/session-runtime
+source_dir="${1:-target/omgd/session-runtime}"
+destination="${CARGO_TARGET_DIR:-crates/nexd/target}/Resources/session-runtime"
+if [[ $# -eq 0 ]]; then
+  if [[ ! -d "$source_dir" ]]; then
+    python3 scripts/build-omgd.py
+  fi
+  python3 scripts/build-omgd.py --verify "$source_dir"
+fi
 if [[ ! -f "$source_dir/omgd" ]]; then
   echo "Missing omgd in $source_dir" >&2
   exit 1
@@ -15,6 +21,9 @@ trap 'rm -rf "$staging"' EXIT
 for file in omgd revision snapshot-revision LICENSE.herdr LICENSE.termio THIRD-PARTY-NOTICES; do
   cp "$source_dir/$file" "$staging/"
 done
+if [[ -f "$source_dir/LICENSE.ghostty" ]]; then
+  cp "$source_dir/LICENSE.ghostty" "$staging/"
+fi
 cp "$source_dir"/libghostty-vt.*.dylib "$staging/"
 for binary in "$staging/omgd" "$staging"/*.dylib; do
   codesign --verify --strict "$binary"

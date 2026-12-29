@@ -285,7 +285,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       <TabIconStack tab={props.tab} active={lit()} size={22} />
       <TitleLabel class="flex-1 ml-1" parts={tabTitleParts(props.tab)}
         mainClass={lit() ? "font-medium text-foreground" : hot() ? "text-foreground" : "text-tab-foreground-inactive"}
-        secondary={lit() || hot()} />
+        sidebar highlighted={lit() || hot()} />
       <View class="w-6 h-6 items-center justify-center">
         {hot() ? (
           <IconButton testID={`sidebar-tab-close-${props.index}`} variant="tab" icon="close" label={hint("tab.close", "Close Tab")} onPress={() => requestCloseTab(props.tab.id)} />

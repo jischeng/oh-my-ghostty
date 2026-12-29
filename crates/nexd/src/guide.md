@@ -1,7 +1,7 @@
-# Using rex in Nex
+# Using rex in OMG
 
-You run in a Nex terminal. Nex has its own `rex` command, first on your PATH,
-which speaks Rex's protocol to the Nex server on this machine. Use it to open
+You run in an OMG terminal. OMG has its own `rex` command, first on your PATH,
+which speaks Rex's protocol to the OMG server on this machine. Use it to open
 tabs and panes, run commands, read what other terminals show, and work with
 agents running in other panes.
 
@@ -103,9 +103,9 @@ PROGRAM column (`claude`, `codex`, …). Read a block with `capture` before you
 send to it, so you know it is waiting for input. Agents can't tell your
 messages from their user's, so say who you are and what you want back.
 
-## Not in Nex's rex
+## Supported commands
 
-Nex's `rex` covers the commands above and those Rex plugins use (`do`,
+OMG's `rex` covers the commands above and those Rex plugins use (`do`,
 `split`, `focus`, `window new`, `api call`, `block close|inspect|call`). Rex's
 hosts, port forwarding, `cp`, `open`, floating layers and client actions are
-not available. A command Nex doesn't have says so and exits with status 2.
+not available. A command OMG doesn't have says so and exits with status 2.

@@ -9,6 +9,7 @@
 import { homedir } from "os";
 import { expect, test } from "nsh/test";
 import { Nex } from "nex-native";
+import { exitFixtureShell } from "./ssh-fixture-shell";
 import {
   createPaneViewerSource,
   loadFileBounded,
@@ -196,6 +197,7 @@ test("real omg-ssh-test E2E: bounded chunked CJK read, special paths, binary/err
 
   const remoteDir = `/tmp/code-viewer-test-${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
   let remotePaneId: number | null = null;
+  let fixture: PaneTarget | null = null;
 
   const execRaw = async (target: PaneTarget, argv: string[], timeoutMs = 10_000) => {
     const reply = (await Nex.request({
@@ -228,6 +230,7 @@ test("real omg-ssh-test E2E: bounded chunked CJK read, special paths, binary/err
     const status = statusAccessor()!;
     const target = resolveTarget(null, readyPane, status)!;
     expect(target.location).not.toBe("Local");
+    fixture = target;
 
     // Build a ViewerSource wired directly to real `Nex.request({ ExecPane })`
     // guarded by the live target's generation.
@@ -421,6 +424,7 @@ os.chmod(unreadable, 0o000)
     } catch {
       // Ignore cleanup errors if pane already closed.
     }
+    await exitFixtureShell(fixture, id => modelAccessor()?.panes.find(p => p.id === id), statusAccessor());
     try {
       await Nex.request({ CloseSession: { session: sessionId } });
     } catch {

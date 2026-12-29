@@ -185,13 +185,13 @@ impl Store {
         {
             let conn = self.conn.borrow();
             let Some(c) = conn.as_ref() else {
-                return Reply::Error("Not connected to the Nex server.".into());
+                return Reply::Error("Not connected to the OMG server.".into());
             };
             if c.protocol < 5 && matches!(request, Request::NewFloat { .. } | Request::FloatPane { .. } | Request::MinimizeFloat { .. }) {
-                return Reply::Error("The running Nex server is older and has no floating panes: restart it to use them.".into());
+                return Reply::Error("Floating panes require a newer OMG session server.".into());
             }
             if c.protocol < 6 && matches!(request, Request::NewHiddenPane { .. } | Request::HidePane { .. }) {
-                return Reply::Error("The running Nex server is older and cannot take a pane out of its tab: restart it to use this.".into());
+                return Reply::Error("Detaching panes requires a newer OMG session server.".into());
             }
             if let Request::SubmitPaneInput(submission) = &request
                 && (c.protocol < 10 || submission.client != c.client_id)
@@ -202,7 +202,7 @@ impl Store {
                 return Reply::Error("Restart the OMG session server to use remote panes.".into());
             }
             if c.protocol < 8 && matches!(request, Request::MoveTabToSession { .. }) {
-                return Reply::Error("The running Nex server is older and cannot move a tab to another session: restart it to use this.".into());
+                return Reply::Error("Moving tabs between sessions requires a newer OMG session server.".into());
             }
             let id = crate::stats::request(c, request);
             self.replies.borrow_mut().insert(id, tx);

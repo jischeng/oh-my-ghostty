@@ -5,7 +5,7 @@
 // (traffic lights before, Windows' caption buttons after), and the bar
 // moves the window.
 
-import { cleanup, computed, platform, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { registerTabTarget, tabDropKey } from "../state/paneDrag";
 import { TitleBar } from "nsh/base";
 import { Menu } from "nsh/desktop";
@@ -19,12 +19,12 @@ import { requestCloseTab } from "../state/closing";
 import { setSetting, settings } from "../state/settings";
 import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, liftedTab, measureTabsBar, registerTabsBar, tabGrab, tabShiftStyle } from "../state/tabDrag";
 import { newTabWithShell, shellChoices } from "../state/shell";
-import { openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
-import { color, colorTransition, glassOn, selectedGlass, translucent, Icon, IconButton, ProgressBar, shortcutLabel, TabIconStack, WindowControls } from "../ui";
+import { mainWindow, openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
+import { color, colorTransition, rowFill, tooltip, translucent, Icon, IconButton, ProgressBar, shortcutLabel, TabIconStack, WindowControls } from "../ui";
 import { sessionTitle, tabProgress, tabTitle, tabTitleParts, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 import { sidebarHidden, sidebarSide, toggleSidebar } from "./Sidebar";
-import { moveToSessionItem, selectedEdge, selectedFill } from "./tabMove";
+import { moveToSessionItem } from "./tabMove";
 
 function hint(commandId: string): string {
   const c = commandsById.get(commandId);
@@ -35,17 +35,17 @@ function hint(commandId: string): string {
 
 /** The sessions' button: it opens the Session Switcher under it. With more
  * than one session it names the one shown, as Rex does. */
-function SessionPill() {
+function SessionPill(props: { below: boolean }) {
   const open = () => overlay()?.kind === "switcher";
-  const named = () => sessions().length > 1;
+  const named = () => sessions().length > 1 && (mainWindow()?.state()?.bounds.size.width ?? 0) >= 720;
   return (
     <View
       testID="session-pill"
       role="button"
       accessibilityLabel={`Sessions: ${sessionTitle(currentSession())}`}
       accessibilityState={{ expanded: open() }}
-      tooltip={hint("session.change")}
-      class={`h-[30px] flex-row items-center justify-center gap-2 rounded-full ${named() ? "px-2.5" : "w-[30px]"} ${
+      tooltip={tooltip(hint("session.change"), props.below ? "top" : "bottom")}
+      class={`h-[30px] flex-row items-center justify-center gap-2 rounded-(--radius-row) ${named() ? "px-2.5" : "w-[30px]"} ${
         open() ? "bg-session-pill" : "hover:bg-session-pill"
       }`}
       style={colorTransition()}
@@ -62,13 +62,13 @@ function dropLitStyle() {
   return { borderColor: color("ring"), backgroundColor: translucent(color("ring"), 0.18) };
 }
 
-/** The narrowest a tab gets; past that, the bar clips the last ones. */
+/** At this width the strip scrolls instead of clipping the active tab. */
 const PILL_MIN_WIDTH = 44;
 
 /** The tab the mouse is over. */
 const hoveredTab = signal<number | null>(null);
 
-function TabPill(props: { tab: TabInfo; index: number; step: number }) {
+function TabPill(props: { tab: TabInfo; index: number; step: number; viewport: number; below: boolean }) {
   const hovered = () => hoveredTab() === props.tab.id && liftedTab() == null;
   cleanup(() => untracked(hoveredTab) === props.tab.id && hoveredTab.set(null));
   // Rex: a hairline between two tabs that are neither selected nor hovered.
@@ -78,12 +78,21 @@ function TabPill(props: { tab: TabInfo; index: number; step: number }) {
     return !!next && liftedTab() == null && plain(props.tab.id) && plain(next.id);
   };
   // A pane dragged here moves into this tab.
-  let el: any;
+  let el: ViewRef | undefined;
   const dropKey = `tab-${props.tab.id}`;
-  cleanup(registerTabTarget(dropKey, props.tab.id, () => el));
+  cleanup(registerTabTarget(dropKey, props.tab.id, () => el, "toolbar-bar"));
   const dropLit = () => tabDropKey() === dropKey;
-  const active = () => currentTab()?.id === props.tab.id;
-  const fill = () => settings().tabsFill;
+  const active = computed(() => currentTab()?.id === props.tab.id);
+  const dense = () => props.step < (settings().showTabNumbers ? 108 : 96);
+  const hasTitle = () => props.step >= (settings().showTabNumbers ? 92 : 72);
+  const numberOnly = () => settings().showTabNumbers && props.step < 58;
+  effect(() => {
+    if (!active() || liftedTab() != null) return;
+    // Selection and a shrinking viewport can both move a tab out of view.
+    void props.viewport;
+    void props.step;
+    el?.reveal({ horizontal: "nearest", vertical: "nearest", animated: false });
+  });
   const progress = () => tabProgress(props.tab);
   const title = () => tabTitle(props.tab);
 
@@ -108,51 +117,50 @@ function TabPill(props: { tab: TabInfo; index: number; step: number }) {
   return (
     <View
       testID={`tab-${props.index}`}
-      ref={(r: any) => (el = r)}
+      ref={(r) => { el = r; }}
       role="tab"
       accessibilityLabel={title()}
       accessibilityState={{ selected: active() }}
       dragValue={{ tab: props.tab.id }}
       // The bar around it moves the window; a tab moves itself.
       desktop={{ windowDrag: false }}
-      class={`h-[30px] flex-row items-center overflow-hidden data-dragging:opacity-0 rounded-full pl-[6px] pr-[4px] gap-2.5 border ${
-        active()
-          ? glassOn()
-            ? ""
-            : "bg-tab border-tab-border"
-          : "border-transparent"
-      } ${fill() ? "flex-1 min-w-[120px] max-w-[320px]" : "w-[240px]"}`}
+      class={`h-[30px] flex-row items-center overflow-hidden data-dragging:opacity-0 rounded-(--radius-row) border border-transparent ${
+        dense() ? "justify-center gap-1 px-1" : "pl-1.5 pr-1 gap-2"
+      }`}
       style={{
-        flexShrink: 1,
-        minWidth: PILL_MIN_WIDTH,
+        width: props.step,
         ...tabShiftStyle(props.tab.id, "X", props.step),
-        ...(dropLit() ? dropLitStyle() : active() && glassOn() ? { ...selectedGlass(), backgroundColor: selectedFill(), borderColor: selectedEdge() } : {}),
+        ...(dropLit() ? dropLitStyle() : { backgroundColor: rowFill(active(), hovered()) }),
       }}
-      tooltip={tabTooltip(props.tab)}
+      tooltip={tooltip(tabTooltip(props.tab), props.below ? "top" : "bottom")}
       onMouseEnter={() => hoveredTab.set(props.tab.id)}
       onMouseLeave={() => hoveredTab() === props.tab.id && hoveredTab.set(null)}
       // A touch, not a press: its buttons take theirs, but still drag it.
-      onTouchStart={(e) => grabTab(e, el, 10)}
+      onTouchStart={(e) => grabTab(e, el, 8)}
       // Rex selects a tab as it is pressed, so a dragged tab is the one shown.
       onPressDown={() => {
         if (!active()) void A.selectTab(props.tab.id);
       }}
-      onPress={(e: any) => {
-        if (e?.clicks === 2) openPalette({ kind: "renameTab", tab: props.tab.id });
+      onPress={(e) => {
+        if (e.clickCount === 2) openPalette({ kind: "renameTab", tab: props.tab.id });
         else if (!active()) void A.selectTab(props.tab.id);
       }}
       onContextMenu={() => menu()}
     >
-      <TabIconStack tab={props.tab} active={active()} size={22} />
-      {settings().showTabNumbers ? <Text class="text-[11px] text-fg-muted">{props.index + 1}</Text> : null}
-      <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} mainClass={active() || hovered() ? "text-tab-foreground" : "text-tab-foreground-inactive"} />
-      {props.tab.muted ? <Icon name="bellOff" size={12} tone="fg-muted" /> : null}
-      {/* Rex: only a hovered tab offers Close; its menu is a right click. */}
-      {hovered() ? (
-        <IconButton testID={`tab-close-${props.index}`} icon="close" label="Close Tab" onPress={() => requestCloseTab(props.tab.id)} />
-      ) : (
-        <View class="w-6" />
-      )}
+      {!numberOnly() ? <TabIconStack tab={props.tab} active={active()} size={22} /> : null}
+      {settings().showTabNumbers ? (
+        <Text testID={`tab-number-${props.index}`} class={`line-clamp-1 text-[12px] ${active() ? "font-semibold text-foreground" : "text-fg-secondary"}`}
+          style={{ fontVariant: ["tabular-nums"] }}>{props.index + 1}</Text>
+      ) : null}
+      {hasTitle() ? <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} strong={active()} /> : null}
+      {!dense() ? (
+        <View class="w-6 h-6 items-center justify-center">
+          {hovered() ? (
+            <IconButton testID={`tab-close-${props.index}`} hintSide={props.below ? "top" : "bottom"}
+              variant="pane" icon="close" label="Close Tab" onPress={() => requestCloseTab(props.tab.id)} />
+          ) : props.tab.muted ? <Icon name="bellOff" size={12} tone="fg-secondary" label="Muted" /> : null}
+        </View>
+      ) : null}
       {divided() ? (
         <View
           testID={`tab-divider-${props.index}`}
@@ -179,15 +187,16 @@ const BAR_PADDING = 5;
 export function Toolbar(props: { position?: "above" | "below" }) {
   const below = () => props.position === "below";
   const tabs = computed(() => currentSession()?.tabs ?? []);
-  let barEl: any;
-  cleanup(registerTabTarget("toolbar-bar", null, () => barEl));
+  let barEl: ViewRef | undefined;
+  let viewport: ViewRef | undefined;
+  cleanup(registerTabTarget("toolbar-bar", null, () => viewport));
   cleanup(registerTabsBar(() => barEl));
   // Replaced by the sidebar during a drag, it hears no leave.
   cleanup(dragTabLeave);
-  // The pills share one width and touch, as Rex's do: a dragged tab goes to the nearest gap between
-  // them, past the last one to the end.
+  // All tabs use the same step for layout, scrolling and drop targets.
   const stripWidth = signal(0);
-  const pillStep = () => Math.max(PILL_MIN_WIDTH, stripWidth() / Math.max(1, tabs().length));
+  const pillStep = computed(() => Math.max(PILL_MIN_WIDTH, Math.min(settings().tabsFill ? 320 : 240,
+    stripWidth() / Math.max(1, tabs().length))));
   /** The place nearest `tab` dragged with its left edge at `x`. Of another
    * session (the shown one changed under the drag), it has one more. */
   const placeAt = (tab: number, x: number) => {
@@ -196,75 +205,77 @@ export function Toolbar(props: { position?: "above" | "below" }) {
     return s && { session: s.id, index: Math.max(0, Math.min(last, Math.round((x - BAR_PADDING) / pillStep()))) };
   };
   const barHeight = signal(0);
-  const mac = platform.os === "macos";
+  const side = () => below() ? "top" : "bottom";
   const hidden = () => settings().toolbarBehavior === "hidden";
   return (
     <TitleBar class={`h-[46px] ${hidden() ? "hidden" : ""}`}>
       <View class="flex-1 h-full flex-row items-center gap-2.5" style={{ paddingLeft: below() ? 10 : 8, paddingRight: ownWindowControls && !below() ? 0 : 8 }}>
         <View class="flex-row items-center gap-0.5">
           {!sidebarHidden() ? null : sidebarSide() === "right" ? (
-            <IconButton variant="toolbar" icon="sidebarRight" testID="show-sidebar" label={hint("view.toggleSidebar")} onPress={toggleSidebar} />
+            <IconButton variant="toolbar" icon="sidebarRight" hintSide={side()} testID="show-sidebar" label={hint("view.toggleSidebar")} onPress={toggleSidebar} />
           ) : (
             // `SidebarButton`'s place.
             <View class="w-8 h-8" />
           )}
-          <SessionPill />
+          <SessionPill below={below()} />
         </View>
-        {/* Rex's strip behind the tabs, between the bar's colour and the
-            selected tab's. Under glass it is a plain fill: the selected tab is
-            the one pill of glass, as in the sidebar, or two rims would nest. */}
-        {/* The bar's free space: a pane dragged here becomes a tab. */}
-        <View
-          ref={(r: any) => (barEl = r)}
-          class="flex-1 flex-row items-center overflow-hidden px-1 -mx-1 py-1 -my-1 rounded-full border border-transparent"
-          style={tabDropKey() === "toolbar-bar" ? { ...colorTransition(), ...dropLitStyle() } : colorTransition()}
-          canDrop={isDraggedTab}
-          onLayout={(e) => barHeight.set(e.bounds.size.height)}
-          onDragOver={(e) => isDraggedTab(e.value) && dragTabOver(e.value.tab, placeAt(e.value.tab, e.x - tabGrab().x), e)}
-          onDragEnter={measureTabsBar}
-          onDragLeave={dragTabLeave}
-          onDrop={(e) => {
-            if (!isDraggedTab(e.value)) return;
-            const place = placeAt(e.value.tab, e.x - tabGrab().x);
-            if (!place) return;
-            dropTab(e.value.tab, place, { x: BAR_PADDING + place.index * pillStep(), y: (barHeight() - 30) / 2 });
-          }}
+        {/* A pane dropped in the free space becomes a tab. Measure the
+            content inside the scroller so drag offsets include the scroll. */}
+        <Scroll horizontal scrollbar={false} class="flex-1 h-10 -mx-1"
+          testID="tab-scroll"
+          ref={r => { viewport = r; }}
+          onLayout={(e) => stripWidth.set(Math.max(0, e.bounds.size.width - 2 * BAR_PADDING))}
+          onScroll={() => liftedTab() != null && measureTabsBar()}
         >
           <View
-            testID="tab-strip"
-            class="flex-row items-center overflow-hidden rounded-full"
-            style={{ flexShrink: 1, ...(tabs().length > 1 ? { backgroundColor: translucent(color("foreground"), 0.06) } : {}) }}
-            onLayout={(e) => stripWidth.set(e.bounds.size.width)}
+            ref={(r) => { barEl = r; }}
+            class="h-10 flex-row items-center px-1 py-1 rounded-(--radius-row) border border-transparent"
+            style={{ minWidth: stripWidth() + 2 * BAR_PADDING, ...colorTransition(), ...(tabDropKey() === "toolbar-bar" ? dropLitStyle() : {}) }}
+            canDrop={isDraggedTab}
+            onLayout={(e) => barHeight.set(e.bounds.size.height)}
+            onDragOver={(e) => isDraggedTab(e.value) && dragTabOver(e.value.tab, placeAt(e.value.tab, e.x - tabGrab().x), e)}
+            onDragEnter={measureTabsBar}
+            onDragLeave={dragTabLeave}
+            onDrop={(e) => {
+              if (!isDraggedTab(e.value)) return;
+              const place = placeAt(e.value.tab, e.x - tabGrab().x);
+              if (!place) return;
+              dropTab(e.value.tab, place, { x: BAR_PADDING + place.index * pillStep(), y: (barHeight() - 30) / 2 });
+            }}
           >
-            <Each of={tabs()} key={(t) => t.id}>
-              {(tab, i) => <TabPill tab={tab()} index={i()} step={pillStep()} />}
-            </Each>
+            <View testID="tab-strip" class="flex-row items-center">
+              <Each of={tabs()} key={(t) => t.id}>
+                {(tab, i) => <TabPill tab={tab()} index={i()} step={pillStep()} viewport={stripWidth()} below={below()} />}
+              </Each>
+            </View>
           </View>
-        </View>
+        </Scroll>
         {/* Rex keeps these plain glyphs; only the pressed one gets its circle. */}
         <View class="flex-row items-center gap-0.5">
-          <ExtensionButtons hint={hint} />
+          <ExtensionButtons hint={hint} above={!below()} right />
           <IconButton
             variant="toolbar"
+            hintSide={side()} hintAlign="end"
             testID="toolbar-activity"
             icon="eye"
             label={hint("view.toggleActivity") || "Show Activity"}
             pressed={overlay()?.kind === "activity"}
             onPress={() => overlay.set(overlay()?.kind === "activity" ? null : { kind: "activity" })}
           />
-          <IconButton variant="toolbar" testID="toolbar-palette" icon="command" label={hint("app.commandPalette")} pressed={overlay()?.kind === "palette"} onPress={() => openPalette()} />
+          <IconButton variant="toolbar" hintSide={side()} hintAlign="end" testID="toolbar-palette" icon="command" label={hint("app.commandPalette")} pressed={overlay()?.kind === "palette"} onPress={() => openPalette()} />
           <View class="flex-row items-center" onContextMenu={shellChoices().length > 0 ? () => shellMenu() : undefined}>
             {/* Windows: the ⌄ beside + opens a tab with another shell, as
                 Windows Terminal's. */}
             <IconButton
               variant="toolbar"
+              hintSide={side()} hintAlign="end"
               testID="toolbar-new-tab"
               icon="plus"
               label={hint("tab.new")}
               onPress={() => A.newTab()}
             />
             {shellChoices().length > 1 ? (
-              <IconButton variant="menu" testID="toolbar-new-tab-shell" icon="chevronDown" label="New Tab with Shell" onPress={() => shellMenu()} />
+              <IconButton variant="menu" hintSide={side()} hintAlign="end" testID="toolbar-new-tab-shell" icon="chevronDown" label="New Tab with Shell" onPress={() => shellMenu()} />
             ) : null}
           </View>
         </View>

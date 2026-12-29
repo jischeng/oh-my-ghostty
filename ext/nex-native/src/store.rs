@@ -193,6 +193,11 @@ impl Store {
             if c.protocol < 6 && matches!(request, Request::NewHiddenPane { .. } | Request::HidePane { .. }) {
                 return Reply::Error("The running Nex server is older and cannot take a pane out of its tab: restart it to use this.".into());
             }
+            if let Request::SubmitPaneInput(submission) = &request
+                && (c.protocol < 10 || submission.client != c.client_id)
+            {
+                return Reply::PaneInput(InputResult::TargetMismatch);
+            }
             if c.protocol < 9 && matches!(request, Request::NewSshTab { .. } | Request::SplitLocal { .. } | Request::ExecPane { .. } | Request::RetrySsh { .. }) {
                 return Reply::Error("Restart the OMG session server to use remote panes.".into());
             }

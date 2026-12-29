@@ -33,6 +33,7 @@ use crate::proto::*;
 
 mod context;
 mod execution;
+mod submission;
 use context::PaneInput;
 
 pub const VERSION: &str = match option_env!("NEX_VERSION") {
@@ -1249,7 +1250,7 @@ impl State {
                 let base = path.unwrap_or(cwd);
                 Reply::Dir(list_dir(&base)?)
             }
-            Request::ExecPane { .. } | Request::RetrySsh { .. } => return Err("execution requires a connected client".into()),
+            Request::ExecPane { .. } | Request::RetrySsh { .. } | Request::SubmitPaneInput(_) => return Err("execution requires a connected client".into()),
             Request::StopServer => {
                 self.stopping = true;
                 Reply::Ok
@@ -2201,6 +2202,11 @@ fn serve_client(state: Arc<Mutex<State>>, stream: TcpStream) {
         let mut st = state.lock();
         match msg {
             ClientMsg::Hello { .. } => {}
+            ClientMsg::Request { id, request: Request::SubmitPaneInput(input) } => {
+                if let Err(reason) = st.submit_input(client, id, input) {
+                    st.send_to(client, &ServerMsg::Reply { id, reply: Reply::PaneInput(reason) });
+                }
+            }
             ClientMsg::Request { id, request: job @ (Request::ExecPane { .. } | Request::RetrySsh { .. }) } => {
                 if let Err(err) = st.execute(client, id, job) {
                     st.send_to(client, &ServerMsg::Reply { id, reply: Reply::Error(err) });

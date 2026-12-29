@@ -886,3 +886,6 @@ fn shell_cd_without_osc_rotates_target_and_ignores_spoofed_paths() {
     assert!(matches!(reply(&rx, id), Reply::Error(_)));
     h.shutdown();
 }
+
+#[cfg(unix)]
+mod quick_input;

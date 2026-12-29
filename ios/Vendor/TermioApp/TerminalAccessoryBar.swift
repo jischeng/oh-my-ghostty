@@ -145,17 +145,18 @@ final class TerminalAccessoryBar: UIInputView {
     /// Dismisses the software keyboard so the full terminal viewport is visible.
     var onDismissKeyboard: (() -> Void)?
 
-    static let barHeight: CGFloat = 68
-    private static let compactBarHeight: CGFloat = 52
-    private static let keyHeight: CGFloat = 28
-    private static let compactKeyHeight: CGFloat = 22
+    // Keep the two-row arrow layout. In landscape reserve room for the terminal above the keyboard.
+    private static let keyHeight = MobileControlMetrics.target
+    private static let compactKeyHeight: CGFloat = 32
+    static let barHeight = 2 * keyHeight + keySpacing + 8
+    private static let compactBarHeight = 2 * compactKeyHeight + compactKeySpacing + 6
     private static let keySpacing: CGFloat = 4
     private static let compactKeySpacing: CGFloat = 3
 
     private let haptic = UIImpactFeedbackGenerator(style: .light)
     private var stickyButtons: [TerminalStickyKey: UIButton] = [:]
     private let attachButton = UIButton(type: .system)
-    private var keyHeightConstraints: [NSLayoutConstraint] = []
+    private var rowHeight: NSLayoutConstraint?
     private var keyRows: [UIStackView] = []
     private var planeTopConstraint: NSLayoutConstraint?
     private var planeBottomConstraint: NSLayoutConstraint?
@@ -199,6 +200,13 @@ final class TerminalAccessoryBar: UIInputView {
 
         let plane = UIStackView(arrangedSubviews: [top, bottom])
         plane.axis = .vertical
+        // UIKit may keep the portrait accessory height during rotation. Split
+        // the actual space evenly rather than breaking one key's constraint.
+        plane.distribution = .fillEqually
+        let preferred = top.heightAnchor.constraint(equalToConstant: Self.keyHeight)
+        preferred.priority = .init(999)
+        preferred.isActive = true
+        rowHeight = preferred
         plane.spacing = Self.keySpacing
         plane.translatesAutoresizingMaskIntoConstraints = false
         addSubview(plane)
@@ -329,6 +337,11 @@ final class TerminalAccessoryBar: UIInputView {
         traitCollection.verticalSizeClass == .compact
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { applyCompactMetrics() }
+    }
+
     override var intrinsicContentSize: CGSize {
         CGSize(width: UIView.noIntrinsicMetric, height: isCompactHeight ? Self.compactBarHeight : Self.barHeight)
     }
@@ -340,16 +353,10 @@ final class TerminalAccessoryBar: UIInputView {
         let verticalInset: CGFloat = compact ? 3 : 4
         keyPlane?.spacing = spacing
         for row in keyRows { row.spacing = spacing }
-        for constraint in keyHeightConstraints { constraint.constant = height }
+        rowHeight?.constant = height
         planeTopConstraint?.constant = verticalInset
         planeBottomConstraint?.constant = -verticalInset
         invalidateIntrinsicContentSize()
-    }
-
-    private func registerKeyHeight(_ button: UIButton) {
-        let constraint = button.heightAnchor.constraint(equalToConstant: Self.keyHeight)
-        constraint.isActive = true
-        keyHeightConstraints.append(constraint)
     }
 
     @objc private func dismissKeyboardGesture() {
@@ -385,7 +392,6 @@ final class TerminalAccessoryBar: UIInputView {
         // removed — the grid must not reflow around it.
         attachButton.alpha = 0
         attachButton.isEnabled = false
-        registerKeyHeight(attachButton)
         // The custom card, not a system UIMenu: only a hand-placed view can be
         // bigger than a menu's fixed rows, carry Hugeicon glyphs, and sit lower
         // toward the thumb — the three things asked for here. It keeps the
@@ -399,7 +405,7 @@ final class TerminalAccessoryBar: UIInputView {
     /// Spins the (+) glyph into an (×) while the menu is up, and back on
     /// close — plus a spring pop that releases the touch-down dip.
     private func setAttachButtonOpen(_ open: Bool) {
-        UIView.animate(withDuration: 0.4, delay: 0, usingSpringWithDamping: 0.6,
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.4, delay: 0, usingSpringWithDamping: 0.6,
                        initialSpringVelocity: 0, options: .allowUserInteraction) {
             self.attachButton.transform = .identity
             self.attachButton.imageView?.transform =
@@ -468,15 +474,16 @@ final class TerminalAccessoryBar: UIInputView {
         // the left thumb is shorter (the rows the card covers are irrelevant
         // while picking a source).
         let anchor = attachButton.convert(attachButton.bounds, to: window)
-        let size = CGSize(width: 268, height: 4 * 64 + 12)
+        let safe = window.safeAreaLayoutGuide.layoutFrame.insetBy(dx: 8, dy: 8)
+        let size = CGSize(width: min(268, safe.width), height: 4 * 64 + 12)
         let card = UIView(frame: CGRect(
-            x: max(8, anchor.minX),
-            y: anchor.minY - size.height + 30,
+            x: max(safe.minX, min(anchor.minX, safe.maxX - size.width)),
+            y: max(safe.minY, min(anchor.midY - size.height, safe.maxY - size.height)),
             width: size.width, height: size.height
         ))
         card.layer.shadowColor = UIColor.black.cgColor
-        card.layer.shadowOpacity = 0.18
-        card.layer.shadowRadius = 34
+        card.layer.shadowOpacity = 0.14
+        card.layer.shadowRadius = 12
         card.layer.shadowOffset = CGSize(width: 0, height: 12)
         card.layer.shadowPath = UIBezierPath(
             roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 26
@@ -654,7 +661,6 @@ final class TerminalAccessoryBar: UIInputView {
         }
         let button = UIButton(configuration: config)
         button.accessibilityLabel = title
-        registerKeyHeight(button)
         button.addAction(UIAction { [weak self] _ in
             self?.haptic.impactOccurred()
             self?.onSticky?(key)
@@ -702,7 +708,6 @@ final class TerminalAccessoryBar: UIInputView {
         }
         button.accessibilityLabel = title
         button.titleLabel?.numberOfLines = 1
-        registerKeyHeight(button)
         return button
     }
 
@@ -716,7 +721,6 @@ final class TerminalAccessoryBar: UIInputView {
             self?.onScrollEdge?(edge)
         }
         button.accessibilityLabel = edge == .top ? localized("Scroll to top") : localized("Scroll to bottom")
-        registerKeyHeight(button)
         return button
     }
 
@@ -736,7 +740,6 @@ final class TerminalAccessoryBar: UIInputView {
         let button = UIButton(configuration: config)
         button.accessibilityLabel = localized("Hide Keyboard")
         button.accessibilityIdentifier = "terminal.keyboard.dismiss"
-        registerKeyHeight(button)
         button.addAction(UIAction { [weak self] _ in
             self?.haptic.impactOccurred()
             self?.onDismissKeyboard?()

@@ -87,7 +87,6 @@ final class TerminalViewController: UIViewController {
     private let titleLabel = UILabel()
     private let statusLabel = UILabel()
     private let overflowButton = UIButton(type: .system)
-    private var headerButtonSizeConstraints: [NSLayoutConstraint] = []
     private var surfaceConfigured = false
     private var backendStarted = false
     /// Timestamp of the last renderer-death surface rebuild, to debounce a
@@ -677,7 +676,8 @@ final class TerminalViewController: UIViewController {
         contextLabel.text = Self.headerContextText(for: session)
         titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         titleLabel.textColor = .label
-        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.lineBreakMode = .byTruncatingMiddle
+        contextLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.text = session.title
         titleLabel.accessibilityIdentifier = "terminal.title"
         statusLabel.font = .preferredFont(forTextStyle: .caption2)
@@ -733,32 +733,23 @@ final class TerminalViewController: UIViewController {
         let hasActions = !menu.children.isEmpty
         overflow.alpha = hasActions ? 1 : 0
         overflow.isUserInteractionEnabled = hasActions
+        back.constrainNavigationTarget()
+        overflow.constrainNavigationTarget()
         headerBar.addArrangedSubview(back)
         headerBar.addArrangedSubview(titles)
         headerBar.addArrangedSubview(overflow)
         headerBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerBar)
-        let sizeConstraints = [
-            back.widthAnchor.constraint(equalToConstant: 44),
-            back.heightAnchor.constraint(equalToConstant: 44),
-            overflow.widthAnchor.constraint(equalToConstant: 44),
-            overflow.heightAnchor.constraint(equalToConstant: 44),
-        ]
-        headerButtonSizeConstraints = sizeConstraints
         NSLayoutConstraint.activate([
             headerBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             headerBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
             headerBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
-        ] + sizeConstraints)
+        ])
         applyCompactHeaderLayout()
     }
 
     private func applyCompactHeaderLayout() {
         let compact = traitCollection.verticalSizeClass == .compact
-        let buttonSize: CGFloat = compact ? 34 : 44
-        for constraint in headerButtonSizeConstraints {
-            constraint.constant = buttonSize
-        }
         titleLabel.font = .systemFont(ofSize: compact ? 14 : 15, weight: .semibold)
         if statusLabel.isHidden {
             contextLabel.isHidden = compact || (contextLabel.text?.isEmpty ?? true)

@@ -193,8 +193,7 @@ final class WorkspaceRailViewController: UIViewController {
         // Opaque, and on the same themed canvas as the pages behind it: the
         // shadow and the dimming are what separate the two, not a second color.
         themeObserver = installThemeBackdrop()
-        let topBar = configureTopBar()
-        configureTable(below: topBar)
+        configureTable()
         reload()
         rosterObserver = NotificationCenter.default.addObserver(
             forName: RosterStore.didChange, object: nil, queue: .main
@@ -225,7 +224,7 @@ final class WorkspaceRailViewController: UIViewController {
         return title
     }
 
-    private func configureTable(below topBar: UIView) {
+    private func configureTable() {
         tableView.dataSource = self
         tableView.delegate = self
         tableView.backgroundColor = .clear
@@ -238,7 +237,12 @@ final class WorkspaceRailViewController: UIViewController {
             RailMachineHeaderView.self,
             forHeaderFooterViewReuseIdentifier: RailMachineHeaderView.reuseID
         )
-        tableView.setScrollingHeader(topBar, horizontalInset: ListCard.headerInset, top: 16, bottom: 12)
+        // A sheet already owns its navigation title. The standalone rail still needs one.
+        if navigationController == nil {
+            tableView.setScrollingHeader(configureTopBar(), horizontalInset: ListCard.headerInset, top: 16, bottom: 12)
+        } else {
+            tableView.contentInset.top = 12
+        }
         tableView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
@@ -309,10 +313,9 @@ extension WorkspaceRailViewController: UITableViewDataSource, UITableViewDelegat
 
 // MARK: - Rows
 
-/// One workspace: a glass tile carrying its initial, the name, and a checkmark
+/// One workspace: its initial, name, and a checkmark
 /// on the one in scope — the same name-and-check halves the Mac's own workspace
-/// menu draws, so the two switchers read alike. The tile is Slack's workspace
-/// icon in the list's glass style; a workspace has no glyph of its own.
+/// menu draws, so the two switchers read alike.
 private struct WorkspaceRailRow: View {
     let name: String
     let isSelected: Bool

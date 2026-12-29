@@ -120,7 +120,7 @@ final class FileViewerController: UIViewController {
         name.text = fileName
         name.font = .systemFont(ofSize: 15, weight: .semibold)
         name.textColor = .label
-        name.lineBreakMode = .byTruncatingTail
+        name.lineBreakMode = .byTruncatingMiddle
 
         let path = UILabel()
         path.text = relativePath
@@ -148,15 +148,12 @@ final class FileViewerController: UIViewController {
         bar.spacing = 4
         bar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bar)
+        editButton.constrainNavigationTarget()
+        close.constrainNavigationTarget()
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             bar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
             bar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
-            // Square 40pt circles (Telegram nav-bar scale), not 40×36 ovals.
-            close.widthAnchor.constraint(equalToConstant: 40),
-            close.heightAnchor.constraint(equalToConstant: 40),
-            editButton.widthAnchor.constraint(equalToConstant: 40),
-            editButton.heightAnchor.constraint(equalToConstant: 40),
         ])
         return bar
     }

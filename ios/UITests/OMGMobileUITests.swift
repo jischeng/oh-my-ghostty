@@ -64,6 +64,21 @@ final class OMGMobileUITests: XCTestCase {
         add(image)
     }
 
+    private func checkTargets(_ app: XCUIApplication, _ ids: [String], minHeight: CGFloat = 44) {
+        var frames: [CGRect] = []
+        for id in ids {
+            let button = app.buttons[id]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), id)
+            let frame = button.frame
+            XCTAssertTrue(button.isHittable, id)
+            XCTAssertGreaterThanOrEqual(frame.width, 44, id)
+            XCTAssertGreaterThanOrEqual(frame.height, minHeight, id)
+            XCTAssertTrue(app.frame.contains(frame), id)
+            XCTAssertFalse(frames.contains { $0.intersects(frame) }, id)
+            frames.append(frame)
+        }
+    }
+
     private func openSessionTerminal(_ app: XCUIApplication) {
         row(app).tap()
         waitConnected(app)
@@ -74,6 +89,18 @@ final class OMGMobileUITests: XCTestCase {
         var app = launch()
         XCTAssertTrue(app.buttons["home.tab.projects"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.buttons["home.tab.chats"].label, "Agent")
+        if usingVM {
+            checkTargets(app, ["home.workspaceRail", "projects.add", "projects.sort", "projects.newSession"])
+            let workspace = app.buttons["home.workspaceRail"]
+            let title = workspace.value as? String ?? ""
+            let labelWidth = (title as NSString).size(withAttributes: [.font: UIFont.boldSystemFont(ofSize: 34)]).width
+            XCTAssertFalse(title.isEmpty)
+            XCTAssertGreaterThanOrEqual(workspace.frame.width, min(labelWidth, app.frame.width - 160))
+            app.buttons["projects.sort"].tap()
+            let recent = app.buttons["Recent Activity"]
+            XCTAssertTrue(recent.waitForExistence(timeout: 5))
+            recent.tap()
+        }
         capture(app, "Upstream Termio home connected to omgd")
         openProject(app)
         XCTAssertTrue(row(app).waitForExistence(timeout: 15))
@@ -156,6 +183,7 @@ final class OMGMobileUITests: XCTestCase {
         expectation(for: NSPredicate(format: "value CONTAINS %@", "shared session"),
                     evaluatedWith: app.textViews.firstMatch)
         waitForExpectations(timeout: 10)
+        checkTargets(app, ["diff.close"])
         capture(app, "Upstream diff reader backed by real git diff")
         app.buttons["diff.close"].tap()
         app.segmentedControls.buttons["Files"].tap()
@@ -164,6 +192,7 @@ final class OMGMobileUITests: XCTestCase {
         let contents = element(app, "file.contents")
         XCTAssertTrue(contents.waitForExistence(timeout: 10))
         XCTAssertTrue((contents.value as? String)?.contains("shared session") == true)
+        checkTargets(app, ["file.close", "file.edit"])
         app.buttons["file.edit"].tap()
         contents.tap()
         contents.typeText("\nmobile-editor-proof\n")
@@ -183,6 +212,7 @@ final class OMGMobileUITests: XCTestCase {
         app.navigationBars["Add Project"].buttons.element(boundBy: 0).tap()
         app.buttons["home.workspaceRail"].tap()
         XCTAssertTrue(app.navigationBars["Workspaces"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Workspaces")).count, 1)
         capture(app, "Workspace picker mirrors the desktop catalog")
         app.navigationBars["Workspaces"].buttons.element(boundBy: 0).tap()
         for id in ["home.tab.chats", "home.tab.terminals", "home.tab.settings", "home.tab.projects"] {
@@ -212,6 +242,21 @@ final class OMGMobileUITests: XCTestCase {
         XCTAssertTrue(create.waitForExistence(timeout: 5))
         create.tap()
         waitConnected(app)
+        checkTargets(app, ["terminal.back", "tab", "esc", "terminal.keyboard.dismiss"])
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            defer { XCUIDevice.shared.orientation = .portrait }
+            XCUIDevice.shared.orientation = .landscapeLeft
+            XCTAssertGreaterThan(app.frame.width, app.frame.height)
+            checkTargets(app, ["terminal.back"])
+            checkTargets(app, ["tab", "esc", "terminal.keyboard.dismiss"], minHeight: 32)
+            XCTAssertEqual(app.buttons["tab"].frame.height, app.buttons["ctrl"].frame.height, accuracy: 1)
+            XCTAssertGreaterThan(element(app, "terminal.viewport").frame.height, 44)
+            let screen = XCUIScreen.main.screenshot()
+            let landscape = XCTAttachment(screenshot: screen)
+            landscape.name = "Landscape terminal with accessory keys"
+            landscape.lifetime = .keepAlways
+            self.add(landscape)
+        }
         let container = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "terminal.session.")).firstMatch
         let route = String(container.identifier.dropFirst("terminal.session.".count))

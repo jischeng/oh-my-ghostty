@@ -47,6 +47,21 @@ enum ThemeChrome {
         themed { theme, dark in foreground(theme).withAlphaComponent(dark ? 0.6 : 0.75) }
     }
 
+    /// Use the actual grouped fill when resolving small list text. System secondary
+    /// text can be too faint on a tinted card, especially when selected.
+    static var listDetail: UIColor {
+        themed { theme, dark in
+            let base = background(theme, dark)
+            let fill = base.blended(with: dark ? .white : .black, amount: dark ? 0.13 : 0.10)
+            let ink = contrastRatio(.black, fill) > contrastRatio(.white, fill) ? UIColor.black : .white
+            for amount: CGFloat in [0.65, 0.75, 0.85] {
+                let color = fill.blended(with: ink, amount: amount)
+                if contrastRatio(color, fill) >= 4.5 { return color }
+            }
+            return ink
+        }
+    }
+
     /// Hairlines between rows: overlay ink, never the theme's own foreground. A
     /// grey or tinted foreground sinks into the background at any alpha, so
     /// contrast has to come from the background's darkness — the lesson the

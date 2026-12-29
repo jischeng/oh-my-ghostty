@@ -12,7 +12,19 @@ extension UIFont {
     }
 }
 
+enum MobileControlMetrics {
+    static let target: CGFloat = 44
+}
+
 extension UIButton {
+    /// Fixed slots keep chrome stable when the title changes or a menu opens.
+    func constrainNavigationTarget() {
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: MobileControlMetrics.target),
+            heightAnchor.constraint(equalToConstant: MobileControlMetrics.target),
+        ])
+    }
+
     /// iMessage-style floating control: on iOS 26 the symbol rides a circular
     /// Liquid Glass button (the system look for controls floating over
     /// content — back, compose, close); earlier it stays the flat symbol.

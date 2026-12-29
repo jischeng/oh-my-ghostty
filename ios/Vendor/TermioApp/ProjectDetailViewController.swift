@@ -133,7 +133,7 @@ final class ProjectDetailViewController: UIViewController, HomeSessionListContro
         pageTitle.text = project.name
         pageTitle.font = .systemFont(ofSize: 28, weight: .bold)
         pageTitle.textColor = .label
-        pageTitle.lineBreakMode = .byTruncatingTail
+        pageTitle.lineBreakMode = .byTruncatingMiddle
         pageTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let spacer = UIView()
@@ -143,6 +143,7 @@ final class ProjectDetailViewController: UIViewController, HomeSessionListContro
         bar.spacing = 10
         bar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bar)
+        back.constrainNavigationTarget()
 
         // The branch (or the path, for non-repos) under the title — the same
         // line the project row previews, kept here so the page says where the
@@ -159,10 +160,8 @@ final class ProjectDetailViewController: UIViewController, HomeSessionListContro
             bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
             bar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
             bar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
-            back.widthAnchor.constraint(equalToConstant: 40),
-            back.heightAnchor.constraint(equalToConstant: 40),
             // Indented to the title's left edge (past the back chevron).
-            context.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 62),
+            context.leadingAnchor.constraint(equalTo: pageTitle.leadingAnchor),
             context.trailingAnchor.constraint(
                 lessThanOrEqualTo: view.trailingAnchor,
                 constant: -12

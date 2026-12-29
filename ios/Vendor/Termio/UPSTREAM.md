@@ -41,9 +41,13 @@ so its scrolling recognizer cannot swallow horizontal navigation.
 Visible product copy and diagnostics say OMG rather than the upstream brand;
 source comments, license notices and internal compatibility type names retain
 Termio where they identify the reused contract.
-The original layout, project/Chats/Terminals/Needs You flows, Files/Diff/editor,
-settings, accessory keyboard and input handling are retained. Root URL pairing
-is verified before secrets are persisted, and tokens are stripped from defaults.
+OMG keeps the project/Chats/Terminals/Needs You flows, Files/Diff/editor,
+settings, key mappings and input handling. Local presentation changes include
+the status column and list typography in SessionListUI, shared navigation
+targets in GlassControls and equal-height accessory rows. Keep these adaptations
+when updating the vendor snapshot. See [DESIGN.md](../../../DESIGN.md).
+Root URL pairing is verified before secrets are persisted, and tokens are
+stripped from defaults.
 
 OMG's native VT builds are used for active omgd sessions. Clipboard callbacks,
 prompt scrolling and synchronized rendering match OMG's headers. Control-sequence

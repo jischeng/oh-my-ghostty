@@ -109,13 +109,12 @@ final class DiffViewController: UIViewController {
         bar.spacing = 4
         bar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bar)
+        close.constrainNavigationTarget()
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             bar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
             bar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
-            close.widthAnchor.constraint(equalToConstant: 40),
-            close.heightAnchor.constraint(equalToConstant: 40),
-            spinner.widthAnchor.constraint(equalToConstant: 40),
+            spinner.widthAnchor.constraint(equalToConstant: MobileControlMetrics.target),
         ])
         return bar
     }
@@ -123,6 +122,8 @@ final class DiffViewController: UIViewController {
     /// ‹ 3 of 12 › — walking the changed files without going back to the list. Absent
     /// for a single file, where it would only take height away from the code.
     private func configureWalker() -> UIView {
+        previousButton.accessibilityLabel = localized("Previous File")
+        nextButton.accessibilityLabel = localized("Next File")
         previousButton.setImage(UIImage(systemName: "chevron.left"), for: .normal)
         previousButton.addAction(UIAction { [weak self] _ in self?.walk(-1) }, for: .touchUpInside)
         nextButton.setImage(UIImage(systemName: "chevron.right"), for: .normal)
@@ -190,6 +191,7 @@ final class DiffViewController: UIViewController {
     private func configureHunkButton(above walker: UIView) {
         hunkButton.applyGlassSymbol("chevron.down", themed: false)
         hunkButton.tintColor = .label
+        hunkButton.accessibilityLabel = localized("Next Change")
         hunkButton.isHidden = true
         hunkButton.addAction(UIAction { [weak self] _ in self?.scrollToNextChange() }, for: .touchUpInside)
         hunkButton.translatesAutoresizingMaskIntoConstraints = false

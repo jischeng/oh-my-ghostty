@@ -173,7 +173,7 @@ final class ProjectListViewController: UIViewController, HomeSessionListControll
         // the tab's word, so those screens read exactly as they did.
         pageTitle.font = .systemFont(ofSize: 34, weight: .bold)
         pageTitle.textColor = .label
-        pageTitle.lineBreakMode = .byTruncatingTail
+        pageTitle.lineBreakMode = .byTruncatingMiddle
 
         // Which machine the workspace is on, under its name. It used to ride the
         // section header; with the header gone the claim belongs to the thing it
@@ -181,7 +181,7 @@ final class ProjectListViewController: UIViewController, HomeSessionListControll
         // is the absence of a mark.
         machineLabel.font = .systemFont(ofSize: 13, weight: .regular)
         machineLabel.textColor = .secondaryLabel
-        machineLabel.lineBreakMode = .byTruncatingTail
+        machineLabel.lineBreakMode = .byTruncatingMiddle
         machineLabel.isHidden = true
 
         // Slack's workspace switcher: a chevron on the name, not a control beside
@@ -224,8 +224,10 @@ final class ProjectListViewController: UIViewController, HomeSessionListControll
         NSLayoutConstraint.activate([
             titleRow.leadingAnchor.constraint(equalTo: workspaceButton.leadingAnchor),
             titleRow.trailingAnchor.constraint(equalTo: workspaceButton.trailingAnchor),
-            titleRow.topAnchor.constraint(equalTo: workspaceButton.topAnchor),
-            titleRow.bottomAnchor.constraint(equalTo: workspaceButton.bottomAnchor),
+            titleRow.centerYAnchor.constraint(equalTo: workspaceButton.centerYAnchor),
+            titleRow.topAnchor.constraint(greaterThanOrEqualTo: workspaceButton.topAnchor),
+            workspaceButton.heightAnchor.constraint(greaterThanOrEqualToConstant: MobileControlMetrics.target),
+            workspaceButton.widthAnchor.constraint(greaterThanOrEqualToConstant: MobileControlMetrics.target),
         ])
 
         let titleStack = UIStackView(arrangedSubviews: [workspaceButton, machineLabel])
@@ -237,6 +239,7 @@ final class ProjectListViewController: UIViewController, HomeSessionListControll
         // a glass circle riding the large title, menu as primary action.
         filterButton.applyGlassSymbol("line.3.horizontal.decrease")
         filterButton.accessibilityLabel = localized("Sort")
+        filterButton.accessibilityIdentifier = "projects.sort"
         filterButton.showsMenuAsPrimaryAction = true
         filterButton.menu = UIMenu(children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
@@ -246,7 +249,7 @@ final class ProjectListViewController: UIViewController, HomeSessionListControll
 
         let spacer = UIView()
         let add = UIButton(type: .system)
-        add.applyGlassSymbol("plus")
+        add.applyGlassSymbol("folder.badge.plus", pointSize: 17)
         add.accessibilityLabel = localized("Add Project")
         add.accessibilityIdentifier = "projects.add"
         add.addAction(UIAction { [weak self] _ in
@@ -258,11 +261,8 @@ final class ProjectListViewController: UIViewController, HomeSessionListControll
         bar.axis = .horizontal
         bar.alignment = .center
         bar.spacing = 8
-        NSLayoutConstraint.activate([
-            // Telegram's nav-bar glass buttons are 40pt circles.
-            filterButton.widthAnchor.constraint(equalToConstant: 40),
-            filterButton.heightAnchor.constraint(equalToConstant: 40),
-        ])
+        add.constrainNavigationTarget()
+        filterButton.constrainNavigationTarget()
         return bar
     }
 
@@ -807,7 +807,7 @@ private final class SectionCapView: UITableViewHeaderFooterView {
     override init(reuseIdentifier: String?) {
         super.init(reuseIdentifier: reuseIdentifier)
         label.font = .systemFont(ofSize: 15, weight: .semibold)
-        label.textColor = .secondaryLabel
+        label.textColor = ThemeChrome.listDetail
         label.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(label)
         NSLayoutConstraint.activate([

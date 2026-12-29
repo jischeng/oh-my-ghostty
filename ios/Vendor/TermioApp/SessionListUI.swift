@@ -2,14 +2,39 @@ import SwiftUI
 import TermioShared
 import UIKit
 
-extension Color {
-    /// Monochrome ink for the working spinner, matching the Mac sidebar's
-    /// black/white comet: the motion already says "working", so color stays
-    /// reserved for the status dots (green done / orange attention) that have no
-    /// other channel. Adapts to light/dark like the Mac's appearance-matched ink.
-    static let sessionWorkingInk = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? .white : .black
-    })
+/// A fixed trailing slot keeps the title width stable as a session changes state.
+/// The glyph is a second channel for people who cannot distinguish the tints.
+private struct SessionStateMark: View {
+    let status: SessionStatus
+
+    @ViewBuilder private var symbol: some View {
+        switch status {
+        case .needsAttention: Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+        case .error: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+        case .done: Image(systemName: "checkmark").foregroundStyle(.green)
+        case .working: WorkingIndicator(tint: Color(uiColor: ThemeChrome.listDetail))
+        case .idle: Color.clear
+        }
+    }
+
+    var body: some View {
+        symbol
+            .font(.system(size: 13, weight: .semibold))
+            .frame(width: 16, height: 16)
+            .accessibilityHidden(true)
+    }
+}
+
+private extension SessionStatus {
+    var spokenState: String {
+        switch self {
+        case .idle: localized("Idle")
+        case .working: localized("Working")
+        case .done: localized("Done")
+        case .error: localized("Error")
+        case .needsAttention: localized("Needs You")
+        }
+    }
 }
 
 // Pieces shared by the home session lists: the session row, the zero state,
@@ -26,13 +51,8 @@ protocol HomeSessionListController: AnyObject {
 
 // MARK: - Session row
 
-/// A session row, Rex-list style: the agent's tile leading (its working
-/// spinner while it runs), the title at body size, the status dot when it has
-/// something to say, and a quiet chevron. When the session carries live
-/// activity text (a pending question, the running command), it appears as a
-/// gray preview line under the title — Messages' "last message", shown only
-/// when there is one, so quiet sessions stay one line. Cross-project strips (the
-/// root's "Needs You") pass `showsProject` so the row says where it lives.
+/// The leading mark identifies the agent. The right edge always carries status.
+/// Live activity and the optional project name sit below the title.
 ///
 /// Each row draws its own slice of the group's card, so `isFirst` / `isLast`
 /// say which corners round and where the hairline stops.
@@ -45,55 +65,36 @@ struct SessionRow: View {
     var isFirst = false
     var isLast = false
 
-    private static let treeIndent: CGFloat = 24
+    private static let treeIndent: CGFloat = ListCard.tileSize + 4
 
     var body: some View {
         HStack(alignment: .center, spacing: ListCard.tileSpacing) {
             if isTreeChild {
                 Color.clear
-                    .frame(width: Self.treeIndent, height: 1)
+                    .frame(width: Self.treeIndent - ListCard.tileSpacing, height: 1)
             }
             OMGAgentMark(
                 agent: session.agent.id,
-                status: session.status,
                 icon: session.agent.iconRef,
                 remoteHost: session.remoteHost
             )
                 .frame(width: ListCard.tileSize, height: ListCard.tileSize)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(session.title)
                     .font(.body)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .truncationMode(.middle)
                 if !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .foregroundStyle(Color(uiColor: ThemeChrome.listDetail))
+                        .lineLimit(session.status == .needsAttention || session.status == .error ? 2 : 1)
                         .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 4)
-            if session.isPaused {
-                Text(localized("Paused"))
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.primary.opacity(0.08), in: Capsule())
-            } else if session.isBackground {
-                Text(localized("Background"))
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.primary.opacity(0.08), in: Capsule())
-            }
-            // The dot only enters the layout when it has something to say, so
-            // idle rows don't reserve invisible width.
-            if session.status == .done || session.status == .needsAttention || session.status == .error {
-                StatusDot(status: session.status)
-            }
+            SessionStateMark(status: session.status)
             ListChevron()
         }
         .listCard(
@@ -111,32 +112,30 @@ struct SessionRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("session.\(session.omgAccessibilityID)")
-        .accessibilityLabel("\(session.agent.name), \(session.title), \(subtitle)")
-        .accessibilityValue(accessibilityState)
-    }
-
-    private var accessibilityState: String {
-        switch session.status {
-        case .idle: localized("Idle")
-        case .working: localized("Working")
-        case .done: localized("Done")
-        case .error: localized("Error")
-        case .needsAttention: localized("Needs You")
-        }
+        .accessibilityLabel([session.agent.name, session.title, subtitle].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityValue(session.status.spokenState)
+        .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
     }
 
     private var subtitle: String {
         var parts: [String] = []
+        var detail = session.subtitle
+        if session.isPaused {
+            parts.append(localized("Paused"))
+            if detail.hasPrefix("Paused · ") { detail.removeFirst("Paused · ".count) }
+        } else if session.isBackground {
+            parts.append(localized("Background"))
+        }
         if showsProject, !session.project.isEmpty { parts.append(session.project) }
         if let remoteHost = session.remoteHost, !remoteHost.isEmpty,
-           !session.subtitle.hasPrefix("SSH · ") {
+           !detail.hasPrefix("SSH · ") {
             parts.append("SSH · \(remoteHost)")
         }
         // The worktree's branch, verbatim like the Mac sidebar's label — only
         // set for sessions living off the main checkout, so plain rows don't
         // repeat the project branch.
         if let branch = session.worktreeBranch { parts.append(branch) }
-        if !session.subtitle.isEmpty { parts.append(session.subtitle) }
+        if !detail.isEmpty { parts.append(detail) }
         return parts.joined(separator: " · ")
     }
 }
@@ -180,7 +179,7 @@ private struct TreeBranchConnector: View {
 
 // MARK: - Project row (shared by Projects and Agent tabs)
 
-/// One project folder card row: the glass folder tile leading, the project name
+/// One project folder row: folder glyph, the project name
 /// over its git branch, the aggregated status indicator, and a disclosure
 /// chevron that points down (`⌄`) when its drawer of sessions is expanded.
 struct ProjectRow: View {
@@ -206,53 +205,49 @@ struct ProjectRow: View {
                         .foregroundStyle(Color.primary.opacity(0.85))
                 }
             }
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(project.kind == "chats" ? localized("Agent") : project.name)
                     .font(.body)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .truncationMode(.middle)
                 if let branch = project.branch, !branch.isEmpty {
                     Text(branch)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color(uiColor: ThemeChrome.listDetail))
                         .lineLimit(1)
-                        .truncationMode(.tail)
+                        .truncationMode(.middle)
                 }
             }
             Spacer(minLength: 4)
             summary
+                .fixedSize()
             ListChevron(isExpanded: isExpanded)
         }
         .listCard(isFirst: isFirst, isLast: isLast)
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(accessibilityID ?? "project.\(project.path.isEmpty ? project.stableKey : project.path)")
     }
 
-    @ViewBuilder
     private var summary: some View {
         let attention = project.sessions.count { $0.status == .needsAttention }
         let errors = project.sessions.count { $0.status == .error }
         let working = project.sessions.count { $0.status == .working }
         let done = project.sessions.count { $0.status == .done }
-        if attention > 0 {
-            HStack(spacing: 4) {
-                Circle().fill(.orange).frame(width: 7, height: 7)
-                Text("\(attention)")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.orange)
+        let state: SessionStatus = attention > 0 ? .needsAttention :
+            errors > 0 ? .error : working > 0 ? .working : done > 0 ? .done : .idle
+        let count = attention > 0 ? attention : errors
+        return HStack(spacing: 4) {
+            SessionStateMark(status: state)
+            if count > 0 {
+                Text(count, format: .number)
+                    .font(.footnote.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.primary)
             }
-        } else if errors > 0 {
-            HStack(spacing: 4) {
-                Circle().fill(.red).frame(width: 7, height: 7)
-                Text("\(errors)")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.red)
-            }
-        } else if working > 0 {
-            WorkingIndicator(tint: .secondary)
-        } else if done > 0 {
-            Circle().fill(.green).frame(width: 7, height: 7)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(count > 0 ? "\(state.spokenState), \(count)" : state.spokenState)
+        .accessibilityHidden(state == .idle)
     }
 }
 
@@ -273,44 +268,17 @@ enum ListCard {
     static let headerInset: CGFloat = outerMargin + horizontalPadding
 }
 
-/// The rounded square a row's mark sits in, drawn like a macOS 26 app icon: a
-/// body lit from above, a specular rim brightest on the top edge, and a soft
-/// shadow under it. Hand-drawn rather than `glassEffect`, because the material
-/// is for floating controls and a list is content. The body stays neutral,
-/// never a hue: the mark inside keeps its own tint.
+/// One icon column shared by workspace initials, folders and agent marks.
 struct ListTile<Content: View>: View {
     @ViewBuilder let content: Content
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        let isDark = colorScheme == .dark
-        content
-            .shadow(color: .black.opacity(isDark ? 0.35 : 0.12), radius: 0.5, y: 0.5)
-            .frame(width: ListCard.tileSize, height: ListCard.tileSize)
-            .background {
-                shape.fill(LinearGradient(
-                    colors: isDark
-                        ? [Color.white.opacity(0.20), Color.white.opacity(0.07)]
-                        : [Color.white, Color.black.opacity(0.06)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ))
-            }
-            .overlay {
-                shape.strokeBorder(LinearGradient(
-                    colors: isDark
-                        ? [Color.white.opacity(0.45), Color.white.opacity(0.06)]
-                        : [Color.white, Color.black.opacity(0.10)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ), lineWidth: 0.75)
-            }
-            .shadow(color: .black.opacity(isDark ? 0.40 : 0.14), radius: 2, y: 1)
+        content.frame(width: ListCard.tileSize, height: ListCard.tileSize)
     }
 }
 
 struct ListChevron: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var isExpanded = false
 
     var body: some View {
@@ -318,7 +286,8 @@ struct ListChevron: View {
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.tertiary)
             .rotationEffect(.degrees(isExpanded ? 90 : 0))
-            .animation(.easeOut(duration: 0.1), value: isExpanded)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: isExpanded)
+            .accessibilityHidden(true)
     }
 }
 
@@ -389,7 +358,7 @@ extension UITableView {
             layoutIfNeeded()
         }
 
-        if nowExpanded {
+        if nowExpanded && !UIAccessibility.isReduceMotionEnabled {
             let slideOffset: CGFloat = -10
             let childCells = childPaths.compactMap { cellForRow(at: $0) }
             for cell in childCells {
@@ -564,10 +533,10 @@ final class WorkspaceSectionHeaderView: UITableViewHeaderFooterView {
     override init(reuseIdentifier: String?) {
         super.init(reuseIdentifier: reuseIdentifier)
         label.font = .systemFont(ofSize: 15, weight: .semibold)
-        label.textColor = .secondaryLabel
+        label.textColor = ThemeChrome.listDetail
         label.translatesAutoresizingMaskIntoConstraints = false
         detailLabel.font = .systemFont(ofSize: 15, weight: .regular)
-        detailLabel.textColor = .tertiaryLabel
+        detailLabel.textColor = ThemeChrome.listDetail
         detailLabel.textAlignment = .right
         // The workspace name is the section's identity; the machine gives way
         // when there isn't room for both.
@@ -629,6 +598,7 @@ final class ListEmptyStateView: UIView {
         titleLabel.font = .systemFont(ofSize: 20, weight: .semibold)
         titleLabel.textColor = .label
         titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = 0
 
         messageLabel.font = .systemFont(ofSize: 15)
         messageLabel.textColor = .secondaryLabel
@@ -646,6 +616,11 @@ final class ListEmptyStateView: UIView {
         stack.setCustomSpacing(20, after: messageLabel)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
+        // Hidden arranged views collapse to zero height.
+        let actionHeight = actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: MobileControlMetrics.target)
+        actionHeight.priority = .defaultHigh
+        actionHeight.isActive = true
+        actionButton.widthAnchor.constraint(greaterThanOrEqualToConstant: MobileControlMetrics.target).isActive = true
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
             // Nudged above dead-center so it reads as content, not a modal.

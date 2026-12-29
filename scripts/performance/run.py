@@ -136,7 +136,7 @@ def environment():
 
 
 def summary(data):
-    for mode in ("off", "on"):
+    for mode in ("off", "enabled", "on"):
         runs = [r for r in data["runs"] if r["mode"] == mode]
         if not runs:
             continue
@@ -166,7 +166,10 @@ def summary(data):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--pilot", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--pilot", action="store_true")
+    modes.add_argument("--diff-control", action="store_true",
+                       help="Keep plugins on in both arms, only vary opening five diffs")
     parser.add_argument("--out", type=Path, default=Path(".nsh/performance"))
     parser.add_argument("--summarize", type=Path)
     args = parser.parse_args()
@@ -177,10 +180,11 @@ def main():
         raise SystemExit("Run via omg-dev exec inside the development container")
     args.out.mkdir(exist_ok=True, parents=True)
     data = dict(machine=environment(), columns=FIELDS, runs=[])
+    control = "enabled" if args.diff_control else "off"
     for i, enabled in enumerate("01" if args.pilot else "01101001"):
-        data["runs"].append(measure("on" if enabled == "1" else "off", i + 1, args.out))
-        summary({"machine": data["machine"], "runs": [data["runs"][-1]]})
-        (args.out / "raw.json").write_text(json.dumps(data, separators=(",", ":")) + "\n")
+        data["runs"].append(measure("on" if enabled == "1" else control, i + 1, args.out))
+        raw = json.dumps(data, separators=(",", ":"))
+        (args.out / "raw.json").write_text(raw.replace("],[", "],\n[").replace("},{", "},\n{") + "\n")
     summary(data)
 
 

@@ -2,8 +2,8 @@ import { expect, open, test } from "nsh/test";
 
 // One isolated real GTK app per process. Markers use wall time only to align
 // with /proc. Each duration covers a user action through an observable UI state.
-export function benchmark(enabled: boolean) {
-  test("fixed GTK workload " + (enabled ? "on" : "off"), async () => {
+export function benchmark(enabled: boolean, inspectDiff = enabled) {
+  test("fixed GTK workload " + (inspectDiff ? "diff" : enabled ? "enabled" : "off"), async () => {
     const mark = (name: string, start = Date.now()) => {
       console.log("OMG_PERF " + JSON.stringify({ name, start, end: Date.now() }));
     };
@@ -71,7 +71,7 @@ export function benchmark(enabled: boolean) {
       await title("diff-done");
       await send('cd "$OMG_BENCH_ROOT/bigdiff"');
       await title("bigdiff");
-      if (enabled) {
+      if (inspectDiff) {
         await measure("gitStatus", async () => {
           await app.press("id:git-toggle");
           await app.waitFor("id:git-file-0", { timeout: 15000 });

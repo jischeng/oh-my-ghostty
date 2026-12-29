@@ -49,6 +49,16 @@ scripts/package-omg-macos.sh
 
 开发包默认输出到 `target/omg-macos/`。应用内的 `Contents/MacOS/nexd` 会找到 `Contents/Resources/session-runtime/`。脚本检查签名和清单后生成压缩包，不安装、不替换已有应用、不发布。重复构建传入新的输出目录。开发包使用 ad hoc 签名，正式发行签名和公证另行处理。
 
+## 管理 SSH 主机
+
+在 **Settings → Remote Hosts → OMG SSH** 中搜索明确的 OpenSSH 别名，或输入单个别名、主机名、`user@host`。用图钉收藏，点 **Connect** 在当前 Session 新建受管标签。已有 HTTP(S) 地址单独管理。命令面板 **Connect via OMG SSH...** 也可以选收藏、最近使用和配置文件里的别名。输入完整目标后第一行按原样连接，Escape 取消。只有受管窗格就绪并获得焦点后才记录最近使用，最多十个，可用 **Clear recent** 清空。
+
+发现过程只读取应用启动环境中 `OMG_SSH_CONFIG` 指定的绝对路径或默认的 `~/.ssh/config`。读取上限为 1 MiB 和 1,024 个别名。只列主文件里符合连接入口规则的明确 Host 项，忽略通配符、否定项、Include 与 Match 条件，不调用 `ssh -G`。应用只在自己的设置里记录收藏和最近使用。点击连接后由原有 OpenSSH 路径处理用户信任的配置和跳板。外部服务和应用的启动环境可能不同。
+
+**App omgd** 显示应用包内的 revision。受管 SSH 窗格就绪时，**Check version** 通过该窗格已有的 relay 检查远端默认版本目录中是否存在对应 revision 的可执行文件。该检查不能证明正在运行的二进制内容相同。断线或切换目标会隐藏旧结果。未连接时不探测远端，应用不安装或更新 omgd。
+
+Cloud 验收用 `omg-dev exec bash scripts/cloud/test-ssh-hosts.sh`。它使用临时配置和隔离 SSH 目标，覆盖正确连接、版本诊断、缺少配置和运行时拒绝。
+
 ## 接入 Git、Files 和 Quick Input
 
 [协议定义](../crates/nex-core/src/proto.rs) 和 [前端类型](../src/nex/types.ts) 对应。身份由服务端建立，终端标题、OSC 7、OSC 3008 或路径是否也在本机存在都不能指定 SSH 目标。

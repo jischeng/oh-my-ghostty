@@ -99,6 +99,8 @@ export type IconButtonVariant =
   | "pane"
   /** A tab's own (close, menu): as `pane`, a circle in the round tab. */
   | "tab"
+  /** The close button in a tab compressed to its icon and a cross. */
+  | "compactTab"
   /** In popovers and fields: 24 pt circle. */
   | "plain"
   /** A filled 24 pt circle: a notice's close button. */
@@ -114,6 +116,7 @@ const ICON_VARIANT: Record<IconButtonVariant, { box: string; live: string; size:
   toolbar: { box: "w-8 h-8 rounded-full", live: "hover:bg-tab-hover active:bg-toolbar-pressed", size: 16, tone: "toolbar-icon", pressedTone: "foreground" },
   pane: { box: "w-6 h-6 rounded-[6px]", live: "hover:bg-tab-hover active:bg-toolbar-pressed", size: 14, tone: "pane-icon", pressedTone: "pane-icon-hover" },
   tab: { box: "w-6 h-6 rounded-full", live: "hover:bg-tab-hover active:bg-toolbar-pressed", size: 14, tone: "pane-icon", pressedTone: "pane-icon-hover" },
+  compactTab: { box: "w-4 h-5 rounded-[5px]", live: "hover:bg-panel-field active:bg-toolbar-pressed", size: 12, tone: "pane-icon", pressedTone: "pane-icon-hover" },
   plain: { box: "w-6 h-6 rounded-full", live: "hover:bg-panel-field active:bg-panel-border", size: 14, tone: "fg-muted", pressedTone: "foreground" },
   filled: { box: "w-6 h-6 rounded-full bg-toolbar-pressed", live: "hover:opacity-80", size: 13, tone: "foreground", pressedTone: "foreground" },
   capsule: { box: "w-9 h-6 rounded-full bg-button", live: "hover:bg-segment-selected", size: 13, tone: "foreground", pressedTone: "foreground" },

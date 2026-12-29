@@ -248,7 +248,7 @@ function PaneCard(props: {
               its title drags the window as the rest of the header does. */}
           <View
             testID="pane-title"
-            class={`flex-row items-center gap-1.5 h-6 px-1.5 -ml-1.5 rounded-[6px] shrink ${multi() ? (glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover") : ""}`}
+            class={`flex-row items-center gap-1.5 h-6 px-1.5 -ml-1.5 rounded-[6px] overflow-hidden shrink ${multi() ? (glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover") : ""}`}
             style={colorTransition()}
             desktop={{ windowDrag: multi() ? false : props.titleBar ? true : undefined }}
             onPress={() => A.focusPane(props.id)}

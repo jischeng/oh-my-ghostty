@@ -20,8 +20,8 @@ import { setSetting, settings } from "../state/settings";
 import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, liftedTab, measureTabsBar, registerTabsBar, tabGrab, tabShiftStyle } from "../state/tabDrag";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
-import { color, colorTransition, glassOn, selectedGlass, translucent, Icon, IconButton, ProgressBar, shortcutLabel, TabIconStack, WindowControls } from "../ui";
-import { sessionTitle, tabProgress, tabTitle, tabTitleParts, tabTooltip } from "./titles";
+import { color, colorTransition, glassOn, selectedGlass, translucent, Icon, IconButton, ProgressBar, shortcutLabel, TabIcon, tabIconTooltip, WindowControls } from "../ui";
+import { sessionTitle, tabProgress, tabTitle, tabTitleParts, tabPaneSummary, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 import { sidebarHidden, sidebarSide, toggleSidebar } from "./Sidebar";
 import { moveToSessionItem, selectedEdge, selectedFill } from "./tabMove";
@@ -82,9 +82,13 @@ function TabPill(props: { tab: TabInfo; index: number; step: number }) {
   const dropKey = `tab-${props.tab.id}`;
   cleanup(registerTabTarget(dropKey, props.tab.id, () => el));
   const dropLit = () => tabDropKey() === dropKey;
+  const summary = computed(() => tabPaneSummary(props.tab));
   const active = () => currentTab()?.id === props.tab.id;
   const fill = () => settings().tabsFill;
   const progress = () => tabProgress(props.tab);
+  // At 44 pt the 24 pt map, 16 pt close target, inset and rim fit exactly.
+  const tiny = () => props.step < 72;
+  const gap = () => tiny() ? 0 : props.step < 120 ? 4 : 10;
   const title = () => tabTitle(props.tab);
 
   const menu = () =>
@@ -115,7 +119,7 @@ function TabPill(props: { tab: TabInfo; index: number; step: number }) {
       dragValue={{ tab: props.tab.id }}
       // The bar around it moves the window; a tab moves itself.
       desktop={{ windowDrag: false }}
-      class={`h-[30px] flex-row items-center overflow-hidden data-dragging:opacity-0 rounded-full pl-[6px] pr-[4px] gap-2.5 border ${
+      class={`h-[30px] flex-row items-center overflow-hidden data-dragging:opacity-0 rounded-full border ${
         active()
           ? glassOn()
             ? ""
@@ -125,14 +129,18 @@ function TabPill(props: { tab: TabInfo; index: number; step: number }) {
       style={{
         flexShrink: 1,
         minWidth: PILL_MIN_WIDTH,
+        gap: gap(),
+        paddingLeft: tiny() ? 2 : 6,
+        paddingRight: tiny() ? 0 : 4,
         ...tabShiftStyle(props.tab.id, "X", props.step),
         ...(dropLit() ? dropLitStyle() : active() && glassOn() ? { ...selectedGlass(), backgroundColor: selectedFill(), borderColor: selectedEdge() } : {}),
       }}
-      tooltip={tabTooltip(props.tab)}
+      accessibilityDescription={summary()}
+      tooltip={tabIconTooltip(tabTooltip(props.tab), summary())}
       onMouseEnter={() => hoveredTab.set(props.tab.id)}
       onMouseLeave={() => hoveredTab() === props.tab.id && hoveredTab.set(null)}
       // A touch, not a press: its buttons take theirs, but still drag it.
-      onTouchStart={(e) => grabTab(e, el, 10)}
+      onTouchStart={(e) => grabTab(e, el, gap())}
       // Rex selects a tab as it is pressed, so a dragged tab is the one shown.
       onPressDown={() => {
         if (!active()) void A.selectTab(props.tab.id);
@@ -143,15 +151,19 @@ function TabPill(props: { tab: TabInfo; index: number; step: number }) {
       }}
       onContextMenu={() => menu()}
     >
-      <TabIconStack tab={props.tab} active={active()} size={22} />
-      {settings().showTabNumbers ? <Text class="text-[11px] text-fg-muted">{props.index + 1}</Text> : null}
-      <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} mainClass={active() || hovered() ? "text-tab-foreground" : "text-tab-foreground-inactive"} />
-      {props.tab.muted ? <Icon name="bellOff" size={12} tone="fg-muted" /> : null}
+      <TabIcon tab={props.tab} active={active()} tabWidth={props.step} />
+      <View class="flex-1 flex-row items-center overflow-hidden" style={{ gap: gap() }}>
+        {settings().showTabNumbers ? <Text class="text-[11px] text-fg-muted">{props.index + 1}</Text> : null}
+        {tiny() ? <View class="flex-1" /> : (
+          <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} mainClass={active() || hovered() ? "text-tab-foreground" : "text-tab-foreground-inactive"} />
+        )}
+        {props.tab.muted ? <Icon name="bellOff" size={12} tone="fg-muted" /> : null}
+      </View>
       {/* Rex: only a hovered tab offers Close; its menu is a right click. */}
       {hovered() ? (
-        <IconButton testID={`tab-close-${props.index}`} icon="close" label="Close Tab" onPress={() => requestCloseTab(props.tab.id)} />
+        <IconButton testID={`tab-close-${props.index}`} icon="close" variant={tiny() ? "compactTab" : "plain"} label="Close Tab" onPress={() => requestCloseTab(props.tab.id)} />
       ) : (
-        <View class="w-6" />
+        <View class={tiny() ? "w-4" : "w-6"} />
       )}
       {divided() ? (
         <View

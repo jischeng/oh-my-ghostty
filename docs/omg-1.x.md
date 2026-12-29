@@ -17,7 +17,8 @@
 
 | 功能 | 本轮完成 | 仍需验证或实现 |
 | --- | --- | --- |
-| [内置扩展](../src/extensions/builtins.tsx) | 统一登记 Inspector、底部面板、命令、快捷键、设置和生命周期。Git Diff 使用[只读编辑区](../src/extensions/editor.tsx)。四项可在 Settings → Plugins → Built-in 独立启停 | 新面板继续使用现有入口，按实际需求扩展 |
+| [内置扩展](../src/extensions/builtins.tsx) | 统一登记 Inspector、底部面板、命令、快捷键、设置和生命周期。Git Diff 使用[只读编辑区](../src/extensions/editor.tsx)。可在 Settings → Plugins → Built-in 独立启停 | 新面板继续使用现有入口，按实际需求扩展 |
+| [Agent 图标](../src/extensions/agent-icons/README.md) | OMG Classic 插件提供 0.x 矢量图标。标签可按分屏位置展示各自的程序和状态，也可保留堆叠 | 仅支持可信内置扩展提供资源 |
 | [Quick Input](../src/extensions/quick-input/README.md) | 原生多行输入、按 Pane 隔离的草稿和队列、历史搜索、固定、拖高、中文组词保护。协议 10 在写入交互 PTY 前核对目标、代次、前台和密码态 | SSH 缺少可信前台进程组，仅允许手动发送和手动出队。自动出队限明确开启且能通过系统核验的本地 Agent |
 | [Git Inspector](git-inspector.md) | Git 与 Quota 共用右侧面板，拖宽、窄窗覆盖、切换和收起保留终端及分屏。变更与历史 Diff 可展开，Escape 返回 | 继续只读。暂存、提交等写入操作仍需目标复核 |
 | [Agent Quota](../src/extensions/agent-quota/README.md) | 按目标主机查询 Codex、Claude、Antigravity，只挂载当前服务，支持账号来源、缓存、刷新及断线清空。远端不读取本机报告 | 登录账号在缓存有效期内改变时需要手动刷新。已登录厂商 CLI 的实际数据仍需验收 |

@@ -7,7 +7,7 @@ import { canMoveToSession, sessions } from "../nex/client";
 import type { TabInfo } from "../nex/types";
 import { appearance } from "../state/appearance";
 import { gapOpen, lifted, tabGrab } from "../state/tabDrag";
-import { duration, glassOn, motion, TabIconStack } from "../ui";
+import { duration, glassOn, motion, TabIcon } from "../ui";
 import { sessionTitle, tabTitleParts } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 
@@ -41,7 +41,7 @@ export function LiftedTab() {
             class="h-[30px] flex-row items-center pl-1.5 pr-3 rounded-full bg-tab border border-tab-border"
             style={{ width: tabGrab().width, gap: tabGrab().gap, ...(glassOn() ? { backgroundColor: selectedFill(), borderColor: selectedEdge() } : {}), boxShadow: "0 2px 8px rgba(0,0,0,0.25)" }}
           >
-            <TabIconStack tab={lifted()!.tab} active size={22} />
+            <TabIcon tab={lifted()!.tab} active tabWidth={tabGrab().width} />
             <TitleLabel class="flex-1" parts={tabTitleParts(lifted()!.tab)} mainClass="font-medium text-foreground" />
           </View>
         </View>

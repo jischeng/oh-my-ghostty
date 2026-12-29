@@ -64,8 +64,18 @@ Nex has four icon families. Each has one job; don't borrow one for another.
 |---|---|---|
 | Glyphs | `Icon`, `src/ui/icons.ts` | Lucide, one stroke family, tinted with a token. Toolbar, panes, menus, rows. |
 | Settings tiles | `AppIcon` (`src/ui/form.tsx`, `src/ui/settings-art.ts`) | A 20 pt full-colour tile per Settings category. The rules below. |
-| Program tiles | `ProgramTile` / `TabIconStack` (`src/ui/program-icon.tsx`) | The program in a pane (Claude, Codex, git…) as a framed card in tabs. |
+| Program marks | `TabIcon`, `ProgramGlyph` and `ProgramTile` | [Agent icon themes](../src/extensions/agent-icons/README.md) supply template marks. The host draws them in split order or on stacked cards. |
 | App icon | `assets/icons/*.svg` → `assets/icon` (`scripts/render-macos-icons.ts`) | The pixel prompt in five colours on black, graphite or white. |
+
+### Program marks
+
+The icon theme and the presentation of split panes are independent. Pane layout
+uses up to 40 × 26 pt within the 30 pt row, with a smaller budget in crowded
+horizontal bars. Keep the mark order stable on focus changes and distinguish
+focus by its backing even when activity colors or all colors are disabled.
+Overfull maps show the focused program and a count. The tab tooltip and
+accessibility description list programs and focus without exposing other
+panes' titles. Stacked mode keeps the original 22 pt footprint and card limit.
 
 ### Settings tiles
 

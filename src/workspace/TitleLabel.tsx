@@ -8,9 +8,11 @@ import type { TitleParts } from "./titles";
  * out of room; else it fills its row and the path gives way first. */
 export function TitleLabel(props: { parts: TitleParts; size?: number; strong?: boolean; class?: string; mainClass?: string; fit?: boolean }) {
   const size = () => props.size ?? 13;
+  // A home/root marker needs no reserved third of a narrow tab.
+  const titleWidth = () => props.parts.detail.length <= 1 ? "100%" : "70%";
   return (
     <View class={`flex-row items-baseline gap-1.5 overflow-hidden ${props.class ?? ""}`}>
-      <Text class={`line-clamp-1 ${props.mainClass ?? "text-foreground"} ${props.strong ? "font-medium" : ""}`} style={props.fit ? { fontSize: size(), flexShrink: 1 } : { fontSize: size(), flexShrink: 0, maxWidth: "70%" }}>
+      <Text class={`line-clamp-1 ${props.mainClass ?? "text-foreground"} ${props.strong ? "font-medium" : ""}`} style={props.fit ? { fontSize: size(), flexShrink: 1 } : { fontSize: size(), flexShrink: 0, maxWidth: titleWidth() }}>
         {props.parts.main}
       </Text>
       {props.parts.detail ? (

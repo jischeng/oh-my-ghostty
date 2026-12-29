@@ -3,6 +3,8 @@
 
 import { signal } from "nsh";
 import { homedir } from "os";
+import { visibleTabActivity } from "../state/settings";
+import { identifyProgram, programNames } from "../ui/program";
 import { paneInfo } from "../nex/client";
 import type { Activity, PaneInfo, SessionInfo, TabInfo } from "../nex/types";
 import { sshTarget, tabPanes } from "../nex/types";
@@ -154,6 +156,20 @@ export function tabTitle(tab: TabInfo): string {
   return atPrompt(p) ? baseName(p.cwd) : paneTitle(p);
 }
 
+/** Keep every program discoverable, including those too small for the map.
+ * Only the existing focused title appears verbatim, never other pane titles. */
+export function tabPaneSummary(tab: TabInfo, lookup = paneInfo): string | undefined {
+  const ids = tabPanes(tab);
+  if (ids.length < 2) return undefined;
+  const rows = ids.map(id => {
+    const pane = lookup(id);
+    const name = pane ? programNames[identifyProgram(pane)] : "Pane";
+    const status = visibleTabActivity(pane?.activity ?? "Idle");
+    return name + (id === tab.focused ? " (focused)" : "") + (status === "Idle" ? "" : " · " + status);
+  });
+  return [ids.length + " panes", ...rows].join("\n");
+}
+
 /** A tab's tooltip: the folder's whole path at a shell prompt, else its
  * name, so a title cut off at the tab's edge can still be read. */
 export function tabTooltip(tab: TabInfo): string {
@@ -164,7 +180,7 @@ export function tabTooltip(tab: TabInfo): string {
 /** The most urgent activity among a tab's panes. */
 export function tabActivity(tab: TabInfo): Activity {
   const order: Activity[] = ["Blocked", "Error", "Working", "Done", "Idle"];
-  const acts = tabPanes(tab).map((id) => paneInfo(id)?.activity ?? "Idle");
+  const acts = tabPanes(tab).map((id) => visibleTabActivity(paneInfo(id)?.activity ?? "Idle"));
   for (const a of order) if (acts.includes(a)) return a;
   return "Idle";
 }

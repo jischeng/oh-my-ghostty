@@ -22,8 +22,8 @@ import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, lifted, lift
 import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { mainWindow, openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
-import { color, colorTransition, duration, glassOn, IconButton, motion, selectedGlass, sidebarBevel, translucent, WindowControls, shortcutLabel, size, StatusDot, TabIconStack } from "../ui";
-import { sessionTitle, tabActivity, tabTitle, tabTitleParts, tabTooltip } from "./titles";
+import { color, colorTransition, duration, glassOn, IconButton, motion, selectedGlass, sidebarBevel, translucent, WindowControls, shortcutLabel, size, StatusDot, TabIcon, tabIconTooltip } from "../ui";
+import { sessionTitle, tabActivity, tabTitle, tabTitleParts, tabPaneSummary, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 import { moveToSessionItem, selectedEdge, selectedFill } from "./tabMove";
 
@@ -225,6 +225,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
   const dropKey = `sidebar-tab-${props.tab.id}`;
   cleanup(registerTabTarget(dropKey, props.tab.id, () => el));
   const dropLit = () => tabDropKey() === dropKey;
+  const summary = computed(() => tabPaneSummary(props.tab));
   const activity = () => tabActivity(props.tab);
   const menu = () =>
     Menu.popup([
@@ -255,7 +256,8 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       ref={(r: any) => (el = r)}
       role="tab"
       accessibilityLabel={tabTitle(props.tab)}
-      tooltip={tabTooltip(props.tab)}
+      accessibilityDescription={summary()}
+      tooltip={tabIconTooltip(tabTooltip(props.tab), summary())}
       accessibilityState={{ selected: lit() }}
       class="h-[30px] flex-row items-center gap-2 pl-1.5 pr-1 rounded-full data-dragging:opacity-0"
       dragValue={{ tab: props.tab.id }}
@@ -280,7 +282,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       }}
       onContextMenu={() => void menu()}
     >
-      <TabIconStack tab={props.tab} active={lit()} size={22} />
+      <TabIcon tab={props.tab} active={lit()} />
       <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} mainClass={lit() ? "font-medium text-foreground" : hovered() && liftedTab() == null ? "text-foreground" : "text-tab-foreground-inactive"} />
       {hovered() && liftedTab() == null ? (
         <IconButton testID={`sidebar-tab-close-${props.index}`} variant="tab" icon="close" label={hint("tab.close", "Close Tab")} onPress={() => requestCloseTab(props.tab.id)} />

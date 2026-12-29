@@ -2,6 +2,9 @@
 // preferences use its Settings and the same pane target drives every slot.
 import { cleanup, computed, effect, signal, untracked, type JSX } from "nsh";
 import type { Command } from "../state/commands";
+import { registerAgentIcons, type AgentIconTheme } from "../state/agentIcons";
+import { classicAgentIcons } from "./agent-icons/classic";
+import { ClassicIconSettings } from "./agent-icons/settings";
 import { aiRename, AiRenameSettings } from "./ai-rename/integration";
 import { settings, setSetting, type Settings } from "../state/settings";
 import { focusedWindow } from "nsh/desktop";
@@ -32,6 +35,7 @@ export interface BuiltIn {
     toggle: () => void;
     render: () => JSX.Element;
   };
+  agentIcons?: readonly AgentIconTheme[];
   preferences?: () => JSX.Element;
   commands: Command[];
 }
@@ -86,6 +90,13 @@ export const builtins: BuiltIn[] = [
     ],
   },
   {
+    id: "classic-agent-icons", title: "OMG Classic Icons", setting: "classicAgentIconsEnabled",
+    description: "Add the agent logos from OMG 0.x to tab icon settings.",
+    agentIcons: [classicAgentIcons],
+    preferences: ClassicIconSettings,
+    commands: [],
+  },
+  {
     id: "ai-rename", title: "AI Rename", setting: "aiRenameEnabled",
     description: "Show agent task titles. Manual names always take priority.",
     activate() {
@@ -129,8 +140,12 @@ export function startBuiltins(settingsLoaded: Promise<void>) {
   const ready = signal(false);
   void settingsLoaded.then(() => ready.set(true));
   for (const ext of builtins) {
-    if (!ext.activate) continue;
+    if (!ext.activate && !ext.agentIcons?.length) continue;
     const active = computed(() => ready() && enabled(ext));
+    // Register resources once. Their availability follows the extension's
+    // switch without writing signals from a reactive effect.
+    for (const theme of ext.agentIcons ?? []) cleanup(registerAgentIcons(theme, active));
+    if (!ext.activate) continue;
     effect(() => {
       if (active()) untracked(ext.activate!);
     });

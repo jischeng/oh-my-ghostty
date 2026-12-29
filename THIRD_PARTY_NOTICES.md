@@ -39,3 +39,19 @@ The notification sounds in `assets/sounds` are rendered from the earshot catalog
 (https://github.com/Leonxlnx/earshot) by `scripts/gen-sounds.sh`.
 
 MIT License — Copyright (c) 2026 Leon Lin
+
+## OMG Classic agent icons
+
+The [vector marks](src/extensions/agent-icons/classic) come from the macOS
+`Agent*.imageset` catalog in OMG 0.x at `e74d541d4800d96e361f69d3b6178b7daba0296d`.
+The original catalog credits [LobeHub Icons](https://github.com/lobehub/lobe-icons)
+and individual projects for their marks, including OMP, Reasonix, Crush, Droid
+and Hermes. The Copilot silhouette was traced from the GitHub Copilot CLI
+marketplace icon. OMG renders the marks as templates. Product names and marks
+belong to their respective owners and do not imply endorsement.
+
+The MIT terms in the accompanying [LICENSE](LICENSE) apply to the
+catalog and LobeHub contributions with these notices.
+
+- Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors
+- Copyright (c) 2023 LobeHub

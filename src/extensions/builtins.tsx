@@ -9,6 +9,7 @@ import { mainWindow, openSettings, editorOpen } from "../state/ui";
 import { renderGitInspector } from "../inspector/git";
 import { inspectorOpen, setInspectorVisible, toggleInspector } from "../inspector/state";
 import { quickInput, QuickInputSettings, renderQuickInput, startQuickInput } from "./quick-input/integration";
+import { AgentStatus } from "./agent-status/AgentStatus";
 import { AgentQuotaInspector, canRefreshAgentQuota, refreshAgentQuota } from "./agent-quota/integration";
 import { Card, Row, Section, Switch } from "../ui";
 import type { IconName } from "../ui";
@@ -83,6 +84,15 @@ export const builtins: BuiltIn[] = [
         palette: true, keywords: "inspector usage limits subscription codex claude", run: () => toggleInspector("agent-quota") },
       { id: "quota.refresh", title: "Refresh Agent Quota", group: "View", palette: true,
         enabled: canRefreshAgentQuota, run: refreshAgentQuota },
+    ],
+  },
+  {
+    id: "agent-status", title: "Agent Status", setting: "agentStatusEnabled",
+    description: "Group reported activity and progress by project directory or host.",
+    inspector: { label: "Agents", icon: "layers", command: "view.toggleAgentStatus", render: () => <AgentStatus /> },
+    commands: [
+      { id: "view.toggleAgentStatus", title: "Toggle Agent Status", group: "View", palette: true,
+        keywords: "agents work progress waiting project host", run: () => toggleInspector("agent-status") },
     ],
   },
   {

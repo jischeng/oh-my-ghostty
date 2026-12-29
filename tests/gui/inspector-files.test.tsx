@@ -78,6 +78,10 @@ test("the panel capsule previews reordering without selecting the dragged tab", 
     await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "FilesQuotaGit");
     expect(app.accessibility("id:inspector-tabs-files")?.selected).toBe(true);
     await app.wait(340);
+    const selected = app.viewStyle("id:inspector-tabs-files")!;
+    expect(selected.effectiveOpacity).toBe(1);
+    expect(selected.backgroundColor).toBeDefined();
+    expect(selected.backgroundColor).not.toBe(app.viewStyle("id:inspector-tabs")!.backgroundColor);
     await app.screenshot(".nsh/inspector-dropped.png");
     await app.press("id:files-action-search");
     await app.keyboard.press("r");
@@ -86,6 +90,7 @@ test("the panel capsule previews reordering without selecting the dragged tab", 
     await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "QuotaFilesGit");
     expect(app.value("id:files-search-input")).toBe("r");
     await app.wait(340);
+    expect(app.viewStyle("id:inspector-tabs-files")!.backgroundColor).toBe(selected.backgroundColor);
     await app.screenshot(".nsh/inspector-search.png");
   } finally { app.dispose(); }
 });

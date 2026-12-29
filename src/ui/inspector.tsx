@@ -104,7 +104,6 @@ function PanelTabs<T extends string>(props: {
       { label: "Reset Panel Order", disabled: !props.onReset, onSelect: () => props.onReset?.() },
     ]);
   }
-  const indicator = () => animate() && !drag();
   const line = () => {
     const d = drag();
     if (!d || d.from === d.to) return null;
@@ -124,10 +123,10 @@ function PanelTabs<T extends string>(props: {
         onDrop={e => { drag.set(null); move(sourceIndex(e.value), destination(e.x)); }}
       >
         {/* The sidebar already supplies the material. Keep the native tab
-            track opaque so a second backdrop cannot wash out its labels. */}
+            track opaque. Paint selection on the tab itself so a reinserted
+            indicator cannot cover the label after a keyed move. */}
         <Tabs testID="inspector-tabs" accessibilityLabel="Inspector" orientation="horizontal"
-          class={segmentTrack(false)}
-          indicatorClass={indicator() ? "top-0.5 bottom-0.5 rounded-full bg-segment-selected" : undefined}>
+          class={segmentTrack(false)}>
           <Each of={props.options} key={o => o.value}>
             {(o, index) => {
               const active = () => o().value === props.value;
@@ -169,8 +168,8 @@ function PanelTabs<T extends string>(props: {
                     focusable={preserve() ? false : undefined}
                     onPress={() => { if (!active()) props.onChange(o().value); }}
                     class={`h-6 flex-row items-center justify-center gap-1 rounded-full focus-visible:outline-2 focus-visible:outline-ring ${
-                      active() ? (indicator() ? "" : "bg-segment-selected") : drag() ? "" : "hover:bg-tab-hover"
-                    }`}>
+                      active() ? "bg-segment-selected" : drag() ? "" : "hover:bg-tab-hover"
+                    }`} style={animate() ? colorTransition() : undefined}>
                     {o().icon && step() >= 62 ? <Icon name={o().icon!} size={13} tone={active() ? "foreground" : "fg-secondary"} /> : null}
                     <Text class={`font-medium line-clamp-1 ${step() < 70 ? "text-[12px]" : "text-[13px]"} ${active() ? "text-foreground" : "text-fg-secondary"}`}>{o().label}</Text>
                   </Tab>

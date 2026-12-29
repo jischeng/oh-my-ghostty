@@ -113,6 +113,7 @@ function makePane(overrides: Partial<PaneInfo> = {}): PaneInfo {
     owner: null,
     last_output_ms: 0,
     at_prompt: false,
+    context: { location: "Local", state: "Ready", generation: "test" },
     ...overrides,
   };
 }

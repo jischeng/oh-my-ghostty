@@ -109,13 +109,17 @@ export function GitInspector(props: {
   const page = signal<Page>("changes");
   const data = signal<GitState>({});
   let controller: ReturnType<typeof gitModel> | undefined;
-  let editingMessage = false;
+  const editingMessage = signal(false);
+  const availableHeight = signal(600);
+  // The narrow floating Inspector can be shorter than the combined list,
+  // composer and send controls. Give an open editor the full body there.
+  const compactComposer = computed(() => editingMessage() && availableHeight() < 490);
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   const reload = () => controller?.refresh(page() === "history");
   const schedule = () => {
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => {
-      if (!editingMessage && !data().selection && windowFocused()) void reload();
+      if (!editingMessage() && !data().selection && windowFocused()) void reload();
     }, 220);
   };
   effect(() => {
@@ -159,8 +163,11 @@ export function GitInspector(props: {
     return "path" in item ? (item.from ? readable(item.from) + " → " : "") + readable(item.path) : item.id.slice(0, 8) + "  " + item.subject;
   };
   return (
-    <View class="flex-1" testID="git-inspector">
-      {props.source ? (
+    <View class="flex-1 min-h-0" testID="git-inspector" onLayout={e => {
+      const height = e.bounds.size.height;
+      if (height > 0) availableHeight.set(height);
+    }}>
+      {props.source && !compactComposer() ? (
         <View class="px-3 pb-2 gap-1" testID="git-target">
           <View class="flex-row items-center gap-1.5">
             <Icon name="gitBranch" size={14} tone="fg-secondary" />
@@ -173,7 +180,7 @@ export function GitInspector(props: {
           <Text class="text-[11px] text-fg-secondary line-clamp-1" style={{ userSelect: "text" }}>{middleTruncate(readable(data().repo?.root ?? props.source.cwd), 54)}</Text>
         </View>
       ) : null}
-      {!props.source ? <Note text={props.unavailable} /> : !data().repo && data().error ? (
+      {compactComposer() ? null : !props.source ? <Note text={props.unavailable} /> : !data().repo && data().error ? (
         <Text testID="git-note" class="px-3 text-[12px] text-fg-secondary line-clamp-5">{data().error!}</Text>
       ) : data().selection ? (
         <View class="flex-1">
@@ -205,7 +212,7 @@ export function GitInspector(props: {
         </View>
       )}
       {props.source?.operate && page() === "changes" ? (
-        <GitActions state={data()} source={props.source} editing={(value) => { editingMessage = value; }}
+        <GitActions state={data()} source={props.source} editing={editingMessage.set} compact={compactComposer()}
           write={(state, action) => void controller?.write(state, action)} />
       ) : null}
     </View>

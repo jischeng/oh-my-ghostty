@@ -9,6 +9,7 @@ use std::{
     env, fs,
     io::{self, IsTerminal, Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::fd::AsRawFd,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::Command,
@@ -399,6 +400,15 @@ fn close_ack(
 ) -> io::Result<()> {
     // Permit a disconnected relay to recover, without holding up a daemon
     // shutdown for an entire reconnect timeout. Send the request only once.
+    // A relay may close immediately after its last write. On macOS,
+    // setting SO_RCVTIMEO after that close can fail with EINVAL while a
+    // complete reply is still buffered. Poll the private socket instead.
+    relay.set_nonblocking(true)?;
+    let mut pollfd = libc::pollfd {
+        fd: relay.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
     let shutdown_deadline = Instant::now() + Duration::from_secs(2);
     let mut read = |mut bytes: &mut [u8]| -> io::Result<()> {
         while !bytes.is_empty() {
@@ -411,7 +421,21 @@ fn close_ack(
             if remaining.is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            relay.set_read_timeout(Some(remaining.min(Duration::from_millis(250))))?;
+            let wait_ms = remaining.as_millis().clamp(1, 250) as libc::c_int;
+            // SAFETY: one initialized pollfd for the live, exclusively borrowed relay.
+            match unsafe { libc::poll(&mut pollfd, 1, wait_ms) } {
+                0 => continue,
+                -1 => {
+                    let e = io::Error::last_os_error();
+                    if e.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(e);
+                }
+                // POLLHUP can accompany readable data. Let read distinguish
+                // a final frame from EOF, a partial frame, or an I/O error.
+                _ => {}
+            }
             match relay.read(bytes) {
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
                 Ok(n) => bytes = &mut bytes[n..],
@@ -556,6 +580,26 @@ mod tests {
         assert!(ack(b"T\0\0\0\0\0\0\0\0\xff\xff\xff\xff").is_err());
         let (mut a, _b) = UnixStream::pair().unwrap();
         assert!(close_ack(&mut a, Instant::now() + Duration::from_millis(50), || false).is_err());
+    }
+
+    #[test]
+    fn close_ack_drains_the_last_status_and_reply_after_peer_shutdown() {
+        use std::net::Shutdown;
+        let (mut a, mut b) = UnixStream::pair().unwrap();
+        b.write_all(b"T\0\0\0\0\0\0\0\x01\0\0\0\x02{}").unwrap();
+        b.write_all(b"K\0\0\0\0\0\0\0\0\0\0\0\x07pending").unwrap();
+        b.shutdown(Shutdown::Both).unwrap();
+        drop(b);
+        close_ack(&mut a, Instant::now() + Duration::from_secs(1), || false).unwrap();
+    }
+
+    #[test]
+    fn close_ack_times_out_even_when_a_peer_stops_mid_frame() {
+        let (mut a, mut b) = UnixStream::pair().unwrap();
+        b.write_all(b"K\0\0").unwrap();
+        let err = close_ack(&mut a, Instant::now() + Duration::from_millis(60), || false)
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
     }
 
     #[test]

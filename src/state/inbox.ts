@@ -20,7 +20,8 @@ import { sshTarget, tabPanes, type Activity, type Model, type PaneEvent, type Pa
 import { paneView, visibleView } from "../extensions/pane";
 import { fuzzyFilter } from "./fuzzy";
 import { settings, type Settings, type StatusKind } from "./settings";
-import { windowFocused } from "./ui";
+import { setSidebarVisible, sidebarOpen, sidebarRoom } from "./sidebar";
+import { cancelOverlay, closeOverlay, overlay, windowFocused } from "./ui";
 import { baseName, isShell, paneTitle, sessionTitle, titleProvider } from "../workspace/titles";
 
 export const INBOX_STORAGE_KEY = "nex.inbox.v1";
@@ -1482,4 +1483,47 @@ export function clearDoneInbox(): void {
 
 export function jumpToInboxPane(paneId: number): void {
   defaultInboxStore.jumpTo(paneId);
+}
+
+/** True when Activity / Inbox (`⌘.` / `[👁]`) belongs inside the Left/Right
+ * Sidebar rather than the floating toolbar `ActivityPopover`. */
+export function usesSidebarInbox(): boolean {
+  const s = settings();
+  if (s.toolbarLayout !== "left" && s.toolbarLayout !== "right") return false;
+  if (sidebarOpen() || sidebarRoom()) return true;
+  return s.paneStyle === "compact" || s.toolbarBehavior === "hidden";
+}
+
+/** True when whichever Activity surface applies to the current layout is open. */
+export function activityOpen(): boolean {
+  return usesSidebarInbox() ? inboxOpen() : overlay()?.kind === "activity";
+}
+
+/** Toggles Rex-style Left Sidebar Inbox in sidebar mode, or falls back to
+ * the floating toolbar `ActivityPopover` when tabs live above/below panes. */
+export function toggleActivity(): void {
+  if (usesSidebarInbox()) {
+    if (overlay()?.kind === "activity") cancelOverlay();
+    else if (overlay() != null) closeOverlay();
+    if (!sidebarOpen()) {
+      setSidebarVisible(true);
+      openInbox();
+    } else {
+      toggleInbox();
+    }
+    return;
+  }
+  if (overlay()?.kind === "activity") cancelOverlay();
+  else overlay.set({ kind: "activity" });
+}
+
+/** Opens the layout-appropriate Activity / Inbox surface (never closes it). */
+export function openActivity(): void {
+  if (usesSidebarInbox()) {
+    if (overlay() != null) closeOverlay();
+    if (!sidebarOpen()) setSidebarVisible(true);
+    openInbox();
+    return;
+  }
+  overlay.set({ kind: "activity" });
 }

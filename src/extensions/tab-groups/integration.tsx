@@ -519,7 +519,7 @@ export function GroupFooterControl(props: { hint: (id: string) => string; mode?:
 
   return (
     <View
-      class={`min-w-0 flex-row items-center ${isDock() ? "w-full" : "shrink"}`}
+      class={`min-w-0 flex-row items-center ${isDock() ? `w-full ${settings().toolbarLayout === "right" ? "justify-end" : "justify-start"}` : "shrink"}`}
       testID="tab-group-footer"
       onLayout={isDock() ? (e) => {
         if (e.bounds.size.width > 0) measured.set(e.bounds.size.width);
@@ -680,10 +680,6 @@ export function GroupDock(props: { hint: (id: string) => string }) {
   );
 }
 
-function GroupFooter(props: { hint: (id: string) => string }) {
-  return <GroupFooterControl hint={props.hint} mode="footer" />;
-}
-
 export const tabGroups: BuiltIn = {
   id: owner, title: "Tab Groups", setting: "tabGroupsEnabled",
   description: "Switch between sets of tabs without stopping their programs.",
@@ -691,7 +687,6 @@ export const tabGroups: BuiltIn = {
     startTabGroups();
     cleanup(closeAnchored);
   },
-  sidebarFooter: hint => <If when={running()}><GroupFooter hint={hint} /></If>,
   tabMenu: moveMenu,
   commands: [
     { id: "tabGroups.switch", title: "Switch Tab Group...", group: "Tab", page: true, keywords: "folder workspace 分组 标签组",

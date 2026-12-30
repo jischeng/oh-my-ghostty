@@ -28,8 +28,28 @@ test("cancelling Activity, the switcher, the palette or Find resumes the same dr
     await app.type(qi, "draft");
     await app.press("id:quick-input-pin");
     let draft = "draft";
+    // ActivityPopover is the toolbar-mode fallback when tabs live above the panes;
+    // verify cancelling it resumes the pinned Quick Input draft, then return to sidebar.
+    await press(mac(app) ? "cmd+/" : "ctrl+shift+/");
+    await app.waitFor("id:tab-strip");
+    await press(mac(app) ? "cmd+." : "ctrl+shift+.");
+    await app.waitFor("id:activity-filter");
+    await press("q");
+    expect(app.value("id:activity-filter")).toBe("q");
+    await app.press("id:activity-filter-clear");
+    await press("v");
+    expect(app.value("id:activity-filter")).toBe("v");
+    expect(app.value(qi)).toBe(draft);
+    await press("escape");
+    await app.waitUntil(() => !app.shows("id:activity-filter"));
+    await app.wait(100);
+    await press("a");
+    draft += "a";
+    expect(app.value(qi)).toBe(draft);
+    await press(mac(app) ? "cmd+/" : "ctrl+shift+/");
+    await app.waitFor("id:session-sidebar");
+
     for (const [shortcut, field, letter] of [
-      [mac(app) ? "cmd+." : "ctrl+shift+.", "activity-filter", "a"],
       [mac(app) ? "cmd+k" : "ctrl+shift+k", "switcher-input", "b"],
       [mac(app) ? "cmd+shift+p" : "ctrl+shift+p", "palette-input", "c"],
       [mac(app) ? "cmd+f" : "ctrl+shift+f", "find-input", "d"],
@@ -101,16 +121,24 @@ test("eleven sessions fit the minimum window and Activity follows the filtered r
     expect(app.accessibility("label:" + first)?.selected).toBe(true);
     await press("escape");
     await press(mac(app) ? "cmd+." : "ctrl+shift+.");
-    await app.waitFor("id:activity-filter");
-    await app.waitUntil(() => within("activity-popover") && within("activity-filter"));
+    await app.waitFor("id:inbox-sidebar");
+    await app.waitUntil(() => within("inbox-sidebar"));
     for (let i = 0; i < 7; i++) await press("down");
+    await press("/");
+    await app.waitFor("id:inbox-filter");
     for (const ch of "diff") await press(ch);
-    await app.waitFor("text:Review diff");
-    expect(app.value("id:activity-filter")).toBe("diff");
-    expect(app.texts("id:activity-list").join("")).toContain(source);
-    expect(app.shows("text:Run tests")).toBe(false);
+    await app.waitUntil(() => app.texts("id:inbox-list").join(" ").includes("Review diff"));
+    expect(app.value("id:inbox-filter")).toBe("diff");
+    expect(app.texts("id:inbox-list").join("")).toContain(source);
+    expect(app.texts("id:inbox-list").join(" ").includes("Run tests")).toBe(false);
     await press("enter");
-    await app.waitUntil(() => !app.shows("id:activity-popover"));
+    // Exit filter query -> filter bar -> Inbox back to Sessions list.
+    await press("escape");
+    await app.waitUntil(() => app.value("id:inbox-filter") === "");
+    await press("escape");
+    await app.waitUntil(() => app.count("id:inbox-filter") === 0);
+    await press("escape");
+    await app.waitUntil(() => !app.shows("id:inbox-sidebar"));
     await app.waitUntil(() => app.accessibility("id:sidebar-session-1")?.selected === true);
   } finally { app.dispose(); }
 }, 90000);

@@ -7,16 +7,20 @@ import { TitleBar } from "nsh/base";
 import { Menu, titleBar } from "nsh/desktop";
 import * as A from "../nex/actions";
 import { bottomPanels, enabled, panePanels, sidebarFooters, tabMenuItems } from "../extensions/builtins";
+import { extensionById } from "../extensions/registry";
+import { GroupDock } from "../extensions/tab-groups/integration";
 import { ExtensionButtons } from "../inspector/Inspector";
-import { canMoveToSession, currentSessionId, currentTab, sessions } from "../nex/client";
+import { canMoveToSession, currentSessionId, currentTab, model, sessions } from "../nex/client";
 import { tabPanes, type SessionInfo, type TabInfo } from "../nex/types";
 import { appearance } from "../state/appearance";
 import { requestCloseSession, requestCloseTab } from "../state/closing";
 import { bindingsOf, commandsById, openSettings } from "../state/commands";
+import { closeInbox, inboxAttentionCount, inboxOpen, toggleActivity } from "../state/inbox";
 import { tabGroupOrdinal, tabJumpDigit, tabJumpHintsVisible, tabJumpLabel } from "../state/keymap";
 import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, lifted, liftedTab, measureTabsBar, registerTabsBar, sessionShiftStyle, tabGrab, tabShiftStyle, type TabPlace } from "../state/tabDrag";
 import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
+import { managedSSHHosts } from "../state/sshHosts";
 import {
   barHeight,
   panesSliding,
@@ -38,9 +42,11 @@ import {
   sidebarWidth,
   toggleSidebar,
 } from "../state/sidebar";
-import { openPalette, overlay, ownWindowControls, toggleActivity, windowMaximized } from "../state/ui";
+import { openPalette, overlay, ownWindowControls, sidebarFocused, windowMaximized } from "../state/ui";
 import { color, colorTransition, Count, glassOn, Icon, IconButton, InspectorGrip, sidebarBevel, tooltip, translucent, WindowControls, shortcutLabel, StatusDot, TabIcon, tabIconTooltip } from "../ui";
 import { SidebarDrawer } from "../ui/sidebar-drawer";
+import { InboxSidebar } from "./InboxSidebar";
+import { HOST_HEADER_HEIGHT, HOST_SECTION_GAP, partitionSidebarHosts, SidebarHostList } from "./SidebarHosts";
 import { sessionTitle, tabActivity, tabTitle, tabTitleParts, tabPaneSummary, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 import { moveToSessionItem, registerActivityTrigger, selectedGlassSurface, subtleHoverFill } from "./tabMove";
@@ -255,6 +261,58 @@ export function nearestPlace(all: Pick<SessionInfo, "id" | "tabs">[], tab: numbe
   return best;
 }
 
+/** The gap nearest a tab dragged with its top at `y`, accounting for multi-host
+ * headers when `<SidebarHostList>` is partitioned across local & remote hosts. */
+function nearestSidebarPlace(tab: number, y: number, across: boolean): { place: TabPlace; landY: number } | null {
+  const all = sessions();
+  const partition = partitionSidebarHosts(all, model().panes, managedSSHHosts(), settings().remoteHosts);
+  if (!partition.multiHost) return nearestPlace(all, tab, y, across);
+
+  const fullById = new Map(all.map((s) => [s.id, s]));
+  let best: { place: TabPlace; landY: number } | null = null;
+  let distance = Infinity;
+  let top = LIST_PADDING + HOST_HEADER_HEIGHT + 2;
+
+  const scanGroup = (groupSessions: readonly SessionInfo[]) => {
+    for (const s of groupSessions) {
+      const full = fullById.get(s.id) ?? s;
+      const fullOthers = full.tabs.filter((t) => t.id !== tab);
+      const others = s.tabs.filter((t) => t.id !== tab);
+      const open = across || fullOthers.length < full.tabs.length;
+      const height = NAME_HEIGHT + others.length * ROW_STEP + SESSION_GAP;
+      for (let index = 0; open && index <= others.length; index++) {
+        const at = top + NAME_HEIGHT + index * ROW_STEP;
+        if (Math.abs(at - y) < distance) {
+          distance = Math.abs(at - y);
+          // Map the slot within this host's slice back to the real session tab index.
+          let targetIndex = fullOthers.length;
+          if (index === 0 && others.length > 0) {
+            const pos = fullOthers.findIndex((t) => t.id === others[0]!.id);
+            if (pos >= 0) targetIndex = pos;
+          } else if (index > 0) {
+            const pos = fullOthers.findIndex((t) => t.id === others[index - 1]!.id);
+            if (pos >= 0) targetIndex = pos + 1;
+          }
+          best = { place: { session: s.id, index: targetIndex }, landY: at };
+        }
+      }
+      top += height;
+    }
+  };
+
+  scanGroup(partition.localSessions);
+  for (const sec of partition.remoteSections) {
+    top += HOST_SECTION_GAP + HOST_HEADER_HEIGHT;
+    if (sec.sessions.length > 0) {
+      top += 2;
+      scanGroup(sec.sessions);
+    } else {
+      top += 26;
+    }
+  }
+  return best;
+}
+
 function SessionGroup(props: { session: SessionInfo; index: number }) {
   const current = computed(() => currentSessionId() === props.session.id);
   const hovered = signal(false);
@@ -332,18 +390,37 @@ export function SessionSidebar() {
   // Hidden, it stays in the layout (Compact) at no width.
   const shown = () => sidebarRoom();
   let listEl: any;
-  cleanup(registerTabTarget("sidebar-bar", null, () => listEl));
+  cleanup(registerTabTarget("sidebar-bar", null, () => (inboxOpen() ? undefined : listEl)));
   let tabsEl: any;
-  cleanup(registerTabsBar(() => tabsEl));
+  cleanup(registerTabsBar(() => (inboxOpen() ? undefined : tabsEl)));
   let activityBtnEl: ViewRef | undefined;
   cleanup(registerActivityTrigger(() => (shown() && showActivity() ? activityBtnEl : undefined)));
+  cleanup(() => sidebarFocused.set(false));
   const listHeight = signal(0);
   // Replaced by the tab bar during a drag, it hears no leave.
   cleanup(dragTabLeave);
   const extCount = () => [...panePanels, ...bottomPanels].filter(enabled).length;
   const hasExtensionButtons = () => extCount() > 0;
+  const tabGroupsEnabled = () => {
+    const ext = extensionById("tab-groups");
+    return !!ext && enabled(ext);
+  };
+  const newTab = () => {
+    if (inboxOpen()) closeInbox();
+    void A.newTab();
+  };
+  const newSession = () => {
+    if (inboxOpen()) closeInbox();
+    void A.newSession();
+  };
   const shellMenu = () =>
-    void Menu.popup(shellChoices().map((c) => ({ label: c.name, onSelect: () => newTabWithShell(c.id) })));
+    void Menu.popup(shellChoices().map((c) => ({
+      label: c.name,
+      onSelect: () => {
+        if (inboxOpen()) closeInbox();
+        newTabWithShell(c.id);
+      },
+    })));
   // Pure Rex top bar thresholds: hide secondary buttons (Activity first, then
   // Command Palette) when narrowed so `+` never clips against the sidebar edge.
   const showPalette = () => sidebarTitleRoom() >= 118;
@@ -386,16 +463,23 @@ export function SessionSidebar() {
           <View class="flex-1" />
           <View class="flex-row items-center gap-0.5 shrink-0">
           {showActivity() ? (
-            <View ref={(r) => { activityBtnEl = r; }}>
+            <View ref={(r) => { activityBtnEl = r; }} class="relative">
               <IconButton
                 variant="toolbar"
                 testID="toolbar-activity"
                 hintSide="bottom" hintAlign={right() ? "end" : "start"}
                 icon="eye"
-                label={hint("view.toggleActivity", "Show Activity")}
-                pressed={overlay()?.kind === "activity"}
+                label={hint("view.toggleActivity", inboxOpen() ? "Show Sessions" : "Show Inbox")}
+                pressed={inboxOpen()}
                 onPress={toggleActivity}
               />
+              {!inboxOpen() && inboxAttentionCount() > 0 ? (
+                <View
+                  testID="toolbar-activity-dot"
+                  class="absolute top-[5px] right-[5px] w-[5px] h-[5px] rounded-full bg-status-blocked"
+                  style={{ pointerEvents: "none" }}
+                />
+              ) : null}
             </View>
           ) : null}
           {showPalette() ? (
@@ -410,7 +494,7 @@ export function SessionSidebar() {
             />
           ) : null}
           <View class="flex-row items-center" onContextMenu={shellChoices().length > 0 ? shellMenu : undefined}>
-            <IconButton variant="toolbar" hintSide="bottom" hintAlign={right() ? "end" : "start"} testID="toolbar-new-tab" icon="plus" label={hint("tab.new")} onPress={() => void A.newTab()} />
+            <IconButton variant="toolbar" hintSide="bottom" hintAlign={right() ? "end" : "start"} testID="toolbar-new-tab" icon="plus" label={hint("tab.new")} onPress={newTab} />
             {shellChoices().length > 1 ? (
               <IconButton variant="menu" testID="toolbar-new-tab-shell" icon="chevronDown" label="New Tab with Shell" onPress={shellMenu} />
             ) : null}
@@ -418,39 +502,49 @@ export function SessionSidebar() {
           </View>
         </View>
       </TitleBar>
-      {/* The list's free space: a pane dragged here becomes a tab. */}
-      <Scroll
-        testID="sidebar-list"
-        ref={(r: any) => (listEl = r)}
-        class="flex-1 mx-1 rounded-[12px] border border-transparent"
-        onLayout={(e) => listHeight.set(Math.max(0, e.bounds.size.height - 2))}
-        // A tab held near its edge scrolls it.
-        onScroll={() => lifted() && measureTabsBar()}
-        style={tabDropKey() === "sidebar-bar" ? { ...colorTransition(), borderColor: color("ring"), backgroundColor: translucent(color("ring"), 0.1) } : colorTransition()}
+      <If
+        when={inboxOpen()}
+        else={
+          <>
+            {/* The list's free space: a pane dragged here becomes a tab. */}
+            <Scroll
+              testID="sidebar-list"
+              ref={(r: any) => (listEl = r)}
+              class="flex-1 mx-1 rounded-[12px] border border-transparent"
+              onLayout={(e) => listHeight.set(Math.max(0, e.bounds.size.height - 2))}
+              // A tab held near its edge scrolls it.
+              onScroll={() => lifted() && measureTabsBar()}
+              style={tabDropKey() === "sidebar-bar" ? { ...colorTransition(), borderColor: color("ring"), backgroundColor: translucent(color("ring"), 0.1) } : colorTransition()}
+            >
+              <View
+                ref={(r: any) => (tabsEl = r)}
+                class="px-[3px] pt-1 pb-2"
+                // Under the last tab too: there a tab goes to the end.
+                style={{ minHeight: listHeight() }}
+                canDrop={isDraggedTab}
+                onDragOver={(e) => isDraggedTab(e.value) && dragTabOver(e.value.tab, nearestSidebarPlace(e.value.tab, e.y - tabGrab().y, canMoveToSession())?.place ?? null, e)}
+                onDragEnter={measureTabsBar}
+                onDragLeave={dragTabLeave}
+                onDrop={(e) => {
+                  if (!isDraggedTab(e.value)) return;
+                  const to = nearestSidebarPlace(e.value.tab, e.y - tabGrab().y, canMoveToSession());
+                  if (to) dropTab(e.value.tab, to.place, { x: LIST_PADDING, y: to.landY });
+                  // The tab closed as it was let go: a drop is told no leave.
+                  else dragTabLeave();
+                }}
+              >
+                <SidebarHostList sessions={sessions()} sessionComponent={SessionGroup} />
+              </View>
+            </Scroll>
+            <If when={tabGroupsEnabled()}>
+              <GroupDock hint={hint} />
+            </If>
+          </>
+        }
       >
-        <View
-          ref={(r: any) => (tabsEl = r)}
-          class="px-[3px] pt-1 pb-2"
-          // Under the last tab too: there a tab goes to the end.
-          style={{ minHeight: listHeight() }}
-          canDrop={isDraggedTab}
-          onDragOver={(e) => isDraggedTab(e.value) && dragTabOver(e.value.tab, nearestPlace(sessions(), e.value.tab, e.y - tabGrab().y, canMoveToSession())?.place ?? null, e)}
-          onDragEnter={measureTabsBar}
-          onDragLeave={dragTabLeave}
-          onDrop={(e) => {
-            if (!isDraggedTab(e.value)) return;
-            const to = nearestPlace(sessions(), e.value.tab, e.y - tabGrab().y, canMoveToSession());
-            if (to) dropTab(e.value.tab, to.place, { x: LIST_PADDING, y: to.landY });
-            // The tab closed as it was let go: a drop is told no leave.
-            else dragTabLeave();
-          }}
-        >
-          <Each of={sessions()} key={(s) => s.id}>
-            {(s, i) => <SessionGroup session={s()} index={i()} />}
-          </Each>
-        </View>
-      </Scroll>
-      <View class="h-10 flex-row items-center px-1.5 gap-0.5">
+        <InboxSidebar autoFocus onFocusChange={sidebarFocused.set} />
+      </If>
+      <View testID="sidebar-footer" class="h-10 flex-row items-center px-1.5 gap-0.5">
         <View class="flex-row items-center shrink-0">
           <ExtensionButtons hint={hint} right={right()} />
           {hasExtensionButtons() ? <View class="w-px h-3.5 bg-separator mx-0.5" /> : null}
@@ -458,15 +552,17 @@ export function SessionSidebar() {
         </View>
         <View class="flex-1 min-w-0" />
         <View class="min-w-0 shrink flex-row items-center gap-0.5">
-          <SidebarHeaderRoom.Provider value={footerRoom}>
-            <View class="min-w-0 shrink flex-row items-center">
-              {sidebarFooters.map(ext => (
-                <If when={enabled(ext)}>{ext.sidebarFooter!(hint)}</If>
-              ))}
-            </View>
-          </SidebarHeaderRoom.Provider>
+          {sidebarFooters.length > 0 ? (
+            <SidebarHeaderRoom.Provider value={footerRoom}>
+              <View class="min-w-0 shrink flex-row items-center">
+                {sidebarFooters.map(ext => (
+                  <If when={enabled(ext)}>{ext.sidebarFooter!(hint)}</If>
+                ))}
+              </View>
+            </SidebarHeaderRoom.Provider>
+          ) : null}
           <View class="shrink-0">
-            <IconButton variant="sidebar" size={16} icon="stackPlus" hintAlign={right() ? "end" : "start"} testID="sidebar-new-session" label={hint("session.new")} onPress={() => void A.newSession()} />
+            <IconButton variant="sidebar" size={16} icon="stackPlus" hintAlign={right() ? "end" : "start"} testID="sidebar-new-session" label={hint("session.new")} onPress={newSession} />
           </View>
         </View>
       </View>

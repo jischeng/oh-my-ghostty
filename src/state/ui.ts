@@ -85,11 +85,6 @@ export function cancelOverlay() {
   resume?.();
 }
 
-export function toggleActivity() {
-  if (overlay()?.kind === "activity") cancelOverlay();
-  else overlay.set({ kind: "activity" });
-}
-
 /** Find: open in a pane, with its query and results. */
 export interface FindState {
   pane: number;
@@ -115,6 +110,9 @@ export const editorOpen = signal(false);
 // A search field or keyboard-navigable tree can own focus even while the
 // terminal stays visible. Defer automatic PTY focus until it is released.
 export const inspectorFocused = signal(false);
+// Left/Right sidebar Inbox view can own keyboard focus (arrows, /, Esc)
+// without stealing keys while the user types in a terminal.
+export const sidebarFocused = signal(false);
 
 /** How many dialogs are open: the terminals fade behind them, so a
  * translucent dialog stays legible over busy output. */
@@ -133,7 +131,7 @@ export const confirmClose = signal<{
  * when none has. */
 // Native dialogs restore the interrupted control themselves. Dismissing a
 // dialog must not schedule a second focus change into the underlying PTY.
-export const paneInputCovered = computed(() => inPaneView() || bottomPanelFocused() || inspectorFocused() || editorOpen() ||
+export const paneInputCovered = computed(() => inPaneView() || bottomPanelFocused() || inspectorFocused() || sidebarFocused() || editorOpen() ||
   overlay() != null || find() != null || (!settings().onboarded && !onboardingLeaving()));
 export const panesCovered = computed(() => dialogsOpen() > 0 || confirmClose() != null || paneInputCovered());
 
@@ -198,7 +196,7 @@ export const terminalFocused = signal<number | null>(null);
  * select all) belong to the focused text field, in Settings or the palette. */
 export const terminalHasKeyboard = computed(() => {
   const front = focusedWindow();
-  return dialogsOpen() === 0 && !inPaneView() && !bottomPanelFocused() && !inspectorFocused() && !editorOpen() && terminalFocused() != null && (front == null || front.id === mainWindow()?.id);
+  return dialogsOpen() === 0 && !inPaneView() && !bottomPanelFocused() && !inspectorFocused() && !sidebarFocused() && !editorOpen() && terminalFocused() != null && (front == null || front.id === mainWindow()?.id);
 });
 
 /** Whether the main window is maximized (its Maximize button restores). */

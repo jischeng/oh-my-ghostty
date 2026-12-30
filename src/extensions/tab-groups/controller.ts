@@ -2,6 +2,7 @@ import { batch, cleanup, computed, effect, signal, Storage, untracked } from "ns
 import { selectTab } from "../../nex/actions";
 import { currentSessionId, currentTab, model, modelReceived, serverSessions, sessionOfTab, status, tabView } from "../../nex/client";
 import type { SessionInfo } from "../../nex/types";
+import { closeInbox, inboxOpen } from "../../state/inbox";
 import { showToast } from "../../state/toasts";
 import { closeOverlay, find, overlay } from "../../state/ui";
 import { initialGroups, project, readGroups, reconcile, remoteTabs, removeGroup, selectGroup, validName, type Groups } from "./model";
@@ -68,6 +69,7 @@ function show(next: Groups) {
 export function switchTo(id: number) {
   if (!running()) return;
   closeOverlay();
+  if (inboxOpen()) closeInbox();
   if (id === state().active) return;
   find.set(null);
   show(selectGroup(state(), id));
@@ -90,6 +92,7 @@ export function create(name: string, tab?: number) {
   const next = { ...s, groups: [...s.groups, { id, name: name.trim() }] };
   if (tab != null) moveTo(tab, id, next);
   else {
+    if (inboxOpen()) closeInbox();
     find.set(null);
     show(selectGroup(next, id));
   }
@@ -103,6 +106,7 @@ export function rename(id: number, name: string) {
 
 export function remove(id: number) {
   if (!running() || !id || state().active !== id) return;
+  if (inboxOpen()) closeInbox();
   const tab = currentTab()?.id;
   const next = removeGroup(state(), id);
   show(tab != null ? remember(next, tab) : next);

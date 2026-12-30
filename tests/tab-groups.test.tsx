@@ -99,16 +99,22 @@ test("the sidebar switches sets with live splits, local tab order, safe removal 
     await app.waitFor(terminal, { timeout: 25000 });
     await app.waitFor(picker);
     const edge = app.layout("id:pane-area")!.x;
-    // Tab group switcher lives in the sidebar footer right beside New Session (`[⊞+]`),
-    // keeping Row 1 pure Rex (`[◫] ... [+]`).
+    // Tab group switcher mounts in `<GroupDock>` cleanly above the balanced Rex footer,
+    // aligned strictly on the 12px left/right rail so the footer keeps `[✨ ⌨ | ⚙] ... [⊞+]`.
+    await app.waitFor("id:tab-group-dock");
+    const dockBox = app.layout("id:tab-group-dock")!;
+    const footerBox = app.layout("id:sidebar-footer")!;
     const settingsBox = app.layout("id:sidebar-settings")!;
     const pickerBox = app.layout(picker)!;
     const newSessionBox = app.layout("id:sidebar-new-session")!;
     const hideBox = app.layout("id:hide-sidebar")!;
-    expect(Math.abs((pickerBox.y + pickerBox.height / 2) - (newSessionBox.y + newSessionBox.height / 2))).toBeLessThanOrEqual(2);
     expect(pickerBox.y).toBeGreaterThan(hideBox.y + hideBox.height);
-    expect(pickerBox.x).toBeGreaterThanOrEqual(settingsBox.x + settingsBox.width - 1);
-    expect(pickerBox.x + pickerBox.width).toBeLessThanOrEqual(newSessionBox.x + 1);
+    expect(dockBox.y + dockBox.height).toBeLessThanOrEqual(footerBox.y + 1);
+    expect(pickerBox.y + pickerBox.height).toBeLessThanOrEqual(settingsBox.y + 1);
+    expect(pickerBox.x).toBeGreaterThanOrEqual(11);
+    expect(pickerBox.x + pickerBox.width).toBeLessThanOrEqual(180 - 11);
+    expect(settingsBox.x + settingsBox.width).toBeLessThan(newSessionBox.x);
+    expect(newSessionBox.x + newSessionBox.width).toBeLessThanOrEqual(180);
     expect(app.count("id:tab-group-last")).toBe(0);
     await nameTab(app, "Build");
     await app.keyboard.press("cmd+t");

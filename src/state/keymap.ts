@@ -3,9 +3,14 @@
 
 import { computed, effect, lifecycle, platform, signal, type KeyEvent, type Modifiers } from "nsh";
 import * as A from "../nex/actions";
-import { currentSessionId, sessions } from "../nex/client";
-import type { SessionInfo, TabInfo } from "../nex/types";
+import { currentSessionId, model, sessions } from "../nex/client";
+import type { PaneInfo, SessionInfo, TabInfo } from "../nex/types";
+import type { RemoteHost } from "./remoteHosts";
+import { settings } from "./settings";
+import { sidebarOpen } from "./sidebar";
+import { managedSSHHosts, type ManagedSSHHost } from "./sshHosts";
 import { confirmClose, dialogsOpen, overlay, recordingShortcut, windowFocused } from "./ui";
+import { partitionSidebarHosts } from "../workspace/SidebarHosts";
 
 export interface GroupTabEntry {
   readonly session: SessionInfo;
@@ -14,10 +19,36 @@ export interface GroupTabEntry {
   readonly index: number;
 }
 
-/** All visible tabs in the active Tab Group in display order across sessions. */
-export const visibleGroupTabs = computed<GroupTabEntry[]>(() => {
+/** Pure ordering matching `<SidebarHostList>` visual order when multi-host
+ * sections are shown (`This Mac` local sessions first, then each remote host). */
+export function orderGroupTabsForSidebar(
+  allSessions: readonly SessionInfo[],
+  allPanes: readonly PaneInfo[],
+  managedHosts: readonly ManagedSSHHost[],
+  httpHosts: readonly RemoteHost[] = [],
+): GroupTabEntry[] {
+  const partition = partitionSidebarHosts(allSessions, allPanes, managedHosts, httpHosts);
+  const orderedSessions = partition.multiHost
+    ? [...partition.localSessions, ...partition.remoteSections.flatMap((sec) => sec.sessions)]
+    : allSessions;
   const entries: GroupTabEntry[] = [];
-  for (const session of sessions()) {
+  for (const session of orderedSessions) {
+    for (const tab of session.tabs) {
+      entries.push({ session, tab, index: entries.length });
+    }
+  }
+  return entries;
+}
+
+/** All visible tabs in the active Tab Group in display order across sessions.
+ * Follows `<SidebarHostList>` visual host order while the sidebar is open. */
+export const visibleGroupTabs = computed<GroupTabEntry[]>(() => {
+  const all = sessions();
+  if (sidebarOpen()) {
+    return orderGroupTabsForSidebar(all, model().panes, managedSSHHosts(), settings().remoteHosts);
+  }
+  const entries: GroupTabEntry[] = [];
+  for (const session of all) {
     for (const tab of session.tabs) {
       entries.push({ session, tab, index: entries.length });
     }

@@ -9,7 +9,8 @@ import { Menu, type MenuItem } from "nsh/desktop";
 import { builtinCommands, visiblePanel } from "../extensions/builtins";
 import { currentTab } from "../nex/client";
 import { commands, commandsById, editsField, keyId, keysOf, runCommand } from "./commands";
-import { mainWindow, overlay, recordingShortcut } from "./ui";
+import { activityOpen, usesSidebarInbox } from "./inbox";
+import { mainWindow, recordingShortcut } from "./ui";
 import { setSetting, settings, type ColorScheme, type InterfaceStyle } from "./settings";
 import { sidebarOpen } from "../workspace/Sidebar";
 
@@ -138,7 +139,11 @@ export function appMenuItems(): Item[] {
 
         cmd("view.toggleSidebar", { label: sidebarOpen() ? "Hide Sidebar" : "Show Sidebar" }),
         cmd("view.toggleToolbarLayout", { label: sidebarOpen() ? "Move Tabs Above Panes" : "Move Tabs to Sidebar" }),
-        cmd("view.toggleActivity", { label: overlay()?.kind === "activity" ? "Hide Activity" : "Show Activity" }),
+        cmd("view.toggleActivity", {
+          label: usesSidebarInbox()
+            ? (activityOpen() ? "Hide Inbox" : "Show Inbox")
+            : (activityOpen() ? "Hide Activity" : "Show Activity"),
+        }),
         sep,
         cmd("view.fontBigger"),
         cmd("view.fontSmaller"),

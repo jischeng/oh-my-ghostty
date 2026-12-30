@@ -12,7 +12,8 @@ import { focusedWindow, Window } from "nsh/desktop";
 import * as A from "../nex/actions";
 import { canMoveToSession, currentSession, currentSessionId, currentTab, focusedPaneId, focusedPaneTarget, paneInfo, sessions, tabOfPane } from "../nex/client";
 import { layoutPanes } from "../nex/types";
-import { bottomPanelFocused, closeOverlay, diagnosticsOpen, editorOpen, find, hoveredPane, mainWindow, openPalette, overlay, openSettings, terminalHasKeyboard, terminalRef, toggleActivity } from "./ui";
+import { closeInbox, inboxOpen, openActivity, toggleActivity } from "./inbox";
+import { bottomPanelFocused, closeOverlay, diagnosticsOpen, editorOpen, find, hoveredPane, mainWindow, openPalette, overlay, openSettings, terminalHasKeyboard, terminalRef } from "./ui";
 import { DEFAULT_FONT_SIZE, setSetting, settings, type SuperKey } from "./settings";
 import { showToast } from "./toasts";
 import { appVersion, canInstallUpdate, checkForUpdates, installUpdate } from "./updates";
@@ -141,7 +142,7 @@ const coreCommandsBeforeExtensions: Command[] = [
   { id: "app.changeShortcut", title: "Change Shortcut...", group: "App", palette: true, run: () => openSettings("shortcuts") },
   { id: "app.reloadPlugins", title: "Reload Plugins", group: "App", palette: true, keywords: "rex lua init.lua", run: () => reloadPlugins() },
   // Session
-  { id: "session.new", title: "New Session", group: "Session", mac: ["cmd+shift+n"], other: ["ctrl+shift+n"], palette: true, run: () => A.newSession() },
+  { id: "session.new", title: "New Session", group: "Session", mac: ["cmd+shift+n"], other: ["ctrl+shift+n"], palette: true, run: () => { if (inboxOpen()) closeInbox(); return A.newSession(); } },
   { id: "session.change", title: "Change Session...", group: "Session", mac: ["cmd+k"], other: ["ctrl+shift+k"], palette: true, page: true, keywords: "switch", run: () => overlay.set({ kind: "switcher" }) },
   { id: "session.next", title: "Next Session", group: "Session", other: ["ctrl+alt+pagedown"], palette: true, enabled: () => sessions().length > 1, run: () => currentSessionId.set(A.adjacentSession(1)) },
   { id: "session.previous", title: "Previous Session", group: "Session", other: ["ctrl+alt+pageup"], palette: true, enabled: () => sessions().length > 1, run: () => currentSessionId.set(A.adjacentSession(-1)) },
@@ -151,7 +152,7 @@ const coreCommandsBeforeExtensions: Command[] = [
   { id: "tab.omgSSH", title: "Connect via OMG SSH...", group: "Tab", palette: true, page: true,
     keywords: "omgd remote host", enabled: () => (platform.os === "macos" || platform.os === "linux") && !!currentSession(),
     run: () => openPalette({ kind: "omgSSH", session: currentSession()!.id }) },
-  { id: "tab.new", title: "New Tab", group: "Tab", mac: ["cmd+t"], other: ["ctrl+shift+t"], palette: true, run: () => A.newTab() },
+  { id: "tab.new", title: "New Tab", group: "Tab", mac: ["cmd+t"], other: ["ctrl+shift+t"], palette: true, run: () => { if (inboxOpen()) closeInbox(); return A.newTab(); } },
   { id: "tab.close", title: "Close Tab", group: "Tab", mac: ["cmd+alt+w"], other: ["ctrl+alt+shift+w"], palette: true, enabled: () => !!currentTab(), run: () => requestCloseTab(currentTab()!.id) },
   { id: "tab.newWithShell", title: "New Tab with Shell...", group: "Tab", palette: true, page: true, keywords: "powershell pwsh nushell nu cmd wsl linux profile", enabled: () => shellChoices().length > 0, run: () => openPalette({ kind: "newTabShell" }) },
   { id: "tab.closeOthers", title: "Close Other Tabs", group: "Tab", palette: true, enabled: () => (currentSession()?.tabs.length ?? 0) > 1, run: () => closeOtherTabs() },
@@ -222,7 +223,7 @@ const coreCommandsBeforeExtensions: Command[] = [
   { id: "pane.toTab", title: "Move Pane to Tab...", group: "Pane", palette: true, page: true, enabled: () => hasPane() && (currentSession()?.tabs.length ?? 0) > 1, run: () => openPalette({ kind: "moveToTab", pane: pane()! }) },
   { id: "pane.goToDirectory", title: "Go to Directory...", group: "Pane", mac: ["cmd+shift+g"], other: ["ctrl+shift+g"], palette: true, page: true, enabled: hasTerminal, run: () => openPalette({ kind: "goToDirectory", pane: pane()!, insert: false }) },
   { id: "pane.insertPath", title: "Insert Path...", group: "Pane", mac: ["ctrl+cmd+i"], other: ["ctrl+shift+i"], palette: true, page: true, enabled: hasTerminal, run: () => openPalette({ kind: "goToDirectory", pane: pane()!, insert: true }) },
-  { id: "pane.viewActivity", title: "View Activity...", group: "Pane", palette: true, run: () => overlay.set({ kind: "activity" }) },
+  { id: "pane.viewActivity", title: "View Activity...", group: "Pane", palette: true, run: openActivity },
   { id: "pane.copyId", title: "Copy Pane ID", group: "Pane", palette: true, enabled: hasPane, run: () => Clipboard.writeText(String(pane())) },
   { id: "pane.rename", title: "Rename Pane", group: "Pane", palette: true, page: true, enabled: hasPane, run: () => openPalette({ kind: "renamePane", pane: pane()! }) },
   { id: "pane.copy", title: "Copy from Pane", group: "Edit", mac: ["cmd+c"], other: ["ctrl+shift+c"], palette: true, enabled: hasTerminal, editRole: "copy", run: () => copySelection() },

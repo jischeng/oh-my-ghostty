@@ -18,6 +18,8 @@ import { clearJumpModifiers, handleJumpKeyDown, handleJumpKeyUp, handleJumpMouse
 import { cancelPromptIfLeft, runPluginAction, startPlugins } from "./src/state/plugins";
 import { bottomPanelFocused, recordingShortcut, terminalHasKeyboard } from "./src/state/ui";
 import { startNotifications } from "./src/state/notify";
+import { startInbox } from "./src/state/inbox";
+import { loadManagedSSHHosts } from "./src/state/sshHosts";
 import { startUpdates } from "./src/state/updates";
 import { startAgentIntegration } from "./src/state/agents";
 import { startDiskAccessCheck } from "./src/state/diskAccess";
@@ -355,12 +357,14 @@ function App() {
   const settingsLoaded = loadSettings();
   markDrawerSettingsReady(settingsLoaded);
   startBuiltins(settingsLoaded);
+  void loadManagedSSHHosts();
   void loadCustomThemes();
   followOmarchyTheme();
   applyAppearance();
   effect(() => setFpsEnabled(settings().showFps));
   bindShortcuts();
   startJumpModifierTracking();
+  startInbox();
   startNotifications(showPane);
   startRex();
   startPlugins();

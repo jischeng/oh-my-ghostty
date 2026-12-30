@@ -92,3 +92,51 @@ test("active Tab Group jump numbering and modifier hold detection follow Rex con
   expect(isJumpModifierHeld({ ...mods, platform: true }, "linux")).toBe(false);
   expect(tabJumpLabel(3, "linux")).toBe("^3");
 });
+
+test("orderGroupTabsForSidebar matches SidebarHostList visual order across This Mac and remote hosts", async () => {
+  const { orderGroupTabsForSidebar, tabJumpDigitForList } = await import("../src/state/keymap");
+  const makePane = (id: number, host?: string) => ({
+    id,
+    name: null,
+    title: "zsh",
+    cwd: "/work",
+    program: "zsh",
+    pid: id,
+    cols: 80,
+    rows: 24,
+    exited: null,
+    activity: "Idle" as const,
+    activity_message: null,
+    progress: null,
+    bell: false,
+    owner: null,
+    last_output_ms: 0,
+    at_prompt: true,
+    context: host
+      ? { location: { Ssh: { host, session: `s-${id}` } }, state: "Ready" as const, generation: `g-${id}` }
+      : { location: "Local" as const, state: "Ready" as const, generation: `g-${id}` },
+  });
+  const makeTab = (id: number, pane: number) => ({
+    id,
+    name: null,
+    layout: { Pane: pane },
+    focused: pane,
+    zoomed: null,
+    muted: false,
+    floats: [],
+  });
+  const panes = [makePane(1), makePane(2, "cloud"), makePane(3), makePane(4, "cloud")];
+  const allSessions = [
+    { id: 1, name: "main", tabs: [makeTab(10, 1), makeTab(11, 2), makeTab(12, 3)], active_tab: 10, created_at: 1, last_active_at: 1, hidden: [] },
+    { id: 2, name: "remote", tabs: [makeTab(20, 4)], active_tab: 20, created_at: 2, last_active_at: 2, hidden: [] },
+  ];
+  const managed = [{
+    host: "cloud", label: "cloud", icon: "cloud" as const, status: "ready" as const,
+    omgdRevision: null, lastError: null, addedAt: 1, lastCheckedAt: null,
+  }];
+
+  const ordered = orderGroupTabsForSidebar(allSessions, panes, managed);
+  // Visual order: This Mac tabs (10, 12), then cloud tabs (11, 20).
+  expect(ordered.map((e) => e.tab.id)).toEqual([10, 12, 11, 20]);
+  expect(ordered.map((e) => tabJumpDigitForList(ordered, e.tab.id))).toEqual([1, 2, 3, 4]);
+});

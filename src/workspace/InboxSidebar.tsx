@@ -267,6 +267,8 @@ export function InboxSidebar(props: InboxSidebarProps) {
   let rootRef: ViewRef | undefined;
   let filterInputRef: InputRef | undefined;
   let heldOrder: InboxOrderGroup[] = [];
+  let restoringFocus = false;
+  let restoreTimer: ReturnType<typeof setTimeout> | null = null;
 
   const setFocused = (next: boolean) => {
     if (untracked(panelFocused) === next) return;
@@ -275,6 +277,7 @@ export function InboxSidebar(props: InboxSidebarProps) {
   };
 
   cleanup(() => {
+    if (restoreTimer) clearTimeout(restoreTimer);
     if (untracked(panelFocused)) props.onFocusChange?.(false);
   });
 
@@ -398,10 +401,27 @@ export function InboxSidebar(props: InboxSidebarProps) {
   };
 
   const closeInlineFilter = () => {
+    // Keep panel focus steady across the filter input unmount so the async
+    // `onFocusOut` from the departing `<Input>` does not cause `Panes.tsx` to
+    // steal focus into the background terminal before `rootRef.focus()` lands.
+    restoringFocus = true;
+    if (restoreTimer) clearTimeout(restoreTimer);
     store.setFilter("");
     filterOpen.set(false);
     filterFocused.set(false);
-    setTimeout(() => rootRef?.focus(), 0);
+    setFocused(true);
+    rootRef?.focus();
+    restoreTimer = setTimeout(() => {
+      restoreTimer = null;
+      restoringFocus = false;
+    }, 100);
+  };
+
+  const activateFilteredOrSelected = () => {
+    const rows = untracked(flatItems);
+    const cur = untracked(cursor);
+    const target = rows.find((r) => r.paneId === cur) ?? rows[0];
+    if (target) activatePane(target.paneId);
   };
 
   // Focus-scoped keyboard navigation: zero bindings active when focus is in a terminal.
@@ -440,12 +460,7 @@ export function InboxSidebar(props: InboxSidebarProps) {
         moveCursor(-1);
         rootRef?.focus();
       }, { when: "always", overFocused: true, repeat: true });
-      bind("enter", () => {
-        const rows = untracked(flatItems);
-        const cur = untracked(cursor);
-        const target = rows.find((r) => r.paneId === cur) ?? rows[0];
-        if (target) activatePane(target.paneId);
-      }, { when: "always", overFocused: true });
+      bind("enter", activateFilteredOrSelected, { when: "always", overFocused: true });
     } else {
       bind("down", () => moveCursor(1), { when: "always", overFocused: true, repeat: true });
       bind("up", () => moveCursor(-1), { when: "always", overFocused: true, repeat: true });
@@ -488,10 +503,20 @@ export function InboxSidebar(props: InboxSidebarProps) {
       focusable
       accessibilityLabel="Inbox"
       class="flex-1 min-h-0 min-w-0"
-      onFocusIn={() => setFocused(true)}
+      onFocusIn={() => {
+        if (restoringFocus) {
+          restoringFocus = false;
+          if (restoreTimer) {
+            clearTimeout(restoreTimer);
+            restoreTimer = null;
+          }
+        }
+        setFocused(true);
+      }}
       onFocusOut={() => {
-        setFocused(false);
         filterFocused.set(false);
+        if (restoringFocus) return;
+        setFocused(false);
       }}
     >
       <If when={showFilterBar()}>
@@ -506,6 +531,7 @@ export function InboxSidebar(props: InboxSidebarProps) {
               store.setFilter(value);
               cursor.set(null);
             }}
+            onSubmit={activateFilteredOrSelected}
             onClear={() => {
               store.setFilter("");
               cursor.set(null);

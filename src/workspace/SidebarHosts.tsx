@@ -430,11 +430,25 @@ export function SidebarLocalHostHeader(props: {
   );
 }
 
+function SessionSlot(props: {
+  session: SessionInfo;
+  index: number;
+  component?: (props: { session: SessionInfo; index: number }) => JSX.Element;
+  render?: (session: SessionInfo, index: number) => JSX.Element;
+}) {
+  if (props.component) {
+    const Comp = props.component;
+    return <Comp session={props.session} index={props.index} />;
+  }
+  return <>{props.render?.(props.session, props.index)}</>;
+}
+
 export interface SidebarRemoteHostSectionProps {
   readonly section: SidebarHostSectionData;
   readonly panes: readonly PaneInfo[];
   readonly inflight?: "installing" | "checking" | null;
-  readonly renderSession: (session: SessionInfo, index: number) => JSX.Element;
+  readonly renderSession?: (session: SessionInfo, index: number) => JSX.Element;
+  readonly sessionComponent?: (props: { session: SessionInfo; index: number }) => JSX.Element;
   readonly onNewTab?: (host: string) => void;
   readonly onProvision?: (host: string) => void;
   readonly onCheckStatus?: (host: string) => void;
@@ -611,7 +625,14 @@ export function SidebarRemoteHostSection(props: SidebarRemoteHostSectionProps) {
         props.section.sessions.length > 0 ? (
           <View class="mt-0.5">
             <Each of={props.section.sessions} key={(s) => s.id}>
-              {(s, i) => props.renderSession(s(), i())}
+              {(s, i) => (
+                <SessionSlot
+                  session={s()}
+                  index={i()}
+                  component={props.sessionComponent}
+                  render={props.renderSession}
+                />
+              )}
             </Each>
           </View>
         ) : (
@@ -653,8 +674,11 @@ export function SidebarRemoteHostSection(props: SidebarRemoteHostSectionProps) {
 export interface SidebarHostListProps {
   /** Visible sessions from `Sidebar.tsx` (already projected by Tab Groups). */
   readonly sessions: readonly SessionInfo[];
-  /** Renders one session group (`<SessionGroup session={s} index={i} />` in `Sidebar.tsx`). */
-  readonly renderSession: (session: SessionInfo, index: number) => JSX.Element;
+  /** Renders one session group (`<SessionGroup session={s} index={i} />`). */
+  readonly renderSession?: (session: SessionInfo, index: number) => JSX.Element;
+  /** Fine-grained reactive component form (`SessionGroup` in `Sidebar.tsx`) so
+   * existing sessions update in place without remounting on tab changes. */
+  readonly sessionComponent?: (props: { session: SessionInfo; index: number }) => JSX.Element;
   /** Optional overrides for deterministic testing; defaults to live Nex/OMG reactive state. */
   readonly panes?: readonly PaneInfo[];
   readonly managedHosts?: readonly ManagedSSHHost[];
@@ -687,7 +711,14 @@ export function SidebarHostList(props: SidebarHostListProps) {
       when={partition().multiHost}
       else={
         <Each of={props.sessions} key={(s) => s.id}>
-          {(s, i) => props.renderSession(s(), i())}
+          {(s, i) => (
+            <SessionSlot
+              session={s()}
+              index={i()}
+              component={props.sessionComponent}
+              render={props.renderSession}
+            />
+          )}
         </Each>
       }
     >
@@ -698,7 +729,14 @@ export function SidebarHostList(props: SidebarHostListProps) {
         />
         <View class="mt-0.5">
           <Each of={partition().localSessions} key={(s) => s.id}>
-            {(s, i) => props.renderSession(s(), i())}
+            {(s, i) => (
+              <SessionSlot
+                session={s()}
+                index={i()}
+                component={props.sessionComponent}
+                render={props.renderSession}
+              />
+            )}
           </Each>
         </View>
         <Each of={partition().remoteSections} key={(sec) => sec.key}>
@@ -708,6 +746,7 @@ export function SidebarHostList(props: SidebarHostListProps) {
               panes={panes()}
               inflight={sec().kind === "ssh" ? (inflight()[hostKey(sec().host)] ?? null) : null}
               renderSession={props.renderSession}
+              sessionComponent={props.sessionComponent}
               onNewTab={props.onNewRemoteTab}
               onProvision={props.onProvisionHost}
               onCheckStatus={props.onCheckHostStatus}

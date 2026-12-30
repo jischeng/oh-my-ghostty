@@ -1,17 +1,18 @@
-import { cleanup, computed, signal, Text, untracked, View } from "nsh";
-import { Dialog } from "nsh/base";
-import { newRemoteTab, runPaneCommand } from "../nex/actions";
-import { currentSession, focusedPaneTarget, model, status } from "../nex/client";
+import { cleanup, computed, Scroll, signal, Text, untracked, View } from "nsh";
+import { Button as BaseButton, Dialog, Toggle, ToggleGroup } from "nsh/base";
+import { runPaneCommand } from "../nex/actions";
+import { focusedPaneTarget, model, status } from "../nex/client";
 import type { PaneTarget } from "../nex/target";
-import { setSetting, settings } from "../state/settings";
 import {
   addManagedSSHHost,
+  hostCatalogEntries,
   hostKey,
   isManagedSSHHost,
   isSSHDestination,
   livePaneStateForHost,
   MANAGED_HOST_ICONS,
   managedHostDisplayName,
+  managedHostRowSubtitle,
   managedHostStatusSummary,
   managedSSHHosts,
   openManagedSSHHostTab,
@@ -19,9 +20,9 @@ import {
   provisioningState,
   readSSHHosts,
   removeManagedSSHHost,
-  sshDestinations,
-  toggleSSHFavorite,
+  updateManagedSSHHost,
   type HostCatalog,
+  type HostCatalogEntry,
   type ManagedHostIcon,
   type ManagedSSHHost,
 } from "../state/sshHosts";
@@ -31,25 +32,19 @@ import {
   Button,
   Card,
   color,
+  colorTransition,
   Icon,
   IconButton,
-  PopupSelect,
   Row,
-  SearchField,
+  rowFill,
   Section,
   shadow,
   Switch,
   TextField,
+  tooltip,
   translucent,
+  Value,
 } from "../ui";
-
-const discovery = {
-  missing: "No SSH config found. Enter a host or user@host[:port].",
-  limited: "Showing only the first 1 MiB or 1,024 aliases.",
-  unreadable: "Could not read SSH config. Enter a host or user@host[:port].",
-  ok: "Only explicit Host entries in the main config are listed.",
-  unsupported: "Managed SSH is unavailable on this platform.",
-};
 
 function ManagedStatusDot(props: {
   host: ManagedSSHHost;
@@ -73,27 +68,144 @@ function ManagedStatusDot(props: {
   );
 }
 
+/** Direct visual icon picker row: clickable 28×28 rounded icon buttons with
+ * tooltips, tonal active fill, and keyboard arrow/Space/Enter selection. */
+function ManagedHostIconPicker(props: {
+  value: ManagedHostIcon;
+  onChange: (icon: ManagedHostIcon) => void;
+  testID: string;
+}) {
+  return (
+    <ToggleGroup
+      axis="horizontal"
+      accessibilityLabel="Icon"
+      testID={props.testID}
+      class="flex-row items-center gap-1"
+    >
+      {MANAGED_HOST_ICONS.map((opt) => {
+        const selected = () => opt.value === props.value;
+        return (
+          <Toggle
+            testID={`${props.testID}-${opt.value}`}
+            accessibilityLabel={opt.label}
+            tooltip={tooltip(opt.label, "top")}
+            pressed={selected()}
+            onChange={() => props.onChange(opt.value)}
+            class={`w-7 h-7 rounded-[8px] items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
+              selected() ? "" : "hover:bg-tab-hover active:bg-toolbar-pressed"
+            }`}
+            style={{
+              ...colorTransition(),
+              ...(selected()
+                ? {
+                    backgroundColor: translucent(color("primary"), 0.16),
+                    boxShadow: `inset 0 0 0 1.5px ${translucent(color("ring"), 0.72)}`,
+                  }
+                : {}),
+            }}
+          >
+            <Icon name={opt.value} size={15} tone={selected() ? "primary" : "fg-secondary"} />
+          </Toggle>
+        );
+      })}
+    </ToggleGroup>
+  );
+}
+
+function SSHConfigHostRow(props: {
+  entry: HostCatalogEntry;
+  selected: boolean;
+  alreadyAdded: boolean;
+  onPick: (alias: string) => void;
+}) {
+  const hint = () => [props.entry.hostName, props.entry.source].filter(Boolean).join(" · ");
+  const accessibilityLabel = () => {
+    const extra = [hint(), props.alreadyAdded ? "Added" : ""].filter(Boolean).join(", ");
+    return extra ? `${props.entry.alias}, ${extra}` : props.entry.alias;
+  };
+  return (
+    <BaseButton
+      testID={`ssh-add-host-pick-${props.entry.alias}`}
+      accessibilityLabel={accessibilityLabel()}
+      disabled={props.alreadyAdded}
+      selected={props.selected}
+      onPress={() => props.onPick(props.entry.alias)}
+      class={`h-7 px-2 flex-row items-center gap-2 rounded-[6px] focus-visible:outline-2 focus-visible:outline-ring ${
+        props.alreadyAdded
+          ? "opacity-50"
+          : props.selected
+            ? ""
+            : "hover:bg-tab-hover active:bg-toolbar-pressed"
+      }`}
+      style={{
+        ...colorTransition(),
+        backgroundColor: props.selected ? rowFill(true) : undefined,
+      }}
+    >
+      <Text
+        class={`text-[12.5px] line-clamp-1 shrink-0 ${
+          props.selected ? "font-semibold text-foreground" : "font-medium text-foreground"
+        }`}
+      >
+        {props.entry.alias}
+      </Text>
+      <View class="flex-1 min-w-0 items-end">
+        {hint() ? (
+          <Text class="text-[11px] text-fg-muted line-clamp-1">{hint()}</Text>
+        ) : null}
+      </View>
+      {props.alreadyAdded ? (
+        <Text class="text-[10.5px] font-medium text-fg-muted shrink-0">Added</Text>
+      ) : props.selected ? (
+        <Icon name="check" size={12} tone="primary" />
+      ) : null}
+    </BaseButton>
+  );
+}
+
 /** Modal dialog to add a persistent Managed OMG Remote Host to the Left Sidebar
- * with optional immediate `omgd` runtime pre-installation. */
+ * with full live-filtered ~/.ssh/config discovery, direct visual icon picker,
+ * and optional immediate `omgd` runtime pre-installation. */
 function AddManagedSSHHostDialog(props: {
-  aliases: readonly string[];
+  catalog: HostCatalog | null;
   hasRuntime: boolean;
   serverReady: boolean;
+  onRefresh: () => void;
   onClose: () => void;
 }) {
   const destination = signal("");
+  const filterQuery = signal("");
   const label = signal("");
   const icon = signal<ManagedHostIcon>("cloud");
   const autoInstall = signal(props.hasRuntime && props.serverReady);
   const error = signal<string | null>(null);
 
-  const suggestions = computed(() => {
-    const existing = new Set(managedSSHHosts().map((h) => hostKey(h.host)));
-    const needle = destination().trim().toLowerCase();
-    return props.aliases
-      .filter((a) => !existing.has(hostKey(a)) && (!needle || a.toLowerCase().includes(needle)))
-      .slice(0, 6);
+  const allEntries = computed(() => hostCatalogEntries(props.catalog));
+  const existingKeys = computed(() => new Set(managedSSHHosts().map((h) => hostKey(h.host))));
+
+  const filteredEntries = computed(() => {
+    const entries = allEntries();
+    const needle = filterQuery().trim().toLowerCase();
+    if (!needle) return entries;
+    return entries.filter(
+      (entry) =>
+        entry.alias.toLowerCase().includes(needle) ||
+        (entry.hostName?.toLowerCase().includes(needle) ?? false) ||
+        (entry.source?.toLowerCase().includes(needle) ?? false),
+    );
   });
+
+  const selectedKey = computed(() => {
+    const raw = destination().trim();
+    return raw ? hostKey(raw) : "";
+  });
+
+  const countCaption = () => {
+    const total = allEntries().length;
+    const shown = filteredEntries().length;
+    const base = filterQuery().trim() ? `${shown} of ${total}` : `${total}`;
+    return props.catalog?.status === "limited" ? `${base} (limit reached)` : base;
+  };
 
   const submit = () => {
     const host = destination().trim();
@@ -142,7 +254,7 @@ function AddManagedSSHHostDialog(props: {
       style={{ boxShadow: shadow.panel }}
     >
       <View class="h-16 flex-row items-center gap-3 px-4 border-b border-separator">
-        <Icon name="cloud" size={26} tone="foreground" />
+        <Icon name={icon()} size={26} tone="foreground" />
         <View class="flex-1 gap-0.5">
           <Text role="header" class="text-[17px] font-bold text-foreground">
             Add Managed SSH Host
@@ -162,18 +274,92 @@ function AddManagedSSHHostDialog(props: {
                 testID="ssh-add-host-input"
                 label="Destination"
                 width={260}
+                autoFocus
                 selectTextOnFocus
-                placeholder="cloud or user@host:22"
+                placeholder="Filter ~/.ssh/config or user@host:22"
                 value={destination()}
                 onChange={(v) => {
                   destination.set(v);
+                  filterQuery.set(v);
                   error.set(null);
                 }}
                 onSubmit={submit}
               />
             }
           />
+          {allEntries().length > 0 ? (
+            <View>
+              <View class="h-px bg-separator" />
+              <View class="flex-row items-center justify-between pt-2 pb-1 px-0.5">
+                <Text class="text-[11px] font-medium text-fg-muted">
+                  From ~/.ssh/config · {countCaption()}
+                </Text>
+                <IconButton
+                  testID="ssh-add-host-refresh"
+                  icon="refresh"
+                  size={12}
+                  label="Reload ~/.ssh/config"
+                  onPress={props.onRefresh}
+                />
+              </View>
+              {filteredEntries().length > 0 ? (
+                <Scroll
+                  testID="ssh-add-host-list"
+                  style={{ maxHeight: 152 }}
+                  class="mb-2"
+                  contentClass="gap-0.5"
+                >
+                  {filteredEntries().map((entry) => {
+                    const key = hostKey(entry.alias);
+                    const alreadyAdded = () => existingKeys().has(key);
+                    const selected = () => !alreadyAdded() && selectedKey() === key;
+                    return (
+                      <SSHConfigHostRow
+                        entry={entry}
+                        selected={selected()}
+                        alreadyAdded={alreadyAdded()}
+                        onPick={(alias) => {
+                          destination.set(alias);
+                          error.set(null);
+                        }}
+                      />
+                    );
+                  })}
+                </Scroll>
+              ) : (
+                <View testID="ssh-add-host-no-match" class="px-1.5 pb-2.5 pt-0.5">
+                  <Text class="text-[11.5px] text-fg-muted">
+                    {isSSHDestination(destination().trim())
+                      ? `No ~/.ssh/config match — will add “${destination().trim()}” directly.`
+                      : "No matching aliases in ~/.ssh/config."}
+                  </Text>
+                </View>
+              )}
+            </View>
+          ) : props.catalog ? (
+            <View>
+              <View class="h-px bg-separator" />
+              <View class="flex-row items-center justify-between py-2 px-0.5">
+                <Text class="text-[11px] text-fg-muted">
+                  {props.catalog.status === "unreadable"
+                    ? "Could not read ~/.ssh/config. Enter any alias or user@host[:port]."
+                    : "No hosts in ~/.ssh/config. Enter any alias or user@host[:port]."}
+                </Text>
+                <IconButton
+                  testID="ssh-add-host-refresh"
+                  icon="refresh"
+                  size={12}
+                  label="Reload ~/.ssh/config"
+                  onPress={props.onRefresh}
+                />
+              </View>
+            </View>
+          ) : null}
+        </View>
+
+        <View class="rounded-(--radius-card) bg-card px-2.5">
           <Row
+            first
             label="Sidebar Name"
             control={
               <TextField
@@ -191,11 +377,9 @@ function AddManagedSSHHostDialog(props: {
           <Row
             label="Icon"
             control={
-              <PopupSelect
+              <ManagedHostIconPicker
                 testID="ssh-add-host-icon"
-                label="Icon"
                 value={icon()}
-                options={MANAGED_HOST_ICONS}
                 onChange={(v) => icon.set(v)}
               />
             }
@@ -213,25 +397,7 @@ function AddManagedSSHHostDialog(props: {
             }
           />
         </View>
-        {suggestions().length > 0 ? (
-          <View class="px-1 gap-1.5">
-            <Text class="px-1.5 text-[11px] font-medium text-fg-muted">From ~/.ssh/config</Text>
-            <View class="flex-row flex-wrap gap-1.5 px-1">
-              {suggestions().map((alias) => (
-                <Button
-                  testID={`ssh-add-host-pick-${alias}`}
-                  label={alias}
-                  variant="tinted"
-                  size="sm"
-                  onPress={() => {
-                    destination.set(alias);
-                    error.set(null);
-                  }}
-                />
-              ))}
-            </View>
-          </View>
-        ) : null}
+
         {error() ? (
           <Text testID="ssh-add-host-error" class="px-2.5 text-[12px] text-status-error">
             {error()}
@@ -245,6 +411,94 @@ function AddManagedSSHHostDialog(props: {
         <View class="flex-1" />
         <Button testID="ssh-add-host-cancel" label="Cancel" variant="tinted" size="lg" onPress={props.onClose} />
         <Button testID="ssh-add-host-save" label="Add Host" variant="primary" size="lg" onPress={submit} />
+      </View>
+    </Dialog>
+  );
+}
+
+/** Modal dialog to edit a Managed SSH Host's sidebar display name and icon. */
+function EditManagedSSHHostDialog(props: {
+  host: ManagedSSHHost;
+  onClose: () => void;
+}) {
+  const label = signal(props.host.label);
+  const icon = signal<ManagedHostIcon>(props.host.icon);
+
+  const submit = () => {
+    const updated = updateManagedSSHHost(props.host.host, {
+      label: label().trim(),
+      icon: icon(),
+    });
+    props.onClose();
+    if (updated) {
+      showToast({ kind: "success", title: `Updated ${managedHostDisplayName(updated)}` }, 2200);
+    }
+  };
+
+  return (
+    <Dialog
+      testID="ssh-edit-host-dialog"
+      open
+      animation="fade"
+      accessibilityLabel={`Edit ${managedHostDisplayName(props.host)}`}
+      closeOnBackdropPress={false}
+      onOpenChange={(e) => {
+        if (!e.open) props.onClose();
+      }}
+      backdropClass="bg-scrim"
+      class="m-auto w-[480px] max-w-full rounded-[16px] border border-chrome-border bg-settings-detail overflow-hidden"
+      style={{ boxShadow: shadow.panel }}
+    >
+      <View class="h-16 flex-row items-center gap-3 px-4 border-b border-separator">
+        <Icon name={icon()} size={26} tone="foreground" />
+        <View class="flex-1 gap-0.5">
+          <Text role="header" class="text-[17px] font-bold text-foreground">
+            Edit Managed SSH Host
+          </Text>
+          <Text class="text-[13px] text-fg-secondary line-clamp-1">
+            {props.host.host}
+          </Text>
+        </View>
+      </View>
+      <View class="px-5 pt-4 pb-5 gap-2.5">
+        <View class="rounded-(--radius-card) bg-card px-2.5">
+          <Row
+            first
+            label="Destination"
+            control={<Value text={props.host.host} mono />}
+          />
+          <Row
+            label="Sidebar Name"
+            control={
+              <TextField
+                testID="ssh-edit-host-label"
+                label="Sidebar Name"
+                width={260}
+                autoFocus
+                selectTextOnFocus
+                placeholder={props.host.host}
+                value={label()}
+                onChange={(v) => label.set(v)}
+                onSubmit={submit}
+              />
+            }
+          />
+          <Row
+            label="Icon"
+            control={
+              <ManagedHostIconPicker
+                testID="ssh-edit-host-icon"
+                value={icon()}
+                onChange={(v) => icon.set(v)}
+              />
+            }
+          />
+        </View>
+      </View>
+      <View class="h-[62px] flex-row items-center gap-2.5 px-4 border-t border-separator">
+        <View class="flex-1" />
+        <Button testID="ssh-edit-host-cancel" label="Cancel" variant="tinted" size="lg" onPress={props.onClose} />
+        <Button testID="ssh-edit-host-save" label="Save" variant="primary" size="lg" onPress={submit} />
       </View>
     </Dialog>
   );
@@ -286,64 +540,41 @@ function RuntimeCheck(props: { target: PaneTarget; revision: string }) {
 
 export function SSHHostsSection() {
   const catalog = signal<HostCatalog | null>(null);
-  const search = signal("");
   const connecting = signal(false);
-  const error = signal("");
-  const limit = signal(8);
   const addDialogOpen = signal(false);
+  const editingHostKey = signal<string | null>(null);
   let request = 0;
   let mounted = true;
   cleanup(() => { mounted = false; ++request; });
   async function refresh() {
     const id = ++request;
     const next = await readSSHHosts();
-    if (id === request) catalog.set(next);
+    if (mounted && id === request) catalog.set(next);
   }
   void refresh();
-  const query = () => search().trim();
-  const rows = computed(() => sshDestinations(settings().sshFavorites, settings().sshRecent, catalog()?.aliases ?? [], query()));
-  const manual = () => isSSHDestination(query()) && !rows().some((r) => hostKey(r.host) === hostKey(query()));
-  const serverReady = () => catalog()?.status !== "unsupported" && status().state === "connected" && (status().server?.protocol ?? 0) >= 9;
-  const available = () => serverReady() && currentSession() != null;
 
-  async function connect(host: string) {
-    const session = currentSession();
-    if (!session || !available() || connecting() || !isSSHDestination(host)) return;
-    connecting.set(true);
-    error.set("");
-    const opened = await newRemoteTab(session.id, host);
-    if (!mounted) return;
-    connecting.set(false);
-    if (opened) settingsOpen.set(false);
-    else error.set("Could not open this SSH tab. Check the server and omgd runtime.");
-  }
+  const serverReady = () =>
+    catalog()?.status !== "unsupported" && status().state === "connected" && (status().server?.protocol ?? 0) >= 9;
+
+  const editingHost = computed(() => {
+    const key = editingHostKey();
+    if (!key) return null;
+    return managedSSHHosts().find((h) => hostKey(h.host) === key) ?? null;
+  });
 
   async function openManagedTab(host: string) {
     if (!serverReady() || connecting()) return;
     connecting.set(true);
-    error.set("");
     const opened = await openManagedSSHHostTab(host);
     if (!mounted) return;
     connecting.set(false);
     if (opened) settingsOpen.set(false);
   }
 
-  const controls = (host: string, favorite: boolean) => (
-    <View class="flex-row items-center gap-2">
-      <IconButton
-        icon="pin"
-        label={favorite ? "Remove from sidebar " + host : "Add to sidebar " + host}
-        pressed={favorite}
-        active={favorite}
-        testID={"ssh-pin-" + host}
-        onPress={() => toggleSSHFavorite(host)}
-      />
-      <Button testID={"ssh-connect-" + host} label="Connect" disabled={!available() || connecting()} onPress={() => void connect(host)} />
-    </View>
-  );
-  const visibleRows = computed(() => rows().slice(0, limit()));
-  const firstIsManual = () => manual();
-  const hasEmptyRow = () => (query() && !manual() && !rows().length) || (!query() && !rows().length && !!catalog());
+  function openAddDialog() {
+    void refresh();
+    addDialogOpen.set(true);
+  }
 
   return (
     <>
@@ -354,9 +585,11 @@ export function SSHHostsSection() {
           <Button
             testID="ssh-add-host-btn"
             label="Add SSH Host…"
-            onPress={() => addDialogOpen.set(true)}
+            variant="primary"
+            onPress={openAddDialog}
           />
         }
+        footnote="Only added hosts run omgd. OpenSSH config is read-only."
       >
         <Card>
           {managedSSHHosts().length === 0 ? (
@@ -365,7 +598,7 @@ export function SSHHostsSection() {
               testID="managed-ssh-empty"
               icon={<Icon name="cloud" size={16} tone="fg-muted" />}
               label="No managed SSH hosts yet"
-              description="Add a host or pin an alias below to show it permanently in the left sidebar."
+              description="Add a host from ~/.ssh/config or enter user@host[:port] to keep it in the left sidebar."
             />
           ) : (
             managedSSHHosts().map((host, i) => {
@@ -373,10 +606,8 @@ export function SSHHostsSection() {
               const inflight = () => provisioningState()[key];
               const live = () => livePaneStateForHost(host.host, model().panes);
               const display = () => managedHostDisplayName(host);
-              const desc = () => {
-                const statusText = managedHostStatusSummary(host, inflight(), live());
-                return host.label ? `${host.host} · ${statusText}` : statusText;
-              };
+              const desc = () =>
+                managedHostRowSubtitle(host, managedHostStatusSummary(host, inflight(), live()));
               const installLabel = () =>
                 inflight() === "installing"
                   ? "Installing…"
@@ -411,6 +642,12 @@ export function SSHHostsSection() {
                         onPress={() => void openManagedTab(host.host)}
                       />
                       <IconButton
+                        testID={`managed-ssh-edit-${host.host}`}
+                        icon="pencil"
+                        label={`Edit ${display()}`}
+                        onPress={() => editingHostKey.set(key)}
+                      />
+                      <IconButton
                         testID={`managed-ssh-remove-${host.host}`}
                         icon="trash"
                         label={`Remove ${display()} from sidebar`}
@@ -428,41 +665,6 @@ export function SSHHostsSection() {
         </Card>
       </Section>
 
-      <Section title="OMG SSH" subtitle={catalog() ? discovery[catalog()!.status] : "Reading SSH config…"}
-        trailing={<IconButton icon="refresh" label="Reload SSH hosts" testID="ssh-refresh" onPress={() => void refresh()} />}
-        footnote="Pinned hosts stay in the left sidebar. OpenSSH config is read-only. Connect only to hosts you trust.">
-        <SearchField
-          testID="ssh-search"
-          label="SSH host"
-          placeholder="Filter aliases or enter user@host[:port]"
-          value={search()}
-          onChange={(v) => { search.set(v); limit.set(8); error.set(""); }}
-          onClear={() => { search.set(""); limit.set(8); error.set(""); }}
-        />
-        <Card>
-          {firstIsManual() ? <Row first label={query()} description="New destination" control={controls(query(), false)} /> : null}
-          {visibleRows().map((r, i) => (
-            <Row first={!firstIsManual() && i === 0} testID={"ssh-row-" + r.host} label={r.host}
-              description={r.favorite ? "Managed · In sidebar" : r.recent ? "Recent" : "SSH config"} control={controls(r.host, r.favorite)} />
-          ))}
-          {query() && !manual() && !rows().length ? <Row first testID="ssh-invalid" label="Enter one alias or user@host[:port] without options." /> : null}
-          {!query() && !rows().length && catalog() ? <Row first testID="ssh-empty" label="No SSH hosts yet" /> : null}
-          {rows().length > limit() ? (
-            <View>
-              <View class="h-px bg-separator" />
-              <View class="py-2 items-center">
-                <Button label="Show more" variant="link" onPress={() => limit.update((v) => v + 20)} />
-              </View>
-            </View>
-          ) : null}
-          {settings().sshRecent.length ? <Row first={!firstIsManual() && !visibleRows().length && !hasEmptyRow()} label="Recent connections"
-            control={<Button testID="ssh-clear" label="Clear recent" variant="link" onPress={() => setSetting("sshRecent", [])} />} /> : null}
-        </Card>
-        {!available() || error() ? <Text testID="ssh-error" class="px-2.5 text-[12px] text-status-error">
-          {error() || "Select a session on a compatible server to connect."}
-        </Text> : null}
-      </Section>
-
       <Section title="Session Runtime">
         <Card>
           <Row first label="App omgd" description={catalog()?.revision ?? (catalog() ? "Revision unavailable" : "Checking…")} />
@@ -473,10 +675,18 @@ export function SSHHostsSection() {
 
       {addDialogOpen() ? (
         <AddManagedSSHHostDialog
-          aliases={catalog()?.aliases ?? []}
+          catalog={catalog()}
           hasRuntime={!!catalog()?.revision}
           serverReady={serverReady()}
+          onRefresh={() => void refresh()}
           onClose={() => addDialogOpen.set(false)}
+        />
+      ) : null}
+
+      {editingHost() ? (
+        <EditManagedSSHHostDialog
+          host={editingHost()!}
+          onClose={() => editingHostKey.set(null)}
         />
       ) : null}
     </>

@@ -536,7 +536,7 @@ export function SidebarRemoteHostSection(props: SidebarRemoteHostSectionProps) {
 
   const headerTooltip = () => {
     const title =
-      props.section.label !== props.section.host
+      props.section.label.trim().toLowerCase() !== props.section.host.trim().toLowerCase()
         ? `${props.section.label} (${props.section.host})`
         : props.section.host;
     return `${title} — ${indicator().label}`;

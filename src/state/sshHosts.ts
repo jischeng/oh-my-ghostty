@@ -5,14 +5,29 @@ import { sshTarget, tabPanes, type ConnectionState, type PaneInfo } from "../nex
 import { setSetting, settings } from "./settings";
 import { showToast } from "./toasts";
 
+export interface HostCatalogEntry {
+  alias: string;
+  hostName?: string | null;
+  source?: string | null;
+}
+
 export interface HostCatalog {
   aliases: string[];
+  entries?: HostCatalogEntry[];
   revision: string | null;
   status: "ok" | "missing" | "limited" | "unreadable" | "unsupported";
 }
 
 export type ManagedHostStatus = "ready" | "installing" | "offline" | "uninstalled";
-export type ManagedHostIcon = "cloud" | "server" | "globe" | "laptop" | "monitor";
+export type ManagedHostIcon =
+  | "cloud"
+  | "server"
+  | "globe"
+  | "laptop"
+  | "monitor"
+  | "terminal"
+  | "layers"
+  | "hammer";
 
 export interface ManagedSSHHost {
   readonly host: string;
@@ -47,11 +62,14 @@ export const MANAGED_HOST_ICONS: { value: ManagedHostIcon; label: string }[] = [
   { value: "globe", label: "Globe" },
   { value: "laptop", label: "MacBook" },
   { value: "monitor", label: "Desktop" },
+  { value: "terminal", label: "Terminal" },
+  { value: "layers", label: "Cluster" },
+  { value: "hammer", label: "Build" },
 ];
 
 export const MANAGED_SSH_HOSTS_STORAGE_KEY = "omg.managedSshHosts.v1";
 
-const VALID_ICONS = new Set<ManagedHostIcon>(["cloud", "server", "globe", "laptop", "monitor"]);
+const VALID_ICONS = new Set<ManagedHostIcon>(MANAGED_HOST_ICONS.map((icon) => icon.value));
 const VALID_STATUSES = new Set<ManagedHostStatus>(["ready", "installing", "offline", "uninstalled"]);
 
 const managedHostRecords = signal<Record<string, ManagedSSHHost>>({});
@@ -159,8 +177,18 @@ export async function readSSHHosts(): Promise<HostCatalog> {
   try {
     return await Nex.sshHostCatalog() as HostCatalog;
   } catch {
-    return { aliases: [], status: "unreadable", revision: null };
+    return { aliases: [], entries: [], status: "unreadable", revision: null };
   }
+}
+
+/** Normalized list of discovered SSH config entries, falling back to `aliases`
+ * when an older backend or test stub omits `entries`. */
+export function hostCatalogEntries(catalog: HostCatalog | null | undefined): HostCatalogEntry[] {
+  if (!catalog) return [];
+  if (Array.isArray(catalog.entries) && (catalog.entries.length > 0 || catalog.aliases.length === 0)) {
+    return catalog.entries;
+  }
+  return (catalog.aliases ?? []).map((alias) => ({ alias }));
 }
 
 /** Match the server's single-argv destination grammar: alias, user@host, or user@host:port. */
@@ -187,6 +215,19 @@ export function hostKey(host: string) {
 
 export function managedHostDisplayName(host: Pick<ManagedSSHHost, "host" | "label">): string {
   return host.label.trim() || host.host;
+}
+
+/** Row subtitle for Settings ▸ Remote Hosts: includes the raw destination only
+ * when the user gave a distinct custom sidebar label (avoiding duplicate
+ * `cloud · omgd not installed` when label matches host). */
+export function managedHostRowSubtitle(
+  host: Pick<ManagedSSHHost, "host" | "label">,
+  statusText: string,
+): string {
+  const label = host.label.trim();
+  const target = host.host.trim();
+  if (!label || label.toLowerCase() === target.toLowerCase()) return statusText;
+  return `${host.host} · ${statusText}`;
 }
 
 /** Ordered list of user-added Managed OMG SSH Hosts (always shown in the Left Sidebar).

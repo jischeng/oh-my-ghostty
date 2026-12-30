@@ -211,7 +211,11 @@ export function RemoteHostsPage() {
     <View testID="page-remote-hosts">
       <SSHHostsSection />
       {hosts().length === 0 ? (
-        <Section title="HTTP Servers" subtitle="Optional Nex HTTP/HTTPS servers for multi-device session sync.">
+        <Section
+          title="HTTP Servers"
+          subtitle="Optional Nex HTTP/HTTPS servers for multi-device session sync."
+          trailing={<Button testID="remote-host-add" label="Add Remote Host..." onPress={openAdd} />}
+        >
           <View testID="remote-hosts-empty">
             <Card>
               <View class="items-center gap-1.5 px-4 py-6">
@@ -227,7 +231,12 @@ export function RemoteHostsPage() {
           </View>
         </Section>
       ) : (
-        <Section title="HTTP Servers" footnote="Changes save on this Mac.">
+        <Section
+          title="HTTP Servers"
+          subtitle="Optional Nex HTTP/HTTPS servers for multi-device session sync."
+          trailing={<Button testID="remote-host-add" label="Add Remote Host..." onPress={openAdd} />}
+          footnote="Changes save on this Mac."
+        >
           <Card>
             {hosts().map((h, i) => (
               <Row
@@ -247,9 +256,6 @@ export function RemoteHostsPage() {
           </Card>
         </Section>
       )}
-      <View class="flex-row justify-end">
-        <Button testID="remote-host-add" label="Add Remote Host..." onPress={openAdd} />
-      </View>
       {editorOpen() ? <HostDialog editing={editing()} onClose={closeEditor} /> : null}
       {revoking() ? <RevokeDialog host={revoking()!} onClose={() => revokeId.set(null)} /> : null}
     </View>

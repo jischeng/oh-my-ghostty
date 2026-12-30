@@ -11,9 +11,9 @@
 
 import { Image, View } from "nsh";
 import { Icon as NshIcon } from "nsh-icon";
-import { visibleView } from "../extensions/pane";
+import { paneTabActivity, visibleView } from "../extensions/pane";
 import { paneInfo } from "../nex/client";
-import { layoutPanes, type PaneInfo, type TabInfo } from "../nex/types";
+import { layoutPanes, type Activity, type PaneInfo, type TabInfo } from "../nex/types";
 import { agentNames, currentAgentIcons, type AgentIconTheme, type AgentKind } from "../state/agentIcons";
 import { activeTheme, appearance } from "../state/appearance";
 import { settings } from "../state/settings";
@@ -82,21 +82,91 @@ const SVG_EDITOR_MONO = svgUri(
     `</svg>`,
 );
 
+const AGENT_ACTIVITY_PRIORITY: Record<Activity, number> = {
+  Blocked: 4,
+  Error: 3,
+  Working: 2,
+  Done: 1,
+  Idle: 0,
+};
+
+/** Whether a classified program kind is a recognized AI coding agent. */
+export function isAgentProgram(kind: ProgramKind): boolean {
+  return kind === "agent" || kind in agentNames;
+}
+
+/** Resolves a pane's visible program kind, accounting for in-pane views
+ * such as ACP Agent Sessions. */
+export function paneProgramKind(pane?: ProgramPane): ProgramKind {
+  return (pane?.id != null ? visibleView(pane.id)?.program() : undefined) ?? identifyProgram(pane);
+}
+
+function findPrimaryAgentIndex<T extends ProgramPane | undefined>(ordered: readonly T[], start: number): number {
+  let bestIndex = -1;
+  let bestScore = -1;
+  for (let i = start; i < ordered.length; i++) {
+    const pane = ordered[i];
+    if (!isAgentProgram(paneProgramKind(pane))) continue;
+    const activity = pane?.id != null ? paneTabActivity(pane.id, pane.activity) : pane?.activity ?? "Idle";
+    const score = AGENT_ACTIVITY_PRIORITY[activity] ?? 0;
+    if (score > bestScore) {
+      bestScore = score;
+      bestIndex = i;
+    }
+  }
+  return bestIndex;
+}
+
+/** Orders candidate panes (focused first) for icon presentation, promoting
+ * the primary AI agent pane to the front when the focused pane is only a
+ * generic shell so Codex/Claude/Gemini/ACP tabs stay unmistakable at a glance. */
+export function prioritizeStackPanes<T extends ProgramPane | undefined>(
+  ordered: readonly T[],
+  maxCount = settings().tabIconCount,
+): T[] {
+  const limit = Math.max(1, Math.min(3, Math.round(maxCount)));
+  if (ordered.length <= 1) return ordered.slice(0, limit);
+  if (paneProgramKind(ordered[0]) === "shell") {
+    const agentIndex = findPrimaryAgentIndex(ordered, 1);
+    if (agentIndex > 0) {
+      const promoted = [
+        ordered[agentIndex],
+        ...ordered.slice(0, agentIndex),
+        ...ordered.slice(agentIndex + 1),
+      ];
+      return promoted.slice(0, limit);
+    }
+  }
+  return ordered.slice(0, limit);
+}
+
+/** Selects the primary pane and program kind to represent a tab's icon:
+ * respects the focused pane when it is an agent or non-shell tool, and
+ * surfaces a sibling AI agent when the focused pane is only a plain shell. */
+export function primaryTabProgram<T extends ProgramPane | undefined>(
+  ordered: readonly T[],
+): { pane: T | undefined; kind: ProgramKind } {
+  const [front] = prioritizeStackPanes(ordered, 1);
+  return { pane: front, kind: paneProgramKind(front) };
+}
+
 /** Orders the panes of a tab for the icon stack: focused pane first (front),
- * then the remaining panes in layout order, capped to `maxCount` (1–3). */
+ * promoting a sibling AI agent when the focused pane is a generic shell,
+ * then remaining panes in layout order, capped to `maxCount` (1–3). */
 export function tabStackPanes(
   tab: TabInfo,
   maxCount = settings().tabIconCount,
   lookup: (id: number) => PaneInfo | undefined = paneInfo,
 ): (PaneInfo | undefined)[] {
-  const limit = Math.max(1, Math.min(3, Math.round(maxCount)));
   const ids = layoutPanes(tab.layout);
-  const ordered = ids.includes(tab.focused)
-    ? [tab.focused, ...ids.filter((id) => id !== tab.focused)]
-    : ids.length > 0
-      ? ids
+  const floatIds = (tab.floats ?? []).map((f) => f.pane).filter((id) => !ids.includes(id));
+  const all = [...ids, ...floatIds];
+  const orderedIds = all.includes(tab.focused)
+    ? [tab.focused, ...all.filter((id) => id !== tab.focused)]
+    : all.length > 0
+      ? all
       : [tab.focused];
-  return ordered.slice(0, limit).map((id) => lookup(id));
+  return prioritizeStackPanes(orderedIds.map((id) => lookup(id)), maxCount);
 }
 
 interface TileVisual {
@@ -382,10 +452,7 @@ export function TabIconStack(props: {
   const s = () => props.size ?? 22;
   const active = () => props.active ?? true;
   const list = () => {
-    if (props.panes) {
-      const limit = Math.max(1, Math.min(3, Math.round(settings().tabIconCount)));
-      return props.panes.slice(0, limit);
-    }
+    if (props.panes) return prioritizeStackPanes(props.panes);
     if (props.tab) return tabStackPanes(props.tab);
     return [undefined];
   };

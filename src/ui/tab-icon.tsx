@@ -3,15 +3,15 @@
 // titles horizontally across the sidebar or tab bar.
 import { computed, Text, View } from "nsh";
 import { Tooltip, type Placement } from "nsh/base";
-import { paneTabActivity, visibleView } from "../extensions/pane";
+import { paneTabActivity } from "../extensions/pane";
 import { paneInfo } from "../nex/client";
 import { layoutPanes, type Activity, type Layout, type TabInfo } from "../nex/types";
 import { appearance } from "../state/appearance";
 import { settings, visibleTabActivity } from "../state/settings";
 import { translucent } from "./glass";
 import { ACTIVITY_TONE } from "./marks";
-import { identifyProgram, type ProgramPane } from "./program";
-import { ProgramTile, TabIconStack, tileColored } from "./program-icon";
+import { type ProgramPane } from "./program";
+import { paneProgramKind, primaryTabProgram, ProgramGlyph, ProgramTile, TabIconStack, tileColored } from "./program-icon";
 import { paneWireframeCells, WIREFRAME_HEIGHT, WIREFRAME_WIDTH } from "./tab-icon-layout";
 import { color, type ColorToken } from "./tokens";
 
@@ -44,26 +44,52 @@ function PaneMap(props: TabIconProps) {
   const cells = computed(() => paneWireframeCells(tree(), WIREFRAME_WIDTH, WIREFRAME_HEIGHT));
   const dark = () => appearance() === "dark";
 
-  const cellFill = (id: number, isFocused: boolean) => {
+  const cellColors = (id: number, isFocused: boolean) => {
     const pane = lookup(id);
     const activity = pane?.id != null ? paneTabActivity(pane.id, pane.activity) : pane?.activity ?? "Idle";
     const shown = visibleTabActivity(activity);
     const colored = tileColored(isFocused ? 0 : 1, props.active);
     if (colored && shown !== "Idle") {
-      return translucent(color(ACTIVITY_TONE[shown]), isFocused ? 0.92 : 0.6);
+      return {
+        fill: translucent(color(ACTIVITY_TONE[shown]), isFocused ? 0.28 : 0.18),
+        border: isFocused ? translucent(color(ACTIVITY_TONE[shown]), 0.62) : "transparent",
+      };
     }
     if (isFocused) {
       return colored && props.active
-        ? translucent(color("link"), 0.85)
-        : translucent(color("foreground"), dark() ? 0.56 : 0.48);
+        ? {
+            fill: translucent(color("link"), dark() ? 0.26 : 0.20),
+            border: translucent(color("link"), dark() ? 0.58 : 0.46),
+          }
+        : {
+            fill: translucent(color("foreground"), dark() ? 0.16 : 0.13),
+            border: translucent(color("foreground"), dark() ? 0.28 : 0.22),
+          };
     }
-    return translucent(color("foreground"), dark() ? 0.14 : 0.13);
+    return {
+      fill: translucent(color("foreground"), dark() ? 0.08 : 0.07),
+      border: "transparent",
+    };
   };
 
-  const singleKind = computed(() => {
-    const pane = lookup(focused());
-    return (pane?.id != null ? visibleView(pane.id)?.program() : undefined) ?? identifyProgram(pane);
+  const singleKind = computed(() => paneProgramKind(lookup(focused())));
+
+  // Ordered candidate panes (focused first, then remaining layout/float panes)
+  // so multi-pane wireframe tiles always keep the primary program/agent logo visible.
+  const primary = computed(() => {
+    const allIds = ids();
+    const floatIds = (props.tab?.floats ?? []).map((f) => f.pane).filter((id) => !allIds.includes(id));
+    const combined = [...allIds, ...floatIds];
+    const focusId = focused();
+    const orderedIds = combined.includes(focusId)
+      ? [focusId, ...combined.filter((id) => id !== focusId)]
+      : combined.length > 0
+        ? [focusId, ...combined]
+        : [focusId];
+    return primaryTabProgram(orderedIds.map((id) => lookup(id)));
   });
+
+  const glyphTone = (): ColorToken => (tileColored(0, props.active) ? "foreground" : "fg-secondary");
 
   return (
     <View
@@ -95,6 +121,7 @@ function PaneMap(props: TabIconProps) {
           <Each of={cells()} key={cell => cell.id}>
             {cell => {
               const isFocused = () => inTree() && focused() === cell().id;
+              const style = () => cellColors(cell().id, isFocused());
               return (
                 <View
                   testID={`tab-pane-icon-${cell().id}`}
@@ -104,7 +131,9 @@ function PaneMap(props: TabIconProps) {
                     top: cell().top,
                     width: cell().width,
                     height: cell().height,
-                    backgroundColor: cellFill(cell().id, isFocused()),
+                    backgroundColor: style().fill,
+                    borderWidth: isFocused() ? 1 : 0,
+                    borderColor: style().border,
                   }}
                 >
                   {isFocused() ? <View testID="tab-icon-focus" class="absolute inset-0" /> : null}
@@ -121,12 +150,19 @@ function PaneMap(props: TabIconProps) {
                 right: 5,
                 top: 4,
                 bottom: 4,
-                backgroundColor: cellFill(focused(), true),
+                backgroundColor: cellColors(focused(), true).fill,
                 borderWidth: 1,
-                borderColor: color("tab-icon"),
+                borderColor: cellColors(focused(), true).border,
               }}
             />
           ) : null}
+          <View
+            testID={`pane-mark-${primary().kind}`}
+            class="absolute inset-0 items-center justify-center"
+            style={{ pointerEvents: "none" }}
+          >
+            <ProgramGlyph pane={primary().pane} kind={primary().kind} size={13} tone={glyphTone()} />
+          </View>
         </View>
       )}
     </View>

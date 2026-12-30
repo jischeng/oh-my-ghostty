@@ -5,7 +5,7 @@
 import { expect, test } from "nsh/test";
 import type { Layout, PaneInfo, TabInfo } from "../src/nex/types";
 import { setSetting } from "../src/state/settings";
-import { identifyProgram, stackLayerGeometry, tabStackPanes, tileColored } from "../src/ui/program-icon";
+import { identifyProgram, primaryTabProgram, stackLayerGeometry, tabStackPanes, tileColored } from "../src/ui/program-icon";
 import { paneWireframeCells, WIREFRAME_HEIGHT, WIREFRAME_WIDTH } from "../src/ui/tab-icon-layout";
 import { paneTitleParts } from "../src/workspace/titles";
 
@@ -48,7 +48,7 @@ test("identifyProgram matches agents, editors, tools and falls back to shell", (
   expect(identifyProgram(undefined)).toBe("shell");
 });
 
-test("tabStackPanes places the focused pane first and caps at tabIconCount", () => {
+test("tabStackPanes promotes a sibling AI agent when a plain shell is focused, while honoring non-shell focus", () => {
   const panes = new Map<number, PaneInfo>([
     [1, fakePane(1, { title: "Antigravity", program: "agy" })],
     [2, fakePane(2, { title: "nsh", program: "nsh" })],
@@ -85,17 +85,36 @@ test("tabStackPanes places the focused pane first and caps at tabIconCount", () 
     },
   };
 
-  // Focused pane (3: zsh) jumps to front; remaining panes follow layout order up to 3.
+  // Focused pane is plain shell (3: zsh) while Antigravity (1) runs in the tab:
+  // Antigravity is promoted to the front card with focused shell right behind it.
   const stack3 = tabStackPanes(tab, 3, (id) => panes.get(id));
-  expect(stack3.map((p) => p?.id)).toEqual([3, 1, 2]);
+  expect(stack3.map((p) => p?.id)).toEqual([1, 3, 2]);
 
-  // Switching focus to Antigravity (1) brings it to front and shifts others behind.
+  // Focusing a non-shell program (4: nvim) keeps the focused pane in front.
+  const focusedEditor = tabStackPanes({ ...tab, focused: 4 }, 3, (id) => panes.get(id));
+  expect(focusedEditor.map((p) => p?.id)).toEqual([4, 1, 2]);
+
+  // Focusing Antigravity (1) directly places it in front in layout order.
   const focusedAg = tabStackPanes({ ...tab, focused: 1 }, 3, (id) => panes.get(id));
   expect(focusedAg.map((p) => p?.id)).toEqual([1, 2, 3]);
 
-  // Respects tabIconCount = 1 and 2.
-  expect(tabStackPanes(tab, 1, (id) => panes.get(id)).map((p) => p?.id)).toEqual([3]);
-  expect(tabStackPanes(tab, 2, (id) => panes.get(id)).map((p) => p?.id)).toEqual([3, 1]);
+  // Without an AI agent in the tab, focusing shell (3) keeps shell in front.
+  const noAgentPanes = new Map<number, PaneInfo>([
+    [1, fakePane(1, { title: "lazygit", program: "lazygit" })],
+    [2, fakePane(2, { title: "nsh", program: "nsh" })],
+    [3, fakePane(3, { title: "zsh", program: "zsh" })],
+    [4, fakePane(4, { title: "nvim", program: "nvim" })],
+  ]);
+  expect(tabStackPanes(tab, 3, (id) => noAgentPanes.get(id)).map((p) => p?.id)).toEqual([3, 1, 2]);
+
+  // Respects tabIconCount = 1 and 2 while keeping the AI agent surfaced.
+  expect(tabStackPanes(tab, 1, (id) => panes.get(id)).map((p) => p?.id)).toEqual([1]);
+  expect(tabStackPanes(tab, 2, (id) => panes.get(id)).map((p) => p?.id)).toEqual([1, 3]);
+
+  // primaryTabProgram mirrors the same agent-preservation rule for "panes" mode.
+  expect(primaryTabProgram([panes.get(3), panes.get(1)]).kind).toBe("antigravity");
+  expect(primaryTabProgram([panes.get(4), panes.get(1)]).kind).toBe("editor");
+  expect(primaryTabProgram([panes.get(3), noAgentPanes.get(1)]).kind).toBe("shell");
 });
 
 test("tileColored honours all four tabIconColor settings", () => {

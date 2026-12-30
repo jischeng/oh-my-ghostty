@@ -550,13 +550,22 @@ impl State {
         let mut cmd = CommandBuilder::new(&command[0]);
         cmd.args(&command[1..]);
         cmd.cwd(&cwd);
+        let stripped = stripped_launcher_env_keys(|k| std::env::var_os(k));
+        for key in &stripped {
+            cmd.env_remove(key);
+        }
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         cmd.env("TERM_PROGRAM", TERM_PROGRAM);
         cmd.env("TERM_PROGRAM_VERSION", TERM_PROGRAM_VERSION);
         #[cfg(target_os = "macos")]
-        if let Some(lang) = default_lang() {
-            cmd.env("LANG", lang);
+        {
+            let has_locale = ["LANG", "LC_ALL", "LC_CTYPE"]
+                .iter()
+                .any(|k| !stripped.contains(k) && std::env::var_os(k).is_some_and(|v| !v.is_empty()));
+            if !has_locale {
+                cmd.env("LANG", default_lang());
+            }
         }
         cmd.env("NEX_PANE_ID", id.to_string());
         cmd.env("NEX", "1");
@@ -1969,21 +1978,99 @@ pub(crate) fn foreground_program(master: &(dyn MasterPty + Send)) -> Option<Stri
     if name.is_empty() { None } else { Some(name.to_owned()) }
 }
 
+/// Environment variables stripped before spawning a fresh interactive PTY or
+/// detached `nexd` daemon so a parent launcher, foreign terminal emulator, or
+/// coding-agent subshell cannot poison new panes.
+///
+/// In particular, `NO_COLOR` disables ANSI color in `eza`, `rg`, `bat`,
+/// `cargo`, etc. even when `TERM=xterm-256color` and `COLORTERM=truecolor`
+/// are set; users who genuinely want `NO_COLOR` set it in their shell rc.
+pub(crate) fn stripped_launcher_env_keys<F>(get: F) -> Vec<&'static str>
+where
+    F: Fn(&str) -> Option<std::ffi::OsString>,
+{
+    const ALWAYS_REMOVE: &[&str] = &[
+        // Color suppression from non-interactive / CI / agent parents.
+        "NO_COLOR",
+        // Foreign terminal emulator / prompt session hints.
+        "REX_APP",
+        "REX_BIN_DIR",
+        "TERM_SESSION_ID",
+        "ITERM_SESSION_ID",
+        "ITERM_PROFILE",
+        "LC_TERMINAL",
+        "LC_TERMINAL_VERSION",
+        "GHOSTTY_RESOURCES_DIR",
+        "GHOSTTY_BIN_DIR",
+        "GHOSTTY_BIN_NAME",
+        "GHOSTTY_SHELL_FEATURES",
+        "GHOSTTY_SHELL_INTEGRATION_XDG_DIR",
+        "KITTY_WINDOW_ID",
+        "KITTY_PID",
+        "KITTY_LISTEN_ON",
+        "WEZTERM_PANE",
+        "WEZTERM_EXECUTABLE",
+        "WEZTERM_UNIX_SOCKET",
+        "ALACRITTY_WINDOW_ID",
+        "ALACRITTY_SOCKET",
+        "ALACRITTY_LOG",
+        "STARSHIP_SHELL",
+        "STARSHIP_SESSION_KEY",
+        // Ephemeral parent coding-agent subshell markers (keep user config
+        // roots such as CODEX_HOME and CLAUDE_CONFIG_DIR).
+        "CODEX_CI",
+        "CODEX_SESSION_ID",
+        "CODEX_THREAD_ID",
+        "CODEX_TOOL_CALL_ID",
+        "CODEX_SANDBOX",
+        "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS",
+        "CODEX_VERSION",
+        "CLAUDECODE",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CURSOR_AGENT",
+        "ANTIGRAVITY_AGENT",
+        "ANTIGRAVITY_CONVERSATION_ID",
+        "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+        "ANTIGRAVITY_TRAJECTORY_ID",
+        "ANTIGRAVITY_SOURCE_METADATA",
+    ];
+    let mut out = ALWAYS_REMOVE.to_vec();
+    for key in ["CLICOLOR", "FORCE_COLOR"] {
+        if get(key).is_some_and(|v| v.is_empty() || v == "0") {
+            out.push(key);
+        }
+    }
+    let from_agent = ["CODEX_CI", "CODEX_THREAD_ID", "ANTIGRAVITY_AGENT", "CURSOR_AGENT", "CLAUDECODE"]
+        .iter()
+        .any(|k| get(k).is_some_and(|v| !v.is_empty()));
+    if from_agent {
+        for (key, bad) in [("PAGER", "cat"), ("GIT_PAGER", "cat"), ("GH_PAGER", "cat"), ("GIT_EDITOR", "false")] {
+            if get(key).is_some_and(|v| v == bad) {
+                out.push(key);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        for key in ["LC_ALL", "LC_CTYPE"] {
+            // macOS ships no `C.UTF-8` locale; coding-agent subshells often inject it.
+            if get(key).is_some_and(|v| v == "C.UTF-8") {
+                out.push(key);
+            }
+        }
+    }
+    out
+}
+
 /// The `LANG` panes get when Nex has no locale, as when it starts from the
 /// Dock: the system's language in UTF-8, as Rex and Terminal set. Without it,
 /// `pbcopy` reads UTF-8 as Mac Roman and `❯` becomes `‚ùØ`.
 #[cfg(target_os = "macos")]
-fn default_lang() -> Option<&'static str> {
-    static LANG: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+fn default_lang() -> &'static str {
+    static LANG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     LANG.get_or_init(|| {
-        let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
-        if set("LANG") || set("LC_ALL") || set("LC_CTYPE") {
-            return None;
-        }
         let system = system_locale();
-        Some(utf8_locale(system.as_ref().map(|(l, r)| (l.as_str(), r.as_str()))))
+        utf8_locale(system.as_ref().map(|(l, r)| (l.as_str(), r.as_str())))
     })
-    .as_deref()
+    .as_str()
 }
 
 /// The system's language and region codes, as `("fr", "FR")`.

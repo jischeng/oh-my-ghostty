@@ -207,6 +207,9 @@ pub fn ensure_local_server() -> io::Result<(Endpoint, Origin)> {
     {
         let mut cmd = std::process::Command::new(&bin);
         cmd.arg("--detach-child");
+        for key in crate::server::stripped_launcher_env_keys(|k| std::env::var_os(k)) {
+            cmd.env_remove(key);
+        }
         if std::env::var_os("NEX_HOME").is_some() {
             // Absolute: it is not started in the folder a relative one is in.
             cmd.env("NEX_HOME", paths::home());

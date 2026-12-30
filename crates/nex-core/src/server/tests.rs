@@ -924,5 +924,91 @@ fn shell_cd_without_osc_rotates_target_and_ignores_spoofed_paths() {
     h.shutdown();
 }
 
+#[test]
+fn launcher_env_sanitization_strips_no_color_and_foreign_agent_overrides() {
+    use std::collections::HashMap;
+    use std::ffi::OsString;
+
+    let mut env: HashMap<&str, &str> = HashMap::from([
+        ("NO_COLOR", "1"),
+        ("CLICOLOR", "0"),
+        ("FORCE_COLOR", "0"),
+        ("REX_APP", "/Applications/Rex.app"),
+        ("STARSHIP_SHELL", "zsh"),
+        ("CODEX_CI", "1"),
+        ("CODEX_HOME", "/tmp/codex-home"),
+        ("CLAUDE_CONFIG_DIR", "/tmp/claude-cfg"),
+        ("PAGER", "cat"),
+        ("GIT_PAGER", "cat"),
+        ("GIT_EDITOR", "false"),
+        ("LC_ALL", "C.UTF-8"),
+        ("LANG", "zh_CN.UTF-8"),
+    ]);
+    let stripped = stripped_launcher_env_keys(|k| env.get(k).map(OsString::from));
+    for key in [
+        "NO_COLOR",
+        "CLICOLOR",
+        "FORCE_COLOR",
+        "REX_APP",
+        "STARSHIP_SHELL",
+        "CODEX_CI",
+        "PAGER",
+        "GIT_PAGER",
+        "GIT_EDITOR",
+    ] {
+        assert!(stripped.contains(&key), "expected {key} to be stripped: {stripped:?}");
+    }
+    #[cfg(target_os = "macos")]
+    assert!(stripped.contains(&"LC_ALL"), "expected macOS C.UTF-8 LC_ALL to be stripped");
+    for keep in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "LANG"] {
+        assert!(!stripped.contains(&keep), "must preserve {keep}");
+    }
+
+    // Outside an agent subshell, user-configured PAGER/CLICOLOR=1 stay intact,
+    // while NO_COLOR is still stripped for interactive terminal panes.
+    env.remove("CODEX_CI");
+    env.insert("CLICOLOR", "1");
+    env.insert("FORCE_COLOR", "1");
+    let non_agent = stripped_launcher_env_keys(|k| env.get(k).map(OsString::from));
+    assert!(non_agent.contains(&"NO_COLOR"));
+    for keep in ["CLICOLOR", "FORCE_COLOR", "PAGER", "GIT_PAGER", "GIT_EDITOR", "LC_ALL"] {
+        assert!(!non_agent.contains(&keep), "must preserve {keep} outside agent subshell");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn spawned_pty_sets_truecolor_env_and_never_inherits_no_color() {
+    let h = server();
+    let (c, rx) = connect(&h);
+    let Reply::Session(_, _, pane) = reply(&rx, c.request(Request::CreateSession {
+        name: None,
+        cwd: None,
+        command: Some(vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "printf 'TERM=%s COLORTERM=%s TP=%s NC=%s\\n' \"$TERM\" \"$COLORTERM\" \"$TERM_PROGRAM\" \"${NO_COLOR-UNSET}\"; sleep 5".into(),
+        ]),
+    })) else { panic!() };
+    c.send(ClientMsg::Attach { pane });
+    let mut emu = Emulator::new(80, 24, 100);
+    let text = wait_for(&rx, "pty env output", |m| {
+        match m {
+            ServerMsg::Snapshot { pane: p, data, .. } if *p == pane => {
+                emu = Emulator::from_snapshot(data, 100).unwrap();
+            }
+            ServerMsg::Output { pane: p, data } if *p == pane => emu.feed(data),
+            _ => {}
+        }
+        let t = emu.text();
+        t.contains("NC=").then_some(t)
+    });
+    assert!(text.contains("TERM=xterm-256color"), "unexpected output: {text:?}");
+    assert!(text.contains("COLORTERM=truecolor"), "unexpected output: {text:?}");
+    assert!(text.contains("TP=OMG"), "unexpected output: {text:?}");
+    assert!(text.contains("NC=UNSET"), "NO_COLOR leaked into PTY: {text:?}");
+    h.shutdown();
+}
+
 #[cfg(unix)]
 mod quick_input;

@@ -19,12 +19,18 @@ interface InspectorChoice<T> {
 }
 
 const TAB_GAP = 2;
-const TAB_ICON_ONLY_WIDTH = 28;
+const TAB_ICON_ONLY_WIDTH = 26;
 
-/** Intrinsic content width for a single tab displaying its icon and label. */
+/** Intrinsic content width for a single capsule tab displaying its icon and label. */
 function fullTabWidth<T>(o: InspectorChoice<T>): number {
   const iconSpace = o.icon ? 17 : 0;
-  return Math.max(46, Math.min(92, iconSpace + 14 + Math.ceil(o.label.length * 6.8)));
+  return Math.max(50, Math.min(92, iconSpace + 16 + Math.ceil(o.label.length * 6.8)));
+}
+
+/** Quiet hover wash for inactive pills, visible on both Glass and Classic. */
+function hoverPillFill(): string {
+  const dark = appearance() === "dark";
+  return translucent(color("foreground"), dark ? 0.06 : 0.045);
 }
 
 /** Quiet pressed wash matching `rowFill`, visible on both Glass and Classic. */
@@ -33,21 +39,33 @@ function pressedFill(): string {
   return translucent(color("foreground"), dark ? 0.1 : 0.075);
 }
 
-/** Active tab fill matching the Left Sidebar's quiet luminance, never a loud grey pill. */
-function activeTabSurface() {
+/** Recessed capsule track fill for inline `InspectorPillSwitch` controls. */
+function pillTrackFill(): string {
   const dark = appearance() === "dark";
-  return {
-    backgroundColor: rowFill(true),
-    boxShadow: dark
-      ? "inset 0 0.5px 0 rgba(255,255,255,0.12)"
-      : "0 0 0 0.5px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04)",
-  };
+  return translucent(color("foreground"), dark ? 0.055 : 0.05);
+}
+
+/** Rex-native capsule pill surface (`selectedFill` + subtle specular `selectedEdge` rim).
+ * Safe inside horizontal scroll views (never puts `glassEffect` inside `NSScrollView`). */
+function activePillSurface() {
+  const dark = appearance() === "dark";
+  return dark
+    ? {
+        backgroundColor: "rgba(255,255,255,0.1)",
+        boxShadow:
+          "inset 0 0.5px 0 rgba(255,255,255,0.16), inset 0 0 0 0.5px rgba(255,255,255,0.12)",
+      }
+    : {
+        backgroundColor: "rgba(255,255,255,0.85)",
+        boxShadow:
+          "inset 0 0.5px 0 rgba(255,255,255,0.95), 0 0 0 0.5px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.05)",
+      };
 }
 
 /** The host supplies the enabled panels in registry order and owns the
- * close action. Stays on a single 32pt row aligned with pane headers; only
- * drops below system window controls when non-macOS caption buttons leave
- * fewer than 120pt. */
+ * close action. Stays on a single 32pt borderless row aligned with pane
+ * headers; only drops below system window controls when non-macOS caption
+ * buttons leave fewer than 120pt. */
 export function InspectorHeader<T extends string>(props: {
   options: readonly InspectorChoice<T>[];
   value: T;
@@ -68,11 +86,11 @@ export function InspectorHeader<T extends string>(props: {
   // row-2 fallback solely for Windows/Linux caption controls in tight widths.
   const stacked = () => inset() > 80 && width() - inset() < 120;
   const paddingRight = () => (stacked() || !inset() ? 12 : inset() + 4);
-  const available = () => Math.max(0, width() - 8 - (stacked() ? 12 : inset() ? inset() + 4 : 40));
+  const available = () => Math.max(0, width() - 10 - (stacked() ? 12 : inset() ? inset() + 4 : 40));
   return (
     <View
       testID="inspector-header"
-      class="flex-row items-center pl-2 gap-1 border-b border-separator/70"
+      class="flex-row items-center pl-2.5 gap-1"
       style={{
         height: size.paneHeader,
         marginTop: stacked() ? size.paneHeader : 0,
@@ -92,16 +110,16 @@ export function InspectorHeader<T extends string>(props: {
           onReset={props.onReset}
         />
       ) : (
-        <View class="pl-1 flex-row items-center gap-1.5 shrink min-w-0">
+        <View class="pl-0.5 flex-row items-center gap-1.5 shrink min-w-0">
           <Icon name={props.options[0]?.icon ?? "sidebarRight"} size={14} tone="fg-secondary" />
-          <Text class="text-[13px] font-semibold text-foreground line-clamp-1 shrink">{props.options[0]?.label}</Text>
+          <Text class="text-[13px] font-medium text-foreground line-clamp-1 shrink">{props.options[0]?.label}</Text>
         </View>
       )}
       <View class="flex-1" />
       {!inset() ? (
         <IconButton
           testID={`${props.value}-close`}
-          variant="pane"
+          variant="tab"
           hintSide="bottom"
           hintAlign="end"
           icon="close"
@@ -226,14 +244,14 @@ function PanelTabs<T extends string>(props: {
         onDragLeave={() => drag.set(null)}
         onDrop={e => { drag.set(null); move(sourceIndex(e.value), destination(e.x)); }}
       >
-        {/* Inline Rex/Xcode-grade tab strip: transparent-feeling track with no
-            outer box border; selection draws quietly on the tab itself so a
-            keyed reorder never covers the label. */}
+        {/* Rex-native capsule tab strip: whisper-quiet track with no outer box
+            border; active tab draws a `rounded-full` pill with subtle specular
+            rim on the tab itself so drag-reordering never covers labels. */}
         <Tabs
           testID="inspector-tabs"
           accessibilityLabel="Inspector"
           orientation="horizontal"
-          class="flex-row items-center h-6 rounded-[7px]"
+          class="flex-row items-center h-[26px] rounded-full"
           style={{ gap: TAB_GAP, backgroundColor: trackBg() }}
         >
           <Each of={props.options} key={o => o.value}>
@@ -257,7 +275,7 @@ function PanelTabs<T extends string>(props: {
                 <View
                   testID={`inspector-slot-${o().value}`}
                   desktop={{ windowDrag: false }}
-                  class={`h-6 justify-center ${animate() ? "data-dragging:opacity-0" : ""}`}
+                  class={`h-[26px] justify-center ${animate() ? "data-dragging:opacity-0" : ""}`}
                   style={{
                     width: w(),
                     cursor: drag() ? "grabbing" : props.onMove ? "grab" : "pointer",
@@ -269,10 +287,10 @@ function PanelTabs<T extends string>(props: {
                   dragValue={props.onMove ? { inspectorPanel: o().value } : undefined}
                   dragPreview={props.onMove && animate() ? (
                     <View
-                      class="h-6 flex-row gap-1 items-center justify-center rounded-[6px]"
+                      class="h-[26px] flex-row gap-1 items-center justify-center rounded-full"
                       style={{
                         width: w(),
-                        ...activeTabSurface(),
+                        ...activePillSurface(),
                         boxShadow: shadow.glass,
                         transform: `translate(${-w() / 2}px, -14px)`,
                       }}
@@ -294,17 +312,20 @@ function PanelTabs<T extends string>(props: {
                     tooltip={drag() || (active() && labeled()) ? undefined : tooltip(hint(), "bottom", "end")}
                     focusable={preserve() ? false : undefined}
                     onPress={() => { if (!active()) props.onChange(o().value); }}
-                    class="h-6 flex-row items-center justify-center gap-1 rounded-[6px] focus-visible:outline-2 focus-visible:outline-ring"
+                    class="h-[26px] flex-row items-center justify-center gap-1 rounded-full focus-visible:outline-2 focus-visible:outline-ring"
                     style={{
                       ...(animate() ? colorTransition() : {}),
-                      ...(active() ? activeTabSurface() : {}),
+                      ...(active() ? activePillSurface() : {}),
                     }}
-                    hoverStyle={active() || drag() ? undefined : { backgroundColor: rowFill(false, true) }}
+                    hoverStyle={active() || drag() ? undefined : { backgroundColor: hoverPillFill() }}
                     activeStyle={active() || drag() ? undefined : { backgroundColor: pressedFill() }}
                   >
                     {o().icon ? <Icon name={o().icon!} size={13} tone={active() ? "foreground" : "fg-secondary"} /> : null}
                     {labeled() ? (
-                      <Text class={`text-[12px] font-medium line-clamp-1 ${active() ? "text-foreground" : "text-fg-secondary"}`}>
+                      <Text
+                        class={`text-[12px] font-medium line-clamp-1 ${active() ? "text-foreground" : "text-fg-secondary"}`}
+                        style={{ transform: "translateY(-0.5px)" }}
+                      >
                         {o().label}
                       </Text>
                     ) : null}
@@ -323,6 +344,128 @@ function PanelTabs<T extends string>(props: {
         ) : null}
       </View>
     </Scroll>
+  );
+}
+
+/** Unified single-row 32pt header shared by all 4 Inspector plugins
+ * (Files, Git, Agents, Quota). Flows directly into the scrollable body with
+ * zero stray lines so switching plugins never shifts vertical rhythm. */
+export function InspectorSectionHeader(props: {
+  testID?: string;
+  leading: JSX.Element;
+  trailing?: JSX.Element;
+  hairline?: boolean;
+}) {
+  return (
+    <View
+      testID={props.testID}
+      class={`h-8 px-3 flex-row items-center gap-1.5 min-w-0 shrink-0 ${
+        props.hairline ? "border-b border-separator/45" : ""
+      }`}
+    >
+      <View class="flex-1 flex-row items-center gap-1.5 min-w-0">{props.leading}</View>
+      {props.trailing ? (
+        <View class="flex-row items-center gap-0.5 shrink-0">{props.trailing}</View>
+      ) : null}
+    </View>
+  );
+}
+
+export interface InspectorPillOption<T extends string> {
+  readonly value: T;
+  readonly label: string;
+  readonly accessibilityLabel?: string;
+  readonly tooltip?: string;
+}
+
+/** Compact Rex-native `rounded-full` inline switcher shared by Git
+ * (`Changes | History`), Agents (`Project | Host`), and Quota
+ * (`Codex | Claude | Agy`). */
+export function InspectorPillSwitch<T extends string>(props: {
+  testID: string;
+  label: string;
+  options: readonly InspectorPillOption<T>[];
+  value: T;
+  onChange: (value: T) => void;
+  compact?: boolean;
+}) {
+  const preserve = PreserveInputFocus();
+  const animate = () => !reduceMotion() && duration(motion.hover) > 0;
+  return (
+    <Tabs
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      orientation="horizontal"
+      class="flex-row items-center h-6 p-[2px] rounded-full shrink-0"
+      style={{ gap: 1, backgroundColor: pillTrackFill() }}
+    >
+      <Each of={props.options} key={o => o.value}>
+        {(o) => {
+          const active = () => o().value === props.value;
+          return (
+            <Tab
+              testID={`${props.testID}-${o().value}`}
+              accessibilityLabel={o().accessibilityLabel ?? o().label}
+              selected={active()}
+              tooltip={o().tooltip ? tooltip(o().tooltip, "bottom", "end") : undefined}
+              focusable={preserve() ? false : undefined}
+              onPress={() => { if (!active()) props.onChange(o().value); }}
+              class={`h-5 flex-row items-center justify-center rounded-full shrink-0 focus-visible:outline-2 focus-visible:outline-ring ${
+                props.compact ? "px-1.5" : "px-2"
+              }`}
+              style={{
+                ...(animate() ? colorTransition() : {}),
+                ...(active() ? activePillSurface() : {}),
+              }}
+              hoverStyle={active() ? undefined : { backgroundColor: hoverPillFill() }}
+              activeStyle={active() ? undefined : { backgroundColor: pressedFill() }}
+            >
+              <Text
+                class={`font-medium line-clamp-1 ${props.compact ? "text-[11px]" : "text-[11.5px]"} ${
+                  active() ? "text-foreground" : "text-fg-secondary"
+                }`}
+                style={{ transform: "translateY(-0.5px)" }}
+              >
+                {o().label}
+              </Text>
+            </Tab>
+          );
+        }}
+      </Each>
+    </Tabs>
+  );
+}
+
+/** Quiet remote-host pill rendered ONLY when inspecting a remote SSH target
+ * (redundant `Local` badges are hidden across all 4 Inspector plugins). */
+export function InspectorRemoteBadge(props: {
+  host: string;
+  testID?: string;
+  unavailable?: boolean;
+  maxWidth?: number;
+}) {
+  const bg = () => {
+    if (props.unavailable) return color("destructive-bg");
+    const dark = appearance() === "dark";
+    return translucent(color("foreground"), dark ? 0.07 : 0.055);
+  };
+  return (
+    <View
+      testID={props.testID}
+      class="flex-row items-center gap-1 rounded-full px-1.5 h-[18px] min-w-0 shrink"
+      style={{ maxWidth: props.maxWidth ?? 108, backgroundColor: bg() }}
+      tooltip={tooltip(`Remote host: ${props.host}`, "bottom", "end")}
+    >
+      <Icon name="server" size={10} tone={props.unavailable ? "destructive" : "fg-secondary"} />
+      <Text
+        class={`text-[10.5px] font-medium shrink line-clamp-1 ${
+          props.unavailable ? "text-destructive" : "text-fg-secondary"
+        }`}
+        style={{ textOverflow: "ellipsis-middle" }}
+      >
+        {props.host}
+      </Text>
+    </View>
   );
 }
 
@@ -439,7 +582,7 @@ export function InspectorRefresh(props: InspectorRefreshProps) {
         <If when={props.isRefreshing} else={
           <IconButton
             testID={props.buttonTestID ?? (props.testID ? `${props.testID}-btn` : undefined)}
-            variant="pane"
+            variant="tab"
             icon="refresh"
             hintAlign="end"
             hintSide="bottom"

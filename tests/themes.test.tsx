@@ -2,7 +2,7 @@
 // editor's flows through Settings ▸ Themes in a headless app.
 
 import { expect, open, test } from "nsh/test";
-import { builtInThemes, chromeTokens, findTheme, parseRexColor, terminalThemeJson } from "../src/state/themes";
+import { builtInThemes, chromeTokens, findTheme, mix, parseRexColor, terminalThemeJson } from "../src/state/themes";
 import { glassAlpha, glassGround, glassSurface } from "../src/ui/glass";
 import { selectedGlass } from "../src/ui/tokens";
 import {
@@ -263,6 +263,29 @@ test("parses Rex SuperDesignTokens JSON (single entry, semantic objects, and arr
   // Built-ins include all 41 Rex themes and legacy ID aliases resolve cleanly.
   expect(builtInThemes.length).toBe(41);
   expect(findTheme("glacier-mist")?.id).toBe("glacier-mint");
+});
+
+test("sidebar text stays readable on themed backgrounds and active rows", () => {
+  const luminance = (color: string) => {
+    const [r, g, b] = [1, 3, 5].map(start => {
+      const v = parseInt(color.slice(start, start + 2), 16) / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! + 0.05;
+  };
+  for (const theme of builtInThemes) {
+    for (const palette of [theme, { ...theme, tokens: undefined }]) {
+      const c = chromeTokens(palette);
+      const selected = mix(c.sidebar!, c.foreground!, theme.appearance === "dark" ? 0.12 : 0.085);
+      for (const [role, surface] of [
+        ["sidebar-label", c.sidebar!], ["sidebar-label-selected", selected],
+        ["sidebar-control", mix(c.sidebar!, c.foreground!, 0.05)], ["sidebar-item", c.sidebar!],
+      ] as const) {
+        const ratio = luminance(c[role]!) / luminance(surface);
+        expect(Math.max(ratio, 1 / ratio)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  }
 });
 
 test("terminal panes stay opaque under glass and chrome uses Rex tokens directly", () => {

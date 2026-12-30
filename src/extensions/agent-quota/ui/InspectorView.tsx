@@ -207,14 +207,14 @@ function QuotaProviderCard(props: QuotaProviderCardProps) {
                 <>
                   <Text
                     testID={props.single ? "quota-inspector-account" : `quota-provider-account-${pid()}`}
-                    class="flex-1 text-[11px] text-fg-muted line-clamp-1"
+                    class="flex-1 text-[11px] text-sidebar-label line-clamp-1"
                     style={{ textOverflow: "ellipsis-middle" }}
                     tooltip={quotaTooltip(accountTooltip(), "bottom", "end")}
                   >
                     {account()}
                   </Text>
                   <If when={!props.narrow && props.snapshot.identityConfidence !== "verified"}>
-                    <Text class="text-[10px] text-fg-muted shrink-0" style={{ flexShrink: 0 }}>
+                    <Text class="text-[10px] text-sidebar-label shrink-0" style={{ flexShrink: 0 }}>
                       {props.snapshot.identityConfidence === "inferred" ? "inferred" : "unconfirmed"}
                     </Text>
                   </If>
@@ -265,7 +265,7 @@ function QuotaProviderCard(props: QuotaProviderCardProps) {
           <If
             when={hasWindows()}
             else={
-              <Text class="text-[12px] text-fg-muted">
+              <Text class="text-[12px] text-sidebar-label">
                 No rate-limit windows reported.
               </Text>
             }
@@ -318,7 +318,7 @@ function QuotaProviderCard(props: QuotaProviderCardProps) {
         <View class="flex-row items-center justify-between gap-2 pt-0.5 min-w-0">
           <Text
             testID={props.single ? "quota-inspector-updated" : `quota-provider-updated-${pid()}`}
-            class="flex-1 text-[10.5px] text-fg-muted"
+            class="flex-1 text-[10.5px] text-sidebar-label"
             style={{
               ...TABULAR_NUMS_STYLE,
               flexShrink: 1,
@@ -333,7 +333,7 @@ function QuotaProviderCard(props: QuotaProviderCardProps) {
             <If when={!props.narrow ? sourceCaption() : null}>
               {(src) => (
                 <Text
-                  class="text-[10.5px] text-fg-muted shrink-0"
+                  class="text-[10.5px] text-sidebar-label shrink-0"
                   style={{ flexShrink: 0, numberOfLines: 1 }}
                 >
                   {src()}
@@ -343,7 +343,7 @@ function QuotaProviderCard(props: QuotaProviderCardProps) {
             <If when={clockTime()}>
               {(clock) => (
                 <Text
-                  class="text-[10.5px] text-fg-muted shrink-0"
+                  class="text-[10.5px] text-sidebar-label shrink-0"
                   style={{ ...TABULAR_NUMS_STYLE, flexShrink: 0, numberOfLines: 1 }}
                 >
                   {clock()}
@@ -505,7 +505,7 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
   const cardsList = () => (
     <View
       testID="quota-inspector-list"
-      class="px-3 pt-1 pb-3 gap-2.5 min-w-0"
+      class="px-3 pb-3 gap-2.5 min-w-0"
     >
       <Each of={visibleSnapshots()} key={(s) => `${s.provider}::${s.hostKey}`}>
         {(snap) => (
@@ -546,27 +546,11 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
     >
       <InspectorSectionHeader
         testID="quota-inspector-header"
-        leading={
-          <>
-            <Text
-              testID="quota-inspector-title"
-              role="header"
-              class="text-[13px] font-medium text-foreground line-clamp-1 shrink"
-            >
-              Quota
-            </Text>
-            <If when={isMultiMode() ? headerRemoteHost() : undefined}>
-              {(host) => (
-                <InspectorRemoteBadge
-                  testID="quota-inspector-host"
-                  host={host()}
-                  unavailable={allDisconnected()}
-                  maxWidth={narrow() ? 92 : 136}
-                />
-              )}
-            </If>
-          </>
-        }
+        title="Quota"
+        titleID="quota-inspector-title"
+        host={isMultiMode() ? headerRemoteHost() ?? undefined : undefined}
+        hostID="quota-inspector-host"
+        unavailable={allDisconnected()}
         trailing={
           <>
             <If when={props.onOpenDetail}>

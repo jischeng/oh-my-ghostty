@@ -3,7 +3,7 @@ import { Menu } from "nsh/desktop";
 import {
   colorTransition, Icon, IconButton, InspectorRefresh, Pressable, rowFill, SearchField, tooltip,
 } from "../../ui";
-import { InspectorRemoteBadge, InspectorSectionHeader } from "../../ui/inspector";
+import { InspectorSectionHeader } from "../../ui/inspector";
 import { sanitizeDisplayName } from "./paths";
 import type { FilesState, PathBreadcrumb } from "./types";
 
@@ -125,6 +125,22 @@ export function FilesToolbar(props: FilesToolbarProps) {
     ]);
   };
 
+  const navigation = () => hasTarget() && props.state.isNavigatedAway ? (
+    <View testID="files-nav-context" class="h-6 px-3 flex-row items-center min-w-0 gap-1">
+      <BreadcrumbTrail breadcrumbs={props.state.breadcrumbs} narrow={narrow()} onNavigate={props.onNavigateBreadcrumb} />
+      <IconButton
+        testID="files-return-cwd"
+        variant="tab"
+        icon="returnKey"
+        size={12}
+        hintAlign="end"
+        hintSide="bottom"
+        label={`Return to pane directory ${sanitizeDisplayName(props.state.paneCwd ?? "")}`}
+        onPress={props.onReturnToCwd}
+      />
+    </View>
+  ) : null;
+
   return (
     <View testID="files-header" class="min-w-0">
       <If
@@ -132,27 +148,13 @@ export function FilesToolbar(props: FilesToolbarProps) {
         else={
           <InspectorSectionHeader
             testID="files-tools"
-            leading={
-              <>
-                <Text
-                  testID="files-root-name"
-                  role="header"
-                  class="shrink text-[13px] font-medium text-foreground line-clamp-1"
-                  style={{ textOverflow: "ellipsis-middle" }}
-                  tooltip={tooltip(rootTooltip(), "bottom", "end")}
-                >
-                  {headerTitle()}
-                </Text>
-                {isRemote() ? (
-                  <InspectorRemoteBadge
-                    testID="files-host-badge"
-                    host={hostLabel() || "Remote"}
-                    unavailable={!hasTarget()}
-                    maxWidth={narrow() ? 72 : 108}
-                  />
-                ) : null}
-              </>
-            }
+            title={headerTitle()}
+            titleID="files-root-name"
+            titleHint={rootTooltip()}
+            host={isRemote() ? hostLabel() || "Remote" : undefined}
+            hostID="files-host-badge"
+            unavailable={!hasTarget()}
+            below={navigation()}
             trailing={
               <>
                 {showInlineHidden() ? (
@@ -221,52 +223,35 @@ export function FilesToolbar(props: FilesToolbarProps) {
           />
         }
       >
-        <View testID="files-search-bar" class="h-8 px-3 flex-row items-center gap-1.5 min-w-0 shrink-0">
-          {isRemote() ? (
-            <InspectorRemoteBadge
-              testID="files-host-badge"
-              host={hostLabel() || "Remote"}
-              unavailable={!hasTarget()}
-              maxWidth={narrow() ? 68 : 96}
-            />
-          ) : null}
-          <View class="flex-1 min-w-0">
-            <SearchField
-              variant="toolbar"
-              inputRef={props.searchInputRef}
-              testID="files-search-input"
-              autoFocus
-              label="Filter files by name"
-              placeholder="Filter files…"
-              value={props.state.searchQuery}
-              onChange={props.onSearchChange}
-              onSubmit={props.onSearchSubmit}
-              onFocus={props.onSearchFocus}
-              onBlur={props.onSearchBlur}
-              clearTestID="files-search-clear"
-              clearLabel="Clear filter"
-              onClear={props.onSearchClear}
-              dismissTestID="files-search-close"
-              onDismiss={props.onSearchClose}
-            />
-          </View>
-        </View>
+        <InspectorSectionHeader
+          testID="files-search-bar"
+          host={isRemote() ? hostLabel() || "Remote" : undefined}
+          hostID="files-host-badge"
+          below={navigation()}
+          leading={
+            <View class="flex-1 min-w-0">
+              <SearchField
+                variant="toolbar"
+                inputRef={props.searchInputRef}
+                testID="files-search-input"
+                autoFocus
+                label="Filter files by name"
+                placeholder="Filter files…"
+                value={props.state.searchQuery}
+                onChange={props.onSearchChange}
+                onSubmit={props.onSearchSubmit}
+                onFocus={props.onSearchFocus}
+                onBlur={props.onSearchBlur}
+                clearTestID="files-search-clear"
+                clearLabel="Clear filter"
+                onClear={props.onSearchClear}
+                dismissTestID="files-search-close"
+                onDismiss={props.onSearchClose}
+              />
+            </View>
+          }
+        />
       </If>
-      {hasTarget() && props.state.isNavigatedAway ? (
-        <View testID="files-nav-context" class="h-6 px-3 flex-row items-center min-w-0 gap-1">
-          <BreadcrumbTrail breadcrumbs={props.state.breadcrumbs} narrow={narrow()} onNavigate={props.onNavigateBreadcrumb} />
-          <IconButton
-            testID="files-return-cwd"
-            variant="tab"
-            icon="returnKey"
-            size={12}
-            hintAlign="end"
-            hintSide="bottom"
-            label={`Return to pane directory ${sanitizeDisplayName(props.state.paneCwd ?? "")}`}
-            onPress={props.onReturnToCwd}
-          />
-        </View>
-      ) : null}
     </View>
   );
 }

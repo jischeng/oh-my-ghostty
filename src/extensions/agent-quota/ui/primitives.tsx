@@ -630,7 +630,7 @@ export function QuotaWindowRow(props: QuotaWindowRowProps) {
         {(cd) => (
           <Text
             testID={props.testID ? `${props.testID}-countdown` : undefined}
-            class="text-[11px] text-fg-muted shrink-0"
+            class="text-[11px] text-sidebar-label shrink-0"
             style={{ ...TABULAR_NUMS_STYLE, flexShrink: 0, numberOfLines: 1 }}
             tooltip={quotaTooltip(resetTooltip(), "bottom", "end")}
           >
@@ -705,7 +705,7 @@ export function QuotaWindowRow(props: QuotaWindowRowProps) {
                 {(cd) => (
                   <Text
                     testID={props.testID ? `${props.testID}-countdown` : undefined}
-                    class="text-[11px] text-fg-muted"
+                    class="text-[11px] text-sidebar-label"
                     style={{ ...TABULAR_NUMS_STYLE, numberOfLines: 1 }}
                     tooltip={quotaTooltip(resetTooltip())}
                   >
@@ -743,7 +743,7 @@ export function QuotaWindowRow(props: QuotaWindowRowProps) {
               {(cd) => (
                 <Text
                   testID={props.testID ? `${props.testID}-countdown` : undefined}
-                  class="text-[11px] text-fg-muted shrink-0"
+                  class="text-[11px] text-sidebar-label shrink-0"
                   style={{ ...TABULAR_NUMS_STYLE, flexShrink: 0, numberOfLines: 1 }}
                   tooltip={quotaTooltip(resetTooltip())}
                 >

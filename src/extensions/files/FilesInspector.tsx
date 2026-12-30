@@ -1040,7 +1040,7 @@ export function FilesInspector(props: FilesInspectorProps) {
                               listRef = l;
                             }}
                             class="flex-1 min-w-0"
-                            contentClass="py-1"
+                            contentClass="pb-1"
                             each={rows()}
                             keyExtractor={(r) => r.key}
                             estimatedItemSize={FILE_ROW_HEIGHT}
@@ -1060,7 +1060,6 @@ export function FilesInspector(props: FilesInspectorProps) {
                               <FileRow
                                 row={row}
                                 index={index}
-                                panelFocused={panelFocused}
                                 narrow={narrow}
                                 hasGit={() => state().git !== null}
                                 menuTargetPath={() => contextMenu()?.entry.path ?? null}

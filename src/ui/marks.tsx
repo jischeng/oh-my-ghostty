@@ -60,9 +60,9 @@ export const ACTIVITY_TONE: Record<Activity, ColorToken> = {
 };
 
 /** A quiet right-aligned tabular count next to a section label. */
-export function Count(props: { value: number | string; testID?: string }) {
+export function Count(props: { value: number | string; testID?: string; tone?: ColorToken }) {
   return (
-    <Text testID={props.testID} class="text-[11px] font-medium text-fg-muted" style={{ fontVariant: ["tabular-nums"] }}>
+    <Text testID={props.testID} class="text-[11px] font-medium" style={{ color: color(props.tone ?? "fg-muted"), fontVariant: ["tabular-nums"] }}>
       {String(props.value)}
     </Text>
   );

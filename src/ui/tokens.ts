@@ -75,6 +75,18 @@ export const size = {
   icon: { sm: 12, md: 14, lg: 16 },
 } as const;
 
+/** Shared Inspector geometry, relative to the surface (without the pane gutter).
+ * Optical centers, not equal button edges: disclosure 12 + 8 = 6 + 2 + 12,
+ * refresh 12 + 12 = 10 + 14. The header-to-body span stays 74 pt. */
+export const inspectorLayout = {
+  inset: space[3],
+  capsuleInset: space[1.5],
+  toggleInset: space[2.5],
+  toggleSize: space[7],
+  headerGap: space[1],
+  bodyGap: space[1.5],
+} as const;
+
 /** Type scale (system font; terminal text uses the terminal font). */
 export const type = {
   caption: "text-[11px]",

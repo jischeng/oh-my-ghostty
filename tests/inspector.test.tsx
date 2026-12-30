@@ -76,7 +76,8 @@ test("Git, Files and Quota share one header, fixed action slots and a keyboard t
       expect(box.width).toBe(24);
       expect(box.height).toBe(24);
     }
-    expect(close.x + close.width).toBe(refresh.x + refresh.width);
+    expect(close.x + close.width / 2).toBe(refresh.x + refresh.width / 2);
+    expect(rect("git-target").y - rect("inspector-header").y).toBe(36);
     await app.keyboard.press("tab");
     await app.keyboard.press("right");
     await app.waitFor("label:File 界面测试.tsx");
@@ -128,6 +129,48 @@ test("the focused panel can move by keyboard without switching, and Escape disca
   } finally { app.dispose(); }
 });
 
+test("a newly registered Inspector inherits the same toolbar, action centers and content origin", async () => {
+  const app = await open("./inspector-runtime.harness.tsx", {
+    platform: "macos", width: 960, height: 500,
+    storage: { "nex.settings.v1": JSON.stringify({
+      revision: 10, onboarded: true, animationStyle: "off", paneStyle: "comfortable",
+      inspectorVisible: true, inspectorWidth: 278, inspectorTab: "agent-status", agentStatusEnabled: true,
+    }) },
+  });
+  try {
+    const rect = (id: string) => app.layout("id:" + id)!;
+    await app.waitFor("id:agent-status-header");
+    const origin = rect("inspector-header");
+    const initial = rect("agent-status-header");
+    const capsule = rect("inspector-tabs");
+    expect(app.count("id:inspector-tabs-sample")).toBe(0);
+    await app.press("id:install-sample");
+    await app.waitFor("id:inspector-tabs-sample");
+    await app.press("id:inspector-tabs-sample");
+    await app.waitFor("id:sample-body");
+    const close = rect("sample-close");
+    const action = rect("sample-action");
+    expect(rect("inspector-tabs").x).toBe(capsule.x);
+    expect(rect("sample-title").x - origin.x).toBe(12);
+    expect(rect("sample-header").y).toBe(initial.y);
+    expect(rect("sample-header").height).toBe(32);
+    expect(rect("sample-body").y - origin.y).toBe(74);
+    // The plugin knows neither the width nor the remote breakpoint.
+    expect(rect("sample-host").clipped).toBe(false);
+    await app.waitFor("id:sample-mode-menu");
+    await app.press("id:sample-mode-menu");
+    await app.chooseMenuItem("All");
+    expect(app.texts("id:sample-mode-menu").join("")).toContain("All");
+    expect(action.x + action.width / 2).toBe(close.x + close.width / 2);
+    expect(action.width).toBe(24);
+    expect(close.width).toBe(28);
+    await app.press("id:inspector-tabs-agent-status");
+    await app.press("id:uninstall-sample");
+    await app.waitUntil(() => app.count("id:inspector-tabs-sample") === 0);
+    expect(rect("agent-status-header").y).toBe(initial.y);
+  } finally { app.dispose(); }
+});
+
 test("narrow 4-tab macOS right sidebar stays on one 32pt row beside the toggle without wrapping or jumping", async () => {
   const key = "nex.settings.v1";
   const app = await open("../App.tsx", {
@@ -161,11 +204,13 @@ test("narrow 4-tab macOS right sidebar stays on one 32pt row beside the toggle w
       expect(box.width).toBe(24);
       expect(box.height).toBe(24);
     }
-    // Right toggle shares the exact 28×28 geometry and 12px right rail with Row 2.
+    // The 28pt hit area extends 2pt beyond the 24pt action rail.
     const groupPill = app.layout("id:agent-status-group")!;
     expect(closeNarrow.width).toBe(28);
     expect(closeNarrow.height).toBe(28);
-    expect(closeNarrow.x + closeNarrow.width).toBe(groupPill.x + groupPill.width);
+    expect(closeNarrow.x + closeNarrow.width / 2).toBe(groupPill.x + groupPill.width - 12);
+    expect(tabsNarrow.x - headerNarrow.x).toBe(6);
+    expect(app.layout("id:agent-status-header")!.y - headerNarrow.y).toBe(36);
     // Uniform icon tabs render zero text labels and never shift when switching tabs.
     expect(app.texts("id:inspector-tabs").join("")).toBe("");
     await app.press("id:inspector-tabs-files");
@@ -178,5 +223,9 @@ test("narrow 4-tab macOS right sidebar stays on one 32pt row beside the toggle w
     });
     expect(app.layout("id:inspector-header")!.height).toBe(32);
     expect(app.layout("id:inspector-header")!.y).toBe(headerNarrow.y);
+    const tools = app.layout("id:files-tools")!;
+    const refresh = app.layout("id:files-refresh-slot")!;
+    expect(tools.y - headerNarrow.y).toBe(36);
+    expect(refresh.x + refresh.width / 2).toBe(closeNarrow.x + closeNarrow.width / 2);
   } finally { app.dispose(); }
 }, 30000);

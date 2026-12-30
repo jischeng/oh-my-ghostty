@@ -23,6 +23,33 @@ test("a local diff cannot stay on screen after SSH focus or a disconnect", async
   app.dispose();
 });
 
+test("a narrow remote Git header preserves identity and offers both views in one menu", async () => {
+  const app = await open("./GitInspectorHarness.tsx", {width: 270, height: 460, platform: "macos"});
+  try {
+    await app.waitFor("id:git-file-0");
+    await app.press("id:remote");
+    await app.waitFor("id:git-tabs-menu");
+    await app.waitFor("id:git-file-0");
+    expect(app.texts("id:git-host").join("")).toContain("cloud");
+    expect(app.texts("id:git-branch")).toEqual(["cloud-main"]);
+    expect(app.layout("id:git-branch")!.width).toBeGreaterThan(63);
+    expect(app.layout("id:git-host")!.width).toBeGreaterThan(37);
+    expect(app.count("id:git-change-count")).toBe(0);
+    await app.press("id:git-tabs-menu");
+    await app.chooseMenuItem("History");
+    await app.waitFor("id:git-history");
+    await app.setViewport(348, 460);
+    await app.waitFor("id:git-tabs-history");
+    expect(app.accessibility("id:git-tabs-history")?.selected).toBe(true);
+    await app.setViewport(220, 460);
+    await app.waitFor("id:git-tabs-menu");
+    expect(app.layout("id:git-refresh-slot")!.clipped).toBe(false);
+    await app.press("id:git-tabs-menu");
+    await app.chooseMenuItem("Changes");
+    await app.waitFor("id:git-file-0");
+  } finally { app.dispose(); }
+});
+
 test("Git groups adjacent dates and returns to the same row only for the current pane", async () => {
   const app = await open("./GitInspectorHarness.tsx", { width: 306, height: 460, platform: "macos" });
   try {

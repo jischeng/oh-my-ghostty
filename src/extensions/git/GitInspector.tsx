@@ -8,7 +8,7 @@ import {
   InspectorNote, InspectorRefresh, Pressable, rowFill, tooltip, translucent,
   type IconName,
 } from "../../ui";
-import { InspectorPillSwitch, InspectorRemoteBadge, InspectorSectionHeader } from "../../ui/inspector";
+import { InspectorPillSwitch, InspectorSectionHeader } from "../../ui/inspector";
 import { reviewable, type CheckedRepository } from "./actions";
 import { gitModel, type GitSource, type GitState } from "./model";
 import { sanitizeGitError, type Change, type Commit, type PatchLine, type Repository } from "./repository";
@@ -135,7 +135,7 @@ function Changes(props: {
     return files.map((file, index) => ({ file, count: index === 0 ? files.length : 0 }));
   }));
   return (
-    <List class="flex-1" contentClass="py-1" testID="git-changes" each={rows()} keyExtractor={(r) => r.file.id} estimatedItemSize={34}
+    <List class="flex-1" contentClass="pb-1" testID="git-changes" each={rows()} keyExtractor={(r) => r.file.id} estimatedItemSize={34}
       ref={scroll.ref} onLayout={scroll.onLayout} onScroll={scroll.onScroll}>
       {(r, i) => {
         const f = () => r().file;
@@ -163,11 +163,11 @@ function Changes(props: {
               >
                 <Icon name={f().directory ? "folder" : "file"} tone="fg-secondary" size={14} />
                 <View class="flex-1 min-w-0 flex-row items-baseline gap-1.5 overflow-hidden">
-                  <Text class="text-[13px] text-foreground line-clamp-1"
+                  <Text class="text-[13px] text-sidebar-item line-clamp-1"
                     style={{ maxWidth: dir() ? "75%" : "100%", textOverflow: "ellipsis-middle" }}>
                     {readable(filename(f().path))}{f().directory ? "/" : ""}
                   </Text>
-                  {dir() ? <Text class="flex-1 text-[11px] text-fg-secondary line-clamp-1"
+                  {dir() ? <Text class="flex-1 text-[11px] text-sidebar-label line-clamp-1"
                     style={{ textOverflow: "ellipsis-start" }}>{readable(dir())}</Text> : null}
                 </View>
                 {!(hovered() && canStage()) ? (
@@ -204,7 +204,7 @@ function History(props: {
 }) {
   const scroll = resumeList(props.position, props.onScrollSave);
   return (
-    <List class="flex-1" contentClass="py-1" testID="git-history" each={props.commits} keyExtractor={(c) => c.id} estimatedItemSize={52}
+    <List class="flex-1" contentClass="pb-1" testID="git-history" each={props.commits} keyExtractor={(c) => c.id} estimatedItemSize={52}
       ref={scroll.ref} onLayout={scroll.onLayout} onScroll={scroll.onScroll}>
       {(c, i) => {
         // Preserve Git order even when adjacent author dates aren't monotonic.
@@ -307,7 +307,6 @@ export function GitInspector(props: {
   let controller: ReturnType<typeof gitModel> | undefined;
   const editingMessage = signal(false);
   const availableHeight = signal(600);
-  const availableWidth = signal(348);
   // The narrow floating Inspector can be shorter than the combined list,
   // composer and send controls. Give an open editor the full body there.
   const compactComposer = computed(() => editingMessage() && availableHeight() < 490);
@@ -434,39 +433,19 @@ export function GitInspector(props: {
 
   return (
     <View class="flex-1 min-h-0" testID="git-inspector" onLayout={e => {
-      const { width, height } = e.bounds.size;
+      const { height } = e.bounds.size;
       if (height > 0) availableHeight.set(height);
-      if (width > 0) availableWidth.set(width);
     }}>
       {props.source && !compactComposer() ? (
         <InspectorSectionHeader
           testID="git-target"
-          leading={
-            <>
-              <Text
-                class="shrink text-[13px] font-medium text-foreground line-clamp-1"
-                style={{ textOverflow: "ellipsis-middle" }}
-                tooltip={tooltip(branchTooltip(), "bottom", "end")}
-              >
-                {headerTitle()}
-              </Text>
-              {props.source.remote ? (
-                <InspectorRemoteBadge
-                  host={props.source.host}
-                  maxWidth={availableWidth() < 280 ? 64 : 92}
-                />
-              ) : null}
-              {changeCount() > 0 && !(availableWidth() < 250 && props.source.remote) ? (
-                <Text
-                  testID="git-change-count"
-                  class="text-[11px] text-fg-muted shrink-0"
-                  style={{ fontVariant: ["tabular-nums"] }}
-                >
-                  {String(changeCount())}
-                </Text>
-              ) : null}
-            </>
-          }
+          title={headerTitle()}
+          titleID="git-branch"
+          titleHint={branchTooltip()}
+          host={props.source.remote ? props.source.host : undefined}
+          hostID="git-host"
+          count={changeCount() || undefined}
+          countID="git-change-count"
           trailing={
             <>
               {data().repo && !data().selection ? (
@@ -475,7 +454,6 @@ export function GitInspector(props: {
                   label="Git view"
                   value={page()}
                   options={tabs}
-                  compact={availableWidth() < 290}
                   onChange={switchPage}
                 />
               ) : null}

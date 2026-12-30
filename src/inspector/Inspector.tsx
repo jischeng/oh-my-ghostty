@@ -3,7 +3,7 @@ import { inPaneView } from "../extensions/pane";
 import { panePanels, bottomPanels, builtins, enabled, movePanel, panels, preferredPanel, selectedPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
 import { InspectorButton, WorkspaceButtonsInset } from "./InspectorButton";
 import { bottomPanelFocused, editorOpen, find, windowMaximized } from "../state/ui";
-import { color, frosted, glassOn, IconButton, InspectorGrip, InspectorHeader, paneGlassEdge, PreserveInputFocus, shadow, shortcutLabel, sidebarBevel, size, WindowControls } from "../ui";
+import { color, frosted, glassOn, IconButton, InspectorGrip, InspectorHeader, inspectorLayout, paneGlassEdge, PreserveInputFocus, shadow, shortcutLabel, sidebarBevel, size, WindowControls } from "../ui";
 import { createDrawerMotion, drawerAnimationsReady, SidebarDrawer } from "../ui/sidebar-drawer";
 import { EditorHost } from "../extensions/editor";
 import { inspectorNumbers } from "../state/commands";
@@ -200,7 +200,7 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
       <View class={`absolute right-0 flex-row items-center ${props.windowControls && room() < 600 ? "bg-chrome rounded-(--radius-field)" : ""}`} testID="workspace-buttons"
         style={{ top: edge() }} onLayout={e => buttonsWidth.set(e.bounds.size.width)}>
         {showButton() ? (
-          <View class={`justify-center ${props.windowControls ? "pr-2" : "pr-3"}`} style={{ height: size.paneHeader }}>
+          <View class="justify-center" style={{ height: size.paneHeader, paddingRight: props.windowControls ? 8 : inspectorLayout.toggleInset }}>
             <InspectorButton replacesClose={docked()} />
           </View>
         ) : null}

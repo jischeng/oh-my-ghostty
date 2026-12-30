@@ -101,6 +101,8 @@ export interface InboxItem {
   state: InboxEffectiveState;
   /** Primary row line: concise tab title or urgent pane task title. */
   title: string;
+  /** Display-only context for two otherwise identical rows. */
+  titleHint?: string;
   /** Secondary row line: session name (or `host · session` across hosts when not grouped by host). */
   subtitle: string;
   /** Activity detail or notification message, if any. */
@@ -340,6 +342,51 @@ export function holdInboxOrder(
   return result.filter((g) => g.tabIds.length > 0);
 }
 
+/** Resolve only collisions, in model order before grouping, filtering or
+ * sorting. Hints belong to this render, never to a persisted Done snapshot. */
+function distinguishInboxTabs(items: InboxItem[], sessions: readonly SessionInfo[]) {
+  const groups = new Map<string, InboxItem[]>();
+  for (const item of items) {
+    const key = item.title + "\0" + item.subtitle;
+    const others = groups.get(key);
+    if (others) others.push(item);
+    else groups.set(key, [item]);
+  }
+  let positions: Map<number, number> | undefined;
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const counts = new Map<string, number>();
+    const hints = group.map(({ pane, remote, remoteHost, title }) => {
+      if (!pane.cwd || pane.context?.state !== "Ready") return [];
+      const path = remote ? shortRemotePath(pane.cwd, remoteHost ?? undefined, pane.title) : shortPath(pane.cwd);
+      const parts = path.split(/[\\/]+/).filter(Boolean);
+      if (parts[parts.length - 1] === title) parts.pop();
+      // Long shared prefixes are available in the tooltip. Prefer a short
+      // suffix or an unambiguous tab number over another truncated path.
+      const options: string[] = [];
+      for (let depth = 1; depth <= Math.min(3, parts.length); depth++) {
+        const hint = cleanText(parts.slice(-depth).join("/"));
+        if (!hint || hint.length > 26) break;
+        options.push(hint);
+        counts.set(hint, (counts.get(hint) ?? 0) + 1);
+      }
+      return options;
+    });
+    const sameSession = group.every(i => i.sessionId === group[0]!.sessionId);
+    group.forEach((item, index) => {
+      const path = hints[index]!.find(h => counts.get(h) === 1);
+      if (path) item.titleHint = path;
+      else {
+        if (!positions) {
+          positions = new Map();
+          for (const session of sessions) session.tabs.forEach((tab, n) => positions!.set(tab.id, n + 1));
+        }
+        item.titleHint = sameSession ? `Tab ${positions.get(item.tabId)}` : `Tab #${item.tabId}`;
+      }
+    });
+  }
+}
+
 /** Fuzzy-filters inbox sections across tab title, message, subtitle, group, host, and cwd. */
 export function filterInboxSections(sections: readonly InboxSection[], query: string): InboxSection[] {
   const q = query.trim();
@@ -350,7 +397,7 @@ export function filterInboxSections(sections: readonly InboxSection[], query: st
       q,
       section.items,
       (item) =>
-        `${item.title} ${item.tab.name ?? ""} ${item.message} ${item.subtitle} ${item.sessionName} ${item.groupName} ${item.hostLabel} ${item.remoteHost ?? ""} ${item.pane.cwd}`,
+        `${item.title} ${item.titleHint ?? ""} ${item.tab.name ?? ""} ${item.message} ${item.subtitle} ${item.sessionName} ${item.groupName} ${item.hostLabel} ${item.remoteHost ?? ""} ${item.pane.cwd}`,
     ).map((m) => m.item);
     if (matches.length > 0) {
       filtered.push({ ...section, items: matches });
@@ -1904,6 +1951,8 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         });
       }
     }
+
+    distinguishInboxTabs(allItems, m.sessions);
 
     const sortByCreated = (a: InboxItem, b: InboxItem): number => {
       if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;

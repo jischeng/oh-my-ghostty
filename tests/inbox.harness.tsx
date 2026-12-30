@@ -55,7 +55,7 @@ function Harness() {
   const clockSig = signal(NOW);
   const focused = signal<number | null>(2);
   const open = signal(true);
-  const narrow = signal(false);
+  const width = signal(260);
   const jumped = signal<number[]>([]);
 
   const initialPanes: PaneInfo[] = [
@@ -165,7 +165,7 @@ function Harness() {
       <View class="flex-1 flex-row bg-sidebar">
         <View
           class="h-full bg-sidebar"
-          style={{ width: narrow() ? 192 : 260 }}
+          style={{ width: width() }}
           testID="sidebar-host"
         >
           {open() ? (
@@ -190,7 +190,14 @@ function Harness() {
           <View role="button" testID="btn-empty" onPress={toggleEmpty} class="h-6"><Text>Empty</Text></View>
           <View role="button" testID="btn-bump" onPress={bumpPane4ToNewest} class="h-6"><Text>Bump</Text></View>
           <View role="button" testID="btn-reopen" onPress={() => open.set(true)} class="h-6"><Text>Reopen</Text></View>
-          <View role="button" testID="btn-narrow" onPress={() => narrow.update((v) => !v)} class="h-6"><Text>Narrow</Text></View>
+          <View role="button" testID="btn-narrow" onPress={() => width.set(192)} class="h-6"><Text>Narrow</Text></View>
+          <View class="flex-row flex-wrap gap-1">
+            {[180, 192, 209, 210, 220, 230, 240, 241, 260, 348].map(n => (
+              <View testID={`width-${n}`} role="button" class="p-1" onPress={() => width.set(n)}>
+                <Text>{String(n)}</Text>
+              </View>
+            ))}
+          </View>
         </View>
       </View>
     </Window>

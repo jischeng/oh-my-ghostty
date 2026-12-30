@@ -1,8 +1,8 @@
 // Shared NSH chrome for built-in Inspector panels. Layout and event routing
 // live in the host. The components here know nothing about sessions or Git.
-import { cleanup, computed, effect, keymap, reduceMotion, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
+import { cleanup, computed, context, effect, keymap, reduceMotion, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { Button as BaseButton, Tab, Tabs, type Align, type Placement } from "nsh/base";
-import { Menu } from "nsh/desktop";
+import { Menu, type MenuItem } from "nsh/desktop";
 import { appearance } from "../state/appearance";
 import { Button, IconButton, PreserveInputFocus } from "./button";
 import { translucent } from "./glass";
@@ -19,7 +19,7 @@ import {
   computeCapsuleWindow,
   LogoCapsule,
 } from "./logo-capsule";
-import { color, colorTransition, duration, motion, rowFill, shadow, size } from "./tokens";
+import { color, colorTransition, duration, inspectorLayout, motion, rowFill, shadow, size } from "./tokens";
 import { tooltip } from "./tooltip";
 
 export { activeCapsuleSurface, capsuleHoverFill, capsulePressedFill, capsuleTrackFill } from "./logo-capsule";
@@ -70,7 +70,7 @@ function activePillSurface() {
 
 /** Uniform 28×28 borderless icon button shared by Row 1 chrome controls
  * (`InspectorButton` toggle and standalone close button), matching the
- * exact hover geometry and quiet `fg-muted` → `foreground` tone of Row 1 tabs. */
+ * exact hover geometry and resting tone of Row 1 tabs. */
 export function InspectorIconButton(props: {
   icon: IconName;
   label: string;
@@ -96,15 +96,15 @@ export function InspectorIconButton(props: {
       onPress={props.onPress}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
-      class="w-7 h-7 rounded-full items-center justify-center shrink-0 focus-visible:outline-2 focus-visible:outline-ring"
-      style={animate() ? colorTransition() : undefined}
+      class="rounded-full items-center justify-center shrink-0 focus-visible:outline-2 focus-visible:outline-ring"
+      style={{ width: inspectorLayout.toggleSize, height: inspectorLayout.toggleSize, ...(animate() ? colorTransition() : {}) }}
       hoverStyle={props.disabled ? undefined : { backgroundColor: hoverWash() }}
       activeStyle={props.disabled ? undefined : { backgroundColor: pressedFill() }}
     >
       <Icon
         name={props.icon}
         size={props.size ?? 15}
-        tone={props.disabled ? "pane-icon-disabled" : hovered() ? "foreground" : "fg-muted"}
+        tone={props.disabled ? "pane-icon-disabled" : hovered() ? "foreground" : "sidebar-control"}
       />
     </BaseButton>
   );
@@ -112,7 +112,7 @@ export function InspectorIconButton(props: {
 
 /** The host supplies the enabled panels in registry order and owns the
  * close action. Stays on a single 32pt borderless row aligned with pane
- * headers and locked to the 12px left/right rails; only drops below system
+ * headers and aligned to the tree disclosure and refresh centers. Drops below system
  * window controls when non-macOS caption buttons leave fewer than 120pt. */
 export function InspectorHeader<T extends string>(props: {
   options: readonly InspectorChoice<T>[];
@@ -133,16 +133,19 @@ export function InspectorHeader<T extends string>(props: {
   // Never wrap on macOS (inset ~40px for the toggle button alone). Reserve
   // row-2 fallback solely for Windows/Linux caption controls in tight widths.
   const stacked = () => inset() > 80 && width() - inset() < 120;
-  const paddingRight = () => (stacked() || !inset() ? 12 : inset() + 4);
-  const available = () => Math.max(0, width() - 12 - (stacked() ? 12 : inset() ? inset() + 4 : 44));
+  const paddingLeft = () => multiple() ? inspectorLayout.capsuleInset : inspectorLayout.inset;
+  const paddingRight = () => stacked() || !inset() ? inspectorLayout.toggleInset : inset() + 4;
+  const available = () => Math.max(0, width() - paddingLeft() - paddingRight() -
+    (inset() ? 0 : inspectorLayout.toggleSize + 8)); // two 4pt gaps around the spacer
   return (
     <View
       testID="inspector-header"
-      class="flex-row items-center pl-3 gap-1"
+      class="flex-row items-center gap-1 shrink-0"
       style={{
         height: size.paneHeader,
         marginTop: stacked() ? size.paneHeader : 0,
-        marginBottom: 6,
+        marginBottom: inspectorLayout.headerGap,
+        paddingLeft: paddingLeft(),
         paddingRight: paddingRight(),
       }}
       onLayout={e => {
@@ -386,11 +389,11 @@ function PanelTabs<T extends string>(props: {
                   <Icon
                     name={o().icon!}
                     size={14}
-                    tone={active() || hovered() ? "foreground" : "fg-muted"}
+                    tone={active() || hovered() ? "foreground" : "sidebar-control"}
                   />
                 ) : (
                   <Text
-                    class={`text-[12px] font-medium line-clamp-1 ${active() || hovered() ? "text-foreground" : "text-fg-muted"}`}
+                    class={`text-[12px] font-medium line-clamp-1 ${active() || hovered() ? "text-foreground" : "text-sidebar-control"}`}
                     style={{ transform: "translateY(-0.5px)" }}
                   >
                     {o().label}
@@ -405,27 +408,110 @@ function PanelTabs<T extends string>(props: {
   );
 }
 
-/** Unified single-row 32pt header shared by all 4 Inspector plugins
- * (Files, Git, Agents, Quota). Flows directly into the scrollable body with
- * zero stray lines so switching plugins never shifts vertical rhythm. */
+// A narrow section trades optional metadata and then view labels for target
+// identity. Only the header and controls inside it share this policy.
+function sectionLayout(width: number, remote: boolean) {
+  return {
+    compact: width < (remote ? 340 : 290),
+    menu: width < (remote ? 320 : 256),
+    showCount: width >= (remote ? 340 : 270),
+    hostLimit: width < 250 ? 52 : width < 340 ? 68 : 108,
+  };
+}
+const SectionLayout = context(() => sectionLayout(348, false));
+
+/** Standard plugin frame. A custom leading slot (e.g. filter) replaces the
+ * title in the same 32pt row. Navigation stays above the shared body inset. */
 export function InspectorSectionHeader(props: {
   testID?: string;
-  leading: JSX.Element;
+  titleID?: string;
+  title?: string;
+  titleHint?: string;
+  host?: string;
+  hostID?: string;
+  unavailable?: boolean;
+  count?: number;
+  countID?: string;
+  leading?: JSX.Element;
   trailing?: JSX.Element;
+  below?: JSX.Element;
   hairline?: boolean;
 }) {
+  const width = signal(348);
+  const layout = computed(() => sectionLayout(width(), !!props.host));
   return (
-    <View
-      testID={props.testID}
-      class={`h-8 px-3 flex-row items-center gap-1.5 min-w-0 shrink-0 ${
-        props.hairline ? "border-b border-separator/45" : ""
-      }`}
-    >
-      <View class="flex-1 flex-row items-center gap-1.5 min-w-0">{props.leading}</View>
-      {props.trailing ? (
-        <View class="flex-row items-center gap-0.5 shrink-0">{props.trailing}</View>
-      ) : null}
+    <View class="min-w-0 shrink-0" style={{ paddingBottom: inspectorLayout.bodyGap }}>
+      <View
+        testID={props.testID}
+        onLayout={e => { if (e.bounds.size.width > 0) width.set(e.bounds.size.width); }}
+        class={`flex-row items-center gap-1.5 min-w-0 shrink-0 ${
+          props.hairline ? "border-b border-separator/45" : ""
+        }`}
+        style={{ height: size.paneHeader, paddingLeft: inspectorLayout.inset, paddingRight: inspectorLayout.inset }}
+      >
+        <View class="flex-1 flex-row items-center gap-1.5 min-w-0">
+          {props.title ? (
+            <Text testID={props.titleID} role="header" class="text-[13px] font-medium text-foreground line-clamp-1 shrink min-w-0"
+              style={{ textOverflow: "ellipsis-middle" }} tooltip={tooltip(props.titleHint, "bottom", "end")}>
+              {props.title}
+            </Text>
+          ) : null}
+          {props.host ? (
+            <InspectorRemoteBadge testID={props.hostID} host={props.host} unavailable={props.unavailable} maxWidth={layout().hostLimit} />
+          ) : null}
+          {props.count != null && layout().showCount ? (
+            <Text testID={props.countID} class="text-[11px] text-sidebar-label shrink-0" style={{ fontVariant: ["tabular-nums"] }}>
+              {String(props.count)}
+            </Text>
+          ) : null}
+          {props.leading}
+        </View>
+        {props.trailing ? (
+          <SectionLayout.Provider value={layout}>
+            <View class="flex-row items-center gap-0.5 shrink-0">{props.trailing}</View>
+          </SectionLayout.Provider>
+        ) : null}
+      </View>
+      {props.below}
     </View>
+  );
+}
+
+/** Native field picker used by the sidebars when there is room for just
+ * the current value. A checked item describes the current field or view. */
+export function SidebarMenuButton(props: {
+  testID: string;
+  labelID?: string;
+  label: string;
+  title: string;
+  items: () => MenuItem[];
+  hint?: string;
+  align?: "start" | "end";
+  focusable?: boolean;
+}) {
+  const hovered = signal(false);
+  const preserve = PreserveInputFocus();
+  const open = () => { void Menu.popup(props.items()); };
+  return (
+    <BaseButton
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      tooltip={tooltip(props.hint ?? props.label, "bottom", props.align ?? "end")}
+      focusable={props.focusable ?? (preserve() ? false : undefined)}
+      onPress={open}
+      onContextMenu={open}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      class="h-6 px-1 gap-1 flex-row items-center min-w-0 shrink rounded-[6px] focus-visible:outline-2 focus-visible:outline-ring"
+      style={reduceMotion() ? undefined : colorTransition()}
+      hoverStyle={{ backgroundColor: capsuleHoverFill() }}
+      activeStyle={{ backgroundColor: capsulePressedFill() }}
+    >
+      <Text testID={props.labelID} class={`text-[11px] font-medium line-clamp-1 shrink ${hovered() ? "text-foreground" : "text-sidebar-control"}`}>
+        {props.title}
+      </Text>
+      <Icon name="chevronDown" size={10} tone={hovered() ? "foreground" : "sidebar-control"} />
+    </BaseButton>
   );
 }
 
@@ -436,9 +522,7 @@ export interface InspectorPillOption<T extends string> {
   readonly tooltip?: string;
 }
 
-/** Compact borderless `rounded-full` inline switcher shared by Git
- * (`Changes | History`), Agents (`Project | Host`), and Quota
- * (`Codex | Claude | Agy`). */
+/** Compact switch for Git, Agents and Inbox. */
 export function InspectorPillSwitch<T extends string>(props: {
   testID: string;
   label: string;
@@ -446,10 +530,19 @@ export function InspectorPillSwitch<T extends string>(props: {
   value: T;
   onChange: (value: T) => void;
   compact?: boolean;
+  optionID?: string;
+  /** Collapse the same options into a native checked menu on narrow panels. */
+  collapsed?: boolean;
+  menuPrefix?: string;
+  focusable?: boolean;
 }) {
   const preserve = PreserveInputFocus();
   const animate = () => !reduceMotion() && duration(motion.hover) > 0;
-  return (
+  const section = SectionLayout();
+  const compact = () => props.compact ?? section().compact;
+  const prefix = () => props.optionID ?? props.testID;
+  const current = () => props.options.find(o => o.value === props.value);
+  const tabs = () => (
     <Tabs
       testID={props.testID}
       accessibilityLabel={props.label}
@@ -463,16 +556,16 @@ export function InspectorPillSwitch<T extends string>(props: {
           const hovered = signal(false);
           return (
             <Tab
-              testID={`${props.testID}-${o().value}`}
+              testID={`${prefix()}-${o().value}`}
               accessibilityLabel={o().accessibilityLabel ?? o().label}
               selected={active()}
               tooltip={o().tooltip ? tooltip(o().tooltip, "bottom", "end") : undefined}
-              focusable={preserve() ? false : undefined}
+              focusable={props.focusable ?? (preserve() ? false : undefined)}
               onPress={() => { if (!active()) props.onChange(o().value); }}
               onMouseEnter={() => hovered.set(true)}
               onMouseLeave={() => hovered.set(false)}
               class={`h-5 flex-row items-center justify-center rounded-full shrink-0 focus-visible:outline-2 focus-visible:outline-ring ${
-                props.compact ? "px-1.5" : "px-2"
+                compact() ? "px-1.5" : "px-2"
               }`}
               style={{
                 ...(animate() ? colorTransition() : {}),
@@ -482,8 +575,8 @@ export function InspectorPillSwitch<T extends string>(props: {
               activeStyle={active() ? undefined : { backgroundColor: pressedFill() }}
             >
               <Text
-                class={`font-medium line-clamp-1 ${props.compact ? "text-[11px]" : "text-[11.5px]"} ${
-                  active() ? "text-foreground" : hovered() ? "text-fg-secondary" : "text-fg-muted"
+                class={`font-medium line-clamp-1 ${compact() ? "text-[11px]" : "text-[11.5px]"} ${
+                  active() || hovered() ? "text-foreground" : "text-sidebar-control"
                 }`}
                 style={{ transform: "translateY(-0.5px)" }}
               >
@@ -495,32 +588,41 @@ export function InspectorPillSwitch<T extends string>(props: {
       </Each>
     </Tabs>
   );
+  return (
+    <If when={props.collapsed ?? section().menu} else={tabs()}>
+      <SidebarMenuButton
+        testID={`${prefix()}-menu`}
+        focusable={props.focusable}
+        align={props.menuPrefix ? "start" : "end"}
+        title={(props.menuPrefix ?? "") + (current()?.label ?? props.value)}
+        label={current()?.accessibilityLabel ?? `${props.label}: ${current()?.label ?? props.value}`}
+        items={() => props.options.map(({ value, label }) => ({
+          label, checked: props.value === value,
+          onSelect: () => { if (value !== props.value) props.onChange(value); },
+        }))}
+      />
+    </If>
+  );
 }
 
-/** Quiet remote-host pill rendered ONLY when inspecting a remote SSH target
- * (redundant `Local` badges are hidden across all 4 Inspector plugins). */
+/** Host identity is read-only. A filled badge is reserved for connection failures. */
 export function InspectorRemoteBadge(props: {
   host: string;
   testID?: string;
   unavailable?: boolean;
   maxWidth?: number;
 }) {
-  const bg = () => {
-    if (props.unavailable) return color("destructive-bg");
-    const dark = appearance() === "dark";
-    return translucent(color("foreground"), dark ? 0.07 : 0.055);
-  };
   return (
     <View
       testID={props.testID}
-      class="flex-row items-center gap-1 rounded-full px-1.5 h-[18px] min-w-0 shrink"
-      style={{ maxWidth: props.maxWidth ?? 108, backgroundColor: bg() }}
+      class={`flex-row items-center gap-1 h-[18px] min-w-0 shrink-0 ${props.unavailable ? "rounded-full px-1.5 bg-destructive-bg" : ""}`}
+      style={{ maxWidth: props.maxWidth ?? 108 }}
       tooltip={tooltip(`Remote host: ${props.host}`, "bottom", "end")}
     >
-      <Icon name="server" size={10} tone={props.unavailable ? "destructive" : "fg-secondary"} />
+      <Icon name="server" size={11} tone={props.unavailable ? "destructive" : "sidebar-label"} />
       <Text
-        class={`text-[10.5px] font-medium shrink line-clamp-1 ${
-          props.unavailable ? "text-destructive" : "text-fg-secondary"
+        class={`text-[11px] font-medium shrink line-clamp-1 ${
+          props.unavailable ? "text-destructive" : "text-sidebar-label"
         }`}
         style={{ textOverflow: "ellipsis-middle" }}
       >
@@ -616,7 +718,7 @@ export function InspectorHostLabel(props: { host: string; remote: boolean; testI
     >
       <Icon name={props.remote ? "server" : "laptop"} size={12} tone={props.unavailable ? "destructive" : "fg-secondary"} />
       <Text
-        class={`text-[11px] shrink line-clamp-1 ${props.unavailable ? "text-destructive" : "text-fg-secondary"}`}
+        class={`text-[11px] shrink line-clamp-1 ${props.unavailable ? "text-destructive" : "text-sidebar-label"}`}
         style={{ textOverflow: "ellipsis-middle" }}
       >
         {props.host}
@@ -679,7 +781,7 @@ export function InspectorHeading(props: { title: string; count?: number | string
       <Text role="header" class="text-[11px] font-semibold text-fg-secondary line-clamp-1 shrink">{props.title}</Text>
       <View class="flex-1" />
       {props.count != null ? (
-        <Text class="text-[11px] text-fg-muted shrink-0" style={{ fontVariant: ["tabular-nums"] }}>
+        <Text class="text-[11px] text-sidebar-label shrink-0" style={{ fontVariant: ["tabular-nums"] }}>
           {String(props.count)}
         </Text>
       ) : null}

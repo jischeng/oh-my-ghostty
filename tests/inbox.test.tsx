@@ -221,6 +221,50 @@ test("effectivePaneState respects OSC activity, SSH attention, progress, bell, e
 // 2. All-open-tabs visibility, grouping (status/group/host), sorting (updated/created)
 // ---------------------------------------------------------------------------
 
+test("ambiguous inbox titles use the shortest directory suffix or the original tab position", () => {
+  const panes = ["/work/left/app", "/work/right/app", "/tmp/app", "/tmp/app", "/unique"]
+    .map((cwd, i) => makePane(i + 1, { cwd }));
+  const tabs = panes.map(p => makeTab(100 - p.id, [p.id]));
+  const model = signal<Model>({ version: 1, sessions: [makeSession(3, "dev", tabs)], panes });
+  const store = createInboxStore({ model, focusedPaneId: () => null, storage: null });
+  store.sync();
+  const hints = () => tabs.map(tab => store.items().find(i => i.tabId === tab.id)?.titleHint);
+  const expected = ["left", "right", "Tab 3", "Tab 4", undefined];
+  expect(hints()).toEqual(expected);
+  store.setSortBy("created");
+  store.setGroupBy("host");
+  expect(hints()).toEqual(expected);
+  store.setFilter("Tab 4");
+  expect(store.sections().flatMap(s => s.items).map(i => i.tabId)).toEqual([96]);
+  store.setFilter("");
+  // Closing a duplicate removes the display suffix without changing the title.
+  model.set({version: 2, sessions: [makeSession(3, "dev", tabs.slice(2, 3))], panes: panes.slice(2, 3)});
+  store.sync();
+  expect(store.items()[0]?.title).toBe("app");
+  expect(store.items()[0]?.titleHint).toBe(undefined);
+});
+
+test("same-directory SSH tabs keep distinct hints without persisting the location or presentation", async () => {
+  const storage = makeMemoryStorage();
+  const panes = [1, 2].map(id => makePane(id, {
+    cwd: "/home/personal", title: "personal@cloud:~", program: "omgd",
+    context: { location: { Ssh: {host: "cloud", session: "pty-" + id} }, state: "Ready", generation: "g" + id },
+  }));
+  const tabs = [makeTab(71, [1]), makeTab(42, [2])];
+  const model = signal<Model>({version: 1, sessions: [makeSession(1, "work", tabs)], panes});
+  const store = createInboxStore({model, focusedPaneId: () => 2, storage, persistDebounceMs: 0});
+  store.sync();
+  const item = (id: number) => store.items().find(i => i.tabId === id)!;
+  expect(item(42).titleHint).toBe("Tab 2");
+  expect(item(71).titleHint).toBe("Tab 1");
+  expect(item(42).subtitle).toBe("work");
+  store.setSortBy("created");
+  expect(item(42).titleHint).toBe("Tab 2");
+  await store.flush();
+  expect(storage.data[INBOX_STORAGE_KEY]).not.toContain("personal");
+  expect(storage.data[INBOX_STORAGE_KEY]).not.toContain("Tab 2");
+});
+
 test("all open tabs appear in Inbox (Idle bucket for plain tabs) while attentionCount stays 0", () => {
   let clock = 1_700_000_000_000;
   const p1 = makePane(1, { program: "zsh", title: "Shell A", activity: "Idle" });
@@ -1513,14 +1557,17 @@ test("InboxSidebar header switches Group / Host / Status, toggles Updated / Crea
     // Under Updated sort, tab 13 (`now`) sits above tab 12 (`18m`).
     expect(app.layout("id:inbox-row-13")!.y).toBeLessThan(app.layout("id:inbox-row-12")!.y);
 
-    // Click `Updated` -> cycles to `Created`: tab 13 shows its `createdAt` age (`2h`) and tab 12 (`18m`) sits above tab 13!
+    // Opening the picker never silently changes the sort field.
     await app.press("id:inbox-sort-toggle");
+    expect(app.texts("id:inbox-sort-label")).toEqual(["Updated"]);
+    expect(app.menu()?.[0]?.checked).toBe(true);
+    await app.chooseMenuItem("Sort by Created");
     await app.waitUntil(() => app.texts("id:inbox-sort-label")[0] === "Created");
     expect(app.texts("id:inbox-age-13")).toEqual(["2h"]);
     expect(app.texts("id:inbox-age-12")).toEqual(["18m"]);
     expect(app.layout("id:inbox-row-12")!.y).toBeLessThan(app.layout("id:inbox-row-13")!.y);
 
-    // 4. Narrow sidebar (< 210px) swaps the 3-pill switcher for compact borderless `By Status ⌄` dropdown without clipping!
+    // 4. Narrow sidebar swaps the switch for the group menu.
     await app.press("id:btn-narrow");
     await app.waitFor("id:inbox-group-menu");
     expect(app.count("id:inbox-group-switch")).toBe(0);
@@ -1530,6 +1577,35 @@ test("InboxSidebar header switches Group / Host / Status, toggles Updated / Crea
     app.dispose();
   }
 }, 45000);
+
+test("Inbox fits both sort labels across the compact boundary and keeps the list still when filtering", async () => {
+  const app = await open(HARNESS_RELATIVE, { platform: "macos", width: 680, height: 600 });
+  try {
+    await app.waitFor("id:inbox-header");
+    const rect = (id: string) => app.layout("id:inbox-" + id)!;
+    for (const width of [348, 260, 241, 240, 230, 220, 210, 209, 192, 180, 260]) {
+      await app.press("id:width-" + width);
+      await app.waitUntil(() => rect("header").width === width);
+      const small = app.count("id:inbox-group-menu") > 0;
+      if (width <= 240) expect(small).toBe(true);
+      if (width >= 260) expect(small).toBe(false);
+      const group = rect(small ? "group-menu" : "group-switch");
+      const sort = rect("sort-toggle");
+      expect(group.clipped || sort.clipped || rect("sort-label").clipped).toBe(false);
+      expect(group.x + group.width).toBeLessThanOrEqual(sort.x);
+      expect(sort.x + sort.width).toBeLessThanOrEqual(width - 9);
+    }
+    const top = rect("section-attention").y;
+    await app.press("id:inbox-sort-toggle");
+    await app.chooseMenuItem("Filter…");
+    await app.waitFor("id:inbox-filter");
+    expect(app.count("id:inbox-group-switch")).toBe(0);
+    expect(rect("section-attention").y).toBe(top);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:inbox-group-switch");
+    expect(rect("section-attention").y).toBe(top);
+  } finally { app.dispose(); }
+});
 
 test("InboxSidebar keyboard navigation (arrows, Enter, /, filter, Esc) and empty state work cleanly", async () => {
   const app = await open(HARNESS_RELATIVE, {
@@ -1549,8 +1625,13 @@ test("InboxSidebar keyboard navigation (arrows, Enter, /, filter, Esc) and empty
   try {
     await app.waitFor("id:inbox-sidebar");
     // Initial focus is on InboxSidebar (autoFocus). Focused tab starts at 11 (row index 1).
-    // Arrow down moves cursor to tab 12; Enter jumps to pane 3 without closing Inbox.
+    // Moving the cursor does not change selection until the jump is confirmed.
+    const inactive = app.viewStyle("id:inbox-row-12");
     await app.keyboard.press("down");
+    expect(app.accessibility("id:inbox-row-11")?.selected).toBe(true);
+    expect(app.accessibility("id:inbox-row-12")?.selected).toBe(false);
+    expect(app.viewStyle("id:inbox-row-12")?.backgroundColor).toBe(inactive?.backgroundColor);
+    expect(app.viewStyle("id:inbox-row-12")?.borderColors?.[0]).not.toBe(inactive?.borderColors?.[0]);
     await app.keyboard.press("enter");
     await app.waitUntil(() => app.texts("id:harness-state")[0]?.includes("focused=3 jumped=3"));
     expect(app.shows("id:inbox-sidebar")).toBe(true);

@@ -17,7 +17,7 @@ export const FILE_ROW_HEIGHT = 26;
 const MAX_VISUAL_DEPTH = 8;
 
 function rowTooltip(row: FlattenedFileRow) {
-  if (!row.entry) return tooltip(row.message, "top", "end");
+  if (!row.entry) return tooltip(row.message, "bottom", "end");
 
   const lines: string[] = [sanitizeDisplayName(row.entry.path)];
   if (row.entry.isSymlink) {
@@ -40,7 +40,7 @@ function rowTooltip(row: FlattenedFileRow) {
     lines.push(`Git: ${n} ${n === 1 ? "change" : "changes"} inside`);
   }
 
-  return tooltip(lines.join("\n"), "top", "end");
+  return tooltip(lines.join("\n"), "bottom", "end");
 }
 
 /** Single-line filename with search match character emphasis. */
@@ -71,8 +71,8 @@ function HighlightedFilename(props: {
 
   const baseColor = () => {
     if (props.broken) return "text-destructive";
-    if (props.dimmed) return "text-fg-secondary";
-    return "text-foreground";
+    if (props.selected) return "text-foreground";
+    return props.dimmed ? "text-sidebar-label" : "text-sidebar-item";
   };
 
   return (
@@ -101,7 +101,6 @@ function HighlightedFilename(props: {
 export interface FileRowProps {
   readonly row: () => FlattenedFileRow;
   readonly index: () => number;
-  readonly panelFocused: () => boolean;
   readonly narrow: () => boolean;
   readonly hasGit?: () => boolean;
   readonly menuTargetPath: () => string | null;
@@ -116,7 +115,6 @@ export function FileRow(props: FileRowProps) {
 
   const hovered = signal(false);
   const isSelected = () => props.row().isSelected;
-  const isStrongSelection = () => isSelected() && props.panelFocused();
   const isMenuTarget = () =>
     !isSelected() && props.menuTargetPath() === props.row().path && props.row().rowKind === "entry";
 
@@ -127,12 +125,7 @@ export function FileRow(props: FileRowProps) {
     return list;
   };
 
-  const rowBackground = () => {
-    if (isSelected()) return rowFill(strongSel(), true);
-    if (isMenuTarget()) return rowFill(false, true);
-    return rowFill(false, hovered());
-  };
-  const strongSel = () => isStrongSelection();
+  const rowBackground = () => rowFill(isSelected(), hovered() || isMenuTarget());
 
   return (
     <View class="px-1 w-full min-w-0" style={{ height: FILE_ROW_HEIGHT }}>
@@ -250,7 +243,7 @@ export function FileRow(props: FileRowProps) {
                           : "chevronRight"
                     }
                     size={props.row().isLoading ? 11 : 12}
-                    tone="fg-muted"
+                    tone="sidebar-control"
                   />
                 </If>
               </View>
@@ -292,7 +285,7 @@ export function FileRow(props: FileRowProps) {
                 <HighlightedFilename
                   text={displayName()}
                   indices={props.row().matchIndices}
-                  selected={strongSel()}
+                  selected={isSelected()}
                   dimmed={entry().isHidden}
                   broken={entry().isSymlink && entry().symlinkTargetKind === "broken"}
                 />

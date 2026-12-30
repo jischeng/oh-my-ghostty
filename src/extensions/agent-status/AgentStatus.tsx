@@ -35,20 +35,9 @@ export function AgentStatus() {
     <View class="flex-1 min-h-0" testID="agent-status-inspector">
       <InspectorSectionHeader
         testID="agent-status-header"
-        leading={
-          <>
-            <Text role="header" class="text-[13px] font-medium text-foreground line-clamp-1 shrink">
-              Agents
-            </Text>
-            <Text
-              testID="agent-status-count"
-              class="text-[11px] text-fg-muted shrink-0"
-              style={{ fontVariant: ["tabular-nums"] }}
-            >
-              {String(rows().length)}
-            </Text>
-          </>
-        }
+        title="Agents"
+        count={rows().length}
+        countID="agent-status-count"
         trailing={
           <InspectorPillSwitch
             testID="agent-status-group"
@@ -60,7 +49,7 @@ export function AgentStatus() {
         }
       />
       {rows().length ? (
-        <List class="flex-1" contentClass="py-1" testID="agent-status-list" each={rows()} keyExtractor={(row) => String(row.pane)} estimatedItemSize={80}>
+        <List class="flex-1" contentClass="pb-1" testID="agent-status-list" each={rows()} keyExtractor={(row) => String(row.pane)} estimatedItemSize={80}>
           {(item) => {
             const hovered = signal(false);
             return (
@@ -88,7 +77,7 @@ export function AgentStatus() {
                       ) : null}
                     </View>
                     {item().message ? <Text class="text-[12px] text-fg-secondary line-clamp-2">{item().message}</Text> : null}
-                    <Text class="text-[11px] text-fg-muted line-clamp-1">
+                    <Text class="text-[11px] text-sidebar-label line-clamp-1">
                       {item().sessionName + " · #" + item().pane + (savedGroup() === "host" ? " · " + middleTruncate(item().project, 40) : "")}
                     </Text>
                     {item().progress != null ? <ProgressBar value={item().progress!} /> : null}

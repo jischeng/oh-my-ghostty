@@ -27,6 +27,14 @@ for (const mode of ["light", "dark"] as const) {
       await app.wait(200);
       const input = "id:files-search-input";
       const before = app.layout("id:files-tree-container")!;
+      const header = app.layout("id:inspector-header")!;
+      const first = app.layout("id:files-row-0")!;
+      const capsule = app.layout("id:inspector-tabs")!;
+      const toggle = app.layout("id:files-close")!;
+      const action = app.layout("id:files-refresh-slot")!;
+      expect(first.y - header.y).toBe(74);
+      expect(capsule.x + 14).toBe(first.x + 8 + 8);
+      expect(toggle.x + toggle.width / 2).toBe(action.x + action.width / 2);
       expect(app.count(input)).toBe(0);
       const tools = app.layout("id:files-tools")!;
       expect(app.layout("id:files-refresh-slot")?.clipped).toBe(false);
@@ -35,6 +43,9 @@ for (const mode of ["light", "dark"] as const) {
       await app.press("id:files-action-search");
       await app.waitFor(input);
       expect(app.layout("id:files-search-bar")!.width).toBe(tools.width);
+      expect(app.layout("id:files-search-bar")!.y).toBe(tools.y);
+      expect(tools.y - header.y).toBe(36);
+      expect(app.layout("id:files-row-0")!.y).toBe(first.y);
       expect(app.layout("id:files-tree-container")!.y).toBe(before.y);
       const width = app.layout(input)!.width;
       await app.keyboard.press("t");

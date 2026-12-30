@@ -363,6 +363,24 @@ describe("FilesInspector UI", () => {
     }
   });
 
+  for (const mode of ["dark", "light"] as const) {
+    test("the selected folder remains distinct from hover after focus leaves in " + mode, async () => {
+      const app = await openHarness(mode);
+      try {
+        await app.press("label:Folder src");
+        await app.waitFor("label:Folder nested");
+        const selected = () => app.viewStyle("label:Folder src")!.backgroundColor;
+        const before = selected();
+        await app.type("id:external-terminal-input", "x");
+        await app.hover("label:Folder docs");
+        expect(app.accessibility("label:Folder src")?.selected).toBe(true);
+        expect(app.accessibility("label:Folder docs")?.selected).toBe(false);
+        expect(selected()).toBe(before);
+        expect(selected()).not.toBe(app.viewStyle("label:Folder docs")!.backgroundColor);
+      } finally { app.dispose(); }
+    });
+  }
+
   test("keyboard navigation when focused (Up/Down/Right/Left/Enter/Home/End/slash/Esc) and terminal isolation", async () => {
     const app = await openHarness("dark");
     try {

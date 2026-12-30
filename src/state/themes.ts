@@ -304,6 +304,28 @@ function onSolidForeground(solid: string, fallback?: string): string {
   return relativeLuminance(solid) < 0.48 ? "#ffffff" : (fallback ?? "#14161a");
 }
 
+/** Derive sidebar roles once per theme. Account for the selected background
+ * when choosing secondary text. Leave terminal and global muted colors alone. */
+function sidebarRoles(ground: string, fg: string, dark: boolean) {
+  const readable = (amount: number, surface: string) => {
+    const base = relativeLuminance(surface) + 0.05;
+    for (let step = 0; step <= 10; step++) {
+      const text = mix(ground, fg, Math.min(1, amount + step * 0.05));
+      const ratio = (relativeLuminance(text) + 0.05) / base;
+      if (ratio >= 4.5 || ratio <= 1 / 4.5) return text;
+      if (amount + step * 0.05 >= 1) break;
+    }
+    return base < 0.23 ? "#ffffff" : "#000000";
+  };
+  const selected = mix(ground, fg, dark ? 0.12 : 0.085);
+  return {
+    "sidebar-item": readable(0.9, ground),
+    "sidebar-label": readable(dark ? 0.62 : 0.72, mix(ground, fg, 0.06)),
+    "sidebar-label-selected": readable(dark ? 0.72 : 0.8, selected),
+    "sidebar-control": readable(0.72, mix(ground, fg, 0.05)),
+  };
+}
+
 /** Maps Rex's `--super-*` semantic tokens directly onto Nex's `cssVars`. */
 function chromeTokensFromRex(t: TerminalTheme, rt: RexTokens): Record<string, string> {
   const dark = t.appearance === "dark";
@@ -383,6 +405,7 @@ function chromeTokensFromRex(t: TerminalTheme, rt: RexTokens): Record<string, st
     "card-foreground": text,
     "popover-foreground": text,
     "secondary-foreground": text,
+    ...sidebarRoles(sidebar, text, dark),
     "sidebar-foreground": text,
     "sidebar-primary-foreground": text,
     "sidebar-accent-foreground": text,
@@ -562,6 +585,7 @@ export function chromeTokens(t: TerminalTheme): Record<string, string> {
     "card-foreground": fg,
     "popover-foreground": fg,
     "secondary-foreground": fg,
+    ...sidebarRoles(sidebar, fg, dark),
     "sidebar-foreground": fg,
     "sidebar-primary-foreground": fg,
     "sidebar-accent-foreground": fg,

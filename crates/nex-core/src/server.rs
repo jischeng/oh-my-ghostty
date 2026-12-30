@@ -629,7 +629,7 @@ impl State {
             id,
             name: None,
             title: program.clone(),
-            cwd: if context.is_local() { cwd.clone() } else { String::new() },
+            cwd: context::initial_cwd(&context, pid, &cwd),
             context,
             program: program.clone(),
             pid,

@@ -139,15 +139,16 @@ describe("FilesInspector UI", () => {
       await app.press("id:files-action-hidden");
       await app.waitUntil(() => !app.shows("label:File .env"), { timeout: 5000 });
 
-      // Expand folder then Collapse All
+      // Expand folder then Collapse All via More menu
       await app.press("label:Folder docs");
       await app.waitFor("label:File guide.md");
-      await app.press("id:files-action-collapse");
+      await app.press("id:files-action-more");
+      await app.chooseMenuItem("Collapse All Folders");
       await app.waitUntil(() => !app.shows("label:File guide.md"), { timeout: 5000 });
-      expect(app.enabled("id:files-action-collapse")).toBe(false);
 
-      // Navigate to parent directory -> shows breadcrumb strip + Return to cwd
-      await app.press("id:files-action-parent");
+      // Navigate to parent directory via More menu -> shows breadcrumb strip + Return to cwd
+      await app.press("id:files-action-more");
+      await app.chooseMenuItem("Parent Directory (..)");
       await app.waitUntil(() => app.texts("id:files-root-name")[0] === "work", { timeout: 5000 });
       expect(app.shows("id:files-nav-context")).toBe(true);
       expect(app.shows("id:files-return-cwd")).toBe(true);
@@ -476,7 +477,8 @@ describe("FilesInspector UI", () => {
       expect(app.value("id:files-search-input")).toBe("");
       await app.press("id:files-search-close");
       expect(app.layout("id:files-tree-container")!.y).toBe(y);
-      await app.press("id:files-action-parent");
+      await app.press("id:files-action-more");
+      await app.chooseMenuItem("Parent Directory (..)");
       await app.waitFor("id:files-nav-context");
       assertNoHorizontalOverflow(app);
 

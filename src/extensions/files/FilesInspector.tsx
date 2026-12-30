@@ -1173,11 +1173,11 @@ export function FilesInspector(props: FilesInspectorProps) {
         />
       </View>
 
-      {/* Transient status / search match bar — hidden when idle (item count lives quietly in header) */}
-      <If when={state().actionError || transientNotice() || state().searchQuery.trim() || state().rootTruncated}>
+      {/* Transient status, search match bar, or large-directory count — hidden when idle */}
+      <If when={state().actionError || transientNotice() || state().searchQuery.trim() || state().rootTruncated || state().rootTotalCount >= 500}>
         <View
           testID="files-footer"
-          class="h-7 flex-row items-center px-3 border-t border-separator min-w-0 shrink-0"
+          class="h-7 flex-row items-center px-3 border-t border-separator/50 min-w-0 shrink-0"
           style={{ flexShrink: 0 }}
         >
           {state().searchQuery.trim() && !state().actionError && !transientNotice() ? (
@@ -1194,7 +1194,7 @@ export function FilesInspector(props: FilesInspectorProps) {
             />
           ) : (
             <Text
-              testID="files-footer-text"
+              testID={state().actionError || transientNotice() ? "files-footer-text" : "files-root-count"}
               tooltip={tooltip(state().actionError ?? transientNotice() ?? footerSummary(), "top", "end")}
               class={`flex-1 text-[11px] ${
                 state().actionError

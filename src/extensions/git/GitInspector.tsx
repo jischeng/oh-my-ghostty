@@ -4,9 +4,10 @@ import { inspectorOpen } from "../../inspector/state";
 import { GitActions } from "./GitActions";
 import { windowFocused } from "../../state/ui";
 import {
-  color, colorTransition, Icon, IconButton, InspectorContext, InspectorHeading, InspectorHostLabel,
-  InspectorNote, InspectorRefresh, InspectorTabs, Pressable, rowFill, tooltip, translucent,
+  color, colorTransition, Icon, IconButton, InspectorHeading,
+  InspectorNote, InspectorRefresh, Pressable, rowFill, tooltip, translucent,
 } from "../../ui";
+import { InspectorPillSwitch, InspectorRemoteBadge, InspectorSectionHeader } from "../../ui/inspector";
 import { reviewable, type CheckedRepository } from "./actions";
 import { gitModel, type GitSource, type GitState } from "./model";
 import type { Change, Commit, PatchLine, Repository } from "./repository";
@@ -112,7 +113,7 @@ function Changes(props: {
           <View>
             {r().count ? <InspectorHeading title={areas[f().area]} count={r().count} /> : null}
             <View
-              class="mx-1 rounded-(--radius-row) flex-row items-center h-[30px]"
+              class="mx-1 rounded-[6px] flex-row items-center h-[30px]"
               style={{ ...colorTransition(), backgroundColor: rowFill(false, hovered()) }}
               onMouseEnter={() => hovered.set(true)}
               onMouseLeave={() => hovered.set(false)}
@@ -123,7 +124,7 @@ function Changes(props: {
                 tooltip={path()}
                 hintAlign="end"
                 onPress={() => props.select(f())}
-                class="flex-1 h-full px-2 flex-row gap-2 items-center min-w-0 rounded-(--radius-row) focus-visible:outline-2 focus-visible:outline-ring"
+                class="flex-1 h-full px-2 flex-row gap-2 items-center min-w-0 rounded-[6px] focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <Icon name={f().directory ? "folder" : "file"} tone="fg-secondary" size={14} />
                 <View class="flex-1 min-w-0 flex-row items-baseline gap-1.5 overflow-hidden">
@@ -142,7 +143,7 @@ function Changes(props: {
                 <View class="flex-row items-center pr-1 gap-0.5 shrink-0">
                   <IconButton
                     testID={`git-quick-${staged() ? "unstage" : "stage"}-${i()}`}
-                    variant="pane"
+                    variant="tab"
                     size={12}
                     icon={staged() ? "minus" : "plus"}
                     label={staged() ? `Unstage ${path()}` : `Stage ${path()}`}
@@ -179,7 +180,7 @@ function History(props: {
           <View>
             {first() ? <InspectorHeading testID={`git-date-${i()}`} title={c().date} /> : null}
             <View
-              class="mx-1 rounded-(--radius-row)"
+              class="mx-1 rounded-[6px]"
               style={{ ...colorTransition(), backgroundColor: rowFill(false, hovered()) }}
               onMouseEnter={() => hovered.set(true)}
               onMouseLeave={() => hovered.set(false)}
@@ -190,7 +191,7 @@ function History(props: {
                 tooltip={`${c().subject}\n${c().id.slice(0, 8)} · ${c().author} · ${c().date}`}
                 hintAlign="end"
                 onPress={() => props.select(c())}
-                class="px-2 py-1.5 flex-row gap-2 items-center rounded-(--radius-row) focus-visible:outline-2 focus-visible:outline-ring"
+                class="px-2 py-1.5 flex-row gap-2 items-center rounded-[6px] focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <View class="self-stretch w-3.5 items-center">
                   {!first() ? <View class="absolute -top-1.5 w-px h-3 bg-pane-border-active" /> : null}
@@ -271,6 +272,7 @@ export function GitInspector(props: {
   let controller: ReturnType<typeof gitModel> | undefined;
   const editingMessage = signal(false);
   const availableHeight = signal(600);
+  const availableWidth = signal(348);
   // The narrow floating Inspector can be shorter than the combined list,
   // composer and send controls. Give an open editor the full body there.
   const compactComposer = computed(() => editingMessage() && availableHeight() < 490);
@@ -385,64 +387,86 @@ export function GitInspector(props: {
     return "path" in item ? (item.from ? readable(item.from) + " → " : "") + readable(item.path) : item.id.slice(0, 8) + "  " + item.subject;
   };
   const headerTitle = () => data().repo?.branch ?? (props.source?.cwd ? dirBasename(props.source.cwd) : "Git");
+  const branchTooltip = () => {
+    const lines: string[] = [];
+    if (data().repo?.branch) lines.push(data().repo!.branch);
+    if (props.source?.remote) lines.push(`Remote host: ${props.source.host}`);
+    if (repoPath()) lines.push(repoPath());
+    return lines.join("\n") || undefined;
+  };
   const changeCount = () => data().repo?.changes.length ?? 0;
   const canQuickStage = () => !!props.source?.operate && !!data().repo?.guard && !data().loading && !data().error;
 
   return (
     <View class="flex-1 min-h-0" testID="git-inspector" onLayout={e => {
-      const height = e.bounds.size.height;
+      const { width, height } = e.bounds.size;
       if (height > 0) availableHeight.set(height);
+      if (width > 0) availableWidth.set(width);
     }}>
       {props.source && !compactComposer() ? (
-        <InspectorContext
+        <InspectorSectionHeader
           testID="git-target"
-          title={<>
-            <Icon name={data().notGitRepo ? "folder" : "gitBranch"} size={14} tone="fg-secondary" />
-            <Text class="flex-1 text-[13px] font-semibold text-foreground line-clamp-1"
-              style={{ textOverflow: "ellipsis-middle" }} tooltip={tooltip(data().repo?.branch ?? repoPath(), "bottom", "end")}>
-              {headerTitle()}
-            </Text>
-            {changeCount() > 0 ? (
-              <Text testID="git-change-count" class="text-[11px] text-fg-muted shrink-0"
-                style={{ fontVariant: ["tabular-nums"] }}>
-                {String(changeCount())}
+          leading={
+            <>
+              <Icon name={data().notGitRepo ? "folder" : "gitBranch"} size={14} tone="fg-secondary" />
+              <Text
+                class="shrink text-[13px] font-medium text-foreground line-clamp-1"
+                style={{ textOverflow: "ellipsis-middle" }}
+                tooltip={tooltip(branchTooltip(), "bottom", "end")}
+              >
+                {headerTitle()}
               </Text>
-            ) : null}
-          </>}
-          actions={
-            <InspectorRefresh testID="git-refresh-slot" buttonTestID="git-refresh" label="Refresh Git" isRefreshing={!!data().loading}
-              onPress={() => { const item = data().selection; if (item) void controller?.select(item); else void reload(); }} />
+              {props.source.remote ? (
+                <InspectorRemoteBadge
+                  host={props.source.host}
+                  maxWidth={availableWidth() < 280 ? 64 : 92}
+                />
+              ) : null}
+              {changeCount() > 0 && !(availableWidth() < 250 && props.source.remote) ? (
+                <Text
+                  testID="git-change-count"
+                  class="text-[11px] text-fg-muted shrink-0"
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  {String(changeCount())}
+                </Text>
+              ) : null}
+            </>
           }
-        >
-          <View class="flex-row items-center gap-1.5 min-w-0">
-            <InspectorHostLabel host={props.source.host} remote={props.source.remote} ownLine={!repoPath()} />
-            {repoPath() ? (
-              <>
-                <Text class="text-[11px] text-fg-muted shrink-0">·</Text>
-                <Text class="flex-1 text-[11px] text-fg-muted line-clamp-1" style={{ userSelect: "text", textOverflow: "ellipsis-middle" }}
-                  tooltip={tooltip(repoPath(), "bottom", "end")}>{repoPath()}</Text>
-              </>
-            ) : null}
-          </View>
-        </InspectorContext>
+          trailing={
+            <>
+              {data().repo && !data().selection ? (
+                <InspectorPillSwitch
+                  testID="git-tabs"
+                  label="Git view"
+                  value={page()}
+                  options={tabs}
+                  compact={availableWidth() < 290}
+                  onChange={switchPage}
+                />
+              ) : null}
+              <InspectorRefresh
+                testID="git-refresh-slot"
+                buttonTestID="git-refresh"
+                label="Refresh Git"
+                isRefreshing={!!data().loading}
+                onPress={() => { const item = data().selection; if (item) void controller?.select(item); else void reload(); }}
+              />
+            </>
+          }
+        />
       ) : null}
       {compactComposer() ? null : !props.source ? <Note text={props.unavailable} /> : !data().repo && data().error ? (
-        <>
-          <View class="h-px bg-separator" />
-          <Note outside={data().notGitRepo ?? true} text={data().error!} />
-        </>
+        <Note outside={data().notGitRepo ?? true} text={data().error!} />
       ) : !data().repo ? (
-        <>
-          <View class="h-px bg-separator" />
-          {showColdLoading() ? <Note text="Reading repository…" /> : <View class="flex-1" />}
-        </>
+        showColdLoading() ? <Note text="Reading repository…" /> : <View class="flex-1" />
       ) : data().selection ? (
         <View class="flex-1 min-h-0">
-          <View class="flex-row items-center h-9 px-2 gap-1 border-y border-separator">
-            <IconButton icon="chevronLeft" testID="git-back" label="Back to Git" onPress={() => controller?.back()} />
+          <View class="flex-row items-center h-8 px-2 gap-1 border-b border-separator/45">
+            <IconButton variant="tab" icon="chevronLeft" testID="git-back" label="Back to Git" onPress={() => controller?.back()} />
             <Text class="flex-1 font-medium text-[12px] text-foreground line-clamp-1" style={{ userSelect: "text", textOverflow: "ellipsis-middle" }} tooltip={tooltip(title(), "bottom", "end")}>{title()}</Text>
             {props.openDiff && data().patch?.length ? (
-              <IconButton testID="git-expand" hintAlign="end" icon="maximize" label="Open Diff in Editor" onPress={() => {
+              <IconButton variant="tab" testID="git-expand" hintAlign="end" icon="maximize" label="Open Diff in Editor" onPress={() => {
                 const { owner, repo, selection } = data();
                 if (owner && repo && selection) props.openDiff?.(owner, repo, selection);
               }} />
@@ -453,10 +477,6 @@ export function GitInspector(props: {
         </View>
       ) : (
         <View class="flex-1 min-h-0">
-          <View class="px-3 border-b border-separator flex-row">
-            <InspectorTabs testID="git-tabs" value={page()} options={tabs} label="Git view"
-              onChange={switchPage} />
-          </View>
           {data().error ? <Note error text={data().error!} /> :
             page() === "history" ? (
               data().history?.length ? (

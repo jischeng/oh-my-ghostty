@@ -4,9 +4,10 @@ import { share } from "../../nex/share";
 import { model, status } from "../../nex/client";
 import { setInspectorVisible } from "../../inspector/state";
 import {
-  colorTransition, InspectorHeading, InspectorNote, InspectorTabs,
+  colorTransition, InspectorHeading, InspectorNote,
   middleTruncate, Pressable, ProgressBar, rowFill, StatusDot,
 } from "../../ui";
+import { InspectorPillSwitch, InspectorSectionHeader } from "../../ui/inspector";
 import { activityLabels, entries, stillHere, type Entry, type GroupBy } from "./model";
 
 const choices = [{ value: "project", label: "Project" }, { value: "host", label: "Host" }] as const;
@@ -30,30 +31,34 @@ export function AgentStatus() {
     showActivityPane(row.pane);
     setInspectorVisible(false);
   }
-  const countLabel = () => {
-    const n = rows().length;
-    return n === 1 ? "1 active" : `${n} active`;
-  };
   return (
     <View class="flex-1 min-h-0" testID="agent-status-inspector">
-      <View class="flex-row items-center px-3 border-b border-separator/70" testID="agent-status-header">
-        <InspectorTabs
-          testID="agent-status-group"
-          label="Group by"
-          value={savedGroup()}
-          options={choices}
-          onChange={(value) => savedGroup.set(value)}
-          trailing={
+      <InspectorSectionHeader
+        testID="agent-status-header"
+        leading={
+          <>
+            <Text role="header" class="text-[13px] font-medium text-foreground line-clamp-1 shrink">
+              Agents
+            </Text>
             <Text
               testID="agent-status-count"
               class="text-[11px] text-fg-muted shrink-0"
               style={{ fontVariant: ["tabular-nums"] }}
             >
-              {countLabel()}
+              {String(rows().length)}
             </Text>
-          }
-        />
-      </View>
+          </>
+        }
+        trailing={
+          <InspectorPillSwitch
+            testID="agent-status-group"
+            label="Group by"
+            value={savedGroup()}
+            options={choices}
+            onChange={(value) => savedGroup.set(value)}
+          />
+        }
+      />
       {rows().length ? (
         <List class="flex-1" testID="agent-status-list" each={rows()} keyExtractor={(row) => String(row.pane)} estimatedItemSize={80}>
           {(item) => {
@@ -64,13 +69,13 @@ export function AgentStatus() {
                   <InspectorHeading title={groupHeading(item(), savedGroup())} count={item().groupCount} />
                 ) : null}
                 <View
-                  class="mx-1 rounded-(--radius-row)"
+                  class="mx-1 rounded-[6px]"
                   style={{ ...colorTransition(), backgroundColor: rowFill(false, hovered()) }}
                   onMouseEnter={() => hovered.set(true)}
                   onMouseLeave={() => hovered.set(false)}
                 >
                   <Pressable testID={"agent-status-pane-" + item().pane} label={"Go to " + item().title + " · " + item().host}
-                    class="px-2 py-2 gap-1 rounded-(--radius-row) focus-visible:outline-2 focus-visible:outline-ring"
+                    class="px-2 py-2 gap-1 rounded-[6px] focus-visible:outline-2 focus-visible:outline-ring"
                     onPress={() => jump(item())}>
                     <View class="flex-row items-center gap-1.5">
                       <StatusDot activity={item().activity} />

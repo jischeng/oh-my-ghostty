@@ -18,7 +18,8 @@ test("Git, Files and Quota share one header, fixed action slots and a keyboard t
     expect(rect("files-close").x).toBe(x);
     expect(rect("files-refresh-slot").x).toBe(refresh.x);
     expect(rect("files-refresh-slot").y).toBe(refresh.y);
-    expect(rect("files-tools").x).toBe(rect("files-local-host").x);
+    expect(app.count("id:files-local-host")).toBe(0);
+    expect(rect("files-tools").height).toBe(32);
     expect(app.count("id:files-search-input")).toBe(0);
     await app.keyboard.press("right");
     await app.waitFor("id:quota-inspector-view");

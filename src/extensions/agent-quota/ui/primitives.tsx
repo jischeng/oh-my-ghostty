@@ -234,6 +234,8 @@ export interface QuotaProvenanceBadgeProps {
   provenance: QuotaProvenance;
   stale?: boolean;
   compact?: boolean;
+  /** Ultra-narrow mode: keep the semantic status dot + tooltip without overflowing text. */
+  dotOnly?: boolean;
   testID?: string;
 }
 
@@ -277,7 +279,9 @@ export function QuotaProvenanceBadge(props: QuotaProvenanceBadgeProps) {
       testID={props.testID}
       accessibilityLabel={`Provenance: ${label()}`}
       tooltip={quotaTooltip(tooltipText())}
-      class="flex-row items-center gap-1 rounded-full px-1.5 shrink-0"
+      class={`flex-row items-center justify-center rounded-full shrink-0 ${
+        props.dotOnly ? "w-[18px]" : "gap-1 px-1.5"
+      }`}
       style={{
         height: 18,
         flexShrink: 0,
@@ -293,12 +297,14 @@ export function QuotaProvenanceBadge(props: QuotaProvenanceBadgeProps) {
           backgroundColor: color(accentToken()),
         }}
       />
-      <Text
-        class={`text-[10px] font-medium ${textClass()}`}
-        style={{ numberOfLines: 1 }}
-      >
-        {label()}
-      </Text>
+      {!props.dotOnly ? (
+        <Text
+          class={`text-[10px] font-medium ${textClass()}`}
+          style={{ numberOfLines: 1 }}
+        >
+          {label()}
+        </Text>
+      ) : null}
     </View>
   );
 }

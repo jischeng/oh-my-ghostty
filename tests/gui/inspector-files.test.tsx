@@ -22,6 +22,7 @@ for (const mode of ["light", "dark"] as const) {
       const before = app.layout("id:files-tree-container")!;
       expect(app.count(input)).toBe(0);
       const tools = app.layout("id:files-tools")!;
+      expect(app.layout("id:files-refresh-slot")?.clipped).toBe(false);
       await app.hover("id:files-tree-container");
       await app.screenshot(`.nsh/inspector-rest-${mode}.png`);
       await app.press("id:files-action-search");
@@ -35,7 +36,7 @@ for (const mode of ["light", "dark"] as const) {
       await app.waitFor("id:files-search-count");
       expect(app.layout(input)!.width).toBe(width);
       for (const id of ["inspector-tabs-git", "inspector-tabs-files", "inspector-tabs-agent-quota",
-        "files-close", "files-refresh-slot", "files-search-next", "files-search-clear", "files-search-locate"]) {
+        "files-close", "files-search-input", "files-search-next", "files-search-clear", "files-search-locate"]) {
         expect(app.layout("id:" + id)?.clipped).toBe(false);
       }
       await app.hover("id:files-tree-container");

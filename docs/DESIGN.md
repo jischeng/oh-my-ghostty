@@ -19,8 +19,8 @@ OMG uses NSH controls, shared components in `src/ui` and the semantic tokens in 
 
 1. 在 [builtins.tsx](../src/extensions/builtins.tsx) 登记稳定的 `id`、启用设置、`inspector` 和命令。只在面板可见时需要的资源随渲染创建，在 NSH `cleanup` 中释放。顺序和启用状态由宿主解析，不在插件里写死数字键。
 2. [InspectorHost](../src/inspector/Inspector.tsx) 负责停靠、窄窗覆盖、拖动、窗口按钮避让、切换和关闭。使用 [src/ui](../src/ui/index.ts) 导出的 [Inspector 组件](../src/ui/inspector.tsx)，避免在每个扩展里重复创建插件标签、关闭按钮和拖动条。
-3. 内容首行使用 `InspectorContext`，标题放左侧，主机用 `InspectorHostLabel`，刷新用固定 24 点的 `InspectorRefresh`。根据剩余空间将主机、路径或账号放到下一行。分组使用 `InspectorHeading`，通用行用 `InspectorRow`，空态和错误用 `InspectorNote`。文件树等专用行也要保留图标列和状态列。
-4. 宿主的 `InspectorHeader` 和插件内的 `InspectorTabs` 都使用 `nsh/base` 的 `Tabs` 和 `Tab`。顶层标签固定在单行 32 点高度并与窗格标题栏齐平，选中背景绘制在标签自身，避免拖动后盖住文字；窄宽下自动降级为当前项显示图标+文字、其余项收缩为图标（`active-label`），永不换行。插件内的视图用底边短下划线并支持右侧统计或状态槽。支持 Tab 进入、方向键导航，选中项移入可视区。给图标按钮提供可访问名称，完整路径通过 `tooltip()` 传入 NSH 提示组件。
+3. 四个右侧插件（Files、Git、Agents、Quota）统一采用单行 32 点无边框 `InspectorSectionHeader`：左侧放置 13 点中等字重上下文标题或内联胶囊切换器（远端 SSH 时仅以 `InspectorRemoteBadge` 提示，本地隐藏冗余 `Local` 标签，完整路径放入 tooltip），右侧放紧凑圆形 Rex 图标按钮、`InspectorPillSwitch`（Git `Changes | History`、Agents `Project | Host`、Quota `Codex | Claude | Agy`）与固定 24 点圆形 `InspectorRefresh`。插件内容从同一垂直起点直接展开，不叠加多余横线或双行顶栏。分组使用 `InspectorHeading`，通用行用 `InspectorRow`，空态和错误用 `InspectorNote`。文件树采用克制的单色文件类型轮廓图标与柔和 `rounded-[6px]` 选中态。
+4. 宿主的 `InspectorHeader` 和插件内的 `InspectorPillSwitch` 都使用 `nsh/base` 的 `Tabs` 和 `Tab`。顶层标签固定在单行 32 点无底边横线的高度并与窗格标题栏齐平，使用 Rex 原生 `rounded-full` 胶囊（宽宽全文字，窄宽仅当前项显示文字、其余项收缩为 `26 × 26` 圆形图标，永不换行），选中高光直接绘制在标签自身，避免拖动后盖住文字；右侧开关 `InspectorButton` 同样保持 `rounded-full` 圆形反馈。支持 Tab 进入、方向键导航，选中项移入可视区。给图标按钮提供可访问名称，完整路径通过 `tooltip()` 传入 NSH 提示组件。
 5. 工作区可用宽度小于 600 点时，面板以磨砂浮层覆盖在终端一侧。常规宽度在 268 至 720 点间调节，默认 348 点，停靠时复用左侧栏同材质的无外框玻璃/Classic 基底。拖动热区宽 8 点，悬停或拖动时只在中央显示 2 × 32 点的 `InspectorGrip`，双击恢复默认宽度。单组件布局额外测到 220 点。
 6. 通过 [只读编辑区](../src/extensions/editor.tsx) 打开文件或 Diff，绑定捕获时的目标。目标变更或扩展卸载后关闭预览。键盘操作仅在当前层生效。预览打开时暂停底层文件树的快捷键，逐次按 Esc 依次关闭命令面板、查找和预览，文件筛选保持原样。
 
@@ -78,7 +78,7 @@ Use the system UI font at 13 for body text, 11 for captions and 15 bold for page
 | `PanelFrame` / `PanelSearch` / `PanelRow` / `PanelHeader` / `PanelSeparator` / `Highlighted` / `EmptyRow` | — | popover chrome and lists with fuzzy-match highlighting |
 | `Keycap` / `ShortcutChip` / `StatusDot` / `ProgressBar` / `ShellTile` / `Badge` | — | marks |
 | `Dialog` | `nsh/base` Dialog | confirmations with a focus scope and Cancel as the default |
-| `InspectorHeader` / `InspectorTabs` | `nsh/base` Tabs and Tab | Plugin navigation and views within a plugin |
+| `InspectorHeader` / `InspectorSectionHeader` / `InspectorPillSwitch` | `nsh/base` Tabs and Tab | Borderless `rounded-full` plugin navigation, unified 32 pt single-row plugin headers, and inline capsule switches |
 | `PanelResults` / `PanelItem` | Scroll and View | Bounded popover lists with keyboard selection |
 | `SearchField` / `ToolbarToggle` | `nsh/base` Input and Button | Sidebar and toolbar search, fixed action slots and selection |
 
@@ -86,9 +86,11 @@ Native context menus (tab, pane, terminal) use `Menu.popup` from `nsh/desktop`, 
 
 ## Inspector
 
-Docked on the right, the Inspector mirrors the left sidebar's frameless ground (transparent over the window's Liquid Glass material or clean Classic chrome with no outer card border) and switches to a frosted panel surface only when overlaying narrow viewports (< 600 pt). `InspectorHeader` stays on a single 32 pt row aligned with pane headers: wide widths show icon + label for every panel, narrow widths keep icon + label for the active panel while collapsing inactive panels to 28 pt icon tabs (`active-label`), and ultra-narrow widths scroll icon-only tabs without wrapping to a second row. The quiet active surface draws on the tab itself so dragging to reorder never covers labels; view selectors inside a plugin use baseline underline `InspectorTabs` with optional trailing status/count. Keep disabled IDs in their stored slots and resolve shortcuts from the visible order.
+Docked on the right, the Inspector mirrors the left sidebar's frameless ground (transparent over the window's Liquid Glass material or clean Classic chrome with no outer card border) and switches to a frosted panel surface only when overlaying narrow viewports (< 600 pt). `InspectorHeader` stays on a single borderless 32 pt row aligned with pane headers using Rex-native `rounded-full` capsule tabs (and a circular `rounded-full` `InspectorButton`): wide widths show icon + label for every panel, narrow widths keep icon + label for the active panel while collapsing inactive panels to `26 × 26` circular icon tabs (`active-label`), and ultra-narrow widths scroll icon-only tabs without wrapping to a second row. The quiet active pill fill and specular rim draw on the tab itself so dragging to reorder never covers labels. Keep disabled IDs in their stored slots and resolve shortcuts from the visible order.
 
-Files reserves a single 28 pt row for the directory actions or an expanded filter. Never let the search count change the field width or push the tree down. Keep the host visible in a remote filter. The magnifier and Escape must both work with reduced motion.
+All four Inspector plugins share one unified 32 pt `InspectorSectionHeader` flowing directly into their scrollable body with zero extra mid-header divider lines and zero redundant `Local` chrome (showing a muted `InspectorRemoteBadge` only for remote SSH targets; full paths live in tooltips). Secondary mode switches across Git (`Changes | History`), Agents (`Project | Host`), and Quota (`Codex | Claude | Agy`) share the compact `rounded-full` `InspectorPillSwitch`.
+
+Files uses the same single 32 pt header row and morphs it smoothly in-place into the inline filter field without shifting the tree's vertical origin or field width, keeping the remote host badge visible during remote filtering. The magnifier and Escape must both work with reduced motion. File rows use calm monochrome Lucide silhouettes and soft `rounded-[6px]` selection washes.
 
 ## Icons
 

@@ -209,14 +209,13 @@ export function FileRow(props: FileRowProps) {
                 expanded: entry().isDirectory ? props.row().isExpanded : undefined,
               }}
               tooltip={rowTooltip(props.row())}
-              class="flex-1 flex-row items-center px-2 rounded-(--radius-row) min-w-0 overflow-hidden"
+              class="flex-1 flex-row items-center px-2 rounded-[6px] min-w-0 overflow-hidden"
               style={{ ...colorTransition(), backgroundColor: rowBackground() }}
               onMouseEnter={() => hovered.set(true)}
               onMouseLeave={() => hovered.set(false)}
               onPress={() => props.onActivate(props.row())}
               onContextMenu={(e) => props.onContextMenu(props.row(), e.pagePosition)}
             >
-              {strongSel() ? <View class="absolute left-0.5 h-3.5 w-[2px] rounded-full bg-ring" /> : null}
               {/* Indentation & subtle vertical guides */}
               <If when={indentPx() > 0}>
                 <View
@@ -225,10 +224,10 @@ export function FileRow(props: FileRowProps) {
                 >
                   {guideDepths().map((d) => (
                     <View
-                      class="absolute top-0 bottom-0 w-px bg-pane-border-active"
+                      class="absolute top-0 bottom-0 w-px bg-separator"
                       style={{
                         left: d * indentStep() + 7,
-                        opacity: 0.75,
+                        opacity: 0.45,
                       }}
                     />
                   ))}
@@ -250,7 +249,7 @@ export function FileRow(props: FileRowProps) {
                           : "chevronRight"
                     }
                     size={props.row().isLoading ? 11 : 12}
-                    tone="fg-secondary"
+                    tone="fg-muted"
                   />
                 </If>
               </View>

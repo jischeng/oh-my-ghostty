@@ -2,6 +2,7 @@
 
 import { cleanup, keymap, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
+import type { Groups } from "../src/extensions/tab-groups/model";
 import { applyAppearance } from "../src/state/appearance";
 import { createInboxStore } from "../src/state/inbox";
 import { loadSettings } from "../src/state/settings";
@@ -54,6 +55,7 @@ function Harness() {
   const clockSig = signal(NOW);
   const focused = signal<number | null>(2);
   const open = signal(true);
+  const narrow = signal(false);
   const jumped = signal<number[]>([]);
 
   const initialPanes: PaneInfo[] = [
@@ -97,6 +99,12 @@ function Harness() {
       last_output_ms: 2 * 3_600_000,
       context: { location: { Ssh: { host: "cloud-1", session: "s1" } }, state: "Ready", generation: "g4" },
     }),
+    pane(5, {
+      program: "zsh",
+      title: "Scratch terminal",
+      activity: "Idle",
+      last_output_ms: 45 * 60_000,
+    }),
   ];
 
   const model = signal<Model>({
@@ -104,14 +112,30 @@ function Harness() {
     sessions: [
       // Tab 11 is a 3-pane split tab (pane 2 Working, pane 21 Idle, pane 22 Done) -> must render as 1 Inbox row!
       session(1, "deeproute", [tab(10, 1), tab(11, [2, 21, 22])]),
-      session(2, "solar-oasis", [tab(12, 3), tab(13, 4)]),
+      session(2, "solar-oasis", [tab(12, 3), tab(13, 4), tab(14, 5)]),
     ],
     panes: initialPanes,
+  });
+
+  const groups = signal<Pick<Groups, "groups" | "membership" | "active">>({
+    groups: [
+      { id: 0, name: "Main", icon: "home" },
+      { id: 1, name: "Ship", icon: "rocket" },
+    ],
+    active: 0,
+    membership: {
+      10: 0,
+      11: 1,
+      12: 0,
+      13: 1,
+      14: 0,
+    },
   });
 
   const store = createInboxStore({
     model,
     focusedPaneId: focused,
+    tabGroups: groups,
     now: () => clockSig(),
     storage: null,
   });
@@ -120,7 +144,7 @@ function Harness() {
   store.markRead(4);
 
   const toggleEmpty = () => {
-    model.set({ version: 2, sessions: [session(1, "solar-oasis", [tab(99, 99)])], panes: [pane(99)] });
+    model.set({ version: 2, sessions: [], panes: [] });
     store.sync();
   };
 
@@ -139,7 +163,11 @@ function Harness() {
   return (
     <Window id="main" title="Inbox Harness">
       <View class="flex-1 flex-row bg-sidebar">
-        <View class="w-[260px] h-full bg-sidebar" testID="sidebar-host">
+        <View
+          class="h-full bg-sidebar"
+          style={{ width: narrow() ? 192 : 260 }}
+          testID="sidebar-host"
+        >
           {open() ? (
             <InboxSidebar
               store={store}
@@ -157,11 +185,12 @@ function Harness() {
         </View>
         <View class="flex-1 p-3 gap-2">
           <Text testID="harness-state">
-            {`open=${open()} focused=${focused()} jumped=${jumped().join(",")} attn=${store.attentionCount()} unread=${store.unreadCount()} done=${store.doneCount()}`}
+            {`open=${open()} focused=${focused()} jumped=${jumped().join(",")} attn=${store.attentionCount()} unread=${store.unreadCount()} done=${store.doneCount()} groupBy=${store.groupBy()} sortBy=${store.sortBy()}`}
           </Text>
           <View role="button" testID="btn-empty" onPress={toggleEmpty} class="h-6"><Text>Empty</Text></View>
           <View role="button" testID="btn-bump" onPress={bumpPane4ToNewest} class="h-6"><Text>Bump</Text></View>
           <View role="button" testID="btn-reopen" onPress={() => open.set(true)} class="h-6"><Text>Reopen</Text></View>
+          <View role="button" testID="btn-narrow" onPress={() => narrow.update((v) => !v)} class="h-6"><Text>Narrow</Text></View>
         </View>
       </View>
     </Window>

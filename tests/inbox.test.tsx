@@ -1,13 +1,15 @@
 // Comprehensive headless tests for OMG 1.0 Agent Inbox (`src/state/inbox.ts`
-// and `src/workspace/InboxSidebar.tsx`): OMG 0.x lifecycle transitions, unread &
-// attention accounting, auto-mark-read on focus, dismiss/clear, persistence &
-// pruning, pointer-hold order stability, fuzzy filtering, relative timestamps,
-// and Rex-inspired Left Sidebar UI rendering.
+// and `src/workspace/InboxSidebar.tsx`): OMG 0.x all-open-tabs visibility,
+// lifecycle transitions, unread & attention accounting, auto-mark-read on focus,
+// dismiss/clear back to Idle, grouping (status/group/host), sorting (updated/created),
+// persistence & pruning, pointer-hold order stability, fuzzy filtering, relative
+// timestamps, and Rex-inspired Left Sidebar UI rendering.
 //
 //   SHELL=/bin/zsh NEX_HOME=<temp dir> NEX_NO_DAEMON=1 nsh test tests/inbox.test.tsx
 
 import { signal } from "nsh";
 import { expect, open, test } from "nsh/test";
+import type { Groups } from "../src/extensions/tab-groups/model";
 import {
   bucketForState,
   clearDoneInbox,
@@ -19,29 +21,36 @@ import {
   filterInboxSections,
   formatInboxAge,
   holdInboxOrder,
+  INBOX_PREFS_STORAGE_KEY,
   INBOX_STORAGE_KEY,
   inboxAttentionCount,
   inboxDoneCount,
   inboxFilter,
+  inboxGroupBy,
   inboxItems,
   inboxOpen,
   inboxSections,
+  inboxSortBy,
   inboxUnreadCount,
   inboxUrgencyRank,
   jumpToInboxPane,
   markInboxRead,
   openInbox,
   setInboxFilter,
+  setInboxGroupBy,
   setInboxOpen,
+  setInboxSortBy,
   shouldRecordAcknowledgment,
   shouldRecordActivityTransition,
   tabAggregateUrgencyRank,
   toggleInbox,
+  toggleInboxSortBy,
   waitsForUser,
   type InboxOrderGroup,
   type InboxStorageAdapter,
 } from "../src/state/inbox";
 import { defaultSettings, type Settings } from "../src/state/settings";
+import type { ManagedSSHHost } from "../src/state/sshHosts";
 import type { Model, PaneEvent, PaneInfo, SessionInfo, Status, TabInfo } from "../src/nex/types";
 
 function makePane(id: number, overrides: Partial<PaneInfo> = {}): PaneInfo {
@@ -140,6 +149,7 @@ test("OMG 0.x state rules: waitsForUser, urgency rank, and activity vs acknowled
   expect(bucketForState("Bell")).toBe("attention");
   expect(bucketForState("Working")).toBe("working");
   expect(bucketForState("Done")).toBe("done");
+  expect(bucketForState("Idle")).toBe("idle");
 
   // Only meaningful transitions into active/attention/done states bump recency.
   const all = ["Idle", "Working", "Blocked", "Error", "Bell", "Done"] as const;
@@ -207,7 +217,252 @@ test("effectivePaneState respects OSC activity, SSH attention, progress, bell, e
 });
 
 // ---------------------------------------------------------------------------
-// 2. Reactive InboxStore lifecycle, unread/attention, focus clear, dismiss & persistence
+// 2. All-open-tabs visibility, grouping (status/group/host), sorting (updated/created)
+// ---------------------------------------------------------------------------
+
+test("all open tabs appear in Inbox (Idle bucket for plain tabs) while attentionCount stays 0", () => {
+  let clock = 1_700_000_000_000;
+  const p1 = makePane(1, { program: "zsh", title: "Shell A", activity: "Idle" });
+  const p2 = makePane(2, { program: "codex", title: "Codex idle", activity: "Idle" });
+  const p3 = makePane(3, { program: "zsh", title: "Shell C", activity: "Idle" });
+
+  const modelSig = signal<Model>({
+    version: 1,
+    sessions: [makeSession(10, "workspace", [makeTab(100, [1]), makeTab(101, [2]), makeTab(102, [3])])],
+    panes: [p1, p2, p3],
+  });
+  const focusedSig = signal<number | null>(3);
+
+  const store = createInboxStore({
+    model: modelSig,
+    focusedPaneId: focusedSig,
+    now: () => clock,
+    storage: null,
+  });
+
+  store.sync();
+  // Every open tab is immediately visible under Idle in deterministic newest-created-first order.
+  expect(store.sections().map((s) => [s.id, s.title, s.items.map((i) => i.tabId)])).toEqual([
+    ["idle", "Idle", [102, 101, 100]],
+  ]);
+  // Plain idle tabs NEVER trigger the attention dot or unread count.
+  expect(store.attentionCount()).toBe(0);
+  expect(store.unreadCount()).toBe(0);
+  expect(store.doneCount()).toBe(0);
+
+  // Deterministic creation timestamps preserve natural startup order (100 < 101 < 102).
+  const t100 = store.items().find((i) => i.tabId === 100)!;
+  const t101 = store.items().find((i) => i.tabId === 101)!;
+  const t102 = store.items().find((i) => i.tabId === 102)!;
+  expect(t100.createdAt).toBeLessThan(t101.createdAt);
+  expect(t101.createdAt).toBeLessThan(t102.createdAt);
+  expect(t100.updatedAt).toBe(t100.createdAt);
+  expect(t100.dismissible).toBe(false);
+
+  // Switching focus to Idle tab 100 bumps its `updatedAt` without changing `createdAt`.
+  clock += 5 * 60_000;
+  focusedSig.set(1);
+  store.sync();
+  // Under `updated` sort, recently visited tab 100 rises to the top of Idle.
+  expect(store.sections()[0]!.items.map((i) => i.tabId)).toEqual([100, 102, 101]);
+  expect(store.items().find((i) => i.tabId === 100)!.updatedAt).toBe(clock);
+  expect(store.items().find((i) => i.tabId === 100)!.createdAt).toBe(t100.createdAt);
+
+  // Switching sort to `created` restores natural creation order and shows `createdAt` timestamps.
+  store.setSortBy("created");
+  expect(store.sections()[0]!.items.map((i) => i.tabId)).toEqual([102, 101, 100]);
+  expect(store.items().find((i) => i.tabId === 100)!.timestamp).toBe(t100.createdAt);
+
+  // Closing tab 101 prunes it cleanly from both sections and tabMeta.
+  modelSig.set({
+    version: 2,
+    sessions: [makeSession(10, "workspace", [makeTab(100, [1]), makeTab(102, [3])])],
+    panes: [p1, p3],
+  });
+  store.sync();
+  expect(store.items().map((i) => i.tabId)).toEqual([102, 100]);
+  expect(store.tabMeta().has(101)).toBe(false);
+});
+
+test("grouping by status / group / host and sorting by updated / created with Storage persistence", async () => {
+  let clock = 1_700_000_000_000;
+  const storage = makeMemoryStorage();
+
+  // Tab 10: created earliest (at clock), local, Main, Idle -> later becomes Done at clock + 20m (newest updated!)
+  // Tab 11: created at clock + 5m, SSH `cloud-prod`, Ship, Working
+  // Tab 12: created at clock + 10m, local, Ship, Idle
+  // Tab 13: created at clock + 15m, SSH `gpu-box`, Main, Blocked
+  const p10 = makePane(10, { program: "zsh", title: "Alpha local", activity: "Idle" });
+  const p11 = makePane(11, {
+    program: "codex",
+    title: "Beta remote build",
+    activity: "Working",
+    context: { location: { Ssh: { host: "cloud-prod", session: "s1" } }, state: "Ready", generation: "g11" },
+  });
+  const p12 = makePane(12, { program: "zsh", title: "Gamma ship shell", activity: "Idle" });
+  const p13 = makePane(13, {
+    program: "claude",
+    title: "Delta gpu prompt",
+    activity: "Blocked",
+    context: { location: { Ssh: { host: "gpu-box", session: "s2" } }, state: "Ready", generation: "g13" },
+  });
+
+  const modelSig = signal<Model>({
+    version: 1,
+    sessions: [makeSession(1, "dev", [makeTab(10, [10])])],
+    panes: [p10],
+  });
+  const groupsSig = signal<Pick<Groups, "groups" | "membership" | "active">>({
+    groups: [
+      { id: 0, name: "Main", icon: "home" },
+      { id: 1, name: "Ship", icon: "rocket" },
+      { id: 2, name: "Empty Group", icon: "star" },
+    ],
+    active: 0,
+    membership: { 10: 0, 11: 1, 12: 1, 13: 0 },
+  });
+  const managedHostsSig = signal<ManagedSSHHost[]>([
+    {
+      host: "cloud-prod",
+      label: "Cloud Prod",
+      icon: "server",
+      status: "ready",
+      omgdRevision: "abc12345",
+      lastError: null,
+      addedAt: 1,
+      lastCheckedAt: 1,
+    },
+  ]);
+
+  const store = createInboxStore({
+    model: modelSig,
+    focusedPaneId: () => null,
+    tabGroups: groupsSig,
+    managedHosts: managedHostsSig,
+    storage,
+    persistDebounceMs: 0,
+    now: () => clock,
+  });
+
+  // Stagger tab creations deterministically across real clock steps.
+  const t10Created = clock;
+  store.sync();
+
+  clock += 5 * 60_000;
+  const t11Created = clock;
+  modelSig.set({
+    version: 2,
+    sessions: [makeSession(1, "dev", [makeTab(10, [10]), makeTab(11, [11])])],
+    panes: [p10, p11],
+  });
+  store.sync();
+
+  clock += 5 * 60_000;
+  const t12Created = clock;
+  modelSig.set({
+    version: 3,
+    sessions: [makeSession(1, "dev", [makeTab(10, [10]), makeTab(11, [11]), makeTab(12, [12])])],
+    panes: [p10, p11, p12],
+  });
+  store.sync();
+
+  clock += 5 * 60_000;
+  const t13Created = clock;
+  modelSig.set({
+    version: 4,
+    sessions: [makeSession(1, "dev", [makeTab(10, [10]), makeTab(11, [11]), makeTab(12, [12]), makeTab(13, [13])])],
+    panes: [p10, p11, p12, p13],
+  });
+  store.sync();
+
+  // Now tab 10 (earliest created!) finishes a run at clock + 20m -> newest updatedAt!
+  clock += 5 * 60_000;
+  const t10DoneAt = clock;
+  modelSig.set({
+    version: 5,
+    sessions: modelSig().sessions,
+    panes: [{ ...p10, activity: "Done", title: "Alpha finished" }, p11, p12, p13],
+  });
+  store.sync();
+
+  // 1. Default `groupBy = "status"`, `sortBy = "updated"`:
+  expect(store.groupBy()).toBe("status");
+  expect(store.sortBy()).toBe("updated");
+  expect(store.sections().map((s) => [s.id, s.title, s.items.map((i) => i.tabId)])).toEqual([
+    ["attention", "Needs Attention", [13]],
+    ["working", "Working", [11]],
+    ["done", "Done", [10]],
+    ["idle", "Idle", [12]],
+  ]);
+  expect(store.items().find((i) => i.tabId === 10)!.timestamp).toBe(t10DoneAt);
+
+  // 2. Group by Tab Group (`"group"`), sorted by `"updated"`:
+  // Empty Group (id 2) is omitted; Main has [10 (updated +20m), 13 (updated +15m)];
+  // Ship has [12 (updated +10m), 11 (updated +5m)].
+  store.setGroupBy("group");
+  expect(store.sections().map((s) => [s.id, s.title, s.icon, s.items.map((i) => i.tabId)])).toEqual([
+    ["group-0", "Main", { kind: "group", name: "home" }, [10, 13]],
+    ["group-1", "Ship", { kind: "group", name: "rocket" }, [12, 11]],
+  ]);
+
+  // Switch sort to `"created"` while grouped by `"group"`:
+  // Main flips to [13 (created +15m), 10 (created +0m)]; Ship stays [12 (+10m), 11 (+5m)].
+  // Displayed timestamps switch cleanly to `createdAt`!
+  store.setSortBy("created");
+  expect(store.sections().map((s) => [s.id, s.items.map((i) => i.tabId)])).toEqual([
+    ["group-0", [13, 10]],
+    ["group-1", [12, 11]],
+  ]);
+  expect(store.items().find((i) => i.tabId === 10)!.timestamp).toBe(t10Created);
+  expect(store.items().find((i) => i.tabId === 11)!.timestamp).toBe(t11Created);
+  expect(store.items().find((i) => i.tabId === 12)!.timestamp).toBe(t12Created);
+  expect(store.items().find((i) => i.tabId === 13)!.timestamp).toBe(t13Created);
+
+  // 3. Group by Host (`"host"`): Local first (`This Mac`/`This Machine`),
+  // then managed hosts (`Cloud Prod` with custom label & `server` icon),
+  // then ephemeral SSH hosts (`gpu-box` with `cloud` icon).
+  store.setGroupBy("host");
+  // Under `sortBy === "created"`: local has [12 (+10m), 10 (+0m)].
+  expect(store.sections().map((s) => [s.id, s.icon, s.items.map((i) => i.tabId)])).toEqual([
+    ["host-local", { kind: "ui", name: "laptop" }, [12, 10]],
+    ["host-cloud-prod", { kind: "ui", name: "server" }, [11]],
+    ["host-gpu-box", { kind: "ui", name: "cloud" }, [13]],
+  ]);
+  expect(store.sections()[1]!.title).toBe("Cloud Prod");
+  expect(store.sections()[2]!.title).toBe("gpu-box");
+  // In host mode, row subtitles omit the redundant host prefix already in the section header.
+  expect(store.items().find((i) => i.tabId === 11)!.subtitle).toBe("dev");
+
+  // Switch back to `"updated"` under `"host"` -> local flips to [10 (+20m), 12 (+10m)]!
+  store.toggleSortBy();
+  expect(store.sortBy()).toBe("updated");
+  expect(store.sections()[0]!.items.map((i) => i.tabId)).toEqual([10, 12]);
+  expect(store.items().find((i) => i.tabId === 10)!.timestamp).toBe(t10DoneAt);
+
+  // 4. Verify `nex.inbox.prefs.v1` and `nex.inbox.v1` (`tabs` timestamps) persist & hydrate!
+  await store.flush();
+  expect(JSON.parse(storage.data[INBOX_PREFS_STORAGE_KEY]!)).toEqual({
+    groupBy: "host",
+    sortBy: "updated",
+  });
+
+  const hydratedStore = createInboxStore({
+    model: modelSig,
+    focusedPaneId: () => null,
+    tabGroups: groupsSig,
+    managedHosts: managedHostsSig,
+    storage,
+    now: () => clock + 60_000,
+  });
+  await hydratedStore.load();
+  expect(hydratedStore.groupBy()).toBe("host");
+  expect(hydratedStore.sortBy()).toBe("updated");
+  expect(hydratedStore.tabMeta().get(10)!.createdAt).toBe(t10Created);
+  expect(hydratedStore.tabMeta().get(13)!.createdAt).toBe(t13Created);
+});
+
+// ---------------------------------------------------------------------------
+// 3. Reactive InboxStore lifecycle, unread/attention, focus clear, dismiss & persistence
 // ---------------------------------------------------------------------------
 
 test("Working -> Done / Idle transitions capture Done history with preserved title and unread auto-clear on focus", () => {
@@ -233,11 +488,12 @@ test("Working -> Done / Idle transitions capture Done history with preserved tit
   });
 
   store.sync();
-  // Two Working items; plain idle shell pane 3 does not clutter inbox.
+  // Two Working items + plain idle shell pane 3 in Idle bucket.
   expect(store.sections().map((s) => [s.id, s.items.map((i) => i.paneId)])).toEqual([
     ["working", [1, 2]],
+    ["idle", [3]],
   ]);
-  // Working items do not count as waiting for the user (OMG 0.x rule).
+  // Working & Idle items do not count as waiting for the user (OMG 0.x rule).
   expect(store.attentionCount()).toBe(0);
   expect(store.unreadCount()).toBe(0);
 
@@ -255,6 +511,7 @@ test("Working -> Done / Idle transitions capture Done history with preserved tit
   expect(store.sections().map((s) => [s.id, s.items.map((i) => i.paneId)])).toEqual([
     ["working", [2]],
     ["done", [1]],
+    ["idle", [3]],
   ]);
   expect(store.attentionCount()).toBe(1);
   expect(store.unreadCount()).toBe(1);
@@ -277,6 +534,7 @@ test("Working -> Done / Idle transitions capture Done history with preserved tit
   store.sync();
   expect(store.sections().map((s) => [s.id, s.items.map((i) => i.paneId)])).toEqual([
     ["done", [2, 1]],
+    ["idle", [3]],
   ]);
   expect(store.attentionCount()).toBe(2);
   expect(store.unreadCount()).toBe(2);
@@ -304,6 +562,7 @@ test("Working -> Done / Idle transitions capture Done history with preserved tit
   store.sync();
   expect(store.sections().map((s) => [s.id, s.items.map((i) => i.paneId)])).toEqual([
     ["done", [2, 1]],
+    ["idle", [3]],
   ]);
   expect(store.attentionCount()).toBe(1);
   expect(store.unreadCount()).toBe(1);
@@ -321,7 +580,7 @@ test("Working -> Done / Idle transitions capture Done history with preserved tit
   expect(store.doneCount()).toBe(2);
 });
 
-test("Needs Attention priority, muted tab exclusion, PaneEvent handling, dismiss & re-activation", () => {
+test("Needs Attention priority, muted tab exclusion, PaneEvent handling, dismiss back to Idle & re-activation", () => {
   let clock = 1_700_000_000_000;
   const pBlocked = makePane(1, { program: "claude", title: "Deploy staging", activity: "Blocked", activity_message: "Approve deploy?" });
   const pError = makePane(2, { program: "codex", title: "Build checks", activity: "Error", activity_message: "cargo check failed" });
@@ -364,10 +623,11 @@ test("Needs Attention priority, muted tab exclusion, PaneEvent handling, dismiss
   expect(store.sections().map((s) => [s.id, s.items.map((i) => i.paneId)])).toEqual([
     ["attention", [1, 4, 2]],
     ["working", [3]],
+    ["idle", [5]],
   ]);
-  expect(store.attentionCount()).toBe(2); // pane 1 + pane 2 (excludes muted pane 4 & working pane 3)
+  expect(store.attentionCount()).toBe(2); // pane 1 + pane 2 (excludes muted pane 4, working pane 3, idle pane 5)
 
-  // Long commandFinished on shell pane 5 (unfocused): enters Done unread.
+  // Long commandFinished on shell pane 5 (unfocused): moves from Idle -> Done unread.
   clock += 30_000;
   focusedSig.set(3);
   store.handleEvent({ type: "commandFinished", pane: 5, code: 0, millis: 15_000 });
@@ -382,10 +642,11 @@ test("Needs Attention priority, muted tab exclusion, PaneEvent handling, dismiss
   store.handleEvent({ type: "commandFinished", pane: 5, code: 1, millis: 2_000 });
   expect(store.items().find((i) => i.paneId === 5)!.bucket).toBe("done");
 
-  // Dismiss pane 5; it vanishes from Done.
+  // Dismiss pane 5: resets Done status back to Idle while keeping the live open tab accessible!
   store.dismiss(5);
   expect(store.doneCount()).toBe(0);
   expect(store.attentionCount()).toBe(2);
+  expect(store.items().find((i) => i.paneId === 5)!.bucket).toBe("idle");
 
   // Re-activating dismissed pane 5 (starts Working) brings it right back into Working!
   clock += 10_000;
@@ -405,6 +666,7 @@ test("Needs Attention priority, muted tab exclusion, PaneEvent handling, dismiss
   store.sync();
   store.clearDone();
   expect(store.doneCount()).toBe(0);
+  expect(store.items().find((i) => i.paneId === 5)!.bucket).toBe("idle");
   store.handleEvent({ type: "notify", pane: 5, title: "CI complete", body: "All 42 checks passed" });
   const notified = store.items().find((i) => i.paneId === 5)!;
   expect(notified.bucket).toBe("attention");
@@ -542,7 +804,8 @@ test("persistence hydrates across GUI restart for same server, rejects stale ser
   expect(storeB.items().find((i) => i.paneId === 4)!.bucket).toBe("done");
   expect(storeB.items().find((i) => i.paneId === 4)!.title).toBe("Task 4");
 
-  // Reconnecting to a brand-new nexd instance (different started_at) discards stale records.
+  // Reconnecting to a brand-new nexd instance (different started_at) discards stale records
+  // while still displaying the fresh live tab in Idle with its live title.
   const newServerStore = createInboxStore({
     model: signal<Model>({
       version: 1,
@@ -559,10 +822,14 @@ test("persistence hydrates across GUI restart for same server, rejects stale ser
     storage,
   });
   await newServerStore.load();
-  expect(newServerStore.items().length).toBe(0);
+  expect(newServerStore.records().size).toBe(0);
+  expect(newServerStore.doneCount()).toBe(0);
+  expect(newServerStore.items().length).toBe(1);
+  expect(newServerStore.items()[0]!.bucket).toBe("idle");
+  expect(newServerStore.items()[0]!.title).not.toBe("Task 4");
 });
 
-test("fuzzy filtering narrows sections by title, message, session name, and host", () => {
+test("fuzzy filtering narrows sections by title, message, session name, group, and host", () => {
   const modelSig = signal<Model>({
     version: 1,
     sessions: [
@@ -574,11 +841,27 @@ test("fuzzy filtering narrows sections by title, message, session name, and host
       makePane(2, { program: "codex", title: "Audit agent bot", activity: "Done", activity_message: "Ready to review" }),
     ],
   });
-  const store = createInboxStore({ model: modelSig, focusedPaneId: () => null, storage: null });
+  const groupsSig = signal<Pick<Groups, "groups" | "membership" | "active">>({
+    groups: [
+      { id: 0, name: "Main", icon: "home" },
+      { id: 1, name: "DeployOps", icon: "rocket" },
+    ],
+    active: 0,
+    membership: { 10: 0, 11: 1 },
+  });
+  const store = createInboxStore({
+    model: modelSig,
+    focusedPaneId: () => null,
+    tabGroups: groupsSig,
+    storage: null,
+  });
   store.sync();
   expect(store.items().length).toBe(2);
 
   store.setFilter("deeproute");
+  expect(store.items().map((i) => i.paneId)).toEqual([2]);
+
+  store.setFilter("DeployOps");
   expect(store.items().map((i) => i.paneId)).toEqual([2]);
 
   store.setFilter("Building");
@@ -591,7 +874,7 @@ test("fuzzy filtering narrows sections by title, message, session name, and host
   expect(filterInboxSections(store.allSections(), "audit").map((s) => s.id)).toEqual(["done"]);
 });
 
-test("Tab-level aggregation: multi-pane split tab produces 1 item, escalates on sibling block, jumps to urgent pane, marks read on any pane focus, and clears in 1 dismiss", () => {
+test("Tab-level aggregation: multi-pane split tab produces 1 item, escalates on sibling block, jumps to urgent pane, marks read on any pane focus, and resets to Idle in 1 dismiss", () => {
   let clock = 1_700_000_000_000;
   // Tab 500 has 3 split panes: pane 1 (codex Working 43%), pane 2 (claude Done), pane 3 (zsh Idle).
   // Tab 501 is a separate focused shell tab so Tab 500 starts unfocused.
@@ -624,9 +907,9 @@ test("Tab-level aggregation: multi-pane split tab produces 1 item, escalates on 
   });
 
   store.sync();
-  // 3 panes inside Tab 500 -> EXACTLY 1 Inbox item (in Working, representing pane 1)!
-  expect(store.items().length).toBe(1);
-  const initial = store.items()[0]!;
+  // 2 open tabs -> EXACTLY 2 Inbox items: Tab 500 (Working, representing pane 1) + Tab 501 (Idle, pane 9)!
+  expect(store.items().length).toBe(2);
+  const initial = store.items().find((i) => i.tabId === 500)!;
   expect(initial.tabId).toBe(500);
   expect(initial.paneId).toBe(1);
   expect(initial.paneCount).toBe(3);
@@ -636,6 +919,7 @@ test("Tab-level aggregation: multi-pane split tab produces 1 item, escalates on 
   expect(initial.progress).toBe(43);
   expect(initial.title).toBe("Release Split");
   expect(initial.dismissible).toBe(false);
+  expect(store.items().find((i) => i.tabId === 501)!.bucket).toBe("idle");
 
   // Escalation: sibling pane 2 transitions to Blocked while pane 1 is still Working!
   // Still EXACTLY 1 Inbox item for Tab 500, now in Needs Attention targeting blocked pane 2.
@@ -650,9 +934,8 @@ test("Tab-level aggregation: multi-pane split tab produces 1 item, escalates on 
     ],
   });
   store.sync();
-  expect(store.items().length).toBe(1);
-  const escalated = store.items()[0]!;
-  expect(escalated.tabId).toBe(500);
+  expect(store.items().filter((i) => i.tabId === 500).length).toBe(1);
+  const escalated = store.items().find((i) => i.tabId === 500)!;
   expect(escalated.paneId).toBe(2);
   expect(escalated.bucket).toBe("attention");
   expect(escalated.state).toBe("Blocked");
@@ -676,9 +959,7 @@ test("Tab-level aggregation: multi-pane split tab produces 1 item, escalates on 
     ],
   });
   store.sync();
-  expect(store.items().length).toBe(1);
-  const bothDone = store.items()[0]!;
-  expect(bothDone.tabId).toBe(500);
+  const bothDone = store.items().find((i) => i.tabId === 500)!;
   expect(bothDone.bucket).toBe("done");
   expect(bothDone.unread).toBe(true);
   expect(bothDone.dismissible).toBe(true);
@@ -688,14 +969,16 @@ test("Tab-level aggregation: multi-pane split tab produces 1 item, escalates on 
   clock += 30_000;
   focusedSig.set(3);
   store.sync();
-  expect(store.items()[0]!.active).toBe(true);
-  expect(store.items()[0]!.unread).toBe(false);
+  const read500 = store.items().find((i) => i.tabId === 500)!;
+  expect(read500.active).toBe(true);
+  expect(read500.unread).toBe(false);
   expect(store.attentionCount()).toBe(0);
 
-  // Single dismiss clears ALL Done records in Tab 500 at once (never exposing a second hidden Done pane)!
+  // Single dismiss clears ALL Done records in Tab 500 at once and resets it smoothly to Idle!
   store.dismissTab(500);
-  expect(store.items().length).toBe(0);
   expect(store.doneCount()).toBe(0);
+  expect(store.items().find((i) => i.tabId === 500)!.bucket).toBe("idle");
+  expect(store.items().find((i) => i.tabId === 500)!.paneCount).toBe(3);
 
   // Later, pane 3 starts Working -> Tab 500 reappears cleanly in Working!
   clock += 60_000;
@@ -710,20 +993,31 @@ test("Tab-level aggregation: multi-pane split tab produces 1 item, escalates on 
     ],
   });
   store.sync();
-  expect(store.items().length).toBe(1);
-  expect(store.items()[0]!.tabId).toBe(500);
-  expect(store.items()[0]!.paneId).toBe(3);
-  expect(store.items()[0]!.bucket).toBe("working");
+  const working500 = store.items().find((i) => i.tabId === 500)!;
+  expect(working500.paneId).toBe(3);
+  expect(working500.bucket).toBe("working");
 });
 
-test("singleton inbox API exports toggle open state, filter, counts, and actions cleanly", () => {
+test("singleton inbox API exports toggle open state, filter, groupBy, sortBy, counts, and actions cleanly", () => {
   defaultInboxStore.reset();
   expect(inboxOpen()).toBe(false);
+  expect(inboxGroupBy()).toBe("status");
+  expect(inboxSortBy()).toBe("updated");
   expect(inboxAttentionCount()).toBe(0);
   expect(inboxUnreadCount()).toBe(0);
   expect(inboxDoneCount()).toBe(0);
   expect(inboxSections()).toEqual([]);
   expect(inboxItems()).toEqual([]);
+
+  setInboxGroupBy("group");
+  expect(inboxGroupBy()).toBe("group");
+  setInboxGroupBy("host");
+  expect(inboxGroupBy()).toBe("host");
+  setInboxSortBy("created");
+  expect(inboxSortBy()).toBe("created");
+  toggleInboxSortBy();
+  expect(inboxSortBy()).toBe("updated");
+  defaultInboxStore.reset();
 
   toggleInbox();
   expect(inboxOpen()).toBe(true);
@@ -749,16 +1043,16 @@ test("singleton inbox API exports toggle open state, filter, counts, and actions
 });
 
 // ---------------------------------------------------------------------------
-// 3. Headless NSH UI tests for Rex-inspired `InboxSidebar.tsx`
+// 4. Headless NSH UI tests for Rex-inspired `InboxSidebar.tsx`
 // ---------------------------------------------------------------------------
 
 const HARNESS_RELATIVE = "./inbox.harness.tsx";
 
-test("Rex-inspired InboxSidebar renders 44px tab rows, split badge, non-truncating progress%, dots, hover dismiss without layout shift, and keeps Inbox open on click", async () => {
+test("Rex-inspired InboxSidebar renders compact header, all-open-tabs Idle bucket, 44px tab rows, split badge, non-truncating progress%, dots, and dismiss-to-Idle without layout shift", async () => {
   const app = await open(HARNESS_RELATIVE, {
     platform: "macos",
     width: 640,
-    height: 520,
+    height: 560,
     colorScheme: "dark",
     storage: {
       "nex.settings.v1": JSON.stringify({
@@ -770,25 +1064,39 @@ test("Rex-inspired InboxSidebar renders 44px tab rows, split badge, non-truncati
   });
   try {
     await app.waitFor("id:inbox-sidebar");
-    // Starts cleanly headerless like Rex (no permanent filter chrome at rest).
+    // Compact 32pt borderless header renders with Status | Group | Host pill and Updated sort toggle (no filter bar at rest).
     expect(app.count("id:inbox-filter")).toBe(0);
+    expect(app.layout("id:inbox-header")!.height).toBe(32);
+    expect(app.shows("id:inbox-group-switch")).toBe(true);
+    expect(app.accessibility("id:inbox-group-status")?.selected).toBe(true);
+    expect(app.texts("id:inbox-sort-label")).toEqual(["Updated"]);
+    expect(app.layout("id:inbox-sort-toggle")!.clipped).toBe(false);
 
-    // Three non-empty sections in exact priority order: Needs Attention -> Working -> Done.
+    // Four non-empty sections in exact priority order: Needs Attention -> Working -> Done -> Idle.
     const yAttn = app.layout("id:inbox-section-attention")!.y;
     const yWork = app.layout("id:inbox-section-working")!.y;
     const yDone = app.layout("id:inbox-section-done")!.y;
+    const yIdle = app.layout("id:inbox-section-idle")!.y;
     expect(yAttn).toBeLessThan(yWork);
     expect(yWork).toBeLessThan(yDone);
+    expect(yDone).toBeLessThan(yIdle);
 
-    // Row geometry matches 44px spec (keyed by tabId: 10, 11, 12, 13).
+    // Plain idle tab 14 appears in Idle bucket with no dot and does not inflate attentionCount.
+    expect(app.shows("id:inbox-row-14")).toBe(true);
+    expect(app.count("id:inbox-dot-14")).toBe(0);
+    expect(app.texts("id:inbox-age-14")).toEqual(["45m"]);
+    expect(app.texts("id:inbox-idle-count")).toEqual(["1"]);
+
+    // Row geometry matches 44px spec (keyed by tabId: 10, 11, 12, 13, 14).
     // Tab 11 has 3 split panes (pane 2 Working, pane 21 Idle, pane 22 Done) -> renders as 1 row with quiet "3" split badge!
     expect(app.layout("id:inbox-row-10")!.height).toBe(44);
     expect(app.layout("id:inbox-row-11")!.height).toBe(44);
     expect(app.layout("id:inbox-row-12")!.height).toBe(44);
+    expect(app.layout("id:inbox-row-14")!.height).toBe(44);
     expect(app.texts("id:inbox-panes-11")).toEqual(["3"]);
     expect(app.count("id:inbox-panes-10")).toBe(0);
 
-    // Relative ages render compactly (`2m`, `6h`, `8m`, `2h`).
+    // Relative ages render compactly (`2m`, `6h`, `8m`, `2h`, `45m`).
     expect(app.texts("id:inbox-age-10")).toEqual(["2m"]);
     expect(app.texts("id:inbox-age-11")).toEqual(["6h"]);
     expect(app.texts("id:inbox-age-12")).toEqual(["8m"]);
@@ -803,7 +1111,7 @@ test("Rex-inspired InboxSidebar renders 44px tab rows, split badge, non-truncati
     expect(app.texts("id:inbox-subtitle-12")).toEqual(["solar-oasis"]);
     expect(app.texts("id:inbox-subtitle-13")).toEqual(["cloud-1 · solar-oasis"]);
 
-    // Status dots appear on Blocked (10), Working (11), and unread Done (12) — NOT on read Done (13).
+    // Status dots appear on Blocked (10), Working (11), and unread Done (12) — NOT on read Done (13) or Idle (14).
     expect(app.count("id:inbox-dot-10")).toBe(1);
     expect(app.count("id:inbox-dot-11")).toBe(1);
     expect(app.count("id:inbox-dot-12")).toBe(1);
@@ -824,22 +1132,91 @@ test("Rex-inspired InboxSidebar renders 44px tab rows, split badge, non-truncati
     expect(row13Hover.height).toBe(row13Before.height);
     expect(row13Hover.y).toBe(row13Before.y);
 
-    // Clicking dismiss removes tab row 13 without jumping focus to pane 4!
+    // Clicking dismiss resets tab row 13 from Done back to Idle without jumping focus to pane 4!
     await app.press("id:inbox-dismiss-13");
-    await app.waitUntil(() => app.count("id:inbox-row-13") === 0);
+    await app.waitUntil(() => app.texts("id:harness-state")[0]?.includes("done=1"));
     expect(app.texts("id:harness-state")[0]).toContain("focused=3 jumped=3");
-    expect(app.texts("id:harness-state")[0]).toContain("done=1");
+    expect(app.shows("id:inbox-row-13")).toBe(true);
+    expect(app.texts("id:inbox-idle-count")).toEqual(["2"]);
 
-    // Hovering a Working row does NOT show a dismiss button.
+    // Hovering a Working row or an Idle row does NOT show a dismiss button.
     await app.hover("id:inbox-row-11");
     expect(app.count("id:inbox-dismiss-11")).toBe(0);
     expect(app.shows("id:inbox-age-11")).toBe(true);
 
-    // Clicking Clear on Done header clears remaining Done rows while keeping Needs Attention & Working.
+    // Clicking Clear on Done header moves remaining Done rows back to Idle while keeping Needs Attention & Working.
     await app.press("id:inbox-clear-done");
     await app.waitUntil(() => app.count("id:inbox-section-done") === 0);
     expect(app.shows("id:inbox-row-10")).toBe(true);
     expect(app.shows("id:inbox-row-11")).toBe(true);
+    expect(app.shows("id:inbox-row-12")).toBe(true);
+    expect(app.texts("id:inbox-idle-count")).toEqual(["3"]);
+  } finally {
+    app.dispose();
+  }
+}, 45000);
+
+test("InboxSidebar header switches Group / Host / Status, toggles Updated / Created timestamps, and adapts cleanly under <210px width", async () => {
+  const app = await open(HARNESS_RELATIVE, {
+    platform: "macos",
+    width: 640,
+    height: 560,
+    colorScheme: "dark",
+    storage: {
+      "nex.settings.v1": JSON.stringify({
+        ...defaultSettings,
+        onboarded: true,
+        animationStyle: "off",
+      } satisfies Partial<Settings>),
+    },
+  });
+  try {
+    await app.waitFor("id:inbox-header");
+
+    // 1. Switch grouping to Tab Group (`Group`): renders `Main` (3 tabs) and `Ship` (2 tabs).
+    await app.press("id:inbox-group-group");
+    await app.waitFor("id:inbox-section-group-0");
+    await app.waitFor("id:inbox-section-group-1");
+    expect(app.accessibility("id:inbox-group-group")?.selected).toBe(true);
+    expect(app.texts("id:inbox-section-title-group-0")).toEqual(["Main"]);
+    expect(app.texts("id:inbox-section-count-group-0")).toEqual(["3"]);
+    expect(app.texts("id:inbox-section-title-group-1")).toEqual(["Ship"]);
+    expect(app.texts("id:inbox-section-count-group-1")).toEqual(["2"]);
+    expect(app.layout("id:inbox-section-group-0")!.y).toBeLessThan(app.layout("id:inbox-section-group-1")!.y);
+
+    // 2. Switch grouping to Machine/Host (`Host`): renders `This Mac` (4 tabs) and `cloud-1` (1 tab).
+    await app.press("id:inbox-group-host");
+    await app.waitFor("id:inbox-section-host-local");
+    await app.waitFor("id:inbox-section-host-cloud-1");
+    expect(app.accessibility("id:inbox-group-host")?.selected).toBe(true);
+    expect(app.texts("id:inbox-section-title-host-local")).toEqual(["This Mac"]);
+    expect(app.texts("id:inbox-section-count-host-local")).toEqual(["4"]);
+    expect(app.texts("id:inbox-section-title-host-cloud-1")).toEqual(["cloud-1"]);
+    expect(app.texts("id:inbox-section-count-host-cloud-1")).toEqual(["1"]);
+    // Redundant host prefix is omitted in Host view!
+    expect(app.texts("id:inbox-subtitle-13")).toEqual(["solar-oasis"]);
+
+    // 3. Switch back to Status, bump tab 13 to `now` (`Updated`), then toggle to `Created`!
+    await app.press("id:inbox-group-status");
+    await app.waitFor("id:inbox-section-done");
+    await app.press("id:btn-bump");
+    await app.waitUntil(() => app.texts("id:inbox-age-13")[0] === "now");
+    // Under Updated sort, tab 13 (`now`) sits above tab 12 (`18m`).
+    expect(app.layout("id:inbox-row-13")!.y).toBeLessThan(app.layout("id:inbox-row-12")!.y);
+
+    // Click `Updated` -> cycles to `Created`: tab 13 shows its `createdAt` age (`2h`) and tab 12 (`18m`) sits above tab 13!
+    await app.press("id:inbox-sort-toggle");
+    await app.waitUntil(() => app.texts("id:inbox-sort-label")[0] === "Created");
+    expect(app.texts("id:inbox-age-13")).toEqual(["2h"]);
+    expect(app.texts("id:inbox-age-12")).toEqual(["18m"]);
+    expect(app.layout("id:inbox-row-12")!.y).toBeLessThan(app.layout("id:inbox-row-13")!.y);
+
+    // 4. Narrow sidebar (< 210px) swaps the 3-pill switcher for compact borderless `By Status ⌄` dropdown without clipping!
+    await app.press("id:btn-narrow");
+    await app.waitFor("id:inbox-group-menu");
+    expect(app.count("id:inbox-group-switch")).toBe(0);
+    expect(app.layout("id:inbox-group-menu")!.clipped).toBe(false);
+    expect(app.layout("id:inbox-sort-toggle")!.clipped).toBe(false);
   } finally {
     app.dispose();
   }
@@ -849,7 +1226,7 @@ test("InboxSidebar keyboard navigation (arrows, Enter, /, filter, Esc) and empty
   const app = await open(HARNESS_RELATIVE, {
     platform: "macos",
     width: 640,
-    height: 520,
+    height: 560,
     colorScheme: "light",
     storage: {
       "nex.settings.v1": JSON.stringify({
@@ -892,15 +1269,12 @@ test("InboxSidebar keyboard navigation (arrows, Enter, /, filter, Esc) and empty
     await app.keyboard.press("escape");
     await app.waitFor("id:inbox-closed");
 
-    // Reopen and switch to empty inbox to verify calm 2-tier empty state.
+    // Reopen and switch to 0 open tabs to verify calm 2-tier empty state.
     await app.press("id:btn-reopen");
     await app.waitFor("id:inbox-sidebar");
     await app.press("id:btn-empty");
     await app.waitFor("id:inbox-empty");
-    expect(app.texts("id:inbox-empty-title")).toEqual(["No inbox activity"]);
-    expect(app.texts("id:inbox-empty-subtitle")).toEqual([
-      "Working, waiting, and recently finished tabs appear here.",
-    ]);
+    expect(app.texts("id:inbox-empty-title")).toEqual(["No open tabs"]);
   } finally {
     app.dispose();
   }
@@ -910,7 +1284,7 @@ test("InboxSidebar holds row order while pointer hovers the list and settles onc
   const app = await open(HARNESS_RELATIVE, {
     platform: "macos",
     width: 640,
-    height: 520,
+    height: 560,
     colorScheme: "dark",
     storage: {
       "nex.settings.v1": JSON.stringify({

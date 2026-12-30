@@ -3,39 +3,64 @@
 // Ports legacy OMG 0.x TabInboxModel / TerminalController+TabInbox semantics
 // onto OMG 1.0's live `nexd` signals (`PaneInfo.activity`, `program_status`,
 // `progress`, `bell`, `context.state`, and `PaneEvent` notifications):
-// - Tracks meaningful lifecycle transitions (`Working`, `Blocked`, `Error`,
-//   `Bell`, `Done`) without letting passive acknowledgments bump recency.
-// - Captures finished turns (`Working -> Done`, `Working -> Idle`, `Done ->
-//   Idle` after `markSeen`, long `commandFinished`) into the `Done` bucket with
-//   completion timestamps and preserved task titles so finished runs stay
-//   reachable in the sidebar (matching Rex's Inbox) until dismissed or closed.
-// - Tracks unread & attention state, auto-marks read on focus (preserving Done
-//   history while clearing badges), holds display order while the pointer
-//   hovers the list, and persists bounded history in `Storage`.
+// - Represents EVERY open tab across all sessions, hosts, and Tab Groups as
+//   exactly 1 Tab item (aggregated by highest-urgency pane across splits:
+//   `Blocked > Error > Bell > Working > Done > Idle`), so opening Inbox never
+//   shows an empty state while live tabs exist.
+// - Tracks per-tab `createdAt` (preserving deterministic startup creation order)
+//   and `updatedAt` (most recent meaningful status/activity/focus update),
+//   persisted in bounded `nex.inbox.v1` storage without ever leaking ephemeral
+//   message bodies to disk.
+// - Supports persisted grouping (`status` | `group` | `host`) and sorting
+//   (`updated` | `created`) via `nex.inbox.prefs.v1`.
+// - Keeps `attentionCount()` strictly scoped to `Needs Attention` + unread
+//   `Done` on unmuted tabs so the `[👁]` attention dot stays quiet and meaningful.
+// - Dismissing / clearing `Done` resets completed status back to `Idle` while
+//   keeping live open tabs accessible; closed tabs are pruned cleanly.
 
 import { batch, cleanup, computed, effect, signal, Storage, untracked, type Accessor } from "nsh";
 import { focusPane, markSeen, selectTab } from "../nex/actions";
 import { currentSessionId, focusedPaneId, model, modelReceived, onPaneEvent, status, tabOfPane, tabView } from "../nex/client";
 import { sshTarget, tabPanes, type Activity, type Model, type PaneEvent, type PaneInfo, type SessionInfo, type Status, type TabInfo } from "../nex/types";
 import { paneView, visibleView } from "../extensions/pane";
+import { state as tabGroupsState } from "../extensions/tab-groups/controller";
+import { groupIcon, initialGroups, type Group, type Groups, type TabGroupIconName } from "../extensions/tab-groups/model";
 import { fuzzyFilter } from "./fuzzy";
 import { settings, type Settings, type StatusKind } from "./settings";
 import { setSidebarVisible, sidebarOpen, sidebarRoom } from "./sidebar";
+import { hostKey, managedHostDisplayName, managedSSHHosts, type ManagedSSHHost } from "./sshHosts";
 import { cancelOverlay, closeOverlay, overlay, windowFocused } from "./ui";
+import type { IconName } from "../ui";
+import { hostSlug, localHostName } from "../workspace/SidebarHosts";
 import { baseName, isShell, paneTitle, sessionTitle, titleProvider } from "../workspace/titles";
 
 export const INBOX_STORAGE_KEY = "nex.inbox.v1";
+export const INBOX_PREFS_STORAGE_KEY = "nex.inbox.prefs.v1";
 export const MAX_INBOX_RECORDS = 50;
+export const MAX_INBOX_TABS = 200;
 export const INBOX_TICK_MS = 30_000;
 const PERSIST_DEBOUNCE_MS = 150;
 
-export type InboxBucket = "attention" | "working" | "done";
+export type InboxBucket = "attention" | "working" | "done" | "idle";
 export type InboxEffectiveState = "Blocked" | "Error" | "Bell" | "Working" | "Done" | "Idle";
 export type InboxActiveState = Exclude<InboxEffectiveState, "Idle">;
+export type InboxGroupBy = "status" | "group" | "host";
+export type InboxSortBy = "updated" | "created";
+
+export interface InboxPrefs {
+  groupBy: InboxGroupBy;
+  sortBy: InboxSortBy;
+}
+
+export interface InboxTabMeta {
+  tabId: number;
+  createdAt: number;
+  updatedAt: number;
+}
 
 export interface InboxRecord {
   paneId: number;
-  bucket: InboxBucket;
+  bucket: Exclude<InboxBucket, "idle">;
   state: InboxActiveState;
   lastActivity: InboxEffectiveState;
   titleSnapshot: string;
@@ -51,7 +76,7 @@ export interface InboxRecord {
 }
 
 export interface InboxItem {
-  /** Representative (most urgent) pane ID inside this tab; clicking jumps here. */
+  /** Representative (most urgent, or focused for idle) pane ID inside this tab; clicking jumps here. */
   paneId: number;
   tabId: number;
   sessionId: number;
@@ -59,13 +84,13 @@ export interface InboxItem {
   tab: TabInfo;
   /** Total number of panes inside this tab (1 for single-pane, >1 for split). */
   paneCount: number;
-  /** Number of panes in this tab with non-dismissed inbox records. */
+  /** Number of panes in this tab with non-dismissed active/attention/done records. */
   activePaneCount: number;
   bucket: InboxBucket;
-  state: InboxActiveState;
+  state: InboxEffectiveState;
   /** Primary row line: concise tab title or urgent pane task title. */
   title: string;
-  /** Secondary row line: session name (or `host · session` across hosts). */
+  /** Secondary row line: session name (or `host · session` across hosts when not grouped by host). */
   subtitle: string;
   /** Activity detail or notification message, if any. */
   message: string;
@@ -73,28 +98,48 @@ export interface InboxItem {
   progress: number | null;
   remote: boolean;
   remoteHost: string | null;
+  /** Human-readable machine/host label (`This Mac`, custom host label, or SSH host). */
+  hostLabel: string;
+  /** Tab Group ID owning this tab (`0` = default `Main` group). */
+  groupId: number;
+  /** Tab Group display name (e.g. `Main`, `Ship`). */
+  groupName: string;
+  /** Tab Group icon identifier. */
+  groupIcon: TabGroupIconName;
   sessionName: string;
   unread: boolean;
   active: boolean;
   muted: boolean;
-  /** Timestamp used for compact relative age (`now`, `8m`, `2h`, `1d`). */
+  /** When the tab was created / first observed. */
+  createdAt: number;
+  /** Most recent meaningful status/activity/focus update (falls back to `createdAt`). */
+  updatedAt: number;
+  /** Display timestamp matching active `sortBy` (`createdAt` or `updatedAt`). */
   timestamp: number;
   /** OMG 0.x recency: latest of start and meaningful activity transition. */
   recencyAt: number;
   /** OMG 0.x Continue anchor: latest of recency and user acknowledgment. */
   continueAnchorAt: number;
-  /** Whether the row offers a quiet hover dismiss button (`×`). */
+  /** Whether the row offers a quiet hover dismiss button (`×`) to clear Done/Bell back to Idle. */
   dismissible: boolean;
 }
 
+export type InboxSectionIcon =
+  | { kind: "group"; name: TabGroupIconName }
+  | { kind: "ui"; name: IconName };
+
 export interface InboxSection {
-  id: InboxBucket;
+  /** Stable section ID (`attention`/`working`/`done`/`idle`, `group-<id>`, `host-local`, `host-<slug>`). */
+  id: string;
+  kind: InboxGroupBy;
+  bucket?: InboxBucket;
   title: string;
+  icon?: InboxSectionIcon;
   items: InboxItem[];
 }
 
 export interface InboxOrderGroup {
-  id: InboxBucket;
+  id: string;
   tabIds: number[];
 }
 
@@ -102,6 +147,7 @@ interface PersistedInbox {
   version: 1;
   serverStartedAt: number | null;
   records: InboxRecord[];
+  tabs?: InboxTabMeta[];
 }
 
 export interface InboxStorageAdapter {
@@ -116,6 +162,8 @@ export interface InboxStoreOptions {
   focusedPaneId: Accessor<number | null>;
   windowFocused?: Accessor<boolean>;
   settings?: Accessor<Pick<Settings, "includeIdle" | "status" | "terminalNotifications" | "commandNotifications" | "commandMinSeconds">>;
+  tabGroups?: Accessor<Pick<Groups, "groups" | "membership" | "active">>;
+  managedHosts?: Accessor<readonly ManagedSSHHost[]>;
   onPaneEvent?: (listener: (event: PaneEvent) => void) => () => void;
   paneViewActivity?: (paneId: number) => Activity | null | undefined;
   paneViewTitle?: (paneId: number) => string | null | undefined;
@@ -124,8 +172,12 @@ export interface InboxStoreOptions {
   onJumpToPane?: (paneId: number, where: { session: SessionInfo; tab: TabInfo }) => void;
   storage?: InboxStorageAdapter | null;
   storageKey?: string;
+  prefsStorageKey?: string;
+  initialGroupBy?: InboxGroupBy;
+  initialSortBy?: InboxSortBy;
   now?: () => number;
   maxRecords?: number;
+  maxTabs?: number;
   persistDebounceMs?: number;
 }
 
@@ -133,9 +185,10 @@ const SECTION_TITLES: Record<InboxBucket, string> = {
   attention: "Needs Attention",
   working: "Working",
   done: "Done",
+  idle: "Idle",
 };
 
-const SECTION_ORDER: readonly InboxBucket[] = ["attention", "working", "done"];
+const SECTION_ORDER: readonly InboxBucket[] = ["attention", "working", "done", "idle"];
 const ACTIVITY_PRIORITY: readonly Activity[] = ["Blocked", "Error", "Working", "Done", "Idle"];
 
 // ---------------------------------------------------------------------------
@@ -180,11 +233,12 @@ export function tabAggregateUrgencyRank(state: InboxEffectiveState | null | unde
   }
 }
 
-/** Maps an active inbox state to its Rex-style sidebar section bucket. */
-export function bucketForState(state: InboxActiveState): InboxBucket {
+/** Maps an effective inbox state to its Rex-style sidebar section bucket. */
+export function bucketForState(state: InboxEffectiveState): InboxBucket {
   if (state === "Blocked" || state === "Error" || state === "Bell") return "attention";
   if (state === "Working") return "working";
-  return "done";
+  if (state === "Done") return "done";
+  return "idle";
 }
 
 /** OMG 0.x `TabInboxModel.shouldRecordAgentActivityTransition`: entering an
@@ -275,7 +329,7 @@ export function holdInboxOrder(
   return result.filter((g) => g.tabIds.length > 0);
 }
 
-/** Fuzzy-filters inbox sections across tab title, message, subtitle, host, and cwd. */
+/** Fuzzy-filters inbox sections across tab title, message, subtitle, group, host, and cwd. */
 export function filterInboxSections(sections: readonly InboxSection[], query: string): InboxSection[] {
   const q = query.trim();
   if (!q) return sections.slice();
@@ -284,7 +338,8 @@ export function filterInboxSections(sections: readonly InboxSection[], query: st
     const matches = fuzzyFilter(
       q,
       section.items,
-      (item) => `${item.title} ${item.tab.name ?? ""} ${item.message} ${item.subtitle} ${item.sessionName} ${item.remoteHost ?? ""} ${item.pane.cwd}`,
+      (item) =>
+        `${item.title} ${item.tab.name ?? ""} ${item.message} ${item.subtitle} ${item.sessionName} ${item.groupName} ${item.hostLabel} ${item.remoteHost ?? ""} ${item.pane.cwd}`,
     ).map((m) => m.item);
     if (matches.length > 0) {
       filtered.push({ ...section, items: matches });
@@ -413,6 +468,43 @@ function formatCommandDuration(ms: number): string {
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
 }
 
+function isValidGroupBy(value: unknown): value is InboxGroupBy {
+  return value === "status" || value === "group" || value === "host";
+}
+
+function isValidSortBy(value: unknown): value is InboxSortBy {
+  return value === "updated" || value === "created";
+}
+
+function parsePersistedPrefs(text: string | null): Partial<InboxPrefs> | null {
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object") return null;
+    const out: Partial<InboxPrefs> = {};
+    if (isValidGroupBy(parsed.groupBy)) out.groupBy = parsed.groupBy;
+    if (isValidSortBy(parsed.sortBy)) out.sortBy = parsed.sortBy;
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function isValidTabMeta(raw: unknown): raw is InboxTabMeta {
+  if (!raw || typeof raw !== "object") return false;
+  const r = raw as Record<string, unknown>;
+  return (
+    typeof r.tabId === "number" &&
+    Number.isFinite(r.tabId) &&
+    typeof r.createdAt === "number" &&
+    Number.isFinite(r.createdAt) &&
+    r.createdAt >= 0 &&
+    typeof r.updatedAt === "number" &&
+    Number.isFinite(r.updatedAt) &&
+    r.updatedAt >= 0
+  );
+}
+
 function isValidRecord(raw: unknown): raw is InboxRecord {
   if (!raw || typeof raw !== "object") return false;
   const r = raw as Record<string, unknown>;
@@ -469,7 +561,20 @@ function parsePersistedInbox(text: string | null): PersistedInbox | null {
         programHint: item.programHint ? cleanText(item.programHint) : null,
       });
     }
-    return { version: 1, serverStartedAt, records };
+    const tabs: InboxTabMeta[] = [];
+    const seenTabs = new Set<number>();
+    if (Array.isArray(parsed.tabs)) {
+      for (const item of parsed.tabs) {
+        if (!isValidTabMeta(item) || seenTabs.has(item.tabId)) continue;
+        seenTabs.add(item.tabId);
+        tabs.push({
+          tabId: item.tabId,
+          createdAt: item.createdAt,
+          updatedAt: Math.max(item.createdAt, item.updatedAt),
+        });
+      }
+    }
+    return { version: 1, serverStartedAt, records, tabs };
   } catch {
     return null;
   }
@@ -503,6 +608,21 @@ function pruneBounded(map: Map<number, InboxRecord>, maxRecords: number): Map<nu
   return next;
 }
 
+function pruneBoundedTabs(map: Map<number, InboxTabMeta>, maxTabs: number): Map<number, InboxTabMeta> {
+  if (map.size <= maxTabs) return map;
+  const entries = [...map.values()].sort((a, b) => {
+    if (a.updatedAt !== b.updatedAt) return a.updatedAt - b.updatedAt;
+    if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+    return a.tabId - b.tabId;
+  });
+  const toDrop = map.size - maxTabs;
+  const next = new Map(map);
+  for (let i = 0; i < toDrop; i++) {
+    next.delete(entries[i]!.tabId);
+  }
+  return next;
+}
+
 // ---------------------------------------------------------------------------
 // Reactive Inbox Store Factory (injectable for deterministic tests + app singleton)
 // ---------------------------------------------------------------------------
@@ -511,6 +631,8 @@ export interface InboxStore {
   readonly open: Accessor<boolean>;
   readonly focusRequest: Accessor<number>;
   readonly filter: Accessor<string>;
+  readonly groupBy: Accessor<InboxGroupBy>;
+  readonly sortBy: Accessor<InboxSortBy>;
   readonly sections: Accessor<InboxSection[]>;
   readonly allSections: Accessor<InboxSection[]>;
   readonly items: Accessor<InboxItem[]>;
@@ -518,17 +640,21 @@ export interface InboxStore {
   readonly unreadCount: Accessor<number>;
   readonly doneCount: Accessor<number>;
   readonly records: Accessor<Map<number, InboxRecord>>;
+  readonly tabMeta: Accessor<Map<number, InboxTabMeta>>;
 
   setOpen(open: boolean): void;
   openInbox(): void;
   closeInbox(): void;
   toggle(): void;
   setFilter(query: string): void;
+  setGroupBy(groupBy: InboxGroupBy): void;
+  setSortBy(sortBy: InboxSortBy): void;
+  toggleSortBy(): void;
   requestFocus(): void;
 
-  /** Hydrate persisted inbox records from storage. */
+  /** Hydrate persisted inbox records, tab timestamps, and view prefs from storage. */
   load(): Promise<void>;
-  /** Synchronously sync records against the current model (also runs reactively once started). */
+  /** Synchronously sync records & tab timestamps against the current model. */
   sync(): void;
   /** Process a real-time `PaneEvent` (`notify`, `commandFinished`, `bell`, `activity`, `exited`). */
   handleEvent(event: PaneEvent): void;
@@ -539,17 +665,17 @@ export interface InboxStore {
   markRead(paneId: number): void;
   /** Mark every tracked pane in a tab read. */
   markTabRead(tabId: number): void;
-  /** Dismiss a pane's entire tab inbox entry until any pane in that tab starts new activity. */
+  /** Dismiss a pane's tab Done/Bell record (resets live tab back to Idle until new activity). */
   dismiss(paneId: number): void;
-  /** Dismiss every tracked pane in a tab. */
+  /** Dismiss every tracked pane in a tab (resets live tab back to Idle). */
   dismissTab(tabId: number): void;
-  /** Dismiss every entry currently in the Done bucket. */
+  /** Reset every tab currently in the Done bucket back to Idle. */
   clearDone(): void;
   /** Jump to a pane (across sessions and Tab Groups) without closing Inbox mode. */
   jumpTo(paneId: number): void;
-  /** Jump straight to the most urgent pane inside a tab without closing Inbox mode. */
+  /** Jump straight to the most urgent (or focused) pane inside a tab without closing Inbox mode. */
   jumpToTab(tabId: number): void;
-  /** Flush any pending debounced persistence write immediately. */
+  /** Flush any pending debounced persistence writes immediately. */
   flush(): Promise<void>;
   /** Reset in-memory state (useful for tests). */
   reset(): void;
@@ -558,12 +684,18 @@ export interface InboxStore {
 export function createInboxStore(options: InboxStoreOptions): InboxStore {
   const now = options.now ?? (() => Date.now());
   const maxRecords = Math.max(1, options.maxRecords ?? MAX_INBOX_RECORDS);
+  const maxTabs = Math.max(maxRecords, options.maxTabs ?? MAX_INBOX_TABS);
   const storageKey = options.storageKey ?? INBOX_STORAGE_KEY;
+  const prefsStorageKey = options.prefsStorageKey ?? INBOX_PREFS_STORAGE_KEY;
   const persistDebounceMs = options.persistDebounceMs ?? PERSIST_DEBOUNCE_MS;
+  const defaultGroupBy: InboxGroupBy = options.initialGroupBy ?? "status";
+  const defaultSortBy: InboxSortBy = options.initialSortBy ?? "updated";
   const isModelReceived = options.modelReceived ?? (() => true);
   const isWindowFocused = options.windowFocused ?? (() => true);
   const getSettings = options.settings ?? (() => settings());
   const getStatus = options.status ?? (() => ({ state: "connected" as const, generation: 1, server: null }));
+  const getTabGroups = options.tabGroups ?? (() => initialGroups());
+  const getManagedHosts = options.managedHosts ?? (() => [] as readonly ManagedSSHHost[]);
   const getViewActivity = options.paneViewActivity ?? ((id: number) => paneView(id)?.activity());
   const getViewTitle = options.paneViewTitle ?? ((id: number) => visibleView(id)?.title());
   const getTitleProvider = options.titleProvider ?? (() => titleProvider());
@@ -571,11 +703,18 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
   const openSig = signal(false);
   const focusReqSig = signal(0);
   const filterSig = signal("");
+  const groupBySig = signal<InboxGroupBy>(defaultGroupBy);
+  const sortBySig = signal<InboxSortBy>(defaultSortBy);
   const recordsSig = signal<Map<number, InboxRecord>>(new Map());
+  const tabMetaSig = signal<Map<number, InboxTabMeta>>(new Map());
 
   const knownPaneIds = new Set<number>();
+  const knownTabIds = new Set<number>();
+  let prevFocusedTabId: number | null = null;
+  let hasObservedFocus = false;
   let persistedServerStartedAt: number | null | undefined = undefined;
   let hydrated = false;
+  let prefsTouched = false;
   let loadPromise: Promise<void> | null = null;
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingWrite: Promise<void> = Promise.resolve();
@@ -596,19 +735,33 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     return [...map.values()].slice(0, maxRecords).map((r) => ({ ...r, messageSnapshot: "" }));
   }
 
-  function schedulePersist(map: Map<number, InboxRecord>): void {
+  function serializeTabs(map: Map<number, InboxTabMeta>): InboxTabMeta[] {
+    return [...map.values()].slice(0, maxTabs).map((t) => ({
+      tabId: t.tabId,
+      createdAt: t.createdAt,
+      updatedAt: t.updatedAt,
+    }));
+  }
+
+  function writeInboxPayload(records: Map<number, InboxRecord>, tabs: Map<number, InboxTabMeta>): void {
+    if (!options.storage) return;
+    const payload: PersistedInbox = {
+      version: 1,
+      serverStartedAt: getStatus().server?.started_at ?? lastServerStartedAt,
+      records: serializeRecords(records),
+      tabs: serializeTabs(tabs),
+    };
+    pendingWrite = pendingWrite
+      .then(() => options.storage!.setItem(storageKey, JSON.stringify(payload)))
+      .catch(() => {});
+  }
+
+  function schedulePersist(records: Map<number, InboxRecord>, tabs: Map<number, InboxTabMeta>): void {
     if (!options.storage) return;
     if (saveTimer) clearTimeout(saveTimer);
     const writeNow = () => {
       saveTimer = null;
-      const payload: PersistedInbox = {
-        version: 1,
-        serverStartedAt: getStatus().server?.started_at ?? lastServerStartedAt,
-        records: serializeRecords(map),
-      };
-      pendingWrite = pendingWrite
-        .then(() => options.storage!.setItem(storageKey, JSON.stringify(payload)))
-        .catch(() => {});
+      writeInboxPayload(records, tabs);
     };
     if (persistDebounceMs <= 0) {
       writeNow();
@@ -617,10 +770,33 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     }
   }
 
+  function persistPrefs(): void {
+    if (!options.storage) return;
+    const prefs: InboxPrefs = {
+      groupBy: untracked(groupBySig),
+      sortBy: untracked(sortBySig),
+    };
+    pendingWrite = pendingWrite
+      .then(() => options.storage!.setItem(prefsStorageKey, JSON.stringify(prefs)))
+      .catch(() => {});
+  }
+
+  function commitState(
+    nextRecords: Map<number, InboxRecord>,
+    nextTabs: Map<number, InboxTabMeta>,
+    persist = true,
+  ): void {
+    const boundedRecords = pruneBounded(nextRecords, maxRecords);
+    const boundedTabs = pruneBoundedTabs(nextTabs, maxTabs);
+    batch(() => {
+      recordsSig.set(boundedRecords);
+      tabMetaSig.set(boundedTabs);
+    });
+    if (persist) schedulePersist(boundedRecords, boundedTabs);
+  }
+
   function commitRecords(next: Map<number, InboxRecord>, persist = true): void {
-    const bounded = pruneBounded(next, maxRecords);
-    recordsSig.set(bounded);
-    if (persist) schedulePersist(bounded);
+    commitState(next, untracked(tabMetaSig), persist);
   }
 
   function sync(): void {
@@ -636,25 +812,41 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     const serverStarted = st.server?.started_at ?? null;
     if (serverStarted != null) lastServerStartedAt = serverStarted;
 
-    // Index all panes attached to an open session tab.
+    const panesById = new Map<number, PaneInfo>(m.panes.map((p) => [p.id, p]));
+
+    // Index all panes and tabs attached to an open session in natural order.
     const liveLocations = new Map<number, { session: SessionInfo; tab: TabInfo }>();
+    const liveTabs: Array<{ session: SessionInfo; tab: TabInfo; panes: PaneInfo[] }> = [];
+    const liveTabIds = new Set<number>();
+    const livePanes = new Map<number, PaneInfo>();
+
     for (const session of m.sessions) {
       for (const tab of session.tabs) {
-        for (const id of tabPanes(tab)) {
+        const ids = tabPanes(tab);
+        const tabLivePanes: PaneInfo[] = [];
+        for (const id of ids) {
           liveLocations.set(id, { session, tab });
+          const p = panesById.get(id);
+          if (p) {
+            livePanes.set(id, p);
+            tabLivePanes.push(p);
+          }
+        }
+        if (tabLivePanes.length > 0) {
+          liveTabIds.add(tab.id);
+          liveTabs.push({ session, tab, panes: tabLivePanes });
         }
       }
-    }
-    const livePanes = new Map<number, PaneInfo>();
-    for (const p of m.panes) {
-      if (liveLocations.has(p.id)) livePanes.set(p.id, p);
     }
 
     const prevMap = untracked(recordsSig);
     const nextMap = new Map(prevMap);
-    let changed = false;
+    const prevTabs = untracked(tabMetaSig);
+    const nextTabs = new Map(prevTabs);
+    let recordsChanged = false;
+    let tabsChanged = false;
 
-    // If hydrated records belonged to a previous nexd instance, drop stale
+    // If hydrated records/tabs belonged to a previous nexd instance, drop stale
     // entries once the current server identity is known.
     if (
       received &&
@@ -669,29 +861,88 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         for (const paneId of [...nextMap.keys()]) {
           if (!knownPaneIds.has(paneId)) {
             nextMap.delete(paneId);
-            changed = true;
+            recordsChanged = true;
+          }
+        }
+        for (const tabId of [...nextTabs.keys()]) {
+          if (!knownTabIds.has(tabId)) {
+            nextTabs.delete(tabId);
+            tabsChanged = true;
           }
         }
       }
       persistedServerStartedAt = undefined;
     }
 
-    // Prune records for closed panes/tabs once the server model has arrived.
+    // Prune records and tab metadata for closed panes/tabs once the server model has arrived.
     if (received && st.state === "connected") {
       for (const paneId of [...nextMap.keys()]) {
         if (!livePanes.has(paneId)) {
           nextMap.delete(paneId);
-          changed = true;
+          recordsChanged = true;
         }
       }
       for (const paneId of [...knownPaneIds]) {
         if (!livePanes.has(paneId)) knownPaneIds.delete(paneId);
       }
+      for (const tabId of [...nextTabs.keys()]) {
+        if (!liveTabIds.has(tabId)) {
+          nextTabs.delete(tabId);
+          tabsChanged = true;
+        }
+      }
+      for (const tabId of [...knownTabIds]) {
+        if (!liveTabIds.has(tabId)) knownTabIds.delete(tabId);
+      }
     }
+
+    // Record deterministic `createdAt` / `updatedAt` for newly observed open tabs,
+    // preserving natural session/tab creation order when multiple tabs exist at startup.
+    const unseenTabs = liveTabs.filter((entry) => !nextTabs.has(entry.tab.id));
+    if (unseenTabs.length > 0) {
+      for (let i = 0; i < unseenTabs.length; i++) {
+        const entry = unseenTabs[i]!;
+        const orderOffset = unseenTabs.length - 1 - i;
+        let maxOutputMs = 0;
+        let minPositiveOutputMs = Infinity;
+        for (const p of entry.panes) {
+          if (p.last_output_ms > 0) {
+            if (p.last_output_ms > maxOutputMs) maxOutputMs = p.last_output_ms;
+            if (p.last_output_ms < minPositiveOutputMs) minPositiveOutputMs = p.last_output_ms;
+          }
+        }
+        const createdAt =
+          maxOutputMs > 0
+            ? Math.max(0, ts - maxOutputMs - orderOffset)
+            : Math.max(0, ts - orderOffset);
+        const updatedAt =
+          minPositiveOutputMs < Infinity
+            ? Math.max(createdAt, ts - minPositiveOutputMs)
+            : createdAt;
+        nextTabs.set(entry.tab.id, {
+          tabId: entry.tab.id,
+          createdAt,
+          updatedAt,
+        });
+        tabsChanged = true;
+      }
+    }
+    for (const entry of liveTabs) knownTabIds.add(entry.tab.id);
 
     const statusEnabled = (kind: StatusKind) => cfg.status[kind]?.enabled ?? true;
     // Tab-level read semantics (OMG 0.x): focusing ANY pane in a tab acknowledges the tab.
     const focusedTabId = winFocused && focusedId != null ? (liveLocations.get(focusedId)?.tab.id ?? null) : null;
+
+    const bumpTabUpdated = (tabId: number, stamp: number) => {
+      const meta = nextTabs.get(tabId);
+      if (!meta) return;
+      const nextCreated = Math.min(meta.createdAt, stamp);
+      const nextUpdated = Math.max(meta.updatedAt, stamp);
+      if (nextCreated !== meta.createdAt || nextUpdated !== meta.updatedAt) {
+        nextTabs.set(tabId, { tabId, createdAt: nextCreated, updatedAt: nextUpdated });
+        tabsChanged = true;
+      }
+    };
 
     for (const [paneId, pane] of livePanes) {
       const loc = liveLocations.get(paneId)!;
@@ -737,7 +988,8 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             dismissed: false,
             reportSignature: sig,
           });
-          changed = true;
+          bumpTabUpdated(loc.tab.id, discoveredAt);
+          recordsChanged = true;
         } else if (shouldRecordActivityTransition(prev.lastActivity, "Working")) {
           nextMap.set(paneId, {
             ...prev,
@@ -753,7 +1005,8 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             dismissed: false,
             reportSignature: sig,
           });
-          changed = true;
+          bumpTabUpdated(loc.tab.id, ts);
+          recordsChanged = true;
         } else if (
           prev.bucket !== "working" ||
           prev.dismissed ||
@@ -773,7 +1026,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             dismissed: false,
             reportSignature: sig,
           });
-          changed = true;
+          recordsChanged = true;
         }
       } else if (live === "Blocked" || live === "Error" || live === "Bell") {
         const isTransition = !prev || shouldRecordActivityTransition(prev.lastActivity, live);
@@ -796,7 +1049,8 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             dismissed: false,
             reportSignature: sig,
           });
-          changed = true;
+          bumpTabUpdated(loc.tab.id, stamp);
+          recordsChanged = true;
         } else if (prev) {
           const nextUnread = focused ? false : prev.unread;
           const nextAck = focused && prev.unread ? ts : prev.acknowledgedAt;
@@ -816,7 +1070,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
               unread: nextUnread,
               acknowledgedAt: nextAck,
             });
-            changed = true;
+            recordsChanged = true;
           }
         }
       } else if (live === "Done") {
@@ -840,7 +1094,8 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             dismissed: false,
             reportSignature: sig,
           });
-          changed = true;
+          bumpTabUpdated(loc.tab.id, stamp);
+          recordsChanged = true;
         } else if (prev) {
           const nextUnread = focused ? false : prev.unread;
           const nextAck = focused && prev.unread ? ts : prev.acknowledgedAt;
@@ -860,7 +1115,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
               unread: nextUnread,
               acknowledgedAt: nextAck,
             });
-            changed = true;
+            recordsChanged = true;
           }
         }
       } else if (prev) {
@@ -881,7 +1136,8 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             dismissed: false,
             reportSignature: sig,
           });
-          changed = true;
+          bumpTabUpdated(loc.tab.id, ts);
+          recordsChanged = true;
         } else if (shouldRecordAcknowledgment(prev.lastActivity, "Idle")) {
           // Done / Blocked / Error / Bell -> Idle (e.g. `markSeen` on focus or prompt resolved).
           // Keep entry visible in Done history; never bump `lastActivityAt` (OMG 0.x rule).
@@ -899,7 +1155,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             unread: focused ? false : prev.lastActivity === "Done" ? prev.unread : false,
             reportSignature: sig,
           });
-          changed = true;
+          recordsChanged = true;
         } else if (focused && prev.unread) {
           // User focused an already-Idle Done/Bell item: auto-clear unread without bumping recency.
           nextMap.set(paneId, {
@@ -911,22 +1167,40 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             titleSnapshot: bestTitle,
             programHint,
           });
-          changed = true;
+          recordsChanged = true;
         } else if (prev.titleSnapshot !== bestTitle && !isShell(pane.program)) {
           nextMap.set(paneId, {
             ...prev,
             titleSnapshot: bestTitle,
             programHint,
           });
-          changed = true;
+          recordsChanged = true;
         }
       }
 
       knownPaneIds.add(paneId);
     }
 
-    if (changed) {
-      commitRecords(nextMap, true);
+    // Track meaningful user focus switches on Idle tabs so recently visited
+    // idle tabs rise cleanly under `sortBy === "updated"` without ever bumping
+    // passive acknowledgment recency on Done/Attention/Working records.
+    if (hasObservedFocus && focusedTabId !== null && focusedTabId !== prevFocusedTabId) {
+      const focusedEntry = liveTabs.find((entry) => entry.tab.id === focusedTabId);
+      if (focusedEntry) {
+        const hasActiveRecord = focusedEntry.panes.some((p) => {
+          const rec = nextMap.get(p.id);
+          return rec != null && !rec.dismissed;
+        });
+        if (!hasActiveRecord) {
+          bumpTabUpdated(focusedTabId, ts);
+        }
+      }
+    }
+    prevFocusedTabId = focusedTabId;
+    hasObservedFocus = true;
+
+    if (recordsChanged || tabsChanged) {
+      commitState(nextMap, nextTabs, true);
     }
   }
 
@@ -952,6 +1226,18 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     });
     const programHint = cleanText(pane.program_status?.app) || cleanText(pane.program) || prev?.programHint || null;
 
+    const updateTabMetaTimestamp = (stamp: number): Map<number, InboxTabMeta> => {
+      const nextTabs = new Map(untracked(tabMetaSig));
+      const existing = nextTabs.get(loc.tab.id);
+      nextTabs.set(loc.tab.id, {
+        tabId: loc.tab.id,
+        createdAt: existing ? Math.min(existing.createdAt, stamp) : stamp,
+        updatedAt: existing ? Math.max(existing.updatedAt, stamp) : stamp,
+      });
+      knownTabIds.add(loc.tab.id);
+      return nextTabs;
+    };
+
     if (event.type === "notify") {
       if (!cfg.terminalNotifications || loc.tab.muted) return;
       const notifyTitle = cleanText(event.title) || liveTitle;
@@ -975,7 +1261,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         dismissed: false,
         reportSignature: `notify\0${hashSignature(`${notifyTitle}\0${notifyBody}`)}`,
       });
-      commitRecords(nextMap, true);
+      commitState(nextMap, updateTabMetaTimestamp(ts), true);
       return;
     }
 
@@ -1003,7 +1289,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         dismissed: false,
         reportSignature: `cmd\0${event.code ?? 0}\0${event.millis}\0${ts}`,
       });
-      commitRecords(nextMap, true);
+      commitState(nextMap, updateTabMetaTimestamp(ts), true);
       return;
     }
 
@@ -1027,7 +1313,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         dismissed: false,
         reportSignature: `bell\0${ts}`,
       });
-      commitRecords(nextMap, true);
+      commitState(nextMap, updateTabMetaTimestamp(ts), true);
       return;
     }
 
@@ -1126,12 +1412,14 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
   }
 
   function clearDone(): void {
-    const doneTabs = untracked(allSections).find((s) => s.id === "done")?.items ?? [];
-    if (doneTabs.length === 0) return;
     const ids: number[] = [];
-    for (const item of doneTabs) {
-      for (const paneId of tabPanes(item.tab)) ids.push(paneId);
+    for (const section of untracked(allSections)) {
+      for (const item of section.items) {
+        if (item.bucket !== "done") continue;
+        for (const paneId of tabPanes(item.tab)) ids.push(paneId);
+      }
     }
+    if (ids.length === 0) return;
     dismissPaneIds(ids);
   }
 
@@ -1160,21 +1448,53 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     if (loadPromise) return loadPromise;
     loadPromise = (async () => {
       try {
-        const text = await options.storage!.getItem(storageKey);
+        const [text, prefsText] = await Promise.all([
+          options.storage!.getItem(storageKey).catch(() => null),
+          options.storage!.getItem(prefsStorageKey).catch(() => null),
+        ]);
         const parsed = parsePersistedInbox(text);
+        const parsedPrefs = parsePersistedPrefs(prefsText);
         hydrated = true;
-        if (!parsed || parsed.records.length === 0) return;
+
+        if (parsedPrefs && !prefsTouched) {
+          batch(() => {
+            if (parsedPrefs.groupBy) groupBySig.set(parsedPrefs.groupBy);
+            if (parsedPrefs.sortBy) sortBySig.set(parsedPrefs.sortBy);
+          });
+        }
+
+        if (!parsed || (parsed.records.length === 0 && (parsed.tabs?.length ?? 0) === 0)) return;
         persistedServerStartedAt = parsed.serverStartedAt;
-        const current = untracked(recordsSig);
-        const merged = new Map<number, InboxRecord>();
+
+        const currentRecords = untracked(recordsSig);
+        const mergedRecords = new Map<number, InboxRecord>();
         for (const rec of parsed.records) {
-          merged.set(rec.paneId, rec);
+          mergedRecords.set(rec.paneId, rec);
         }
         // Live records already captured during startup take precedence.
-        for (const [id, rec] of current) {
-          merged.set(id, rec);
+        for (const [id, rec] of currentRecords) {
+          mergedRecords.set(id, rec);
         }
-        commitRecords(merged, false);
+
+        const currentTabs = untracked(tabMetaSig);
+        const mergedTabs = new Map<number, InboxTabMeta>();
+        for (const t of parsed.tabs ?? []) {
+          mergedTabs.set(t.tabId, t);
+        }
+        for (const [id, liveMeta] of currentTabs) {
+          const savedMeta = mergedTabs.get(id);
+          if (savedMeta) {
+            mergedTabs.set(id, {
+              tabId: id,
+              createdAt: Math.min(savedMeta.createdAt, liveMeta.createdAt),
+              updatedAt: Math.max(savedMeta.updatedAt, liveMeta.updatedAt),
+            });
+          } else {
+            mergedTabs.set(id, liveMeta);
+          }
+        }
+
+        commitState(mergedRecords, mergedTabs, false);
         sync();
       } catch {
         hydrated = true;
@@ -1218,23 +1538,32 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
   const allSections = computed<InboxSection[]>(() => {
     const m = options.model();
     const recs = recordsSig();
+    const tabsMeta = tabMetaSig();
+    const activeGroupBy = groupBySig();
+    const activeSortBy = sortBySig();
     const focusedId = options.focusedPaneId();
     const provider = getTitleProvider();
 
-    if (recs.size === 0 || m.panes.length === 0) return [];
+    if (m.sessions.length === 0 || m.panes.length === 0) return [];
 
-    const locations = new Map<number, { session: SessionInfo; tab: TabInfo }>();
-    for (const session of m.sessions) {
-      for (const tab of session.tabs) {
-        for (const id of tabPanes(tab)) {
-          locations.set(id, { session, tab });
-        }
-      }
-    }
+    const tg = getTabGroups();
+    const managedList = getManagedHosts();
+
     const panesById = new Map<number, PaneInfo>(m.panes.map((p) => [p.id, p]));
 
-    // Aggregate non-dismissed live records by Tab (`tab.id`), producing at most
-    // ONE Inbox item per Tab (matching OMG 0.x `TabInboxModel`).
+    const groupsById = new Map<number, { group: Group; index: number }>();
+    for (let i = 0; i < tg.groups.length; i++) {
+      const g = tg.groups[i]!;
+      groupsById.set(g.id, { group: g, index: i });
+    }
+    const defaultGroup: Group = tg.groups[0] ?? { id: 0, name: "Main", icon: "home" };
+
+    const managedByKey = new Map<string, ManagedSSHHost>();
+    for (const h of managedList) {
+      const k = hostKey(h.host);
+      if (!managedByKey.has(k)) managedByKey.set(k, h);
+    }
+
     interface PaneCandidate {
       record: InboxRecord;
       pane: PaneInfo;
@@ -1244,28 +1573,20 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     interface TabAggregate {
       session: SessionInfo;
       tab: TabInfo;
+      allTabPaneIds: number[];
+      liveTabPanes: PaneInfo[];
       candidates: PaneCandidate[];
-      rep: PaneCandidate;
+      rep: PaneCandidate | null;
+      pane: PaneInfo;
       remoteHost: string | null;
+      hostKeyId: string | null;
+      hostLabel: string;
+      hostIcon: IconName;
+      groupId: number;
+      groupName: string;
+      groupIcon: TabGroupIconName;
+      orderIndex: number;
     }
-
-    const byTab = new Map<number, { session: SessionInfo; tab: TabInfo; candidates: PaneCandidate[] }>();
-    for (const record of recs.values()) {
-      if (record.dismissed) continue;
-      const pane = panesById.get(record.paneId);
-      const loc = locations.get(record.paneId);
-      if (!pane || !loc) continue;
-      const ssh = sshTarget(pane);
-      const remoteHost = ssh ? cleanText(ssh.host) || null : null;
-      let group = byTab.get(loc.tab.id);
-      if (!group) {
-        group = { session: loc.session, tab: loc.tab, candidates: [] };
-        byTab.set(loc.tab.id, group);
-      }
-      group.candidates.push({ record, pane, remoteHost });
-    }
-
-    if (byTab.size === 0) return [];
 
     const tabAggregates: TabAggregate[] = [];
     const distinctRemoteHosts = new Set<string>();
@@ -1276,172 +1597,434 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         ? (c.record.completedAt ?? c.record.lastActivityAt)
         : Math.max(c.record.startedAt, c.record.lastActivityAt);
 
-    for (const group of byTab.values()) {
-      // Pick highest-urgency pane inside the tab:
-      // Blocked > Error > Bell > Working > Done > Idle; tie-break by unread,
-      // most recent transition, focused pane in tab, then paneId.
-      group.candidates.sort((a, b) => {
-        const rank = tabAggregateUrgencyRank(a.record.state) - tabAggregateUrgencyRank(b.record.state);
-        if (rank !== 0) return rank;
-        if (a.record.unread !== b.record.unread) return a.record.unread ? -1 : 1;
-        const tsDiff = candidateRecency(b) - candidateRecency(a);
-        if (tsDiff !== 0) return tsDiff;
-        const aFocused = a.pane.id === group.tab.focused;
-        const bFocused = b.pane.id === group.tab.focused;
-        if (aFocused !== bFocused) return aFocused ? -1 : 1;
-        return a.pane.id - b.pane.id;
-      });
-      const rep = group.candidates[0]!;
-      const remoteHost = rep.remoteHost ?? group.candidates.find((c) => c.remoteHost != null)?.remoteHost ?? null;
-      if (remoteHost) distinctRemoteHosts.add(remoteHost.toLowerCase());
-      else hasLocal = true;
-      tabAggregates.push({
-        session: group.session,
-        tab: group.tab,
-        candidates: group.candidates,
-        rep,
-        remoteHost,
-      });
+    let orderIndex = 0;
+    for (const session of m.sessions) {
+      for (const tab of session.tabs) {
+        const allTabPaneIds = tabPanes(tab);
+        const liveTabPanes: PaneInfo[] = [];
+        const candidates: PaneCandidate[] = [];
+
+        for (const id of allTabPaneIds) {
+          const pane = panesById.get(id);
+          if (!pane) continue;
+          liveTabPanes.push(pane);
+          const rec = recs.get(id);
+          if (rec && !rec.dismissed) {
+            const ssh = sshTarget(pane);
+            const remoteHost = ssh ? cleanText(ssh.host) || null : null;
+            candidates.push({ record: rec, pane, remoteHost });
+          }
+        }
+
+        if (liveTabPanes.length === 0) continue;
+
+        let rep: PaneCandidate | null = null;
+        let pane: PaneInfo;
+        let remoteHost: string | null = null;
+
+        if (candidates.length > 0) {
+          // Pick highest-urgency pane inside the tab:
+          // Blocked > Error > Bell > Working > Done; tie-break by unread,
+          // most recent transition, focused pane in tab, then paneId.
+          candidates.sort((a, b) => {
+            const rank = tabAggregateUrgencyRank(a.record.state) - tabAggregateUrgencyRank(b.record.state);
+            if (rank !== 0) return rank;
+            if (a.record.unread !== b.record.unread) return a.record.unread ? -1 : 1;
+            const tsDiff = candidateRecency(b) - candidateRecency(a);
+            if (tsDiff !== 0) return tsDiff;
+            const aFocused = a.pane.id === tab.focused;
+            const bFocused = b.pane.id === tab.focused;
+            if (aFocused !== bFocused) return aFocused ? -1 : 1;
+            return a.pane.id - b.pane.id;
+          });
+          rep = candidates[0]!;
+          pane = rep.pane;
+          remoteHost = rep.remoteHost ?? candidates.find((c) => c.remoteHost != null)?.remoteHost ?? null;
+        } else {
+          // Plain Idle open tab: represent via focused pane (or first live pane).
+          pane = panesById.get(tab.focused) ?? liveTabPanes[0]!;
+          const focusedSsh = sshTarget(pane);
+          remoteHost = focusedSsh ? cleanText(focusedSsh.host) || null : null;
+          if (!remoteHost) {
+            for (const p of liveTabPanes) {
+              const ssh = sshTarget(p);
+              if (ssh?.host) {
+                remoteHost = cleanText(ssh.host) || null;
+                if (remoteHost) break;
+              }
+            }
+          }
+        }
+
+        let hostKeyId: string | null = null;
+        let hostLabel: string;
+        let hostIcon: IconName;
+        if (remoteHost) {
+          hostKeyId = hostKey(remoteHost);
+          const managed = managedByKey.get(hostKeyId) ?? null;
+          hostLabel = managed ? managedHostDisplayName(managed) : remoteHost;
+          hostIcon = managed?.icon ?? "cloud";
+          distinctRemoteHosts.add(hostKeyId.toLowerCase());
+        } else {
+          hostLabel = localHostName();
+          hostIcon = "laptop";
+          hasLocal = true;
+        }
+
+        const assignedGroupId = tg.membership[tab.id];
+        const resolvedGroup = assignedGroupId != null ? groupsById.get(assignedGroupId) : undefined;
+        const groupObj = resolvedGroup?.group ?? defaultGroup;
+        const groupIdx = resolvedGroup?.index ?? 0;
+
+        tabAggregates.push({
+          session,
+          tab,
+          allTabPaneIds,
+          liveTabPanes,
+          candidates,
+          rep,
+          pane,
+          remoteHost,
+          hostKeyId,
+          hostLabel,
+          hostIcon,
+          groupId: groupObj.id,
+          groupName: groupObj.name,
+          groupIcon: groupIcon(groupObj, groupIdx),
+          orderIndex: orderIndex++,
+        });
+      }
     }
 
+    if (tabAggregates.length === 0) return [];
+
     // OMG 0.x commit `5014d4857`: omit redundant SSH host prefix when every
-    // visible inbox row belongs to a single remote host.
-    const includeRemoteHost = distinctRemoteHosts.size > 1 || hasLocal;
+    // visible inbox row belongs to a single remote host (or when grouped by host).
+    const includeRemoteHost = activeGroupBy !== "host" && (distinctRemoteHosts.size > 1 || hasLocal);
+    const fallbackNow = now();
+    const totalTabs = tabAggregates.length;
 
-    const buckets: Record<InboxBucket, InboxItem[]> = {
-      attention: [],
-      working: [],
-      done: [],
-    };
+    const allItems: InboxItem[] = [];
 
-    for (const { session, tab, candidates, rep, remoteHost } of tabAggregates) {
-      const { record, pane } = rep;
+    for (const agg of tabAggregates) {
+      const { session, tab, allTabPaneIds, candidates, rep, pane, remoteHost, hostLabel } = agg;
       const sName = cleanText(sessionTitle(session));
       const manualTabName = cleanText(tab.name);
-      const isExplicitNotification =
-        record.bucket === "attention" &&
-        record.state === "Bell" &&
-        record.reportSignature.startsWith("notify\0") &&
-        !!record.titleSnapshot;
-      const title =
-        manualTabName ||
-        cleanText(pane.name) ||
-        (isExplicitNotification ? record.titleSnapshot : "") ||
-        resolveBestLiveTitle(pane, tab, {
-          viewTitle: getViewTitle(pane.id),
-          providedTitle: provider?.(pane) ?? null,
-          snapshot: record.titleSnapshot,
-          preferSnapshotOnShell: record.bucket === "done" || record.lastActivity === "Idle",
-        });
+      const meta = tabsMeta.get(tab.id);
+      const fallbackCreated = Math.max(0, fallbackNow - (totalTabs - 1 - agg.orderIndex));
 
       let subtitle: string;
       if (remoteHost) {
         if (includeRemoteHost) {
-          subtitle = sName && sName.toLowerCase() !== remoteHost.toLowerCase()
-            ? `${remoteHost} · ${sName}`
-            : remoteHost;
+          subtitle = sName && sName.toLowerCase() !== hostLabel.toLowerCase()
+            ? `${hostLabel} · ${sName}`
+            : hostLabel;
         } else {
-          subtitle = sName || cleanText(baseName(pane.cwd)) || remoteHost;
+          subtitle = sName || cleanText(baseName(pane.cwd)) || hostLabel;
         }
       } else {
         subtitle = sName || cleanText(baseName(pane.cwd)) || "Local";
       }
 
-      const recencyAt = Math.max(...candidates.map((c) => Math.max(c.record.startedAt, c.record.lastActivityAt)));
-      const continueAnchorAt = Math.max(
-        recencyAt,
-        ...candidates.map((c) => c.record.acknowledgedAt ?? 0),
-      );
-      const timestamp =
-        record.bucket === "done"
-          ? Math.max(...candidates.map((c) => c.record.completedAt ?? c.record.lastActivityAt))
-          : record.bucket === "working"
-            ? record.startedAt
-            : record.lastActivityAt;
+      if (rep) {
+        const { record } = rep;
+        const isExplicitNotification =
+          record.bucket === "attention" &&
+          record.state === "Bell" &&
+          record.reportSignature.startsWith("notify\0") &&
+          !!record.titleSnapshot;
+        const title =
+          manualTabName ||
+          cleanText(pane.name) ||
+          (isExplicitNotification ? record.titleSnapshot : "") ||
+          resolveBestLiveTitle(pane, tab, {
+            viewTitle: getViewTitle(pane.id),
+            providedTitle: provider?.(pane) ?? null,
+            snapshot: record.titleSnapshot,
+            preferSnapshotOnShell: record.bucket === "done" || record.lastActivity === "Idle",
+          });
 
-      const message =
-        record.bucket === "done"
-          ? record.messageSnapshot
-          : cleanText(pane.activity_message) || record.messageSnapshot;
+        const recencyAt = Math.max(...candidates.map((c) => Math.max(c.record.startedAt, c.record.lastActivityAt)));
+        const continueAnchorAt = Math.max(
+          recencyAt,
+          ...candidates.map((c) => c.record.acknowledgedAt ?? 0),
+        );
+        const updatedAt =
+          record.bucket === "done"
+            ? Math.max(...candidates.map((c) => c.record.completedAt ?? c.record.lastActivityAt))
+            : record.bucket === "working"
+              ? record.startedAt
+              : record.lastActivityAt;
+        const createdAt = meta ? meta.createdAt : Math.min(fallbackCreated, updatedAt);
 
-      let progress: number | null = null;
-      if (record.bucket === "working") {
-        progress = clampProgress(pane.progress);
-        if (progress == null) {
-          for (const c of candidates) {
-            if (c.record.bucket === "working") {
-              const p = clampProgress(c.pane.progress);
-              if (p != null) {
-                progress = p;
-                break;
+        const message =
+          record.bucket === "done"
+            ? record.messageSnapshot
+            : cleanText(pane.activity_message) || record.messageSnapshot;
+
+        let progress: number | null = null;
+        if (record.bucket === "working") {
+          progress = clampProgress(pane.progress);
+          if (progress == null) {
+            for (const c of candidates) {
+              if (c.record.bucket === "working") {
+                const p = clampProgress(c.pane.progress);
+                if (p != null) {
+                  progress = p;
+                  break;
+                }
               }
             }
           }
         }
+
+        const unread = candidates.some((c) => c.record.unread && c.record.bucket === record.bucket);
+        const dismissible =
+          record.bucket === "done" ||
+          (record.bucket === "attention" &&
+            record.state === "Bell" &&
+            candidates.every((c) => c.record.bucket === "done" || (c.record.state === "Bell" && c.pane.activity === "Idle")));
+
+        allItems.push({
+          paneId: pane.id,
+          tabId: tab.id,
+          sessionId: session.id,
+          pane,
+          tab,
+          paneCount: allTabPaneIds.length,
+          activePaneCount: candidates.length,
+          bucket: record.bucket,
+          state: record.state,
+          title,
+          subtitle,
+          message,
+          progress,
+          remote: remoteHost != null,
+          remoteHost,
+          hostLabel,
+          groupId: agg.groupId,
+          groupName: agg.groupName,
+          groupIcon: agg.groupIcon,
+          sessionName: sName,
+          unread,
+          active: focusedId != null && allTabPaneIds.includes(focusedId),
+          muted: tab.muted,
+          createdAt,
+          updatedAt,
+          timestamp: activeSortBy === "created" ? createdAt : updatedAt,
+          recencyAt,
+          continueAnchorAt,
+          dismissible,
+        });
+      } else {
+        const title =
+          manualTabName ||
+          cleanText(pane.name) ||
+          resolveBestLiveTitle(pane, tab, {
+            viewTitle: getViewTitle(pane.id),
+            providedTitle: provider?.(pane) ?? null,
+          });
+        const createdAt = meta?.createdAt ?? fallbackCreated;
+        const updatedAt = meta?.updatedAt ?? createdAt;
+
+        allItems.push({
+          paneId: pane.id,
+          tabId: tab.id,
+          sessionId: session.id,
+          pane,
+          tab,
+          paneCount: allTabPaneIds.length,
+          activePaneCount: 0,
+          bucket: "idle",
+          state: "Idle",
+          title,
+          subtitle,
+          message: "",
+          progress: null,
+          remote: remoteHost != null,
+          remoteHost,
+          hostLabel,
+          groupId: agg.groupId,
+          groupName: agg.groupName,
+          groupIcon: agg.groupIcon,
+          sessionName: sName,
+          unread: false,
+          active: focusedId != null && allTabPaneIds.includes(focusedId),
+          muted: tab.muted,
+          createdAt,
+          updatedAt,
+          timestamp: activeSortBy === "created" ? createdAt : updatedAt,
+          recencyAt: updatedAt,
+          continueAnchorAt: updatedAt,
+          dismissible: false,
+        });
+      }
+    }
+
+    const sortByCreated = (a: InboxItem, b: InboxItem): number => {
+      if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;
+      return b.tabId - a.tabId;
+    };
+
+    const sortGroupOrHostByUpdated = (a: InboxItem, b: InboxItem): number => {
+      if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
+      const rank = tabAggregateUrgencyRank(a.state) - tabAggregateUrgencyRank(b.state);
+      if (rank !== 0) return rank;
+      if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;
+      return a.tabId - b.tabId;
+    };
+
+    if (activeGroupBy === "status") {
+      const buckets: Record<InboxBucket, InboxItem[]> = {
+        attention: [],
+        working: [],
+        done: [],
+        idle: [],
+      };
+      for (const item of allItems) buckets[item.bucket].push(item);
+
+      if (activeSortBy === "created") {
+        buckets.attention.sort(sortByCreated);
+        buckets.working.sort(sortByCreated);
+        buckets.done.sort(sortByCreated);
+        buckets.idle.sort(sortByCreated);
+      } else {
+        // OMG 0.x urgency-first sorting inside Needs Attention; newest-first inside Working, Done & Idle.
+        buckets.attention.sort((a, b) => {
+          const rank = inboxUrgencyRank(a.state) - inboxUrgencyRank(b.state);
+          if (rank !== 0) return rank;
+          if (a.unread !== b.unread) return a.unread ? -1 : 1;
+          if (b.recencyAt !== a.recencyAt) return b.recencyAt - a.recencyAt;
+          return a.tabId - b.tabId;
+        });
+
+        buckets.working.sort((a, b) => {
+          if (b.recencyAt !== a.recencyAt) return b.recencyAt - a.recencyAt;
+          return a.tabId - b.tabId;
+        });
+
+        buckets.done.sort((a, b) => {
+          if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
+          if (a.unread !== b.unread) return a.unread ? -1 : 1;
+          return a.tabId - b.tabId;
+        });
+
+        buckets.idle.sort((a, b) => {
+          if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
+          if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;
+          return a.tabId - b.tabId;
+        });
       }
 
-      const unread = candidates.some((c) => c.record.unread && c.record.bucket === record.bucket);
-      const dismissible =
-        record.bucket === "done" ||
-        (record.bucket === "attention" &&
-          record.state === "Bell" &&
-          candidates.every((c) => c.record.bucket === "done" || (c.record.state === "Bell" && c.pane.activity === "Idle")));
+      const sections: InboxSection[] = [];
+      for (const id of SECTION_ORDER) {
+        if (buckets[id].length > 0) {
+          sections.push({
+            id,
+            kind: "status",
+            bucket: id,
+            title: SECTION_TITLES[id],
+            items: buckets[id],
+          });
+        }
+      }
+      return sections;
+    }
 
-      const allTabPaneIds = tabPanes(tab);
+    if (activeGroupBy === "group") {
+      const byGroup = new Map<number, InboxItem[]>();
+      for (const item of allItems) {
+        const list = byGroup.get(item.groupId) ?? [];
+        list.push(item);
+        byGroup.set(item.groupId, list);
+      }
 
-      buckets[record.bucket].push({
-        paneId: pane.id,
-        tabId: tab.id,
-        sessionId: session.id,
-        pane,
-        tab,
-        paneCount: allTabPaneIds.length,
-        activePaneCount: candidates.length,
-        bucket: record.bucket,
-        state: record.state,
-        title,
-        subtitle,
-        message,
-        progress,
-        remote: remoteHost != null,
-        remoteHost,
-        sessionName: sName,
-        unread,
-        active: focusedId != null && allTabPaneIds.includes(focusedId),
-        muted: tab.muted,
-        timestamp,
-        recencyAt,
-        continueAnchorAt,
-        dismissible,
+      const orderedGroups = tg.groups.length > 0 ? tg.groups : [defaultGroup];
+      const sections: InboxSection[] = [];
+      for (let i = 0; i < orderedGroups.length; i++) {
+        const g = orderedGroups[i]!;
+        const list = byGroup.get(g.id);
+        if (!list || list.length === 0) continue;
+        list.sort(activeSortBy === "created" ? sortByCreated : sortGroupOrHostByUpdated);
+        sections.push({
+          id: `group-${g.id}`,
+          kind: "group",
+          title: g.name,
+          icon: { kind: "group", name: groupIcon(g, i) },
+          items: list,
+        });
+      }
+      return sections;
+    }
+
+    // `activeGroupBy === "host"`
+    const localItems: InboxItem[] = [];
+    const remoteByKey = new Map<string, { rawHost: string; label: string; icon: IconName; items: InboxItem[] }>();
+    for (const item of allItems) {
+      if (!item.remoteHost) {
+        localItems.push(item);
+      } else {
+        const key = hostKey(item.remoteHost);
+        const managed = managedByKey.get(key) ?? null;
+        let entry = remoteByKey.get(key);
+        if (!entry) {
+          entry = {
+            rawHost: managed?.host ?? item.remoteHost,
+            label: item.hostLabel,
+            icon: managed?.icon ?? "cloud",
+            items: [],
+          };
+          remoteByKey.set(key, entry);
+        }
+        entry.items.push(item);
+      }
+    }
+
+    const hostComparator = activeSortBy === "created" ? sortByCreated : sortGroupOrHostByUpdated;
+    const sections: InboxSection[] = [];
+
+    if (localItems.length > 0) {
+      localItems.sort(hostComparator);
+      sections.push({
+        id: "host-local",
+        kind: "host",
+        title: localHostName(),
+        icon: { kind: "ui", name: "laptop" },
+        items: localItems,
       });
     }
 
-    // OMG 0.x urgency-first sorting inside Needs Attention; newest-first inside Working & Done.
-    buckets.attention.sort((a, b) => {
-      const rank = inboxUrgencyRank(a.state) - inboxUrgencyRank(b.state);
-      if (rank !== 0) return rank;
-      if (a.unread !== b.unread) return a.unread ? -1 : 1;
-      if (b.recencyAt !== a.recencyAt) return b.recencyAt - a.recencyAt;
-      return a.tabId - b.tabId;
-    });
-
-    buckets.working.sort((a, b) => {
-      if (b.recencyAt !== a.recencyAt) return b.recencyAt - a.recencyAt;
-      return a.tabId - b.tabId;
-    });
-
-    buckets.done.sort((a, b) => {
-      if (b.timestamp !== a.timestamp) return b.timestamp - a.timestamp;
-      if (a.unread !== b.unread) return a.unread ? -1 : 1;
-      return a.tabId - b.tabId;
-    });
-
-    const sections: InboxSection[] = [];
-    for (const id of SECTION_ORDER) {
-      if (buckets[id].length > 0) {
-        sections.push({ id, title: SECTION_TITLES[id], items: buckets[id] });
-      }
+    const emittedHosts = new Set<string>();
+    for (const managed of managedList) {
+      const key = hostKey(managed.host);
+      if (emittedHosts.has(key)) continue;
+      const entry = remoteByKey.get(key);
+      if (!entry || entry.items.length === 0) continue;
+      emittedHosts.add(key);
+      entry.items.sort(hostComparator);
+      sections.push({
+        id: `host-${hostSlug(managed.host)}`,
+        kind: "host",
+        title: entry.label,
+        icon: { kind: "ui", name: entry.icon },
+        items: entry.items,
+      });
     }
+
+    const ephemeral = [...remoteByKey.entries()]
+      .filter(([key]) => !emittedHosts.has(key))
+      .sort(([, a], [, b]) => a.label.localeCompare(b.label));
+    for (const [, entry] of ephemeral) {
+      entry.items.sort(hostComparator);
+      sections.push({
+        id: `host-${hostSlug(entry.rawHost)}`,
+        kind: "host",
+        title: entry.label,
+        icon: { kind: "ui", name: entry.icon },
+        items: entry.items,
+      });
+    }
+
     return sections;
   });
 
@@ -1460,7 +2043,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
   });
 
   /** OMG 0.x `attentionCount`: items waiting for the user on unmuted tabs
-   * (`Needs Attention` items + unread `Done` items; `Working` does not count). */
+   * (`Needs Attention` items + unread `Done` items; `Working` and `Idle` do not count). */
   const attentionCount = computed<number>(() => {
     let count = 0;
     for (const section of allSections()) {
@@ -1474,7 +2057,15 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     return count;
   });
 
-  const doneCount = computed<number>(() => allSections().find((s) => s.id === "done")?.items.length ?? 0);
+  const doneCount = computed<number>(() => {
+    let count = 0;
+    for (const section of allSections()) {
+      for (const item of section.items) {
+        if (item.bucket === "done") count++;
+      }
+    }
+    return count;
+  });
 
   function setOpen(next: boolean): void {
     batch(() => {
@@ -1500,6 +2091,26 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     filterSig.set(query);
   }
 
+  function setGroupBy(next: InboxGroupBy): void {
+    if (!isValidGroupBy(next)) return;
+    prefsTouched = true;
+    if (untracked(groupBySig) === next) return;
+    groupBySig.set(next);
+    persistPrefs();
+  }
+
+  function setSortBy(next: InboxSortBy): void {
+    if (!isValidSortBy(next)) return;
+    prefsTouched = true;
+    if (untracked(sortBySig) === next) return;
+    sortBySig.set(next);
+    persistPrefs();
+  }
+
+  function toggleSortBy(): void {
+    setSortBy(untracked(sortBySig) === "updated" ? "created" : "updated");
+  }
+
   function requestFocus(): void {
     focusReqSig.update((n) => n + 1);
   }
@@ -1508,16 +2119,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
-      if (options.storage) {
-        const payload: PersistedInbox = {
-          version: 1,
-          serverStartedAt: getStatus().server?.started_at ?? lastServerStartedAt,
-          records: serializeRecords(untracked(recordsSig)),
-        };
-        pendingWrite = pendingWrite
-          .then(() => options.storage!.setItem(storageKey, JSON.stringify(payload)))
-          .catch(() => {});
-      }
+      writeInboxPayload(untracked(recordsSig), untracked(tabMetaSig));
     }
     await pendingWrite;
   }
@@ -1528,13 +2130,20 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
       saveTimer = null;
     }
     knownPaneIds.clear();
+    knownTabIds.clear();
+    prevFocusedTabId = null;
+    hasObservedFocus = false;
     persistedServerStartedAt = undefined;
     hydrated = false;
+    prefsTouched = false;
     loadPromise = null;
     batch(() => {
       openSig.set(false);
       filterSig.set("");
+      groupBySig.set(defaultGroupBy);
+      sortBySig.set(defaultSortBy);
       recordsSig.set(new Map());
+      tabMetaSig.set(new Map());
     });
   }
 
@@ -1542,6 +2151,8 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     open: openSig,
     focusRequest: focusReqSig,
     filter: filterSig,
+    groupBy: groupBySig,
+    sortBy: sortBySig,
     sections,
     allSections,
     items,
@@ -1549,11 +2160,15 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     unreadCount,
     doneCount,
     records: recordsSig,
+    tabMeta: tabMetaSig,
     setOpen,
     openInbox,
     closeInbox,
     toggle,
     setFilter,
+    setGroupBy,
+    setSortBy,
+    toggleSortBy,
     requestFocus,
     load,
     sync,
@@ -1585,6 +2200,14 @@ function jumpAcrossWorkspace(paneId: number, where?: { session: SessionInfo; tab
   void focusPane(paneId);
 }
 
+function readDefaultTabGroups(): Pick<Groups, "groups" | "membership" | "active"> {
+  try {
+    return tabGroupsState();
+  } catch {
+    return initialGroups();
+  }
+}
+
 export const defaultInboxStore: InboxStore = createInboxStore({
   model,
   modelReceived,
@@ -1592,6 +2215,8 @@ export const defaultInboxStore: InboxStore = createInboxStore({
   focusedPaneId,
   windowFocused,
   settings,
+  tabGroups: readDefaultTabGroups,
+  managedHosts: () => managedSSHHosts(),
   onPaneEvent,
   paneViewActivity: (id) => paneView(id)?.activity(),
   paneViewTitle: (id) => visibleView(id)?.title(),
@@ -1618,6 +2243,8 @@ export function startInbox(): void {
 export const inboxOpen: Accessor<boolean> = defaultInboxStore.open;
 export const inboxFocusRequest: Accessor<number> = defaultInboxStore.focusRequest;
 export const inboxFilter: Accessor<string> = defaultInboxStore.filter;
+export const inboxGroupBy: Accessor<InboxGroupBy> = defaultInboxStore.groupBy;
+export const inboxSortBy: Accessor<InboxSortBy> = defaultInboxStore.sortBy;
 export const inboxSections: Accessor<InboxSection[]> = defaultInboxStore.sections;
 export const inboxAllSections: Accessor<InboxSection[]> = defaultInboxStore.allSections;
 export const inboxItems: Accessor<InboxItem[]> = defaultInboxStore.items;
@@ -1643,6 +2270,18 @@ export function toggleInbox(): void {
 
 export function setInboxFilter(query: string): void {
   defaultInboxStore.setFilter(query);
+}
+
+export function setInboxGroupBy(groupBy: InboxGroupBy): void {
+  defaultInboxStore.setGroupBy(groupBy);
+}
+
+export function setInboxSortBy(sortBy: InboxSortBy): void {
+  defaultInboxStore.setSortBy(sortBy);
+}
+
+export function toggleInboxSortBy(): void {
+  defaultInboxStore.toggleSortBy();
 }
 
 export function markInboxRead(paneId: number): void {

@@ -1,23 +1,27 @@
-import { cleanup, computed, effect, keymap, platform, Scroll, signal, Text, untracked, View } from "nsh";
-import { Input, Popover } from "nsh/base";
+import { cleanup, computed, effect, keymap, platform, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
+import { Button as BaseButton, Input, Popover } from "nsh/base";
 import type { MenuItem } from "nsh/desktop";
 import type { BuiltIn } from "../builtins";
 import { currentTab } from "../../nex/client";
+import { appearance } from "../../state/appearance";
 import { fuzzyFilter } from "../../state/fuzzy";
 import { settings } from "../../state/settings";
-import { SidebarHeaderRoom } from "../../state/sidebar";
+import { SidebarHeaderRoom, sidebarWidth } from "../../state/sidebar";
 import { closeOverlay, confirmClose, dialogsOpen, openPalette, type PaletteItem } from "../../state/ui";
 import {
   Button,
   color,
+  colorTransition,
   EmptyRow,
   glassOn,
+  Icon,
   IconButton,
   PanelFrame,
   PanelRow,
   PanelSearch,
   PanelSeparator,
   PickerButton,
+  tooltip,
   translucent,
 } from "../../ui";
 import type { IconName } from "../../ui";
@@ -30,11 +34,11 @@ type PopoverMode = null | "list" | "new" | "rename";
 
 const popoverMode = signal<PopoverMode>(null);
 const popoverFromList = signal(false);
-const headerMounted = signal(false);
+const mountedControls = signal(0);
 
 function sidebarShowing() {
   const s = settings();
-  return headerMounted() && s.sidebarVisible && (s.toolbarLayout === "left" || s.toolbarLayout === "right");
+  return mountedControls() > 0 && s.sidebarVisible && (s.toolbarLayout === "left" || s.toolbarLayout === "right");
 }
 
 function openAnchored(mode: Exclude<PopoverMode, null>, fromList = false) {
@@ -103,7 +107,7 @@ function pickGroup(tab?: number) {
       const rows: PaletteItem[] = fuzzyFilter(q, choices, g => g.name).map(({ item, match }) => {
         const n = counts.get(item.id) ?? 0;
         return {
-          key: `group-${item.id}`, label: item.name, matches: match.indices, icon: "folder",
+          key: `group-${item.id}`, label: item.name, matches: match.indices, icon: "layers",
           check: item.id === active, detail: n === 1 ? "1 tab" : `${n} tabs`,
           run() {
             closeOverlay();
@@ -439,57 +443,245 @@ function GroupPopoverContent() {
   );
 }
 
-function GroupFooter(props: { hint: (id: string) => string }) {
-  headerMounted.set(true);
+/** Borderless tonal fills shared by the 2–3 group inline pill strip, matched
+ * to `InspectorPillSwitch` so dark and light modes stay crisp without outlines. */
+function stripTrackFill(): string {
+  return translucent(color("foreground"), appearance() === "dark" ? 0.045 : 0.04);
+}
+
+function stripHoverFill(): string {
+  return translucent(color("foreground"), appearance() === "dark" ? 0.055 : 0.045);
+}
+
+function stripPressedFill(): string {
+  return translucent(color("foreground"), appearance() === "dark" ? 0.095 : 0.075);
+}
+
+function activePillSurface() {
+  if (appearance() === "dark") {
+    return { backgroundColor: translucent(color("foreground"), 0.11) };
+  }
+  return {
+    backgroundColor: "#ffffff",
+    boxShadow: "0 1px 2px rgba(0,0,0,0.06)",
+  };
+}
+
+/** Calm, borderless tonal workspace switcher:
+ * - 1 group (`Main`): compact tonal pill (`[layers] Main ⌃⌄`) opening an upward
+ *   management popover.
+ * - 2–3 groups (with `>= 210px` sidebar room): Arc-style borderless inline pill
+ *   strip for 1-click switching + compact `22×22` `⌃⌄` management popover trigger.
+ * - 4+ groups or narrow (`< 210px`): compact tonal pill with full list + search
+ *   (`>= 6` groups) in the upward popover. */
+export function GroupFooterControl(props: { hint: (id: string) => string; mode?: "dock" | "footer" }) {
+  mountedControls.update((n) => n + 1);
   cleanup(() => {
-    headerMounted.set(false);
-    closeAnchored();
+    mountedControls.update((n) => Math.max(0, n - 1));
+    if (untracked(mountedControls) === 0) closeAnchored();
   });
   // Close the anchored popover if the sidebar hides out from under it.
   effect(() => {
     if (!sidebarShowing() && untracked(popoverMode) !== null) closeAnchored();
   });
   const align = () => (settings().toolbarLayout === "right" ? "end" : "start") as "start" | "end";
-  const room = SidebarHeaderRoom();
-  // Drop the folder glyph before truncating the group name; at minimum width
-  // collapse cleanly to a circular folder pill instead of crushing into "M…".
-  const iconOnly = () => room() < 44;
-  const showIcon = () => iconOnly() || room() >= 78;
+  const footerRoom = SidebarHeaderRoom();
+  const measured = signal<number | null>(null);
+  const stripAnchor = signal<ViewRef | null>(null);
+  let outsideClosedAt = 0;
+
+  const isDock = () => props.mode === "dock";
+  const availableRoom = () =>
+    isDock()
+      ? (measured() ?? Math.max(0, sidebarWidth() - 24))
+      : footerRoom();
+  const groups = () => state().groups;
+  const useInlineStrip = () => {
+    const count = groups().length;
+    if (count < 2 || count > 3) return false;
+    return isDock()
+      ? sidebarWidth() >= 210 && availableRoom() >= 180
+      : availableRoom() >= 196;
+  };
+  // Drop the leading workspace glyph before truncating the group name; at
+  // minimum footer width collapse cleanly to a circular tonal icon pill.
+  const iconOnly = () => !isDock() && availableRoom() < 44;
+  const showIcon = () => iconOnly() || availableRoom() >= 78;
+
+  const handleOpenChange = (e: { open: boolean; reason?: string }) => {
+    if (e.open) {
+      openAnchored("list", false);
+    } else {
+      if (e.reason === "pressOutside") outsideClosedAt = Date.now();
+      closeAnchored();
+    }
+  };
+
   return (
-    <View class="min-w-0 shrink flex-row items-center" testID="tab-group-footer">
-      <Popover
-        class="min-w-0 shrink"
-        open={popoverMode() !== null}
-        onOpenChange={(e) => {
-          if (e.open) openAnchored("list", false);
-          else closeAnchored();
-        }}
-        placement="top"
-        align={align()}
-        offset={4}
-        margin={8}
-        closeOnEscape={popoverMode() === "list"}
-        closeOnPressOutside
-        popupClass="rounded-(--radius-panel)"
-        popupMacos={platform.os === "macos" ? { backdrop: { material: "menu", blending: "behindWindow" } } : undefined}
-        trigger={
-          <PickerButton
-            testID="tab-group-picker"
-            icon={showIcon() ? "folder" : undefined}
-            iconOnly={iconOnly()}
-            value={activeGroup().name}
+    <View
+      class={`min-w-0 flex-row items-center ${isDock() ? "w-full" : "shrink"}`}
+      testID="tab-group-footer"
+      onLayout={isDock() ? (e) => {
+        if (e.bounds.size.width > 0) measured.set(e.bounds.size.width);
+      } : undefined}
+    >
+      <If
+        when={useInlineStrip()}
+        else={
+          <Popover
+            class="min-w-0 shrink"
+            open={popoverMode() !== null}
+            onOpenChange={handleOpenChange}
             placement="top"
             align={align()}
-            expanded={popoverMode() !== null}
-            label={`Tab group: ${activeGroup().name}`}
-            hint={props.hint("tabGroups.switch")}
-          />
+            offset={6}
+            margin={8}
+            closeOnEscape={popoverMode() === "list"}
+            closeOnPressOutside
+            popupClass="rounded-(--radius-panel)"
+            popupMacos={platform.os === "macos" ? { backdrop: { material: "menu", blending: "behindWindow" } } : undefined}
+            trigger={
+              <PickerButton
+                testID="tab-group-picker"
+                icon={showIcon() ? "layers" : undefined}
+                chevron="chevronUpDown"
+                tonal
+                iconOnly={iconOnly()}
+                value={activeGroup().name}
+                placement="top"
+                align={align()}
+                expanded={popoverMode() !== null}
+                label={`Tab group: ${activeGroup().name}`}
+                hint={props.hint("tabGroups.switch")}
+              />
+            }
+          >
+            <GroupPopoverContent />
+          </Popover>
         }
       >
-        <GroupPopoverContent />
-      </Popover>
+        <View
+          ref={(r) => stripAnchor.set(r)}
+          testID="tab-group-strip"
+          class="h-7 max-w-full min-w-0 p-[2px] rounded-full flex-row items-center gap-0.5"
+          style={{ backgroundColor: stripTrackFill() }}
+        >
+          <Each of={groups()} key={(g) => g.id}>
+            {(g) => {
+              const active = () => g().id === state().active;
+              const hovered = signal(false);
+              return (
+                <BaseButton
+                  testID={`tab-group-pill-${g().id}`}
+                  accessibilityLabel={active() ? `Manage tab group ${g().name}` : `Switch to tab group ${g().name}`}
+                  selected={active()}
+                  tooltip={
+                    popoverMode() !== null
+                      ? undefined
+                      : tooltip(
+                          active()
+                            ? `${g().name} (${props.hint("tabGroups.switch")})`
+                            : `Switch to ${g().name}`,
+                          "top",
+                          align(),
+                        )
+                  }
+                  onPress={() => {
+                    if (active()) {
+                      if (popoverMode() !== null) closeAnchored();
+                      else if (Date.now() - outsideClosedAt > 180) openAnchored("list", false);
+                    } else {
+                      closeAnchored();
+                      switchTo(g().id);
+                    }
+                  }}
+                  onMouseEnter={() => hovered.set(true)}
+                  onMouseLeave={() => hovered.set(false)}
+                  class="h-6 min-w-0 shrink px-2.5 rounded-full flex-row items-center justify-center focus-visible:outline-2 focus-visible:outline-ring"
+                  style={{
+                    ...colorTransition(),
+                    ...(active() ? activePillSurface() : {}),
+                  }}
+                  hoverStyle={active() ? undefined : { backgroundColor: stripHoverFill() }}
+                  activeStyle={active() ? undefined : { backgroundColor: stripPressedFill() }}
+                >
+                  <Text
+                    class={`text-[12px] font-medium line-clamp-1 ${
+                      active() ? "text-foreground" : hovered() ? "text-fg-secondary" : "text-fg-muted"
+                    }`}
+                  >
+                    {g().name}
+                  </Text>
+                </BaseButton>
+              );
+            }}
+          </Each>
+          <Popover
+            open={popoverMode() !== null}
+            onOpenChange={handleOpenChange}
+            anchor={stripAnchor()}
+            placement="top"
+            align={align()}
+            offset={6}
+            margin={8}
+            closeOnEscape={popoverMode() === "list"}
+            closeOnPressOutside
+            popupClass="rounded-(--radius-panel)"
+            popupMacos={platform.os === "macos" ? { backdrop: { material: "menu", blending: "behindWindow" } } : undefined}
+            trigger={
+              <BaseButton
+                testID="tab-group-picker"
+                accessibilityLabel={`Tab group: ${activeGroup().name}`}
+                selected={popoverMode() !== null}
+                tooltip={
+                  popoverMode() !== null
+                    ? undefined
+                    : tooltip(`${activeGroup().name} · ${props.hint("tabGroups.switch")}`, "top", align())
+                }
+                class="w-[22px] h-[22px] rounded-full items-center justify-center shrink-0 focus-visible:outline-2 focus-visible:outline-ring"
+                style={{
+                  ...colorTransition(),
+                  ...(popoverMode() !== null ? { backgroundColor: stripPressedFill() } : {}),
+                }}
+                hoverStyle={{ backgroundColor: stripHoverFill() }}
+                activeStyle={{ backgroundColor: stripPressedFill() }}
+              >
+                <Icon
+                  name="chevronUpDown"
+                  size={11}
+                  tone={popoverMode() !== null ? "foreground" : "fg-muted"}
+                />
+              </BaseButton>
+            }
+          >
+            <GroupPopoverContent />
+          </Popover>
+        </View>
+      </If>
     </View>
   );
+}
+
+/** Dedicated Tab Groups dock bar (`px-3 pb-1.5`) designed to mount cleanly
+ * above the balanced Rex sidebar footer (`[✨ ⌨ | ⚙]     [⊞+]`). Renders
+ * nothing when Tab Groups is disabled. */
+export function GroupDock(props: { hint: (id: string) => string }) {
+  return (
+    <If when={running()}>
+      <View
+        testID="tab-group-dock"
+        class={`px-3 pb-1.5 flex-row items-center min-w-0 ${
+          settings().toolbarLayout === "right" ? "justify-end" : "justify-start"
+        }`}
+      >
+        <GroupFooterControl hint={props.hint} mode="dock" />
+      </View>
+    </If>
+  );
+}
+
+function GroupFooter(props: { hint: (id: string) => string }) {
+  return <GroupFooterControl hint={props.hint} mode="footer" />;
 }
 
 export const tabGroups: BuiltIn = {

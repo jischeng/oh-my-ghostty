@@ -283,3 +283,62 @@ test("a group spans sessions and restores the selected tab on reattach to the sa
     await app.waitFor(terminal);
   } finally { app.dispose(); }
 }, 60000);
+
+test("workspace switcher renders tonal pill for 1 group, Arc inline pill strip for 2-3 groups, and collapses cleanly at 4+ groups", async () => {
+  const app = await open("../App.tsx", {
+    platform: "macos", width: 1200, height: 696,
+    storage: { [key]: JSON.stringify({ ...options, sidebarWidth: 360 }) },
+  });
+  try {
+    await app.waitFor(terminal, { timeout: 25000 });
+    await app.waitFor(picker);
+    // 1 group: compact borderless tonal pill, no inline strip.
+    expect(app.count("id:tab-group-strip")).toBe(0);
+    expect(app.accessibility(picker)?.name).toBe("Tab group: Main");
+
+    const addGroup = async (name: string) => {
+      await app.press(picker);
+      await app.waitFor("id:tab-group-new");
+      await app.press("id:tab-group-new");
+      await app.waitFor("id:tab-group-inline-input");
+      await app.type("id:tab-group-inline-input", name);
+      await app.keyboard.press("enter");
+      await app.waitUntil(() => app.count("id:tab-group-popover") === 0);
+    };
+
+    // 2 groups: Arc-style inline pill strip with 1-click switching and trailing ⌃⌄ trigger.
+    await addGroup("omg");
+    await app.waitFor("id:tab-group-strip");
+    expect(app.shows("id:tab-group-pill-0")).toBe(true);
+    expect(app.shows("id:tab-group-pill-1")).toBe(true);
+    expect(app.accessibility(picker)?.name).toBe("Tab group: omg");
+
+    // 1-click switch to inactive Main pill switches immediately without opening popover.
+    await app.press("id:tab-group-pill-0");
+    await app.waitUntil(() => app.accessibility(picker)?.name === "Tab group: Main");
+    expect(app.count("id:tab-group-popover")).toBe(0);
+
+    // Clicking the active pill opens the upward management popover.
+    await app.press("id:tab-group-pill-0");
+    await app.waitFor("id:tab-group-popover");
+    const stripBox = app.layout("id:tab-group-strip")!;
+    const popoverBox = app.layout("id:tab-group-popover")!;
+    expect(popoverBox.y + popoverBox.height).toBeLessThanOrEqual(stripBox.y + 1);
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => app.count("id:tab-group-popover") === 0);
+
+    // 3 groups: stays in sleek inline pill strip.
+    await addGroup("ops");
+    await app.waitFor("id:tab-group-pill-2");
+    expect(app.count("id:tab-group-strip")).toBe(1);
+
+    // 4 groups: seamlessly collapses back to compact tonal pill trigger.
+    await addGroup("docs");
+    await app.waitUntil(() => app.count("id:tab-group-strip") === 0);
+    expect(app.accessibility(picker)?.name).toBe("Tab group: docs");
+    await app.press(picker);
+    await app.waitFor("id:tab-group-popover");
+    expect(app.shows("id:tab-group-row-0")).toBe(true);
+    expect(app.shows("id:tab-group-row-3")).toBe(true);
+  } finally { app.dispose(); }
+}, 90000);

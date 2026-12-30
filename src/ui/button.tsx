@@ -2,12 +2,13 @@
 // capsule buttons in their variants, icon buttons for the toolbar, pane
 // headers and popovers, and link buttons.
 
-import { context, Text, type JSX } from "nsh";
+import { context, signal, Text, type JSX } from "nsh";
 import { Button as BaseButton, Tooltip, type Align, type Placement } from "nsh/base";
+import { appearance } from "../state/appearance";
 import { Icon, type IconTone } from "./icon";
 import type { IconName } from "./icons";
-import { colorTransition, rowFill } from "./tokens";
-import { glassOn } from "./glass";
+import { color, colorTransition, rowFill } from "./tokens";
+import { glassOn, translucent } from "./glass";
 import { tooltip } from "./tooltip";
 
 /** Pointer actions in an editor's accessory panels must leave typed keys
@@ -181,11 +182,13 @@ export function IconButton(props: {
   );
 }
 
-/** A compact hugging Rex-native pill menu trigger. Keeps the chevron
- * immediately beside the label and lets only the name truncate when the
- * sidebar narrows; collapses to a circular icon pill in ultra-narrow space. */
+/** A compact, borderless tonal capsule menu trigger. Uses `chevronUpDown` when
+ * opening upward from a bottom edge, keeps the chevron beside the label, lets
+ * only the name truncate when narrowed, and collapses to a circular icon pill
+ * in ultra-narrow space. */
 export function PickerButton(props: {
   icon?: IconName;
+  chevron?: IconName;
   value: string;
   label: string;
   hint: string;
@@ -193,15 +196,30 @@ export function PickerButton(props: {
   placement?: Placement;
   expanded?: boolean;
   iconOnly?: boolean;
+  tonal?: boolean;
   testID?: string;
   onPress?: () => void;
 }) {
+  const hovered = signal(false);
+  const tonal = () => props.tonal ?? true;
+  const chevron = () => props.chevron ?? (props.placement === "top" ? "chevronUpDown" : "chevronDown");
+  const restFill = () => {
+    const dark = appearance() === "dark";
+    if (props.expanded) return translucent(color("foreground"), dark ? 0.11 : 0.09);
+    if (!tonal()) return undefined;
+    return translucent(color("foreground"), dark ? 0.06 : 0.05);
+  };
+  const hoverFill = () => translucent(color("foreground"), appearance() === "dark" ? 0.11 : 0.09);
+  const activeFill = () => translucent(color("foreground"), appearance() === "dark" ? 0.14 : 0.12);
+  const lit = () => !!props.expanded || hovered();
   return (
     <BaseButton
       testID={props.testID}
       accessibilityLabel={props.label}
       selected={props.expanded}
       onPress={props.onPress}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
       tooltip={
         props.expanded
           ? undefined
@@ -213,19 +231,22 @@ export function PickerButton(props: {
           )
       }
       class={liveFills(
-        `h-7 max-w-full min-w-0 shrink flex-row items-center justify-center rounded-full ${
-          props.iconOnly ? "w-7 px-0" : props.icon ? "pl-2 pr-1.5 gap-1" : "pl-1.5 pr-1 gap-0.5"
-        } hover:bg-tab-hover active:bg-toolbar-pressed ${
-          props.expanded ? "bg-toolbar-pressed" : ""
+        `h-7 max-w-full min-w-0 shrink flex-row items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-ring ${
+          props.iconOnly ? "w-7 px-0" : props.icon ? "pl-2 pr-2 gap-1.5" : "pl-2.5 pr-2 gap-1"
         }`,
       )}
-      style={colorTransition()}
+      style={{
+        ...colorTransition(),
+        ...(restFill() ? { backgroundColor: restFill() } : {}),
+      }}
+      hoverStyle={{ backgroundColor: hoverFill() }}
+      activeStyle={{ backgroundColor: activeFill() }}
     >
-      {props.icon ? <Icon name={props.icon} size={13} tone={props.expanded ? "foreground" : "toolbar-icon"} /> : null}
+      {props.icon ? <Icon name={props.icon} size={12} tone={lit() ? "foreground" : "fg-secondary"} /> : null}
       {!props.iconOnly ? (
         <>
-          <Text class={`shrink line-clamp-1 text-[12px] font-medium ${props.expanded ? "text-foreground" : "text-fg-secondary"}`}>{props.value}</Text>
-          <Icon name="chevronDown" size={10} tone={props.expanded ? "foreground" : "toolbar-icon"} />
+          <Text class="shrink line-clamp-1 text-[12px] font-medium text-foreground">{props.value}</Text>
+          <Icon name={chevron()} size={11} tone={lit() ? "foreground" : "fg-muted"} />
         </>
       ) : null}
     </BaseButton>

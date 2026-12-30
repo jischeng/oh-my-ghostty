@@ -43,7 +43,7 @@ test("Files and Git read different versions of the same Markdown document over S
     await app.type("id:palette-input", "omg-ssh-test");
     await app.press("id:palette-row-omg-ssh-connect");
     const title = () => app.texts("id:pane-title").join(" ");
-    await app.waitUntil(() => title().includes("/home/omgtest"), { timeout: 25000 });
+    await app.waitUntil(() => title().includes("omg-ssh-test") && title().trimEnd().endsWith("~"), { timeout: 25000 });
     await enter([
       'd=$(mktemp -d /tmp/omg-rel-flow-XXXXXXXX)',
       'cd "$d"',

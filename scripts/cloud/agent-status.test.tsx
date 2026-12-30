@@ -25,7 +25,7 @@ test("group real local and managed SSH reports, switch host and return to the so
     await palette("omg ssh", "tab.omgSSH");
     await app.type("id:palette-input", "omg-ssh-test");
     await app.press("id:palette-row-omg-ssh-connect");
-    await app.waitUntil(() => ssh() && app.texts("id:pane-title").join(" ").includes("/home/omgtest"), { timeout: 25000 });
+    await app.waitUntil(() => ssh() && app.texts("id:pane-title").join(" ").trimEnd().endsWith("~"), { timeout: 25000 });
     await send("cd /tmp; printf '\\033]7501;state=blocked:app=codex:title=UmV2aWV3IGNvZGU=:msg=QXBwcm92YWw=\\007'; sleep 45; exit");
     await palette("agent status", "view.toggleAgentStatus");
     await app.waitFor("id:agent-status-list");
@@ -47,7 +47,9 @@ test("group real local and managed SSH reports, switch host and return to the so
     if (ssh()) await send("exit");
     await app.waitUntil(() => !ssh(), { timeout: 10000 });
     await app.press("id:agent-status-toggle");
-    await app.waitUntil(() => app.texts("id:agent-status-inspector").join(" ").includes("1 pane"));
+    await app.waitFor("label:Go to Review cache · Local");
+    await app.waitUntil(() => app.count("label:Go to Review code · SSH · omg-ssh-test") === 0);
+    expect(app.count("text:Working")).toBe(1);
     expect(app.texts("id:agent-status-inspector").join(" ")).not.toContain("omg-ssh-test");
   } catch (e) {
     await app.screenshot(".nsh/agent-status-failure.png");

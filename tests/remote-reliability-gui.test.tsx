@@ -225,7 +225,7 @@ cloudSshTest("remote GUI/UX audit: connected multi-tab/split, disconnect/reconne
     await runInLocalTab0(app, `python3 ${scratchDir}/ctl.py new-ssh ${sshAlias}`);
     await app.waitFor("id:tab-1", { timeout: 15000 });
     await app.waitUntil(
-      () => app.texts("id:pane-header").some((t) => t.includes(sshAlias) && t.includes("/home/omgtest")),
+      () => app.texts("id:pane-header").some((t) => t.includes(sshAlias) && t.trimEnd().endsWith("~")),
       { timeout: 25000 },
     );
     await app.wait(400);
@@ -236,7 +236,7 @@ cloudSshTest("remote GUI/UX audit: connected multi-tab/split, disconnect/reconne
     );
     await app.keyboard.press("enter");
     await app.waitUntil(
-      () => app.texts("id:pane-header").some((t) => t.includes(sshAlias) && t.includes("/home/omgtest/repos/demo-repo")),
+      () => app.texts("id:pane-header").some((t) => t.includes(sshAlias) && t.includes("~/repos/demo-repo")),
       { timeout: 12000 },
     );
     await app.wait(400);
@@ -249,7 +249,7 @@ cloudSshTest("remote GUI/UX audit: connected multi-tab/split, disconnect/reconne
     // Split Right -> must inherit SSH host + remote cwd with an independent remote shell PID
     await app.press("label:Split Right (Ctrl+Shift+D)");
     await app.waitUntil(
-      () => app.texts("id:pane-header").filter((t) => t.includes(sshAlias) && t.includes("/home/omgtest/repos/demo-repo")).length === 2,
+      () => app.texts("id:pane-header").filter((t) => t.includes(sshAlias) && t.includes("~/repos/demo-repo")).length === 2,
       { timeout: 20000 },
     );
     await app.wait(400);
@@ -258,7 +258,7 @@ cloudSshTest("remote GUI/UX audit: connected multi-tab/split, disconnect/reconne
     await runInLocalTab0(app, `python3 ${scratchDir}/ctl.py new-ssh ${sshAlias}`);
     await app.waitFor("id:tab-2", { timeout: 15000 });
     await app.waitUntil(
-      () => app.texts("id:pane-header").some((t) => t.includes(sshAlias) && t.includes("/home/omgtest")),
+      () => app.texts("id:pane-header").some((t) => t.includes(sshAlias) && t.trimEnd().endsWith("~")),
       { timeout: 20000 },
     );
     await app.type("id:pane-terminal", `echo "SECOND_REMOTE_TAB_OK pid=$$"`);
@@ -281,7 +281,7 @@ cloudSshTest("remote GUI/UX audit: connected multi-tab/split, disconnect/reconne
     await app.wait(600);
     const headersMixed = app.texts("id:pane-header");
     expect(headersMixed.filter((t) => t.includes(sshAlias)).length).toBe(2);
-    expect(headersMixed.filter((t) => t.includes("/home/omgtest/repos/demo-repo")).length).toBe(2);
+    expect(headersMixed.filter((t) => t.includes("~/repos/demo-repo")).length).toBe(2);
 
     // Print crisp identifying output in split remote pane 1 (AFTER vertical split so it stays visible in shot 01)
     await clickTerminal(app, "id:pane-terminal >> nth=1");
@@ -421,7 +421,7 @@ cloudSshTest("remote GUI/UX audit: connected multi-tab/split, disconnect/reconne
 
       // Wait for automatic reconnect back to Ready!
       await app.waitUntil(
-        () => app.texts("id:pane-header").some((t) => t.includes(sshAlias) && t.includes("/home/omgtest/repos/demo-repo")),
+        () => app.texts("id:pane-header").some((t) => t.includes(sshAlias) && t.includes("~/repos/demo-repo")),
         { timeout: 25000 },
       );
       await app.wait(600);
@@ -574,7 +574,7 @@ cloudSshTest("remote GUI/UX audit: connected multi-tab/split, disconnect/reconne
 
       // Wait for Ready recovery!
       await app.waitUntil(
-        () => app.texts("id:pane-header").some((t) => t.includes(sshAlias) && t.includes("/home/omgtest/repos/demo-repo")),
+        () => app.texts("id:pane-header").some((t) => t.includes(sshAlias) && t.includes("~/repos/demo-repo")),
         { timeout: 25000 },
       );
       await app.wait(600);

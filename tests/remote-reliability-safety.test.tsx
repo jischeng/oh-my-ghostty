@@ -373,7 +373,8 @@ describe("Identical Local & Remote Paths Isolation (Real omg-ssh-test + Unit)", 
         // 3. Open Git Inspector on REMOTE tab -> MUST show ONLY remote repo & diff.
         await app.press("id:git-toggle");
         await app.waitFor("text:remote-identical", { timeout: 12_000 });
-        await app.waitFor(`text:${SSH_TEST_HOST}`, { timeout: 5_000 });
+        await app.waitFor("id:git-host", { timeout: 5_000 });
+        expect(app.texts("id:git-host").join("")).toBe(SSH_TEST_HOST);
         await app.waitFor("text:remote-only.txt", { timeout: 5_000 });
         expect(app.count("text:local-identical")).toBe(0);
         expect(app.count("text:local-only.txt")).toBe(0);
@@ -384,7 +385,8 @@ describe("Identical Local & Remote Paths Isolation (Real omg-ssh-test + Unit)", 
         // 4. Switch to LOCAL tab at the EXACT SAME absolute path -> MUST clear remote diff and show ONLY local repo!
         await app.press("id:tab-0");
         await app.waitFor("text:local-identical", { timeout: 12_000 });
-        await app.waitFor("text:Local", { timeout: 5_000 });
+        expect(app.count("id:git-host")).toBe(0);
+        expect(app.texts("id:git-target").join(" ")).not.toContain(SSH_TEST_HOST);
         await app.waitFor("text:local-only.txt", { timeout: 5_000 });
         expect(app.count("text:+REMOTE_IDENTICAL_LINE")).toBe(0);
         expect(app.count("text:remote-identical")).toBe(0);

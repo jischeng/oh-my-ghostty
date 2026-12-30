@@ -154,6 +154,10 @@ test("managed SSH hosts can be added via visual icon picker, edited, persisted, 
     await app.type("id:ssh-add-host-input", "dev@cloud.internal:2222");
     await app.type("id:ssh-add-host-label", "Cloud GPU");
     await app.press("id:ssh-add-host-icon-terminal");
+    // Saving this synthetic address must not launch SSH or try installing omgd.
+    const install = "id:ssh-add-host-auto-install";
+    if (app.accessibility(install)?.checked === "true") await app.press(install);
+    expect(app.accessibility(install)?.checked).toBe("false");
     await app.press("id:ssh-add-host-save");
     await app.waitFor("id:ssh-add-host-dialog", { state: "gone" });
     await app.waitFor("id:managed-ssh-row-dev@cloud.internal:2222");

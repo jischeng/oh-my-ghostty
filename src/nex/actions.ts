@@ -1,8 +1,10 @@
 // Requests to the Rex server, typed. Each runs once; a refusal is reported
 // to the person (a toast), never retried.
 
+import { isSSHDestination } from "../state/sshHosts";
+export { isSSHDestination } from "../state/sshHosts";
 import { Nex } from "nex-native";
-import { currentSession, currentSessionId, currentTab, focusedPaneId, focusedPaneTarget, followedTab, model, paneInfo, sessions, status, tabOfPane } from "./client";
+import { currentSession, currentSessionId, currentTab, focusedPaneId, focusedPaneTarget, followedTab, model, paneInfo, sessionOfTab, sessions, status, tabOfPane, tabView } from "./client";
 import { layoutPanes, localDirectory, type DirListing, type Direction, type ServerInfo, type SplitDirection } from "./types";
 import { executeTarget, type PaneTarget } from "./target";
 import { showToast } from "../state/toasts";
@@ -52,14 +54,10 @@ export async function newTab(opts: { session?: number; cwd?: string | null; afte
   await send({ NewTab: { session, cwd, after: opts.after ?? currentTab()?.id ?? null, command: opts.command ?? null } });
 }
 
-/** Use one alias as an argv entry. OpenSSH config supplies ports, keys and jumps. */
-export function isSSHDestination(host: string): boolean {
-  return host.length <= 255 && /^[A-Za-z0-9_.][A-Za-z0-9_.-]*(?:@[A-Za-z0-9_.][A-Za-z0-9_.-]*)?$/.test(host);
-}
-
-export async function newRemoteTab(session: number, host: string) {
-  if (!isSSHDestination(host) || currentSession()?.id !== session) return;
-  await send({ NewSshTab: { session, after: currentTab()?.id ?? null, host } });
+export async function newRemoteTab(session: number, host: string): Promise<boolean> {
+  if (!isSSHDestination(host) || currentSession()?.id !== session) return false;
+  const reply = await send<{ Tab: [number, number] }>({ NewSshTab: { session, after: currentTab()?.id ?? null, host } });
+  return !!reply?.Tab;
 }
 
 /** For focus-following tools. Null means the target went away. Errors for
@@ -116,8 +114,19 @@ export async function renameTab(tab: number, name: string | null) {
   await send({ RenameTab: { tab, name } });
 }
 
+/** The UI indexes visible tabs. The server removes the source and
+ * inserts at a physical index, including tabs hidden by a built-in. */
+function serverIndex(session: number, index: number): number {
+  const all = model().sessions.find(s => s.id === session)?.tabs ?? [];
+  const visible = sessions().find(s => s.id === session)?.tabs;
+  if (!visible || all.length === visible.length) return index;
+  const anchor = visible[index];
+  return anchor ? all.findIndex(t => t.id === anchor.id) : all.length;
+}
+
 export async function moveTab(tab: number, index: number) {
-  await send({ MoveTab: { tab, index } });
+  const owner = sessionOfTab(tab);
+  if (owner) await send({ MoveTab: { tab, index: serverIndex(owner.id, index) } });
 }
 
 /** Moves a tab to another session (`index` null: its end). A tab this window
@@ -126,7 +135,7 @@ export async function moveTabToSession(tab: number, session: number, index: numb
   const shown = currentTab()?.id === tab;
   if (shown) followedTab.set(tab);
   try {
-    if ((await send({ MoveTabToSession: { tab, session, index } })) == null || !shown) return;
+    if ((await send({ MoveTabToSession: { tab, session, index: index == null ? null : serverIndex(session, index) } })) == null || !shown) return;
     await selectTab(tab);
     currentSessionId.set(session);
   } finally {
@@ -144,6 +153,8 @@ export async function moveCurrentTabToAdjacentSession(delta: number) {
 }
 
 export async function selectTab(tab: number) {
+  // A notification or an explicit plugin request can target a hidden tab.
+  tabView()?.reveal(tab);
   await send({ SelectTab: { tab } }, true);
 }
 

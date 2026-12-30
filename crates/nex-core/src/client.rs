@@ -102,6 +102,10 @@ impl Hello {
                     break;
                 }
             }
+            // The reader owns another handle to the same socket. Without
+            // a FIN here, dropping the last Connection leaves the peer
+            // subscribed indefinitely and keeps its local forwards alive.
+            let _ = writer.get_ref().shutdown(std::net::Shutdown::Write);
         })?;
         thread::Builder::new().name("nex-client-in".into()).spawn(move || {
             loop {

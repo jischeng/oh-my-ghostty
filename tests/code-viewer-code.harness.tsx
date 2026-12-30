@@ -1,5 +1,5 @@
 // Dedicated standalone headless test harness for `CodeViewer` (`tests/code-viewer-code.test.tsx`).
-// Wraps `CodeViewer` inside an `EditorHost`-matching shell (`alpha2/src/extensions/editor.tsx`)
+// Wraps `CodeViewer` inside an `EditorHost`-matching shell (`src/extensions/editor.tsx`)
 // so Escape layering, keyboard shortcuts, chunked/truncated/binary/error/stale flows, and
 // Dark/Light theming are verified without modifying `App.tsx` or sibling harnesses.
 
@@ -9,7 +9,6 @@ import { CodeViewer } from "../src/extensions/code-viewer/CodeViewer";
 import type { CodeViewerProps, ViewerSource } from "../src/extensions/code-viewer/types";
 import { applyAppearance } from "../src/state/appearance";
 import { loadSettings, setSetting } from "../src/state/settings";
-import { IconButton } from "../src/ui";
 
 const encoder = new TextEncoder();
 
@@ -147,7 +146,7 @@ function CodeViewerHarnessApp() {
   const hostOpen = signal(true);
   const escapeClosedCount = signal(0);
 
-  // EditorHost-matching Escape binding (`alpha2/src/extensions/editor.tsx`).
+  // EditorHost-matching Escape binding (`src/extensions/editor.tsx`).
   effect(() => {
     if (!hostOpen()) return;
     cleanup(
@@ -310,7 +309,7 @@ function CodeViewerHarnessApp() {
           </Text>
         </View>
 
-        {/* EditorHost-matching container (`alpha2/src/extensions/editor.tsx`) */}
+        {/* EditorHost-matching container (`src/extensions/editor.tsx`) */}
         <View class="flex-1 relative p-2">
           {hostOpen() ? (
             <View
@@ -318,18 +317,7 @@ function CodeViewerHarnessApp() {
               class="absolute inset-2 bg-pane rounded-(--radius-pane) overflow-hidden border border-pane-border"
               focusable
             >
-              <View class="h-10 pl-3 pr-2 flex-row items-center gap-2 border-b border-pane-border">
-                <Text class="flex-1 text-[13px] font-medium text-foreground line-clamp-1">
-                  EditorHost Shell
-                </Text>
-                <IconButton
-                  icon="close"
-                  testID="editor-close"
-                  label="Close Editor"
-                  onPress={() => hostOpen.set(false)}
-                />
-              </View>
-              <CodeViewer {...viewerProps()} />
+              <CodeViewer {...viewerProps()} onClose={() => hostOpen.set(false)} />
             </View>
           ) : (
             <View testID="host-closed-placeholder" class="flex-1 items-center justify-center">

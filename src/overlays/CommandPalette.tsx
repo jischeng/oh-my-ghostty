@@ -5,38 +5,29 @@
 // Rename Tab, Rename Session, Rename Pane, Go to Directory / Insert Path,
 // Change Theme (previewing as the selection moves), Move Pane to Tab.
 // Up/Down move, Enter runs, ⌘Enter changes the keybinding, Escape goes
-// back a page, then closes.
+// back to the filtered results. A directly opened page closes immediately.
 
 import { cleanup, computed, effect, keymap, List, signal, Text, untracked, View, type ListRef } from "nsh";
 import { Nex } from "nex-native";
 import * as A from "../nex/actions";
-import { currentSession, focusedPaneTarget, model, paneInfo, sessions } from "../nex/client";
+import { currentSession, focusedPaneTarget, paneInfo, sessions } from "../nex/client";
 import type { PaneTarget } from "../nex/target";
 import { directoryChoices, type DirectoryChoices } from "../nex/directories";
 import { activeTheme, appearance, extraThemes, previewTheme } from "../state/appearance";
 import { bindingsOf, openSettings, paletteCommands, type Command } from "../state/commands";
 import { fuzzyFilter } from "../state/fuzzy";
+import { hostKey, readSSHHosts, sshDestinations } from "../state/sshHosts";
 import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { builtInThemes } from "../state/themes";
-import { closeOverlay, overlay, terminalRef, type PalettePage } from "../state/ui";
+import { cancelOverlay, closeOverlay, overlay, terminalRef, type PaletteItem, type PalettePage } from "../state/ui";
 import { answerPrompt, pluginPrompt } from "../state/plugins";
-import { Icon } from "../ui";
 import { EmptyRow, Keycap, PANEL_HEADER, PanelFrame, PanelHeader, PanelRow, PanelSearch, shortcutLabel } from "../ui";
 import { paneTitle, sessionTitle, shortPath, tabTitle } from "../workspace/titles";
 
-interface Row {
-  key: string;
-  label: string;
-  matches?: number[];
-  detail?: string;
-  icon?: Parameters<typeof PanelRow>[0]["icon"];
+interface Row extends PaletteItem {
   shortcut?: string | null;
-  chevron?: boolean;
-  check?: boolean;
-  trailingReturn?: boolean;
   header?: string;
-  run: () => void;
   command?: Command;
   onSelect?: () => void;
 }
@@ -58,16 +49,33 @@ export function CommandPalette() {
   });
   const query = signal("");
   const selected = signal(0);
+  const aliases = signal<string[]>([]);
+  effect(() => {
+    if (page().kind !== "omgSSH") return;
+    let active = true;
+    cleanup(() => { active = false; });
+    void readSSHHosts().then((value) => { if (active) aliases.set(value.aliases); });
+  });
+  // Only the command list creates a parent page. A shortcut, context menu
+  // or double click opens a standalone operation with no palette behind it.
+  let parent: { query: string; command: string } | undefined;
   type Lookup = { target: PaneTarget; path: string };
   const dir = signal<{ lookup: Lookup; choices: DirectoryChoices } | null>(null);
 
-  // A fresh query for each page; rename pages start with the current name.
+  // Subpages start clean. Returning restores the command by ID so a change
+  // to availability cannot silently select an unrelated command by index.
   effect(() => {
     const p = page();
     untracked(() => {
+      if (p.kind === "commands" && parent) {
+        const previous = parent;
+        parent = undefined;
+        query.set(previous.query);
+        selected.set(Math.max(0, rows().findIndex(row => row.key === previous.command)));
+        return;
+      }
       selected.set(0);
-      if (p.kind === "renameTab") query.set("");
-      else if (p.kind === "plugin") {
+      if (p.kind === "plugin") {
         const pr = pluginPrompt();
         query.set(pr?.value ?? "");
       }
@@ -109,24 +117,34 @@ export function CommandPalette() {
     switch (p.kind) {
       case "commands":
         return commandRows(q);
+      case "builtin":
+        return p.rows(q);
       case "omgSSH": {
         const host = q.trim();
-        if (!A.isSSHDestination(host)) return [];
-        return [{
+        if (host && !A.isSSHDestination(host)) return [];
+        const connect = (name: string) => {
+          closeOverlay();
+          void A.newRemoteTab(p.session, name);
+        };
+        const out: Row[] = host ? [{
           key: "omg-ssh-connect", label: `Connect to ${host}`, detail: "omgd", trailingReturn: true,
-          run: () => {
-            closeOverlay();
-            void A.newRemoteTab(p.session, host);
-          },
-        }];
+          run: () => connect(host),
+        }] : [];
+        for (const item of sshDestinations(settings().sshFavorites, settings().sshRecent, aliases(), host)) {
+          if (host && hostKey(host) === hostKey(item.host)) continue;
+          out.push({
+            key: "ssh-host-" + item.host, label: item.host,
+            detail: item.favorite ? "Favorite" : item.recent ? "Recent" : "SSH config",
+            run: () => connect(item.host),
+          });
+        }
+        return out;
       }
       case "renameTab": {
-        const tab = currentSession()?.tabs.find((t) => t.id === p.tab);
         const name = q.trim();
         const out: Row[] = [];
         if (name) out.push({ key: "rename", label: `Rename to “${name}”`, trailingReturn: true, run: () => A.renameTab(p.tab, name).then(closeOverlay) });
         out.push({ key: "restore", label: "Restore Default Title", trailingReturn: !name, run: () => A.renameTab(p.tab, null).then(closeOverlay) });
-        void tab;
         return out;
       }
       case "renameSession": {
@@ -230,7 +248,8 @@ export function CommandPalette() {
       chevron: item.page,
       command: item,
       run: () => {
-        if (!item.page) closeOverlay();
+        if (item.page) parent = { query: q, command: item.id };
+        else closeOverlay();
         item.run();
       },
     }));
@@ -249,7 +268,7 @@ export function CommandPalette() {
           },
         });
       }
-      const tabs = model().sessions.flatMap((s) => s.tabs.map((t) => ({ s, t })));
+      const tabs = sessions().flatMap((s) => s.tabs.map((t) => ({ s, t })));
       for (const { item, match } of fuzzyFilter(q, tabs, (x) => tabTitle(x.t))) {
         out.push({
           key: `t${item.t.id}`,
@@ -360,8 +379,9 @@ export function CommandPalette() {
   };
   const back = () => {
     const p = page();
-    if (p.kind !== "commands") overlay.set({ kind: "palette" });
-    else closeOverlay();
+    if (p.kind === "theme") previewTheme.set(null);
+    if (p.kind !== "commands" && parent) overlay.set({ kind: "palette" });
+    else cancelOverlay();
   };
   // Over the focused view: the terminal binds these keys itself while it
   // has the keyboard, and its bindings would otherwise win.
@@ -394,6 +414,7 @@ export function CommandPalette() {
       const t = currentSession()?.tabs.find((x) => x.id === p.tab);
       return t ? tabTitle(t) : "Tab name";
     }
+    if (p.kind === "builtin") return p.placeholder;
     if (p.kind === "renameSession") return sessionTitle(sessions().find((s) => s.id === p.session)) || "Session name";
     if (p.kind === "renamePane") return paneTitle(paneInfo(p.pane)) || "Pane name";
     if (p.kind === "goToDirectory") return "~/";
@@ -408,6 +429,12 @@ export function CommandPalette() {
   // made again only when this flips, not each time the rows are rebuilt
   // (a new list would start back at its top).
   const empty = computed(() => rows().length === 0);
+  const emptyText = () => {
+    const p = page();
+    if (p.kind === "builtin" && p.empty) return p.empty(query());
+    if (p.kind === "omgSSH") return "Enter one SSH host with omgd installed";
+    return p.kind === "renameSession" ? "Type a new name" : "No matches";
+  };
 
   // Up to 15 rows, never past the window: 75 above, the field, the footer
   // and a margin below.
@@ -417,7 +444,7 @@ export function CommandPalette() {
   return (
     <View
       class="absolute inset-0"
-      onPress={closeOverlay}
+      onPress={cancelOverlay}
       testID="palette-backdrop"
       onLayout={(e) => {
         const h = e?.bounds?.size?.height;
@@ -436,17 +463,10 @@ export function CommandPalette() {
                 selected.set(0);
               }}
               onSubmit={run}
-              trailing={
-                page().kind === "goToDirectory" && query() ? (
-                  <View role="button" accessibilityLabel="Clear" onPress={() => query.set("")}>
-                    <Icon name="errorCircle" size={14} tone="panel-glyph" />
-                  </View>
-                ) : null
-              }
             />
             <View class="mt-1.5" style={{ height: empty() ? 28 : listHeight(), overflow: "hidden" }}>
               {empty() ? (
-                <EmptyRow text={page().kind === "omgSSH" ? "Enter one SSH host with omgd installed" : page().kind === "renameSession" ? "Type a new name" : "No matches"} />
+                <EmptyRow text={emptyText()} />
               ) : (
                 <ScrollList
                   rows={rows()}

@@ -62,6 +62,7 @@ export function appMenuItems(): Item[] {
   const sep = { type: "separator" } as const;
   const s = settings();
   const tab = currentTab();
+  const tabCommands = builtinCommands.filter(c => c.group === "Tab" && c.available?.());
   const fullScreen = mainWindow()?.state()?.mode === "fullScreen";
   const choice = <T,>(value: T, current: T, label: string, set: (v: T) => void): MenuItem => ({
     label,
@@ -132,7 +133,8 @@ export function appMenuItems(): Item[] {
         cmd("app.commandPalette"),
         sep,
         ...builtinCommands.filter(c => c.available?.() && c.group === "View").map(c =>
-          cmd(c.id, c.id === "view.toggleGit" ? { label: visiblePanel()?.id === "git" ? "Hide Git Inspector" : "Show Git Inspector" } : {})),
+          cmd(c.id, c.id === "view.toggleInspector" ? { label: visiblePanel() ? "Hide Right Sidebar" : "Show Right Sidebar" }
+            : c.id === "view.toggleGit" ? { label: visiblePanel()?.id === "git" ? "Hide Git Inspector" : "Show Git Inspector" } : {})),
 
         cmd("view.toggleSidebar", { label: sidebarOpen() ? "Hide Sidebar" : "Show Sidebar" }),
         cmd("view.toggleToolbarLayout", { label: sidebarOpen() ? "Move Tabs Above Panes" : "Move Tabs to Sidebar" }),
@@ -188,6 +190,7 @@ export function appMenuItems(): Item[] {
         sep,
         cmd("tab.moveBackward"),
         cmd("tab.moveForward"),
+        ...(tabCommands.length ? [sep, ...tabCommands.map(c => cmd(c.id))] : []),
         sep,
         cmd("tab.rename"),
         cmd("tab.mute", { checked: !!tab?.muted }),
@@ -198,7 +201,7 @@ export function appMenuItems(): Item[] {
     {
       label: "Pane",
       submenu: [
-        ...builtinCommands.filter(c => c.available?.() && c.group !== "View").map(c => cmd(c.id)),
+        ...builtinCommands.filter(c => c.available?.() && c.group === "Pane").map(c => cmd(c.id)),
         cmd("pane.zoom", { checked: tab?.zoomed != null }),
         {
           label: "Focus",

@@ -349,13 +349,11 @@ test("remote GUI/UX audit: connected multi-tab/split, disconnect/reconnect, Conf
       console.log("CHECK_3B Reconnecting pane context menu has Retry SSH:", hasRetryInMenu);
       await app.closeMenu();
       await app.wait(200);
-      if (assertFixed && !hasRetryInMenu) {
-        failedFixedChecks.push("BUG-UX-5: Reconnecting pane context menu omits Retry SSH Connection (src/workspace/Panes.tsx:52-84)");
-      }
+      expect(hasRetryInMenu).toBe(true);
 
       // Offline typing into Reconnecting remote pane 0 — must NOT replay after reconnect
       await clickTerminal(app, "id:pane-terminal >> nth=0");
-      await app.type("id:pane-terminal >> nth=0", "echo OFFLINE_REPLAY_BUG > /tmp/omg-gui-offline-leak");
+      await app.type("id:pane-terminal >> nth=0", "OMG_GUI_OFFLINE_REPLAY=yes");
       await app.keyboard.press("enter");
       await app.wait(300);
 
@@ -404,9 +402,7 @@ test("remote GUI/UX audit: connected multi-tab/split, disconnect/reconnect, Conf
       const lostFocusAfterCancel = !afterCancelText.includes("aftermodalcancelfocus");
       findings.bugUx2_lostFocusAfterConfirmCloseCancel = lostFocusAfterCancel;
       console.log("CHECK_3F Lost keyboard focus after ConfirmClose Cancel:", lostFocusAfterCancel);
-      if (assertFixed && lostFocusAfterCancel) {
-        failedFixedChecks.push("BUG-UX-2: Cancelling ConfirmClose drops terminal keyboard focus (src/state/ui.ts:52 panesCovered omits dialogsOpen/confirmClose)");
-      }
+      expect(lostFocusAfterCancel).toBe(false);
 
       // Now confirm closing the Reconnecting remote pane 1 — must close cleanly without hanging
       await app.hover("id:pane-terminal >> nth=1");
@@ -442,13 +438,14 @@ test("remote GUI/UX audit: connected multi-tab/split, disconnect/reconnect, Conf
       // Verify same remote shell PID survived + offline input did NOT replay
       await app.type(
         "id:pane-terminal >> nth=0",
-        `echo "RECOVERED_LIVE_TYPING pid=$$" && (test ! -e /tmp/omg-gui-offline-leak && echo OFFLINE_INPUT_CLEAN || echo OFFLINE_INPUT_LEAKED)`,
+        `echo "RECOVERED_LIVE_TYPING pid=$$" && (test -z "$OMG_GUI_OFFLINE_REPLAY" && echo OFFLINE_INPUT_"CLEAN" || echo OFFLINE_INPUT_"LEAKED")`,
       );
       await app.keyboard.press("enter");
       await app.wait(700);
       const postReconClick = await readFocusedTerminal(app, "id:pane-terminal >> nth=0");
       expect(postReconClick).toContain(`RECOVERED_LIVE_TYPING pid=${remotePid1}`);
       expect(postReconClick).toContain("OFFLINE_INPUT_CLEAN");
+      expect(postReconClick).not.toContain("OFFLINE_INPUT_LEAKED");
       console.log("CHECK_4C Original PID preserved & offline input clean");
 
       // CRITICAL CHECK: Tab switch away & back after reconnect -> raw keyboard input without clicking
@@ -477,8 +474,7 @@ test("remote GUI/UX audit: connected multi-tab/split, disconnect/reconnect, Conf
       await app.wait(2200);
       const tabsAfterBadKey = app.count("role:tab");
       const toastBadKey = app.texts("id:toast");
-      // Tab is destroyed immediately on exit(255) (hiding real "Permission denied (publickey)" stderr),
-      // leaving only the generic "SSH connection ended" toast.
+      // The failed tab should remain open, with the original diagnostic output.
       const authTabDestroyed = tabsAfterBadKey === tabsBeforeErrors;
       findings.bugUx4_initialAuthFailure = { tabsBeforeErrors, tabsAfterBadKey, toastBadKey, authTabDestroyed };
       console.log("CHECK_5A Initial omg-badkey:", JSON.stringify(findings.bugUx4_initialAuthFailure));
@@ -488,7 +484,7 @@ test("remote GUI/UX audit: connected multi-tab/split, disconnect/reconnect, Conf
       await app.wait(2200);
       const tabsAfterBadHost = app.count("role:tab");
       const toastsBothErrors = app.texts("id:toast");
-      const hostKeyTabDestroyed = tabsAfterBadHost === tabsBeforeErrors;
+      const hostKeyTabDestroyed = tabsAfterBadHost === tabsAfterBadKey;
       const hostKeyDistinguishedInToast = toastsBothErrors.some((t) => /host key|verification|fingerprint|changed/i.test(t));
       findings.bugUx4_initialHostKeyFailure = {
         tabsBeforeErrors,
@@ -498,9 +494,11 @@ test("remote GUI/UX audit: connected multi-tab/split, disconnect/reconnect, Conf
         hostKeyDistinguishedInToast,
       };
       console.log("CHECK_5B Initial omg-badhost:", JSON.stringify(findings.bugUx4_initialHostKeyFailure));
-      if (assertFixed && (authTabDestroyed || hostKeyTabDestroyed || !hostKeyDistinguishedInToast)) {
+      expect(tabsAfterBadKey).toBe(tabsBeforeErrors + 1);
+      expect(tabsAfterBadHost).toBe(tabsAfterBadKey + 1);
+      if (assertFixed && !hostKeyDistinguishedInToast) {
         failedFixedChecks.push(
-          "BUG-UX-4: Initial SSH auth/host-key failure destroys pane before error is readable and collapses both into identical generic toast (crates/nex-core/src/server.rs:1636-1652, src/state/notify.ts:82-89)",
+          "BUG-UX-4: Toast does not distinguish an authentication failure from a host key mismatch",
         );
       }
 
@@ -609,7 +607,7 @@ test("remote GUI/UX audit: connected multi-tab/split, disconnect/reconnect, Conf
       console.log("CHECK_6 Window dispose during active Reconnecting state -> disposing cleanly");
     } else {
       // Bare `omg-dev test-gui` / `omg-dev test-headless` mode (no external TCP proxy wrapper):
-      // Verify BUG-UX-2 (ConfirmClose Cancel focus loss) + real initial auth failure (`baduser@omg-ssh-target`).
+      // Verify BUG-UX-2 (ConfirmClose Cancel focus loss) + real initial auth failure (`baduser@omg-ssh-test`).
       await clickTerminal(app, "id:pane-terminal >> nth=2");
       await app.hover("id:pane-terminal >> nth=1");
       await app.wait(250);
@@ -624,21 +622,17 @@ test("remote GUI/UX audit: connected multi-tab/split, disconnect/reconnect, Conf
       const lostFocusAfterCancel = !afterCancelText.includes("baremodalcancelfocus");
       findings.bugUx2_lostFocusAfterConfirmCloseCancel = lostFocusAfterCancel;
       console.log("CHECK_BARE_CANCEL_FOCUS lost:", lostFocusAfterCancel);
-      if (assertFixed && lostFocusAfterCancel) {
-        failedFixedChecks.push("BUG-UX-2: Cancelling ConfirmClose drops terminal keyboard focus (src/state/ui.ts:52)");
-      }
+      expect(lostFocusAfterCancel).toBe(false);
 
-      // Real initial SSH auth failure via baduser@omg-ssh-target (isolated container target only)
+      // Real initial SSH auth failure via baduser@omg-ssh-test (isolated container target only)
       const tabsBefore = app.count("role:tab");
-      await runInLocalTab0(app, `python3 ${scratchDir}/ctl.py new-ssh baduser@omg-ssh-target`);
+      await runInLocalTab0(app, `python3 ${scratchDir}/ctl.py new-ssh baduser@omg-ssh-test`);
       await app.wait(2500);
       const tabsAfter = app.count("role:tab");
       const toasts = app.texts("id:toast");
       findings.bareAuthFailure = { tabsBefore, tabsAfter, toasts };
       console.log("CHECK_BARE_AUTH_FAILURE:", JSON.stringify(findings.bareAuthFailure));
-      if (assertFixed && tabsAfter === tabsBefore) {
-        failedFixedChecks.push("BUG-UX-4: Initial SSH auth failure destroys tab before stderr is readable");
-      }
+      expect(tabsAfter).toBe(tabsBefore + 1);
 
       // Clean exit of remote shells & local scratch
       await app.press("id:tab-1");

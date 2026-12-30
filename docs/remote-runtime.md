@@ -1,6 +1,6 @@
 # OMG 远程开发运行时
 
-OMG 1.0.0-alpha.2 使用宿主协议 **10**，沿用协议 9 的远程运行时。Nex 管理本地 PTY、会话、标签和分屏。每个受管 SSH 窗格有独立的 omgd 查看器、relay 和远端 PTY UUID。用户切换标签或退出前端时，独立运行的 `nexd` 仍然保有这些窗格。
+OMG 1.0.0-alpha.2 使用宿主协议 **11**，新增[受管 SSH 端口转发](port-forwarding.md)，保留协议 10 的窗格模型和协议 9 的远程运行时。Nex 管理本地 PTY、会话、标签和分屏。每个受管 SSH 窗格有独立的 omgd 查看器、relay 和远端 PTY UUID。用户切换标签或退出前端时，独立运行的 `nexd` 仍然保有这些窗格。
 
 ## 连接与分屏
 
@@ -9,6 +9,13 @@ OMG 1.0.0-alpha.2 使用宿主协议 **10**，沿用协议 9 的远程运行时�
 3. 在远端窗格的右键菜单或命令面板选择 **Split with Local Shell**，可以在同一标签中另开本地 Shell。普通新标签也保持本地。远端路径不会传入本机的进程启动目录。
 4. **Go to Directory...** 和 **Insert Path...** 在已连接的 SSH 窗格中通过 omgd 查询远端。目录补全只依赖远端的 POSIX Shell，选择后写入引用过的路径，不自动按回车。
 5. 断线后等自动重连。重连期间不接收普通终端输入，也不执行命令或继承分屏。出现 `Attention` 时先核对主机公钥和登录配置，再选择 **Retry SSH Connection**。命令只重试当前 relay 的连接，不会重试先前提交的操作。
+
+### 主动关闭、断线和退出
+
+- 主动关闭受管窗格、标签或会话时，服务端立即停止接收对应窗格的输入并更新布局。负责每个查看器的线程用其私有 relay 发送一次指定远端 PTY UUID 的关闭请求。其他窗格可以继续工作。命令行手动运行的普通 SSH 不受此机制管理。
+- 远端返回 `pending` 说明已记录关闭意图，进程仍可在宽限期内退出。默认宽限期为 5 秒。`closed` 表示已结束。曾经连通的查看器最多等待 45 秒让原 relay 收到回执，首次连接和服务停止时等待时间缩短。长时间离线或 relay 不可用时，远端进程仍可能保留至其过期时间。不要根据本地标签消失判断远端进程已结束。
+- 网络断开、退出前端和停止 `nexd` 都不会单独触发远端关闭。重连期间可以在窗格右键菜单选择 **Retry SSH Connection**。如果首次连接失败并退出，保留原窗格和错误输出，便于核对登录配置和主机密钥。
+- 关闭确认显示受管主机。确认期间若服务器连接、窗格代次或即将关闭的窗格集合发生变化，旧确认失效。取消后回到原来的输入区域。
 
 **远端前提**　目标账户需要已安装同一 `revision` 的 omgd。连接不会自动部署或升级远端，也不会改 SSH 配置。默认使用系统 `/usr/bin/ssh`。在普通 Shell 里手动运行的 `ssh` 等进程没有受管 relay，识别到后其上下文会变成 `Unknown`。需要远程工具联动时请通过命令面板建立受管连接。
 
@@ -31,23 +38,35 @@ python3 scripts/build-omgd.py --source-tar /tmp/omgd-source.tar --output target/
 
 构建目录内有独立的 `session-runtime/`、压缩包和 SHA-256 校验文件。版本号 `22abe423807aa35a05a7` 与快照版本 `7abe5365444c63ee8df6` 分别由原始构建脚本计算，并与固定值比对。更换来源时必须核对 ABI 和快照兼容性。Nex 渲染器使用的 VT 库与 omgd 的库分进程加载。
 
-开发时可以直接指定运行时。每次测试使用独立的数据目录，避免连入已运行的服务。
+交互试用时只隔离 OMG 服务和插件目录，保留用户的 Shell 配置。Fish 通过 `$XDG_CONFIG_HOME/fish/config.fish` 加载 Starship 等初始化命令。把 `XDG_CONFIG_HOME` 指到空目录会让所有新窗格跳过日常配置。自动化测试仍按 [Cloud 指南](CLOUD_DEVELOPMENT.md) 隔离整个配置目录。
 
 ```sh
 test_root="$(mktemp -d /tmp/omg-nex.XXXXXX)"
-export NEX_HOME="$test_root/nex" XDG_CONFIG_HOME="$test_root/config"
-export NEX_SERVER_BIN="$PWD/crates/nexd/target/debug/nexd"
-export OMG_RUNTIME_DIR="$PWD/target/omgd/session-runtime"
-nsh run
+NEX_HOME="$test_root/nex" OMG_CONFIG_DIR="$test_root/config" \
+  NEX_SERVER_BIN="$PWD/crates/nexd/target/debug/nexd" \
+  OMG_RUNTIME_DIR="$PWD/target/omgd/session-runtime" nsh run
 ```
 
 需要固定 OpenSSH 配置时可给启动服务的环境设置绝对路径 `OMG_SSH_CONFIG`。这两个 OMG 环境变量由服务端读取。已经运行的服务不会接收后来设置的变量。也可用 `bash scripts/stage-omgd.sh` 将本机资源复制到 Cargo 输出旁，遇到不同版本时保留原目录。
 
 ```sh
 scripts/package-omg-macos.sh
+scripts/run-omg-macos.sh target/omg-macos/OMG.app
 ```
 
+试用脚本默认复用 `~/Library/Application Support/omg-nex-dev/preview` 的服务和插件，界面偏好仍按开发版 Bundle ID 共享。可用 `OMG_PREVIEW_HOME="$(mktemp -d /tmp/omg-preview.XXXXXX)" scripts/run-omg-macos.sh` 启动全新的服务，保留已有会话。普通打开应用沿用开发版默认目录。
+
 开发包默认输出到 `target/omg-macos/`。应用内的 `Contents/MacOS/nexd` 会找到 `Contents/Resources/session-runtime/`。脚本检查签名和清单后生成压缩包，不安装、不替换已有应用、不发布。重复构建传入新的输出目录。开发包使用 ad hoc 签名，正式发行签名和公证另行处理。
+
+## 管理 SSH 主机
+
+在 **Settings → Remote Hosts → OMG SSH** 中搜索明确的 OpenSSH 别名，或输入单个别名、主机名、`user@host`。用图钉收藏，点 **Connect** 在当前 Session 新建受管标签。已有 HTTP(S) 地址单独管理。命令面板 **Connect via OMG SSH...** 也可以选收藏、最近使用和配置文件里的别名。输入完整目标后第一行按原样连接，Escape 取消。只有受管窗格就绪并获得焦点后才记录最近使用，最多十个，可用 **Clear recent** 清空。
+
+发现过程只读取应用启动环境中 `OMG_SSH_CONFIG` 指定的绝对路径或默认的 `~/.ssh/config`。读取上限为 1 MiB 和 1,024 个别名。只列主文件里符合连接入口规则的明确 Host 项，忽略通配符、否定项、Include 与 Match 条件，不调用 `ssh -G`。应用只在自己的设置里记录收藏和最近使用。点击连接后由原有 OpenSSH 路径处理用户信任的配置和跳板。外部服务和应用的启动环境可能不同。
+
+**App omgd** 显示应用包内的 revision。受管 SSH 窗格就绪时，**Check version** 通过该窗格已有的 relay 检查远端默认版本目录中是否存在对应 revision 的可执行文件。该检查不能证明正在运行的二进制内容相同。断线或切换目标会隐藏旧结果。未连接时不探测远端，应用不安装或更新 omgd。
+
+Cloud 验收用 `omg-dev exec bash scripts/cloud/test-ssh-hosts.sh`。它使用临时配置和隔离 SSH 目标，覆盖正确连接、版本诊断、缺少配置和运行时拒绝。
 
 ## 接入 Git、Files 和 Quick Input
 
@@ -102,6 +121,16 @@ omg-dev ssh-omgd-e2e
 omg-dev test-rust nexd --test quick_input_ssh -- --ignored
 ```
 
+以下测试核对关闭范围、断线期间的请求和远端回收。压测在测试清理前按本次 UUID 统计，连续 66 次主动关闭覆盖 64 个活跃会话名额的边界。
+
+```sh
+omg-dev test-rust nexd --test remote_reliability_lifecycle -- lifecycle_close_pane lifecycle_tab_and_session
+omg-dev test-rust nexd --test remote_reliability_faults -- fault_pane_switch_and_close_during_reconnect
+omg-dev test-headless tests/closing.test.tsx tests/remote-reliability-lifecycle.test.tsx
+omg-dev exec cargo build --manifest-path crates/nexd/Cargo.toml
+omg-dev exec env -u LD_LIBRARY_PATH python3 -B scripts/remote-reliability/bench_churn.py --close-pane-cycles 66 --clean-exit-cycles 4 --midflight-cycles 2
+```
+
 Cloud 的测试运行时为 `f5befa0053a96cb10078`。macOS 构建使用另一锁定版本，还需验证其私有密码标记、原生终端的回显探测、前台进程识别、中文输入法选词与实际 SSH 重连。以下为本机独立打包和回环验证命令。
 
 ```sh
@@ -122,4 +151,4 @@ python3 scripts/test-omg-ssh.py "$bundle" --linux-image omg-ssh-repro:v1
 
 可选的 `--x86-sysroot DIR` 配合 `--linux-image` 在 Rosetta 下运行 x86_64 omgd，DIR 需要包含从 Debian amd64 的 libc6、libgcc-s1 解出的 `lib/x86_64-linux-gnu`。这项测试不能代替原生 x86_64 硬件验证。
 
-验证范围截至 2026 年 12 月 29 日为独立服务存活期间的网络恢复。尚未实现跨 `nexd` 重启恢复窗格、自动安装远端运行时、将嵌套 SSH 会话转换为独立受管目标。未对个人云主机、密码登录、跳板机、生产签名和升级回退做验收。
+[本地服务重启恢复](ssh-recovery.md)会按原主机和远端 PTY UUID 重新挂接已确认的受管 SSH 窗格。尚未实现自动安装远端运行时或将嵌套 SSH 会话转换为独立受管目标。未对个人云主机、密码登录、跳板机、生产签名和升级回退做验收。

@@ -220,7 +220,8 @@ fn the_omg_skill_and_hook_can_coexist_with_rex() {
     let identity: Value = serde_json::from_slice(&fs::read(home.join("identity")).unwrap()).unwrap();
     assert_eq!(identity["session_id"], sid);
     assert_eq!(identity["block_id"], created["block_ids"][0]);
-    assert!(!fs::read_to_string(home.join("context")).unwrap().trim().is_empty());
+    let context = fs::read_to_string(home.join("context")).unwrap();
+    assert!(context.contains("OMG (Oh My Ghostty)") && context.contains("$OMG_CLI"));
     assert!(fs::read_to_string(home.join("legacy")).unwrap().is_empty());
     ok(desk.run(&["skill", "remove"]));
     ok(desk.run(&["skill", "remove"]));

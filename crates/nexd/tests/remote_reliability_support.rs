@@ -602,8 +602,16 @@ pub fn direct_remote_ssh(command: &str) -> Result<String, String> {
 
 pub fn try_remote_list_sessions() -> Result<Vec<Value>, String> {
     let rev = runtime_revision();
+    let socket = if let Ok(root) = env::var("OMG_TEST_REMOTE_DIR") {
+        let suffix = root.strip_prefix("/tmp/omg-lifecycle-")
+            .filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+            .ok_or("invalid isolated test directory")?;
+        format!("/tmp/omg-lifecycle-{suffix}/host.sock")
+    } else {
+        "$(ls \"$HOME\"/.omg/run/*/host.sock 2>/dev/null | head -n 1)".to_owned()
+    };
     let script = format!(
-        "SOCK=$(ls \"$HOME\"/.omg/run/*/host.sock 2>/dev/null | head -n 1); \
+        "SOCK={socket}; \
          if [ -z \"$SOCK\" ]; then echo '[]'; exit 0; fi; \
          \"$HOME/.local/share/oh-my-ghostty/session-runtime/versions/{rev}/omgd\" list-local \"$SOCK\""
     );
@@ -619,6 +627,23 @@ pub fn remote_session_record(uuid: &str) -> Option<Value> {
     remote_list_sessions()
         .into_iter()
         .find(|entry| entry["id"].as_str() == Some(uuid))
+}
+
+/// An accepted close can remain pending during the remote host's five
+/// second termination grace period. A missing record is not proof of exit.
+pub fn assert_remote_closed(uuid: &str) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let rec = remote_session_record(uuid).expect("remote session record");
+        if rec["ended"] == "explicit_close" && rec["pid"].is_null() {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "remote {uuid} still present: ended={} pid={}", rec["ended"], rec["pid"]
+        );
+        thread::sleep(Duration::from_millis(200));
+    }
 }
 
 pub fn remote_pid_alive(pid: u32) -> bool {

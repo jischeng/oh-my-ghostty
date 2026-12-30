@@ -3,6 +3,7 @@
 // in JSX follows it; `setSetting` writes and persists.
 
 import { platform, signal, Storage } from "nsh";
+import { validIconId, type AppIconId } from "./appIconPolicy";
 import type { RemoteHost } from "./remoteHosts";
 
 export type ColorScheme = "auto" | "light" | "dark";
@@ -28,6 +29,8 @@ export type StatusKind = "working" | "blocked" | "error" | "done";
 export type Sound = "attention" | "warning" | "error" | "success" | "ready" | "loading" | "tap";
 export type CloseConfirm = "always" | "ifRunning" | "never";
 export type FontStyle = "regular" | "italic" | "bold" | "boldItalic";
+export const inspectorModifiers = ["alt", "ctrl", "alt+shift", "ctrl+shift", "cmd+alt", "off"] as const;
+export type InspectorModifier = typeof inspectorModifiers[number];
 export type SuperKey = "super" | "alt" | "ctrl" | "shift" | "ctrl+shift";
 export type RenderBoldItalic = "both" | "boldOnly" | "italicOnly" | "neither";
 
@@ -143,6 +146,9 @@ export interface Settings {
   terminalAnchoring: "top" | "bottom";
   /** Servers configured under Settings ▸ Remote Hosts. */
   remoteHosts: RemoteHost[];
+  /** Managed OpenSSH destinations, independent of HTTP server records. */
+  sshFavorites: string[];
+  sshRecent: string[];
   // Shortcuts: overrides by command id (null unbinds).
   shortcuts: Record<string, string | null>;
   // Onboarding
@@ -158,13 +164,23 @@ export interface Settings {
   toolbarLayout: ToolbarLayout;
   /** The sidebar's width, in points (its edge drags it). */
   sidebarWidth: number;
+  tabGroupsEnabled: boolean;
   gitInspectorEnabled: boolean;
+  filesInspectorEnabled: boolean;
   quickInputEnabled: boolean;
   quickInputAutoSend: boolean;
   quickInputEnterSends: boolean;
   agentQuotaEnabled: boolean;
   antigravityManualQuota: boolean;
   aiRenameEnabled: boolean;
+  /** User order includes disabled panels so enabling one restores its place. */
+  inspectorOrder: string[];
+  inspectorModifier: InspectorModifier;
+  agentSessionsEnabled: boolean;
+  agentDefault: string;
+  agentCustomCommand: string;
+  agentExpandTools: boolean;
+  agentReviewMode: boolean;
   inspectorTab: string;
   inspectorVisible: boolean;
   inspectorWidth: number;
@@ -177,7 +193,8 @@ export interface Settings {
   superKey: SuperKey;
   /** The app's icon (Settings ▸ General ▸ App Icon): one of
    * src/state/appIcon.ts's. */
-  appIcon: string;
+  appIcon: AppIconId;
+  activityAppIcon: boolean;
   // Updates (Settings ▸ General)
   /** Download a new version in the background as soon as it is found. */
   autoDownloadUpdates: boolean;
@@ -278,19 +295,30 @@ export const defaultSettings: Settings = {
   showFps: false,
   terminalAnchoring: "top",
   remoteHosts: [],
+  sshFavorites: [],
+  sshRecent: [],
   shortcuts: {},
   onboarded: false,
   askFullDiskAccess: true,
   sidebarVisible: true,
   toolbarLayout: "left",
   sidebarWidth: 260,
+  tabGroupsEnabled: true,
   gitInspectorEnabled: true,
+  filesInspectorEnabled: true,
   quickInputEnabled: true,
   quickInputAutoSend: false,
   quickInputEnterSends: false,
   agentQuotaEnabled: true,
   antigravityManualQuota: true,
   aiRenameEnabled: false,
+  inspectorOrder: [],
+  inspectorModifier: "alt",
+  agentSessionsEnabled: true,
+  agentDefault: "codex",
+  agentCustomCommand: "",
+  agentExpandTools: false,
+  agentReviewMode: true,
   inspectorTab: "git",
   inspectorVisible: false,
   inspectorWidth: 348,
@@ -300,6 +328,7 @@ export const defaultSettings: Settings = {
   keymap: platform.os === "linux" ? "omarchy" : "default",
   superKey: "super",
   appIcon: "omg",
+  activityAppIcon: true,
   autoDownloadUpdates: true,
   autoInstallUpdates: true,
   lastUpdateCheck: null,
@@ -368,15 +397,16 @@ export async function loadSettings(): Promise<void> {
           delete stored.sidebarVisible;
         }
       }
-      // Before revision 7 the icon was Green Gray by default; every setting is
-      // saved, so a saved "green-gray" is that default.
-      if ((stored.revision ?? 1) < 7 && stored.appIcon === "green-gray") delete stored.appIcon;
-      // Before revision 8 it was Green Black by default, the same way.
-      if ((stored.revision ?? 1) < 8 && stored.appIcon === "green-black") delete stored.appIcon;
+      // Retired Nex colours and unrecognised IDs use the original OMG mark.
+      stored.appIcon = validIconId(stored.appIcon);
       // Before revision 9 nothing used the agent integration setting and it
       // was on by default, saved with every other setting: a saved value is
       // no one's choice, and turning it on in Nex now is.
       if ((stored.revision ?? 1) < 9) delete stored.agentIntegration;
+      if (!inspectorModifiers.includes(stored.inspectorModifier) ||
+          (platform.os !== "macos" && stored.inspectorModifier === "cmd+alt")) {
+        delete stored.inspectorModifier;
+      }
       stored.revision = 9;
       settings.set(merge(defaultSettings, stored));
     }

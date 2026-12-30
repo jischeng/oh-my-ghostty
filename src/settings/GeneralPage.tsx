@@ -1,10 +1,10 @@
-// Settings ▸ General: where Nex's own updates stand (Rex's update card: the
+// Settings ▸ General: where OMG's updates stand (Rex's update card: the
 // app's mark with a status badge, a title, "Last checked … ago", and the
 // one action that fits: Check Now, Install, Restart to Update), and how
 // updates arrive.
 
 import { cleanup, Image, openUrl, signal, Text, View } from "nsh";
-import { APP_ICONS, appIconDef } from "../state/appIcon";
+import { APP_ICONS, appIconDef, supportsActivityIcon } from "../state/appIcon";
 import { setSetting, settings } from "../state/settings";
 import {
   appVersion,
@@ -15,7 +15,7 @@ import {
   updateState,
   type UpdateState,
 } from "../state/updates";
-import { AppMark, Button, Card, Icon, ProgressBar, Row, Section, Switch, type AppMarkBadge } from "../ui";
+import { AppMark, Button, Card, Icon, ProgressBar, Row, Section, Switch, Tile, type AppMarkBadge } from "../ui";
 
 function badgeOf(st: UpdateState): AppMarkBadge {
   switch (st.kind) {
@@ -150,9 +150,14 @@ export function GeneralPage() {
           ) : null}
         </Card>
       </Section>
-      <Section title="App Icon" footnote="The icon in the taskbar, the Dock and here.">
+      <Section title="App Icon" footnote={supportsActivityIcon ? "Unseen activity temporarily replaces your icon. Waiting takes priority over errors, then success." : undefined}>
         <Card>
           <AppIconPicker />
+          {supportsActivityIcon ? (
+            <Row label="Show agent activity on the app icon"
+              control={<Switch testID="activity-app-icon" label="Show agent activity on the app icon"
+                checked={s().activityAppIcon} onChange={on => setSetting("activityAppIcon", on)} />} />
+          ) : null}
         </Card>
       </Section>
       <Section title="About" footnote="Oh My Ghostty is based on Nex by Jason Lee, NSH and libghostty-vt.">
@@ -170,21 +175,12 @@ export function GeneralPage() {
 function AppIconPicker() {
   return (
     <View class="flex-row flex-wrap gap-2 py-3 justify-center" role="radiogroup" testID="app-icon-picker">
-      {APP_ICONS.map((def) => {
-        const chosen = () => appIconDef().id === def.id;
-        return (
-          <View
-            testID={`app-icon-${def.id}`}
-            role="radio"
-            accessibilityLabel={def.label}
-            accessibilityState={{ checked: chosen() }}
-            class={`p-[3px] rounded-[16px] border-2 ${chosen() ? "border-ring" : "border-transparent hover:bg-panel-hover"}`}
-            onPress={() => setSetting("appIcon", def.id)}
-          >
-            <Image src={def.image} accessibilityLabel={def.label} style={{ width: 64, height: 64 }} />
-          </View>
-        );
-      })}
+      {APP_ICONS.map(def => (
+        <Tile testID={`app-icon-${def.id}`} label={def.label} width={64} height={64}
+          selected={appIconDef().id === def.id} onPress={() => setSetting("appIcon", def.id)}>
+          <Image src={def.image} accessibilityLabel="OMG" style={{ width: 64, height: 64 }} />
+        </Tile>
+      ))}
     </View>
   );
 }

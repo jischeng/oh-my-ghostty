@@ -41,7 +41,7 @@ type Fail = (String, i32);
 fn usage<T>(what: &str) -> Result<T, Fail> {
     Err((
         format!(
-            "{what}\nRun `rex --help` for the commands Nex's rex runs."
+            "{what}\nRun `rex --help` for the commands OMG supports."
         ),
         2,
     ))
@@ -411,7 +411,7 @@ pub fn parse(
         }),
         [] => usage("no command"),
         _ => Err((
-            format!("Nex's rex does not support `{}` yet", words.join(" ")),
+            format!("OMG's rex command does not support `{}` yet", words.join(" ")),
             2,
         )),
     }
@@ -551,14 +551,14 @@ fn send(request: &Json) -> Result<Json, Fail> {
         .and_then(|t| serde_json::from_str(&t).ok())
         .ok_or_else(|| {
             (
-                "Nex is not running (its rex command works while the app is open)".to_owned(),
+                "Open OMG to use this rex command.".to_owned(),
                 1,
             )
         })?;
     let address = info["address"].as_str().unwrap_or_default();
     let mut stream = std::net::TcpStream::connect(address).map_err(|_| {
         (
-            "Nex is not running (its rex command works while the app is open)".to_owned(),
+            "Open OMG to use this rex command.".to_owned(),
             1,
         )
     })?;
@@ -580,7 +580,7 @@ fn send(request: &Json) -> Result<Json, Fail> {
         }
         return Ok(msg.get("value").cloned().unwrap_or(Json::Null));
     }
-    Err(("Nex closed the connection".into(), 1))
+    Err(("OMG closed the connection".into(), 1))
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@
 
 import { Image, View } from "nsh";
 import { Icon as NshIcon } from "nsh-icon";
+import { visibleView } from "../extensions/pane";
 import { paneInfo } from "../nex/client";
 import { layoutPanes, type PaneInfo, type TabInfo } from "../nex/types";
 import { activeTheme, appearance } from "../state/appearance";
@@ -20,6 +21,7 @@ import type { IconName } from "./icons";
 import { color, duration, motion } from "./tokens";
 
 export type ProgramKind =
+  | "agent"
   | "antigravity"
   | "claude"
   | "codex"
@@ -158,6 +160,11 @@ const VISUALS: Record<Exclude<ProgramKind, "shell">, TileVisual> = {
     bg: "linear-gradient(180deg, #e2825e 0%, #c86442 100%)",
     fg: "#ffffff",
     svgMono: SVG_CLAUDE_MONO,
+  },
+  agent: {
+    get bg() { return "linear-gradient(180deg, " + color("link") + ", " + color("selection-row") + ")"; },
+    get fg() { return color("selection-row-foreground"); },
+    icon: "sparkles",
   },
   codex: {
     bg: "linear-gradient(180deg, #2d333d 0%, #14171d 100%)",
@@ -436,6 +443,7 @@ export function TabIconStack(props: {
           >
             <ProgramTile
               pane={pane}
+              kind={pane && "id" in pane && typeof pane.id === "number" ? visibleView(pane.id)?.program() : undefined}
               width={g.width}
               height={g.height}
               radius={g.radius}

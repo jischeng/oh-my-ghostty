@@ -1,39 +1,64 @@
-# Rex NSH design system
+# OMG 1.0 · NSH design system
 
-Rex NSH reproduces the Rex app's design (source: `docs/design/rex-spec-part1.md` and `rex-spec-part2.md`, measured from Rex's screenshots at 1 pt = 1 px). Everything visible is built from `src/ui` and the theme tokens; feature code never styles controls itself or uses raw colours.
+OMG uses NSH controls, shared components in `src/ui` and the semantic tokens in `theme.json`. The original Nex chrome took its measurements from Rex. Check the current tokens and the layouts below when adding controls.
 
 ## Layers
 
 | Layer | Where | What |
 |---|---|---|
-| Colour tokens | `theme.json` | Semantic roles in dark (Merino Dark chrome) and light (Merino Light) appearances. Classes name them: `bg-chrome`, `text-fg-muted`, `border-pane-border`, `bg-selection-row`… At run time "Tint with theme" re-derives the chrome roles from the terminal theme (`src/state/themes.ts` `chromeTokens`). |
+| Colour tokens | `theme.json` | Semantic roles in light and dark appearances use classes such as `bg-chrome`, `text-fg-muted`, `border-pane-border`, `bg-selection-row`… At run time "Tint with theme" re-derives the chrome roles from the terminal theme (`src/state/themes.ts` `chromeTokens`). |
 | Other tokens | `src/ui/tokens.ts` | `radius`, `space`, `size`, `type`, `motion`, `shadow`; `duration()` scales motion by Settings ▸ Interface ▸ Animation; `color(token)` reads a colour token. |
-| Components | `src/ui/*`, exported from `src/ui/index.ts` | Each wraps its `nsh/base` counterpart for focus, keyboard and accessibility. |
+| Components | `src/ui/*`, exported from `src/ui/index.ts` | The shared components compose NSH primitives and `nsh/base` controls for focus, keyboard and accessibility. |
 | Features | `src/workspace`, `src/overlays`, `src/settings`, … | Compose `ui` components only. A missing look becomes a `ui` variant first. |
+
+## OMG 1.0 工作区与插件
+
+工作区和插件用同一套 NSH 组件。先让人看清正在操作的对象、输入目标和状态，再提供路径、时间和来源。标题和操作沿同一基线，数量与比例右对齐，窄窗先压缩路径和辅助文字。用留白和层级区分区域，减少嵌套边框。选中行用 `rowFill`，键盘选择可加一条短标记。保留文件状态、远端警示和错误的语义色。
+
+### 接入右侧面板
+
+1. 在 [builtins.tsx](../src/extensions/builtins.tsx) 登记稳定的 `id`、启用设置、`inspector` 和命令。只在面板可见时需要的资源随渲染创建，在 NSH `cleanup` 中释放。顺序和启用状态由宿主解析，不在插件里写死数字键。
+2. [InspectorHost](../src/inspector/Inspector.tsx) 负责停靠、窄窗覆盖、拖动、窗口按钮避让、切换和关闭。使用 [src/ui](../src/ui/index.ts) 导出的 [Inspector 组件](../src/ui/inspector.tsx)，避免在每个扩展里重复创建插件标签、关闭按钮和拖动条。
+3. 内容首行使用 `InspectorContext`，标题放左侧，主机用 `InspectorHostLabel`，刷新用固定 24 点的 `InspectorRefresh`。根据剩余空间将主机、路径或账号放到下一行。分组使用 `InspectorHeading`，通用行用 `InspectorRow`，空态和错误用 `InspectorNote`。文件树等专用行也要保留图标列和状态列。
+4. 宿主的 `InspectorHeader` 和插件内的 `InspectorTabs` 都使用 `nsh/base` 的 `Tabs` 和 `Tab`。第一层用浅底区分当前插件，内部视图设 `level="view"` 用短下划线。支持 Tab 进入、方向键导航，选中项移入可视区。给图标按钮提供可访问名称，完整路径通过 `tooltip()` 传入 NSH 提示组件。
+5. 工作区可用宽度小于 600 点时，面板覆盖在终端一侧。常规宽度在 268 至 720 点间调节，默认 348 点。舒适模式保留 8 点间隔和独立圆角。拖动热区宽 8 点，悬停或拖动时只在中央显示 2 × 32 点的 `InspectorGrip`，双击恢复默认宽度。单组件布局额外测到 220 点。
+6. 通过 [只读编辑区](../src/extensions/editor.tsx) 打开文件或 Diff，绑定捕获时的目标。目标变更或扩展卸载后关闭预览。键盘操作仅在当前层生效。预览打开时暂停底层文件树的快捷键，逐次按 Esc 依次关闭命令面板、查找和预览，文件筛选保持原样。
+
+### 焦点和验收
+
+- 终端、快速输入、筛选框和预览各自管理输入。刷新、固定、队列和导航等辅助操作使用 `PreserveInputFocus` 保持草稿焦点。取消浮层时只恢复原窗格中仍存在的输入，执行命令后由命令决定焦点。
+- 双击标签或用快捷键直接打开重命名时，Esc 直接退出。从命令面板进入子页时，Esc 先恢复搜索词和所选命令，第二次再退出。验证见[命令返回测试](../tests/palette-return.test.tsx)。
+- 弹出列表通过 `PanelResults` 限制高度，`PanelItem` 负责选中标记和键盘滚入。查询和固定操作留在列表外。虚拟化的命令面板自行管理滚动位置。关闭确认使用原生 `Dialog`，Esc 和 Return 均取消，包括 Tab 移动到危险操作之后。
+- 在明暗外观、520 × 320 最小窗口、分屏和多会话下检查输入、长标题、同名文件及路径、刷新和返回。用按键验证焦点，避免直接对目标输入框调用 `app.type` 掩盖焦点丢失。测试入口包括 [三插件布局](../tests/inspector.test.tsx)、[预览](../tests/inspector-preview.test.tsx)、[终端查找](../tests/terminal-find.test.tsx)、[浮层](../tests/overlay-panels.test.tsx) 和 [关闭确认](../tests/dialog-focus.test.tsx)。
 
 ## Colour roles (selection)
 
-| Role | Dark | Use |
+| Role | Default dark theme | Use |
 |---|---|---|
-| `chrome` | `#0b0f13` | Window ground, toolbar, gutter |
-| `pane` / `pane-border` | `#0f1217` / `#22252a` | Pane cards |
-| `tab` / `tab-border` / `tab-icon` | `#2a2c30` / `#3b3d41` / `#3a3d41` | Active tab pill, shell tile |
-| `toolbar-icon` / `toolbar-pressed` | `#a3a9af` / `#1c2125` | Toolbar glyphs, pressed state |
-| `panel` / `panel-border` / `panel-border-outer` | `#1c1d20` / `#333436` / `#020203` | Popover chrome (palette, switcher, activity, find) |
-| `panel-field` | `#333436` | Popover search field |
-| `selection-row` / `shortcut` / `shortcut-selected` | `#0055bf` / `#727274` / `#b2ccec` | Selected list rows and their shortcuts |
-| `card` / `separator` | `#12161a` / `#26292d` | Settings cards and row hairlines |
-| `toggle-on` / `toggle-off` | `#0676fd` / `#292d30` | Switch tracks |
-| `ring` / `link` | `#0073ff` / `#0a84ff` | Selection rings, focus, link buttons |
-| `destructive` / `destructive-bg` | `#ff5658` / `#3a2023` | Stop Server…, Close… |
-| `status-working/blocked/error/done` | `#0a86fe` / `#ffae0f` / `#ff7352` / `#92cb5c` | Activity |
+| `chrome` | `#0c0e11` | Window ground, toolbar, gutter |
+| `pane` / `pane-border` | `#0d1117` / `#2e3135` | Pane cards |
+| `tab` / `tab-border` / `tab-icon` | `#1e2023` / `#424549` / `#1c1f22` | Tab and shell tile surfaces |
+| `toolbar-icon` / `toolbar-pressed` | `#82878c` / `#1c1f22` | Toolbar glyphs, pressed state |
+| `panel` / `panel-border` / `panel-border-outer` | `#1e2023` / `#2e3135` / `#020203` | Popover chrome (palette, switcher, activity, find) |
+| `panel-field` | `#2d2f32` | Popover search field |
+| `selection-row` / `shortcut` / `shortcut-selected` | `#2f81f7` / `#666a6f` / `#b2ccec` | Accent selections and their shortcut labels. Workspace rows use `rowFill` instead. |
+| `card` / `separator` | `#1e2023` / `#2e3135` | Settings cards and row hairlines |
+| `toggle-on` / `toggle-off` | `#2f81f7` / `#2e3135` | Switch tracks |
+| `ring` / `link` | `#2f81f7` / `#3485fa` | Selection rings, focus, link buttons |
+| `destructive` / `destructive-bg` | `#ff7b72` / `#2e2125` | Stop Server…, Close… |
+| `status-working/blocked/error/done` | `#58a6ff` / `#d29922` / `#ff7b72` / `#3fb950` | Activity |
 | `find-match` | `#f4d722` | Current find match |
 
 ## Metrics
 
-Toolbar 46 · tab pill 30 × 240 (capsule) · pane inset 8, radius 10, header 32 · popover radius 12, padding 6, field 30, rows 28 · palette 331 wide, 75 from the top · switcher anchored under the session pill · activity 301 wide, rows 44 · Settings: sidebar 214, rows 32; content 560; card radius 10, rows 39 (46 with a description) · toggles 36 × 20 · segmented 28 · buttons 22–30 capsules · shortcut chips 160 × 24.
+| Surface | Measurements in points |
+|---|---|
+| Workspace | Toolbar 46 high, tabs 30 high with radius 8 and width up to 240 (320 with Fill), comfortable pane inset 8, pane radius 8 and header 32 |
+| Popovers | Radius 12, padding 6, search field 30, result rows 28. The palette is 331 wide and starts 75 from the top. The session switcher is 212 wide. Activity is 301 wide with 44 high rows. |
+| Settings | Sidebar 214, rows 32, content 560, card radius 10, form rows 39 or 46 with a description |
+| Controls | Switch 36 × 20, segmented control 28 high, buttons 22–30 high, shortcut chips 160 × 24 |
 
-Type: system UI font (Segoe UI Variable on Windows, SF Pro on macOS) at 13 body / 11 captions / 15 bold page titles; terminal text in the terminal font (Meslo LG S, shipped with the app, on macOS; Cascadia Mono on Windows until NSH's canvas draws bundled fonts there) at 14 (13 on macOS) with a 1.25 line.
+Use the system UI font at 13 for body text, 11 for captions and 15 bold for page titles. The terminal uses its own font, size and line height settings.
 
 ## Components
 
@@ -52,20 +77,29 @@ Type: system UI font (Segoe UI Variable on Windows, SF Pro on macOS) at 13 body 
 | `Section` / `Card` / `Row` / `DisclosureRow` / `Footnote` / `Value` / `AppIcon` | — | inset-grouped forms |
 | `PanelFrame` / `PanelSearch` / `PanelRow` / `PanelHeader` / `PanelSeparator` / `Highlighted` / `EmptyRow` | — | popover chrome and lists with fuzzy-match highlighting |
 | `Keycap` / `ShortcutChip` / `StatusDot` / `ProgressBar` / `ShellTile` / `Badge` | — | marks |
-| `Dialog` | View over a scrim | confirmations; the safe action is the default |
+| `Dialog` | `nsh/base` Dialog | confirmations with a focus scope and Cancel as the default |
+| `InspectorHeader` / `InspectorTabs` | `nsh/base` Tabs and Tab | Plugin navigation and views within a plugin |
+| `PanelResults` / `PanelItem` | Scroll and View | Bounded popover lists with keyboard selection |
+| `SearchField` / `ToolbarToggle` | `nsh/base` Input and Button | Sidebar and toolbar search, fixed action slots and selection |
 
 Native context menus (tab, pane, terminal) use `Menu.popup` from `nsh/desktop`, as Rex uses the system's menus.
 
+## Inspector
+
+The top-level panel tabs share the 28 pt segmented track. The 24 pt selection follows the active panel. Narrow layouts remove the icons before shortening a label. View selectors inside a plugin keep their underline. Dragging reorders enabled panels without activating them. Keep disabled IDs in their stored slots and resolve shortcuts from the visible order.
+
+Files reserves a single 28 pt row for the directory actions or an expanded filter. Never let the search count change the field width or push the tree down. Keep the host visible in a remote filter. The magnifier and Escape must both work with reduced motion.
+
 ## Icons
 
-Nex has four icon families. Each has one job; don't borrow one for another.
+OMG has four icon families. Each has one job; don't borrow one for another.
 
 | Family | Where | Look |
 |---|---|---|
 | Glyphs | `Icon`, `src/ui/icons.ts` | Lucide, one stroke family, tinted with a token. Toolbar, panes, menus, rows. |
 | Settings tiles | `AppIcon` (`src/ui/form.tsx`, `src/ui/settings-art.ts`) | A 20 pt full-colour tile per Settings category. The rules below. |
 | Program tiles | `ProgramTile` / `TabIconStack` (`src/ui/program-icon.tsx`) | The program in a pane (Claude, Codex, git…) as a framed card in tabs. |
-| App icon | `assets/icons/*.svg` → `assets/icon` (`scripts/render-macos-icons.ts`) | The pixel prompt in five colours on black, graphite or white. |
+| App icon | `assets/icon/omg*.png` | OMG's original default, success, error and waiting marks. Onboarding uses the default and success marks. |
 
 ### Settings tiles
 
@@ -112,7 +146,9 @@ Durations come from `motion` and pass through `duration()` (Snappy ×1, Natural 
 | Surface | Change | Tool | Tokens |
 |---|---|---|---|
 | Toolbar buttons, session pill, rows, chips | hover / press fill | colour transition | `motion.hover`, `easeOut` |
-| Tabs (tab bar and sidebar) | hover: the title brightens and the close button appears, with no fill | instant (Rex) | — |
+| Tab bar | Hover reveals Close in its reserved slot. Selecting a tab brings it into view. | instant | — |
+| Inspector | Hover shows the short neutral grip. The terminal follows the drag directly. | colour and opacity | `motion.hover` |
+| Sidebar | a subtle fill and brighter text on hover, fixed 24 pt slot for Close and activity, tooltip towards the terminal | instant, delayed tooltip | `tab-hover` / `glass-hover` |
 | Activity marks (working) | pulse | keyframe `pulse` | 1400 ms loop |
 | Switch | knob slides | transform transition | spring(700, 38) |
 | Popovers (palette, switcher, activity, notices, dialogs) | appear | opacity + scale transition on mount (`PanelFrame`) | `motion.popover` × animation style |

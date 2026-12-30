@@ -14,19 +14,20 @@ import {
   View,
   windowSize,
   type InputRef,
+  type ViewRef,
 } from "nsh";
-import { Input } from "nsh/base";
+import { AlertDialog, Input } from "nsh/base";
 import {
   Button,
   color,
-  colorTransition,
   EmptyRow,
-  glassOn,
   Highlighted,
   Icon,
   IconButton,
   middleTruncate,
   PanelFrame,
+  rowFill,
+  Pressable,
 } from "../../ui";
 import type {
   HistoryDeliveryStatus,
@@ -124,6 +125,24 @@ function HistorySurface(props: QuickInputHistoryProps) {
   const composing = signal(false);
   const focused = signal(false);
   let searchRef: InputRef | undefined;
+  const cursor = computed(() => props.cursor);
+  const query = computed(() => props.query);
+  let mounted = true;
+  cleanup(() => { mounted = false; });
+  const clearAll = async () => {
+    const { action } = await AlertDialog.show({
+      title: "Clear all Quick Input history?",
+      description: "This removes history from every pane, including entries hidden by the current filter. Drafts and queued messages stay in place.",
+      closeOnEscape: true,
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "clear", label: "Clear All", role: "destructive" },
+      ],
+    });
+    if (!mounted) return;
+    if (action === "clear") props.controller.clearHistory();
+    searchRef?.focus();
+  };
   const mode = (choice: "append" | "replace") => {
     props.controller.setHistoryInsertionMode(choice);
     searchRef?.focus();
@@ -132,7 +151,7 @@ function HistorySurface(props: QuickInputHistoryProps) {
   const selectedEntry = computed(() => {
     const list = props.results;
     if (list.length === 0) return null;
-    const idx = Math.max(0, Math.min(list.length - 1, props.cursor));
+    const idx = Math.max(0, Math.min(list.length - 1, cursor()));
     return list[idx]?.entry ?? null;
   });
 
@@ -203,7 +222,8 @@ function HistorySurface(props: QuickInputHistoryProps) {
               icon="clear"
               size={12}
               label="Clear Search Query"
-              onPress={() => props.controller.setHistoryQuery("")}
+              hintAlign="end"
+              onPress={() => { props.controller.setHistoryQuery(""); searchRef?.focus(); }}
             />
           ) : null}
           <IconButton
@@ -212,6 +232,7 @@ function HistorySurface(props: QuickInputHistoryProps) {
             icon="close"
             size={12}
             label="Close History"
+            hintAlign="end"
             onPress={() => props.controller.closeHistory()}
           />
         </View>
@@ -243,7 +264,15 @@ function HistorySurface(props: QuickInputHistoryProps) {
           >
             <Each of={props.results} key={(m) => m.entry.id}>
               {(m, index) => {
-                const selected = () => index() === props.cursor;
+                const selected = computed(() => index() === cursor());
+                let row: ViewRef | undefined;
+                effect(() => {
+                  if (!selected()) return;
+                  // A new query starts at row zero even if the same keyed
+                  // row matched before. Keep the caret in the search input.
+                  query();
+                  row?.reveal({ vertical: "nearest", animated: false });
+                });
                 const preview = () => formatPreview(m().entry.text);
                 const matches = () => mappedMatches(m(), preview().indexMap);
                 const tag = () => statusTag(m().entry.status);
@@ -252,33 +281,25 @@ function HistorySurface(props: QuickInputHistoryProps) {
                 return (
                   <View
                     testID={`quick-input-history-row-${index()}`}
+                    ref={r => { row = r; }}
                     role="menuitem"
                     accessibilityLabel={preview().display}
                     accessibilityState={{ selected: selected() }}
-                    class={`h-[30px] px-2 rounded-(--radius-row) flex-row items-center gap-1.5 ${
-                      selected()
-                        ? "bg-selection-row"
-                        : glassOn()
-                          ? "hover:bg-glass-hover"
-                          : "hover:bg-panel-hover"
-                    }`}
+                    class="h-[30px] px-2 rounded-(--radius-row) flex-row items-center gap-1.5"
+                    style={{ backgroundColor: rowFill(selected()) }}
                     onPress={() => props.controller.applyHistoryEntry(m().entry.id)}
-                    onMouseEnter={() => props.controller.setHistoryCursor(index())}
+                    onMouseMove={() => { if (!selected()) props.controller.setHistoryCursor(index()); }}
                   >
+                    {selected() ? <View class="absolute left-0.5 w-[2px] h-3.5 bg-ring rounded-full" /> : null}
                     <Highlighted
                       text={preview().display}
                       matches={matches()}
-                      selected={selected()}
-                      class={`flex-1 min-w-0 text-[12px] font-medium ${
-                        selected() ? "text-selection-row-foreground" : "text-foreground"
-                      }`}
+                      class="flex-1 min-w-0 text-[12px] font-medium text-foreground"
                     />
 
                     {tag() ? (
                       <Text
-                        class={`text-[10px] font-medium ${
-                          selected() ? "text-shortcut-selected" : tag()!.class
-                        }`}
+                        class={`text-[11px] font-medium ${tag()!.class}`}
                       >
                         {tag()!.label}
                       </Text>
@@ -286,9 +307,7 @@ function HistorySurface(props: QuickInputHistoryProps) {
 
                     {timeText() ? (
                       <Text
-                        class={`text-[11px] ${
-                          selected() ? "text-shortcut-selected" : "text-fg-muted"
-                        }`}
+                        class="text-[11px] text-fg-secondary"
                         style={{ fontVariant: ["tabular-nums"] }}
                       >
                         {timeText()}
@@ -302,6 +321,7 @@ function HistorySurface(props: QuickInputHistoryProps) {
                         icon="plus"
                         size={11}
                         label="Append History Entry"
+                        hintAlign="end"
                         onPress={() =>
                           props.controller.applyHistoryEntry(m().entry.id, "append")
                         }
@@ -312,6 +332,7 @@ function HistorySurface(props: QuickInputHistoryProps) {
                         icon="returnKey"
                         size={11}
                         label="Replace Draft with History Entry"
+                        hintAlign="end"
                         onPress={() =>
                           props.controller.applyHistoryEntry(m().entry.id, "replace")
                         }
@@ -322,7 +343,8 @@ function HistorySurface(props: QuickInputHistoryProps) {
                         icon="trash"
                         size={11}
                         label="Delete History Entry"
-                        onPress={() => props.controller.deleteHistoryEntry(m().entry.id)}
+                        hintAlign="end"
+                        onPress={() => { props.controller.deleteHistoryEntry(m().entry.id); searchRef?.focus(); }}
                       />
                     </View>
                   </View>
@@ -333,81 +355,34 @@ function HistorySurface(props: QuickInputHistoryProps) {
         </Scroll>
 
         {/* Compact footer controls: Append/Replace, Scope, Share by Directory, Clear */}
-        <View class="h-7 px-2 flex-row items-center gap-1.5 border-t border-panel-separator">
-          {/* Append / Replace mode switch */}
-          <View class="flex-row items-center gap-0.5 rounded-(--radius-field) p-0.5 bg-panel-field-alt">
-            <View
-              testID="quick-input-history-mode-append"
-              focusable={false}
-              role="button"
-              accessibilityLabel="Append mode"
-              accessibilityState={{ selected: props.insertionMode === "append" }}
-              onPress={() => mode("append")}
-              class={`h-5 px-2 rounded-[5px] items-center justify-center ${
-                props.insertionMode === "append"
-                  ? "bg-selection-row"
-                  : glassOn()
-                    ? "hover:bg-glass-hover"
-                    : "hover:bg-panel-hover"
-              }`}
-              style={colorTransition()}
-            >
-              <Text
-                class={`text-[11px] font-medium ${
-                  props.insertionMode === "append"
-                    ? "text-selection-row-foreground"
-                    : "text-fg-secondary"
-                }`}
-              >
-                Append
-              </Text>
-            </View>
-            <View
-              testID="quick-input-history-mode-replace"
-              focusable={false}
-              role="button"
-              accessibilityLabel="Replace mode"
-              accessibilityState={{ selected: props.insertionMode === "replace" }}
-              onPress={() => mode("replace")}
-              class={`h-5 px-2 rounded-[5px] items-center justify-center ${
-                props.insertionMode === "replace"
-                  ? "bg-selection-row"
-                  : glassOn()
-                    ? "hover:bg-glass-hover"
-                    : "hover:bg-panel-hover"
-              }`}
-              style={colorTransition()}
-            >
-              <Text
-                class={`text-[11px] font-medium ${
-                  props.insertionMode === "replace"
-                    ? "text-selection-row-foreground"
-                    : "text-fg-secondary"
-                }`}
-              >
-                Replace
-              </Text>
-            </View>
+        <View class="h-8 px-1 flex-row items-center gap-1 border-t border-panel-separator">
+          <View class="flex-row gap-0.5">
+            {(["append", "replace"] as const).map(choice => {
+              const label = choice === "append" ? "Append" : "Replace";
+              const selected = () => props.insertionMode === choice;
+              return (
+                <Pressable
+                  testID={`quick-input-history-mode-${choice}`}
+                  label={`${label} mode`} selected={selected()} onPress={() => mode(choice)}
+                  class={`h-6 px-1.5 rounded-(--radius-field) items-center justify-center ${selected() ? "bg-toolbar-pressed" : "hover:bg-panel-hover"}`}
+                >
+                  <Text class={`text-[11px] font-medium ${selected() ? "text-foreground" : "text-fg-secondary"}`}>{label}</Text>
+                </Pressable>
+              );
+            })}
           </View>
-
-          {/* Scope selector */}
-          <View
+          <View class="w-px h-3 bg-separator" />
+          <Pressable
             testID="quick-input-history-scope"
-            role="button"
-            accessibilityLabel={`History scope: ${SCOPE_LABELS[props.scope]}`}
-            onPress={() => props.controller.cycleHistoryScope()}
-            class={`h-5 px-2 rounded-(--radius-field) flex-row items-center gap-1 ${
-              glassOn() ? "hover:bg-glass-hover" : "hover:bg-panel-hover"
-            }`}
-            style={colorTransition()}
+            label={`History scope: ${SCOPE_LABELS[props.scope]}`}
+            tooltip="Change history scope"
+            onPress={() => { props.controller.cycleHistoryScope(); searchRef?.focus(); }}
+            class="h-6 px-1 rounded-(--radius-field) flex-row items-center gap-1 hover:bg-panel-hover"
           >
-            <Text
-              class="text-[11px] text-fg-secondary"
-              style={{ fontVariant: ["tabular-nums"] }}
-            >
+            <Text class="text-[11px] text-fg-secondary" style={{ fontVariant: ["tabular-nums"] }}>
               {`${SCOPE_LABELS[props.scope]} (${props.results.length})`}
             </Text>
-          </View>
+          </Pressable>
 
           {props.scope !== "global" ? (
             <IconButton
@@ -416,15 +391,17 @@ function HistorySurface(props: QuickInputHistoryProps) {
               icon="folder"
               size={12}
               active={props.shareByDirectory}
+              hintAlign="end"
               pressed={props.shareByDirectory}
               label={
                 props.shareByDirectory
                   ? "Share by directory enabled"
                   : "Share by directory disabled"
               }
-              onPress={() =>
-                props.controller.setHistoryShareByDirectory(!props.shareByDirectory)
-              }
+              onPress={() => {
+                props.controller.setHistoryShareByDirectory(!props.shareByDirectory);
+                searchRef?.focus();
+              }}
             />
           ) : null}
 
@@ -435,8 +412,9 @@ function HistorySurface(props: QuickInputHistoryProps) {
               testID="quick-input-history-clear"
               variant="link"
               size="sm"
-              label="Clear"
-              onPress={() => props.controller.clearHistory()}
+              label="Clear All…"
+              tooltip="Clear history from every pane" hintAlign="end"
+              onPress={() => void clearAll()}
             />
           ) : null}
         </View>

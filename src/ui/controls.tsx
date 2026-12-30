@@ -4,12 +4,13 @@
 // raised selected segment), Stepper (number field with steppers), Slider
 // (accent fill, white pill knob) and TextField (focus ring).
 
-import { Text, View, type JSX } from "nsh";
+import { cleanup, reduceMotion, signal, Text, View, type InputRef, type JSX } from "nsh";
+import { IconButton } from "./button";
 import { Input, NumberInput, Select, Slider as BaseSlider, Switch as BaseSwitch, Toggle, ToggleGroup } from "nsh/base";
 import { glassOn, translucent } from "./glass";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
-import { color, colorTransition, selectedGlass, shadow } from "./tokens";
+import { color, colorTransition, duration, motion, selectedGlass, shadow } from "./tokens";
 
 export function Switch(props: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; testID?: string }) {
   return (
@@ -90,14 +91,20 @@ export function PopupSelect<T extends string>(props: {
   );
 }
 
+/** The same track frames value selectors and the Inspector's native tab list. */
+export const segmentTrack = () => `flex-row items-center h-7 rounded-full ${
+  glassOn() ? "p-px border border-glass-highlight" : "p-0.5 bg-segment-track"
+}`;
+export const segmentSurface = () => glassOn() ? { backgroundColor: translucent(color("segment-track"), 0.5) } : undefined;
+
 /** A pill-shaped segmented control (Toolbar layout, Pane style, Animation). */
 export function Segmented<T extends string>(props: { value: T; options: Option<T>[]; onChange: (v: T) => void; label: string; testID?: string; fullWidth?: boolean }) {
   return (
     <ToggleGroup
       accessibilityLabel={props.label}
       testID={props.testID}
-      class={`flex-row items-center h-7 rounded-full gap-0.5 ${glassOn() ? "p-px border border-glass-highlight" : "p-0.5 bg-segment-track"} ${props.fullWidth ? "w-full" : ""}`}
-      style={glassOn() ? { backgroundColor: translucent(color("segment-track"), 0.5) } : undefined}
+      class={`${segmentTrack()} gap-0.5 ${props.fullWidth ? "w-full" : ""}`}
+      style={segmentSurface()}
     >
       {props.options.map((o) => {
         const active = () => o.value === props.value;
@@ -203,9 +210,13 @@ export function TextField(props: {
   masked?: boolean;
   /** Selects the whole value when the field takes the focus. */
   selectTextOnFocus?: boolean;
+  inputRef?: (r: InputRef) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
 }) {
   return (
     <Input
+      ref={props.inputRef} onFocus={props.onFocus} onBlur={props.onBlur}
       testID={props.testID}
       accessibilityLabel={props.label}
       value={props.value}
@@ -260,31 +271,77 @@ export function Tile(props: {
   );
 }
 
-/** Rex's filter field (Settings ▸ Shortcuts): a 28 pt capsule in the field
- * fill with a 1 pt edge, a magnifier and a dim placeholder. `sidebar` is
- * Settings' sidebar search: 30 pt, 8 pt corners, the search fill. */
-/** A search field: a 28 pt capsule on the field colour with a hairline,
- * the magnifier, then the text. One look wherever it appears (Settings'
- * sidebar, Shortcuts' filter). */
-export function SearchField(props: { value: string; onChange: (v: string) => void; placeholder: string; label?: string; testID?: string; variant?: "default" | "sidebar" }) {
+/** A toolbar search keeps a fixed clear slot so the insertion point and the
+ * surrounding buttons don't shift as the query changes. */
+export function SearchField(props: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  label?: string;
+  testID?: string;
+  variant?: "default" | "sidebar" | "toolbar";
+  inputRef?: (r: InputRef) => void;
+  autoFocus?: boolean;
+  invalid?: boolean;
+  onSubmit?: () => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  onClear?: () => void;
+  clearTestID?: string;
+  clearLabel?: string;
+  /** An inline search can give its toolbar back when the query is empty. */
+  onDismiss?: () => void;
+  dismissTestID?: string;
+}) {
+  // An inline field replaces its toolbar without moving any neighbours.
+  // Reveal its final bounds from the trailing search button. The input
+  // is live on the first frame, including for the keyboard shortcut.
+  const reveal = props.onDismiss && !reduceMotion() && duration(motion.hover) > 0;
+  const open = signal(!reveal);
+  if (reveal) {
+    const timer = setTimeout(() => open.set(true), 16);
+    cleanup(() => clearTimeout(timer));
+  }
+  const toolbar = () => props.variant === "toolbar";
+  const frame = () => {
+    if (toolbar()) return `pl-2 pr-0.5 gap-1 rounded-(--radius-field) bg-field border ${
+      props.invalid ? "border-destructive" : "border-field-border focus-within:border-ring"
+    }`;
+    return `gap-1.5 px-2.5 rounded-full ${props.variant === "sidebar"
+      ? "bg-search-field border border-transparent" : "bg-field border border-field-border"}`;
+  };
   return (
-    <View
-      class={`h-7 flex-row items-center gap-1.5 px-2.5 rounded-full ${
-        props.variant === "sidebar" ? "bg-search-field border border-transparent" : "bg-field border border-field-border"
-      }`}
-    >
+    <View class={`h-7 flex-row items-center min-w-0 ${frame()}`}
+      style={reveal ? {
+        clipPath: open() ? "inset(0 0 0 0 round 6px)" : "inset(0 0 0 calc(100% - 28px) round 6px)",
+        transitionProperty: "clip-path", transitionTimingFunction: motion.easeOut, transitionDuration: duration(motion.hover),
+      } : undefined}>
       <Icon name="search" size={13} tone="fg-placeholder" />
       <Input
+        ref={props.inputRef}
         testID={props.testID}
         accessibilityLabel={props.label ?? props.placeholder}
-        class="flex-1 text-[13px] text-foreground placeholder:text-fg-placeholder"
+        class="flex-1 min-w-0 text-[13px] text-foreground placeholder:text-fg-placeholder"
         style={{ backgroundColor: "transparent", borderWidth: 0, padding: 0 }}
         placeholder={props.placeholder}
         value={props.value}
+        autoFocus={props.autoFocus}
         autoCorrect={false}
         autoCapitalize="none"
+        submitBehavior={props.onSubmit ? "submit" : undefined}
         onChange={(e) => props.onChange(e.value)}
+        onSubmit={props.onSubmit}
+        onFocus={props.onFocus}
+        onBlur={props.onBlur}
       />
+      {props.onClear ? (
+        <View class="w-6 h-6 shrink-0">
+          {props.value ? <IconButton testID={props.clearTestID} icon="errorCircle" size={12} focusable={false}
+            label={props.clearLabel ?? "Clear search"} hintAlign="end" hintSide="bottom" onPress={props.onClear} />
+            : props.onDismiss ? <IconButton testID={props.dismissTestID} icon="close" size={13} variant="pane" focusable={false}
+              label="Close Search" tooltip="Close Search (Esc)" hintAlign="end" hintSide="bottom" onPress={props.onDismiss} /> : null}
+        </View>
+      ) : null}
     </View>
   );
 }

@@ -1,13 +1,13 @@
 // Standalone NSH test & real Linux GTK4 GUI screenshot harness for OMG 1.0's
 // Code Viewer and Git Diff Viewer (`src/extensions/code-viewer`).
 //
-// Mounts `<CodeViewer />` and `<DiffViewer />` inside an exact `EditorHost`
-// overlay shell (matching `alpha2/src/extensions/editor.tsx`) with deterministic
+// Mounts `<CodeViewer />` and `<DiffViewer />` inside a test `EditorHost`
+// overlay shell (matching `src/extensions/editor.tsx`) with deterministic
 // fixtures for Dark/Light themes, CJK/Emoji/tabs, ultra-long lines, 10k/100k
 // line files, bounded chunking/truncation, binary/remote/stale errors, and
 // Split/Unified/multi-file/special-state diffs.
 
-import { cleanup, computed, effect, keymap, mount, signal, Storage, Text, untracked, View, type ViewRef } from "nsh";
+import { cleanup, effect, keymap, mount, signal, Storage, Text, untracked, View, type ViewRef } from "nsh";
 import { Window } from "nsh/desktop";
 import {
   CodeViewer,
@@ -19,7 +19,7 @@ import {
 } from "../src/extensions/code-viewer";
 import { applyAppearance } from "../src/state/appearance";
 import { loadSettings, setSetting } from "../src/state/settings";
-import { IconButton, Pressable } from "../src/ui";
+import { Pressable } from "../src/ui";
 
 export type HarnessFixtureId =
   | "code-rich"
@@ -487,14 +487,8 @@ const FIXTURE_LABELS: readonly { id: HarnessFixtureId; label: string; title: str
   { id: "special-states", label: "Specials", title: "Special States Showcase (Rename · Binary · Multi · Remote Error)" },
 ];
 
-/**
- * Exact EditorHost-matching shell (mirrors `alpha2/src/extensions/editor.tsx`):
- * `absolute inset-0 bg-pane rounded-(--radius-pane) overflow-hidden`,
- * `h-10` title bar with `editor-close`, and `escape` bound with
- * `{ when: "always", overFocused: true }` BEFORE child viewer mounts.
- */
+/** Bind Escape before the viewer mounts. The viewer supplies its own title and Close action. */
 function EditorHostShell(props: {
-  title: string;
   onClose: () => void;
   children: () => ReturnType<typeof View>;
 }) {
@@ -513,12 +507,6 @@ function EditorHostShell(props: {
         hostRef = r;
       }}
     >
-      <View class="h-10 pl-3 pr-2 flex-row items-center gap-2 border-b border-pane-border">
-        <Text testID="editor-host-title" class="flex-1 text-[13px] font-medium text-foreground line-clamp-1">
-          {props.title}
-        </Text>
-        <IconButton icon="close" testID="editor-close" label="Close Editor" onPress={props.onClose} />
-      </View>
       {props.children()}
     </View>
   );
@@ -585,9 +573,7 @@ function CodeViewerHarnessApp() {
     }, 0);
   };
 
-  const editorTitle = computed(
-    () => FIXTURE_LABELS.find((f) => f.id === fixture())?.title ?? "Code Viewer",
-  );
+  const closeViewer = () => editorOpen.set(false);
 
   const renderActiveViewer = () => {
     const id = fixture();
@@ -595,7 +581,7 @@ function CodeViewerHarnessApp() {
       case "code-rich":
         return (
           <CodeViewer
-            testID="code-viewer"
+            testID="code-viewer" onClose={closeViewer}
             path="src/runtime/sessionBridge.ts"
             content={RICH_CODE_TS}
             language="typescript"
@@ -604,7 +590,7 @@ function CodeViewerHarnessApp() {
       case "code-longline":
         return (
           <CodeViewer
-            testID="code-viewer"
+            testID="code-viewer" onClose={closeViewer}
             path="logs/structured-trace.ts"
             content={LONGLINE_CODE_TS}
             language="typescript"
@@ -614,7 +600,7 @@ function CodeViewerHarnessApp() {
       case "code-10k":
         return (
           <CodeViewer
-            testID="code-viewer"
+            testID="code-viewer" onClose={closeViewer}
             path="benchmarks/events-10k.ts"
             content={get10kText()}
             language="typescript"
@@ -623,7 +609,7 @@ function CodeViewerHarnessApp() {
       case "code-100k":
         return (
           <CodeViewer
-            testID="code-viewer"
+            testID="code-viewer" onClose={closeViewer}
             path="benchmarks/events-100k.ts"
             content={get100kText()}
             language="typescript"
@@ -632,7 +618,7 @@ function CodeViewerHarnessApp() {
       case "code-truncated":
         return (
           <CodeViewer
-            testID="code-viewer"
+            testID="code-viewer" onClose={closeViewer}
             source={getTruncatedSource()}
             path="/srv/project/large.ts"
             maxBytes={32 * 1024}
@@ -642,7 +628,7 @@ function CodeViewerHarnessApp() {
       case "code-binary":
         return (
           <CodeViewer
-            testID="code-viewer"
+            testID="code-viewer" onClose={closeViewer}
             source={mockBinarySource}
             path="/srv/project/icon.png"
           />
@@ -650,7 +636,7 @@ function CodeViewerHarnessApp() {
       case "code-remote-error":
         return (
           <CodeViewer
-            testID="code-viewer"
+            testID="code-viewer" onClose={closeViewer}
             source={mockRemoteErrorSource}
             path="/srv/ml-pipeline/config.yaml"
           />
@@ -658,7 +644,7 @@ function CodeViewerHarnessApp() {
       case "code-stale":
         return (
           <CodeViewer
-            testID="code-viewer"
+            testID="code-viewer" onClose={closeViewer}
             source={mockStaleSource}
             path="/srv/ml-pipeline/stale.ts"
           />
@@ -671,7 +657,7 @@ function CodeViewerHarnessApp() {
           path: "src/nex/execGuard.ts",
           language: "TypeScript",
         };
-        return <DiffViewer testID="diff-viewer" input={input} layout="auto" inline="wordAlt" />;
+        return <DiffViewer testID="diff-viewer" onClose={closeViewer} input={input} layout="auto" inline="wordAlt" />;
       }
       case "diff-multi": {
         const input: DiffInput = {
@@ -679,7 +665,7 @@ function CodeViewerHarnessApp() {
           patch: MULTI_FILE_PATCH,
           path: "Transport Refactor",
         };
-        return <DiffViewer testID="diff-viewer" input={input} layout="auto" inline="wordAlt" />;
+        return <DiffViewer testID="diff-viewer" onClose={closeViewer} input={input} layout="auto" inline="wordAlt" />;
       }
       case "diff-rename": {
         const input: DiffInput = {
@@ -689,7 +675,7 @@ function CodeViewerHarnessApp() {
           oldPath: "src/legacy/session_view.ts",
           status: "renamed",
         };
-        return <DiffViewer testID="diff-viewer" input={input} layout="auto" />;
+        return <DiffViewer testID="diff-viewer" onClose={closeViewer} input={input} layout="auto" />;
       }
       case "diff-binary": {
         const input: DiffInput = {
@@ -698,7 +684,7 @@ function CodeViewerHarnessApp() {
           path: "assets/icons/omg-logo.png",
           binary: true,
         };
-        return <DiffViewer testID="diff-viewer" input={input} layout="auto" />;
+        return <DiffViewer testID="diff-viewer" onClose={closeViewer} input={input} layout="auto" />;
       }
       case "diff-patchlines": {
         const input: DiffInput = {
@@ -707,7 +693,7 @@ function CodeViewerHarnessApp() {
           path: "src/config.ts",
           language: "typescript",
         };
-        return <DiffViewer testID="diff-viewer" input={input} layout="auto" />;
+        return <DiffViewer testID="diff-viewer" onClose={closeViewer} input={input} layout="auto" />;
       }
       case "diff-remote-error": {
         const input: DiffInput = {
@@ -716,7 +702,7 @@ function CodeViewerHarnessApp() {
           repo: mockRepo,
           item: mockRepo.changes[0]!,
         };
-        return <DiffViewer testID="diff-viewer" input={input} layout="auto" />;
+        return <DiffViewer testID="diff-viewer" onClose={closeViewer} input={input} layout="auto" />;
       }
       case "special-states":
         return (
@@ -840,8 +826,7 @@ function CodeViewerHarnessApp() {
           </View>
           {editorOpen() ? (
             <EditorHostShell
-              title={editorTitle()}
-              onClose={() => editorOpen.set(false)}
+              onClose={closeViewer}
               children={() => renderActiveViewer()}
             />
           ) : null}

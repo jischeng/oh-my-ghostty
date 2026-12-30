@@ -3,8 +3,9 @@
 
 import { signal } from "nsh";
 import { homedir } from "os";
-import { paneInfo } from "../nex/client";
-import type { Activity, PaneInfo, SessionInfo, TabInfo } from "../nex/types";
+import { paneView, visibleView } from "../extensions/pane";
+import { paneInfo, status } from "../nex/client";
+import type { Activity, PaneInfo, SessionInfo, Status, TabInfo } from "../nex/types";
 import { sshTarget, tabPanes } from "../nex/types";
 
 /** A built-in can supply display-only names. A manual rename stays on the
@@ -12,7 +13,7 @@ import { sshTarget, tabPanes } from "../nex/types";
 export const titleProvider = signal<((pane: PaneInfo) => string | null) | null>(null);
 
 function displayName(p: PaneInfo): string | null {
-  return p.name || titleProvider()?.(p) || null;
+  return p.name || visibleView(p.id)?.title() || titleProvider()?.(p) || null;
 }
 
 /** Never infer an automatic session name from its spelling. Older servers
@@ -76,11 +77,15 @@ function meaningful(p: PaneInfo): boolean {
   return true;
 }
 
-function sshTitle(p: PaneInfo): TitleParts | null {
+function sshTitle(p: PaneInfo, serverState?: Status["state"]): TitleParts | null {
   const ssh = sshTarget(p);
   if (!ssh) return null;
   const name = displayName(p);
   const label = name ? `${name} · ${ssh.host}` : ssh.host;
+  const connection = serverState ?? status().state;
+  if (connection === "disconnected" || connection === "connecting") {
+    return { main: label, detail: "Server disconnected" };
+  }
   const state = p.context.state;
   // Do not shorten remote paths using the local home folder.
   if (state === "Ready") return { main: label, detail: p.cwd || "SSH" };
@@ -88,9 +93,9 @@ function sshTitle(p: PaneInfo): TitleParts | null {
   return { main: label, detail };
 }
 
-export function paneTitle(p: PaneInfo | undefined): string {
+export function paneTitle(p: PaneInfo | undefined, serverState?: Status["state"]): string {
   if (!p) return "";
-  const ssh = sshTitle(p);
+  const ssh = sshTitle(p, serverState);
   if (ssh) return [ssh.main, ssh.detail].join(" · ");
   const name = displayName(p);
   if (name) return name;
@@ -107,9 +112,9 @@ export interface TitleParts {
   detail: string;
 }
 
-export function paneTitleParts(p: PaneInfo | undefined): TitleParts {
+export function paneTitleParts(p: PaneInfo | undefined, serverState?: Status["state"]): TitleParts {
   if (!p) return { main: "", detail: "" };
-  const ssh = sshTitle(p);
+  const ssh = sshTitle(p, serverState);
   if (ssh) return ssh;
   const name = displayName(p);
   if (name) return { main: name, detail: p.name ? "" : shortPath(p.cwd) };
@@ -164,7 +169,7 @@ export function tabTooltip(tab: TabInfo): string {
 /** The most urgent activity among a tab's panes. */
 export function tabActivity(tab: TabInfo): Activity {
   const order: Activity[] = ["Blocked", "Error", "Working", "Done", "Idle"];
-  const acts = tabPanes(tab).map((id) => paneInfo(id)?.activity ?? "Idle");
+  const acts = tabPanes(tab).flatMap((id) => [paneInfo(id)?.activity ?? "Idle", paneView(id)?.activity() ?? "Idle"]);
   for (const a of order) if (acts.includes(a)) return a;
   return "Idle";
 }

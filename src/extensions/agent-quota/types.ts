@@ -311,7 +311,13 @@ export interface PassiveIdentityResult {
   readonly confidence: IdentityConfidence;
 }
 
+/** An explicit sign-out invalidates reports. A transport failure does not. */
+export type AccountObservation =
+  | { readonly state: "signed-out" | "unknown" }
+  | { readonly state: "verified"; readonly accountId: string };
+
 export interface ProviderProbeResult {
+  readonly invalidateAccount?: boolean;
   readonly availability: QuotaAvailability;
   readonly source?: QuotaSource;
   readonly provenance?: QuotaProvenance;
@@ -347,6 +353,10 @@ export interface QuotaProvider {
   readonly localPassiveReadOnly?: boolean;
   /** True when auto-probes should yield awaiting_manual_trigger under antigravityManualQuota. */
   readonly manualOnlySettingAware?: boolean;
+  /** Cheap account-only check, with no quota or transcript lookup. */
+  checkAccount?(ctx: ProviderProbeContext): Promise<AccountObservation>;
+  /** Reports written by the CLI can change independently of the normal TTL. */
+  readonly inspectReport?: boolean;
   probe(ctx: ProviderProbeContext): Promise<ProviderProbeResult>;
   resolvePassiveIdentity?(ctx: ProviderPassiveContext): Promise<PassiveIdentityResult | null>;
   parseViewportBanner?(text: string): QuotaBannerObservation | null;

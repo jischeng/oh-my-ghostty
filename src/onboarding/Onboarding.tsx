@@ -45,10 +45,10 @@ const SLIDE = 24;
 
 // ---------------------------------------------------------------- layout
 
-function Hero(props: { icon: IconName; tone: HeroTone; size?: number; badge?: boolean; title: string; large?: boolean; subtitle: string }) {
+function Hero(props: { tone: HeroTone; size?: number; complete?: boolean; title: string; large?: boolean; subtitle: string }) {
   return (
     <View class="items-center">
-      <HeroIcon icon={props.icon} tone={props.tone} size={props.size} badge={props.badge} />
+      <HeroIcon tone={props.tone} size={props.size} complete={props.complete} />
       <Text role="header" class={`mt-5 text-center font-bold text-foreground ${props.large ? "text-[32px]" : "text-[26px]"}`}>
         {props.title}
       </Text>
@@ -73,7 +73,6 @@ function Welcome(props: { next: () => void; skip: () => void }) {
   return (
     <View class="items-center">
       <Hero
-        icon="terminal"
         tone="brand"
         size={140}
         large
@@ -101,7 +100,7 @@ function Appearance(props: { back: () => void; next: () => void }) {
 
   return (
     <View class="items-center">
-      <Hero icon="palette" tone="appearance" title="Customize the look and feel of OMG" subtitle="Choose a color scheme, pane style, animation and theme." />
+      <Hero tone="appearance" title="Customize the look and feel of OMG" subtitle="Choose a color scheme, pane style, animation and theme." />
       <StepCard width={479} class="mt-5 gap-[18px]">
         <View class="flex-row gap-3">
           <View class="gap-2">
@@ -206,7 +205,7 @@ function Keyboard(props: { back: () => void; next: () => void }) {
   const omarchy = () => settings().keymap === "omarchy";
   return (
     <View class="items-center">
-      <Hero icon="keyboard" tone="keyboard" title="Drive OMG from the keyboard" subtitle="Choose a keymap. The shortcuts below follow it." />
+      <Hero tone="keyboard" title="Drive OMG from the keyboard" subtitle="Choose a keymap. The shortcuts below follow it." />
       <StepCard width={520} class="mt-5 gap-4">
         <View>
           <Row
@@ -278,7 +277,7 @@ function Keyboard(props: { back: () => void; next: () => void }) {
 function Finish(props: { back: () => void; done: () => void }) {
   return (
     <View class="items-center">
-      <Hero icon="terminal" tone="brand" size={100} badge title="You're all set" subtitle="A few keys worth knowing, from your keymap." />
+      <Hero tone="brand" size={100} complete title="You're all set" subtitle="A few keys worth knowing, from your keymap." />
       <StepCard width={400} class="mt-5 py-0 px-0">
         <KeyRow first inset={14} id="app.commandPalette" label="Command palette" />
         <KeyRow inset={14} id="session.change" label="Switch session" />

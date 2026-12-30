@@ -1,18 +1,12 @@
-// The sidebar (View ▸ Toggle Sidebar), shown by default, as Rex lays it
-// out: the window's full height down its left edge on the window's own
-// ground, its title bar on top (the sidebar toggle, then Activity, the
-// Command Palette and New Tab), then every session: its name as a small
-// muted label and its tabs as rows under it (the program's tile, the tab's
-// title and where it is), the selected tab lit with its Close. At the
-// bottom, Settings and New Session. With the sidebar open the tabs live
-// here: there is no toolbar above the panes, which start at the window's
-// top.
+// The title bar and footer stay put while the sessions and tabs scroll.
+// The same rows serve both left and right sidebars.
 
-import { cleanup, computed, LayoutAnimation, platform, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, LayoutAnimation, platform, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { registerTabTarget, tabDropKey } from "../state/paneDrag";
 import { TitleBar } from "nsh/base";
 import { Menu, titleBar } from "nsh/desktop";
 import * as A from "../nex/actions";
+import { enabled, sidebarHeaders, tabMenuItems } from "../extensions/builtins";
 import { ExtensionButtons } from "../inspector/Inspector";
 import { canMoveToSession, currentSessionId, currentTab, sessions } from "../nex/client";
 import type { SessionInfo, TabInfo } from "../nex/types";
@@ -21,11 +15,11 @@ import { bindingsOf, commandsById, openSettings } from "../state/commands";
 import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, lifted, liftedTab, measureTabsBar, registerTabsBar, sessionShiftStyle, tabGrab, tabShiftStyle, type TabPlace } from "../state/tabDrag";
 import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
-import { mainWindow, openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
-import { color, colorTransition, duration, glassOn, IconButton, motion, selectedGlass, sidebarBevel, translucent, WindowControls, shortcutLabel, size, StatusDot, TabIconStack } from "../ui";
+import { mainWindow, openPalette, overlay, ownWindowControls, toggleActivity, windowMaximized } from "../state/ui";
+import { color, colorTransition, Count, duration, Icon, IconButton, InspectorGrip, motion, rowFill, sidebarBevel, tooltip, translucent, WindowControls, shortcutLabel, size, StatusDot, TabIconStack } from "../ui";
 import { sessionTitle, tabActivity, tabTitle, tabTitleParts, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
-import { moveToSessionItem, selectedEdge, selectedFill } from "./tabMove";
+import { moveToSessionItem } from "./tabMove";
 
 /** The sidebar's default width, and how narrow and wide its edge drags it. */
 export const SIDEBAR_WIDTH = 260;
@@ -192,21 +186,23 @@ function ResizeEdge() {
   return (
     <View
       testID="sidebar-resize"
-      class={`absolute top-0 bottom-0 w-[5px] ${sidebarSide() === "right" ? "left-0" : "right-0"}`}
+      class={`group absolute top-0 bottom-0 w-2 items-center justify-center ${sidebarSide() === "right" ? "left-0" : "right-0"}`}
       style={{ cursor: "col-resize" }}
       onPressDown={(e: any) => {
         const x = e?.pagePosition?.x;
         if (x != null) resizing = { x, width: sidebarWidth() };
       }}
-      onPress={(e: any) => {
-        if (e?.clicks === 2) setSetting("sidebarWidth", SIDEBAR_WIDTH);
+      onPress={(e) => {
+        if (e.clickCount === 2) setSetting("sidebarWidth", SIDEBAR_WIDTH);
       }}
       onPanEnd={(e) => {
         // A drag made of pan events (no moves reach the window): its end.
         if (resizing && !e.cancelled) liveWidth.set(clampWidth(resizing.width + widening(e.translation.x)));
         sidebarResizeEnd();
       }}
-    />
+    >
+      <InspectorGrip />
+    </View>
   );
 }
 
@@ -217,13 +213,22 @@ function hint(id: string, fallback?: string): string {
   return k ? `${title} (${shortcutLabel(k)})` : title;
 }
 
+// Give the indent back to the title when the sidebar gets narrow. Keep
+// the drag landing point and the icon column on the same inset.
+const tabIndent = computed(() => sidebarWidth() >= 220 ? 16 : 0);
+
 function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
   const lit = computed(() => currentSessionId() === props.session.id && currentTab()?.id === props.tab.id);
   const hovered = signal(false);
+  const hot = () => hovered() && liftedTab() == null;
   // A pane dragged here moves into this tab.
-  let el: any;
+  let el: ViewRef | undefined;
+  // Reveal on selection, never on terminal output or a manual scroll.
+  effect(() => {
+    if (lit() && liftedTab() == null) el?.reveal({ vertical: "nearest", animated: false });
+  });
   const dropKey = `sidebar-tab-${props.tab.id}`;
-  cleanup(registerTabTarget(dropKey, props.tab.id, () => el));
+  cleanup(registerTabTarget(dropKey, props.tab.id, () => el, "sidebar-bar"));
   const dropLit = () => tabDropKey() === dropKey;
   const activity = () => tabActivity(props.tab);
   const menu = () =>
@@ -238,12 +243,11 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
         disabled: props.index >= props.session.tabs.length - 1,
         onSelect: () => A.moveTab(props.tab.id, props.index + 1),
       },
+      ...tabMenuItems(props.tab.id),
       moveToSessionItem(props.tab.id),
       { type: "separator" },
       { label: "Close Tab", onSelect: () => requestCloseTab(props.tab.id) },
     ]);
-  // Lit: Rex's pill of glass; else the same 1 pt rim, clear, so the row
-  // doesn't shift when lit. Hovered, only its title brightens (Rex).
   const shift = () => tabShiftStyle(props.tab.id, "Y", ROW_STEP);
   const select = () => {
     currentSessionId.set(props.session.id);
@@ -252,20 +256,18 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
   return (
     <View
       testID={`sidebar-tab-${props.index}`}
-      ref={(r: any) => (el = r)}
+      ref={(r) => { el = r; }}
       role="tab"
       accessibilityLabel={tabTitle(props.tab)}
-      tooltip={tabTooltip(props.tab)}
+      tooltip={tooltip(tabTooltip(props.tab), sidebarSide() === "left" ? "right" : "left", "center")}
       accessibilityState={{ selected: lit() }}
-      class="h-[30px] flex-row items-center gap-2 pl-1.5 pr-1 rounded-full data-dragging:opacity-0"
+      class="h-[30px] flex-row items-center gap-1 pl-1.5 pr-1 rounded-(--radius-row) border data-dragging:opacity-0"
       dragValue={{ tab: props.tab.id }}
-      style={
-        dropLit()
-          ? { ...shift(), borderWidth: 1, borderColor: color("ring"), backgroundColor: translucent(color("ring"), 0.18) }
-          : lit()
-            ? { ...shift(), ...selectedGlass(), ...(glassOn() ? { backgroundColor: selectedFill(), borderWidth: 1, borderColor: selectedEdge() } : { borderColor: "transparent", paddingLeft: 7, paddingRight: 5 }) }
-            : { ...shift(), borderWidth: 1, borderColor: "transparent" }
-      }
+      style={{
+        ...shift(), marginLeft: tabIndent(),
+        borderColor: dropLit() ? color("ring") : "transparent",
+        backgroundColor: dropLit() ? translucent(color("ring"), 0.18) : rowFill(lit(), hot()),
+      }}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       // A touch, not a press: its buttons take theirs, but still drag it.
@@ -274,21 +276,28 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       onPressDown={() => {
         if (!lit()) select();
       }}
-      onPress={(e: any) => {
-        if (e?.clicks === 2) openPalette({ kind: "renameTab", tab: props.tab.id });
+      onPress={(e) => {
+        if (e.clickCount === 2) openPalette({ kind: "renameTab", tab: props.tab.id });
         else if (!lit()) select();
       }}
       onContextMenu={() => void menu()}
     >
       <TabIconStack tab={props.tab} active={lit()} size={22} />
-      <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} mainClass={lit() ? "font-medium text-foreground" : hovered() && liftedTab() == null ? "text-foreground" : "text-tab-foreground-inactive"} />
-      {hovered() && liftedTab() == null ? (
-        <IconButton testID={`sidebar-tab-close-${props.index}`} variant="tab" icon="close" label={hint("tab.close", "Close Tab")} onPress={() => requestCloseTab(props.tab.id)} />
-      ) : !lit() && settings().activityInTabs && activity() !== "Idle" ? (
-        <View testID={`sidebar-tab-activity-${props.index}`} class="w-6 items-center">
-          <StatusDot activity={activity()} />
-        </View>
-      ) : null}
+      <TitleLabel class="flex-1 ml-1" parts={tabTitleParts(props.tab)} strong={lit()}
+        sidebar={lit() || hot() ? "highlighted" : "inactive"} />
+      <View class="w-6 h-6 items-center justify-center">
+        {hot() ? (
+          <IconButton testID={`sidebar-tab-close-${props.index}`} variant="pane" hintAlign={sidebarSide() === "right" ? "end" : "start"} icon="close" label={hint("tab.close", "Close Tab")} onPress={() => requestCloseTab(props.tab.id)} />
+        ) : !lit() && settings().activityInTabs && activity() !== "Idle" ? (
+          <View testID={`sidebar-tab-activity-${props.index}`} accessibilityLabel={activity()}>
+            <StatusDot activity={activity()} />
+          </View>
+        ) : props.tab.muted ? (
+          <Icon name="bellOff" size={13} tone="fg-secondary" label="Muted" />
+        ) : settings().showTabNumbers ? (
+          <Text testID={`sidebar-tab-number-${props.index}`} class="text-[11px] text-fg-secondary" style={{ fontVariant: ["tabular-nums"] }}>{props.index + 1}</Text>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -340,19 +349,32 @@ function SessionGroup(props: { session: SessionInfo; index: number }) {
         role="button"
         accessibilityLabel={`Session ${sessionTitle(props.session)}`}
         accessibilityState={{ selected: current() }}
-        class="h-7 flex-row items-center pl-2 pr-1"
+        class="h-7 flex-row items-center pl-1 gap-2 rounded-(--radius-row)"
+        style={{ paddingRight: 5, ...colorTransition(), backgroundColor: rowFill(false, hovered() && liftedTab() == null) }}
+        tooltip={tooltip(sessionTitle(props.session), "top", sidebarSide() === "left" ? "start" : "end")}
         onMouseEnter={() => hovered.set(true)}
         onMouseLeave={() => hovered.set(false)}
         onPress={() => currentSessionId.set(props.session.id)}
         onContextMenu={() => void menu()}
       >
-        <Text class={`flex-1 line-clamp-1 text-[12px] ${current() ? "text-fg-secondary" : "text-fg-muted"}`}>{sessionTitle(props.session)}</Text>
-        {hovered() ? (
-          <IconButton variant="pane" icon="plus" label="New Tab in Session" onPress={() => void A.newTab({ session: props.session.id })} />
-        ) : null}
+        <Icon name="stack" size={14} tone={current() ? "foreground" : "fg-secondary"} />
+        <Text class={`flex-1 line-clamp-1 text-[12px] font-semibold ${current() ? "text-foreground" : "text-fg-secondary"}`}>{sessionTitle(props.session)}</Text>
+        <View class="w-6 h-6 items-center justify-center">
+          {hovered() && liftedTab() == null ? (
+            <IconButton variant="pane" icon="plus" label="New Tab in Session" onPress={() => void A.newTab({ session: props.session.id })} />
+          ) : (
+            <Count testID={`sidebar-session-count-${props.index}`} value={props.session.tabs.length} />
+          )}
+        </View>
       </View>
       {/* Without tabs it is as high as with its last tab dragged away. */}
       <View class="gap-0.5" style={{ marginTop: props.session.tabs.length === 0 ? -2 : 0 }}>
+        {tabIndent() > 0 && props.session.tabs.length > 0 && liftedTab() == null ? (
+          <View
+            class="absolute top-0 left-[10px] bottom-[15px] w-1.5 border-l border-b rounded-bl-[6px]"
+            style={{ borderColor: translucent(color("foreground"), 0.16), pointerEvents: "none" }}
+          />
+        ) : null}
         <Each of={props.session.tabs} key={(t) => t.id}>
           {(t, i) => <TabRow session={props.session} tab={t()} index={i()} />}
         </Each>
@@ -374,6 +396,7 @@ export function SidebarButton() {
           <IconButton
             variant="toolbar"
             icon="sidebar"
+            hintSide="bottom"
             testID={sidebarRoom() ? "hide-sidebar" : "show-sidebar"}
             label={hint("view.toggleSidebar")}
             onPress={toggleSidebar}
@@ -434,7 +457,7 @@ export function SessionSidebar() {
       <TitleBar style={{ height: barHeight() }}>
         <View class={`flex-1 h-full items-center gap-0.5 pl-2 pr-1 ${right() ? "flex-row-reverse" : "flex-row"}`}>
           {right() ? (
-            <IconButton variant="toolbar" icon="sidebarRight" testID="hide-sidebar" label={hint("view.toggleSidebar")} onPress={toggleSidebar} />
+            <IconButton variant="toolbar" icon="sidebarRight" hintSide="bottom" hintAlign="end" testID="hide-sidebar" label={hint("view.toggleSidebar")} onPress={toggleSidebar} />
           ) : (
             // `SidebarButton`'s place.
             <View class="w-8 h-8" />
@@ -445,16 +468,18 @@ export function SessionSidebar() {
             <IconButton
               variant="toolbar"
               testID="toolbar-activity"
+              hintSide="bottom" hintAlign={right() ? "end" : "start"}
               icon="eye"
               label={hint("view.toggleActivity", "Show Activity")}
               pressed={overlay()?.kind === "activity"}
-              onPress={() => overlay.set(overlay()?.kind === "activity" ? null : { kind: "activity" })}
+              onPress={toggleActivity}
             />
           ) : null}
           {showPalette() ? (
             <IconButton
               variant="toolbar"
               testID="toolbar-palette"
+              hintSide="bottom" hintAlign={right() ? "end" : "start"}
               icon="command"
               label={hint("app.commandPalette")}
               pressed={overlay()?.kind === "palette"}
@@ -462,7 +487,7 @@ export function SessionSidebar() {
             />
           ) : null}
           <View class="flex-row items-center" onContextMenu={shellChoices().length > 0 ? shellMenu : undefined}>
-            <IconButton variant="toolbar" testID="toolbar-new-tab" icon="plus" label={hint("tab.new")} onPress={() => void A.newTab()} />
+            <IconButton variant="toolbar" hintSide="bottom" hintAlign={right() ? "end" : "start"} testID="toolbar-new-tab" icon="plus" label={hint("tab.new")} onPress={() => void A.newTab()} />
             {shellChoices().length > 1 ? (
               <IconButton variant="menu" testID="toolbar-new-tab-shell" icon="chevronDown" label="New Tab with Shell" onPress={shellMenu} />
             ) : null}
@@ -470,8 +495,12 @@ export function SessionSidebar() {
           </View>
         </View>
       </TitleBar>
+      {sidebarHeaders.map(ext => (
+        <If when={enabled(ext)}>{ext.sidebarHeader!(hint)}</If>
+      ))}
       {/* The list's free space: a pane dragged here becomes a tab. */}
       <Scroll
+        testID="sidebar-list"
         ref={(r: any) => (listEl = r)}
         class="flex-1 mx-1 rounded-[12px] border border-transparent"
         onLayout={(e) => listHeight.set(Math.max(0, e.bounds.size.height - 2))}
@@ -491,7 +520,7 @@ export function SessionSidebar() {
           onDrop={(e) => {
             if (!isDraggedTab(e.value)) return;
             const to = nearestPlace(sessions(), e.value.tab, e.y - tabGrab().y, canMoveToSession());
-            if (to) dropTab(e.value.tab, to.place, { x: LIST_PADDING, y: to.landY });
+            if (to) dropTab(e.value.tab, to.place, { x: LIST_PADDING + tabIndent(), y: to.landY });
             // The tab closed as it was let go: a drop is told no leave.
             else dragTabLeave();
           }}
@@ -502,10 +531,10 @@ export function SessionSidebar() {
         </View>
       </Scroll>
       <View class="h-10 flex-row items-center px-2 gap-0.5">
-        <ExtensionButtons hint={hint} />
-        <IconButton variant="toolbar" icon="gear" testID="sidebar-settings" label={hint("app.settings")} onPress={() => openSettings()} />
+        <ExtensionButtons hint={hint} right={right()} />
+        <IconButton variant="toolbar" icon="gear" hintAlign={right() ? "end" : "start"} testID="sidebar-settings" label={hint("app.settings")} onPress={() => openSettings()} />
         <View class="flex-1" />
-        <IconButton variant="toolbar" icon="stackPlus" testID="sidebar-new-session" label={hint("session.new")} onPress={() => void A.newSession()} />
+        <IconButton variant="toolbar" icon="stackPlus" hintAlign={right() ? "end" : "start"} testID="sidebar-new-session" label={hint("session.new")} onPress={() => void A.newSession()} />
       </View>
       {settings().paneStyle === "compact" && shown() ? (
         <View

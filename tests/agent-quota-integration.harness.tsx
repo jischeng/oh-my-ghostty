@@ -1,3 +1,4 @@
+import { buildCodexProbeScript } from "../src/extensions/agent-quota/providers/codex";
 // Exercise the shipped panel with a controlled command transport. No real
 // credential files or vendor requests. Also used under GTK4 + Xvfb.
 import { mount, signal, Text, View } from "nsh";
@@ -26,22 +27,28 @@ function Harness() {
   const manual = signal(true);
   const width = signal(348);
   const calls = signal(0);
+  const identityCalls = signal(0);
+  const accountQuery = buildCodexProbeScript({ manual: false, identityOnly: true });
+  let account = "same@example.invalid";
   let delayed: (() => void) | undefined;
   let fail = false;
   const run = async (bound: PaneTarget, argv: string[]) => {
-    calls.update((n) => n + 1);
+    const identity = argv[2] === accountQuery;
+    if (identity) identityCalls.update((n) => n + 1);
+    else calls.update((n) => n + 1);
     if (fail) throw new Error("SSH connection reset (fixture-private-detail)");
     if (bound.generation === "delayed") {
       await new Promise<void>((resolve) => { delayed = resolve; });
     }
     const isLocal = bound.location === "Local";
     const script = argv[2];
+    if (identity) return response({ mode: "identity", email: account });
     if (script.includes("account/rateLimits/read")) {
       return response({
         mode: "cli",
-        account: { account: { email: "same@example.invalid", planType: "pro" } },
+        account: { account: { email: account, planType: "pro" } },
         limits: { rateLimits: {
-          primary: { usedPercent: isLocal ? 17 : 76, windowDurationMins: 300, resetsAt: Date.now() + 10000000 },
+          primary: { usedPercent: account.startsWith("new") ? 48 : isLocal ? 17 : 76, windowDurationMins: 300, resetsAt: Date.now() + 10000000 },
           secondary: { usedPercent: 34, windowDurationMins: 10080, resetsAt: Date.now() + 350000000 },
         } },
       });
@@ -69,6 +76,7 @@ function Harness() {
     Claude: () => provider.set("claude"),
     Agy: () => provider.set("antigravity"),
     Refresh: refreshAgentQuota,
+    Switch: () => { account = "new@example.invalid"; },
   };
   return (
     <Window id="main" title="Agent Quota">
@@ -77,6 +85,7 @@ function Harness() {
           {Object.entries(controls).map(([name, run]) => (
             <Button testID={`choose-${name}`} size="sm" label={name} onPress={run} />
           ))}
+          <Text class="text-fg-muted">{`Accounts ${identityCalls()}`}</Text>
           <Text class="text-fg-muted">{`Probes ${calls()}`}</Text>
           <Text class="text-fg-muted">{canRefreshAgentQuota() ? "Ready" : "Paused"}</Text>
         </View>

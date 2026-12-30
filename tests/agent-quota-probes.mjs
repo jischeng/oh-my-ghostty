@@ -9,6 +9,7 @@ import { buildAntigravityProbeScript, parseAntigravityCommandOutput } from "../s
 import { shellQuote } from "../src/extensions/agent-quota/providers/shared.ts";
 
 const probes = {
+  identity: buildCodexProbeScript({ manual: false, identityOnly: true }),
   codex: buildCodexProbeScript({ manual: true }),
   fallback: buildCodexProbeScript({ manual: false }),
   claude: buildClaudeRemoteProbeScript(),
@@ -37,7 +38,7 @@ if PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin command -v codex >/dev/nu
 fi
 cat > "$bin/codex" <<'PY'
 #!/usr/bin/python3
-import json, sys
+import json, sys, os
 assert sys.argv[1:] == ['app-server']
 for line in sys.stdin:
     req = json.loads(line)
@@ -47,11 +48,15 @@ for line in sys.stdin:
     if method == 'initialize':
         result = {}
     elif method == 'account/rateLimits/read':
+        if os.getenv('IDENTITY_ONLY'):
+            open(os.path.join(os.environ['HOME'], 'bad-request'), 'w').close()
         assert req['params']['excludeResetCreditDetails'] is True
         result = {'rateLimits': {'primary': {'usedPercent': 32, 'windowDurationMins': 300, 'other': 'PRIVATE'}, 'other': 'PRIVATE'}, 'other': 'PRIVATE'}
     elif method == 'account/read':
         assert req['params']['refreshToken'] is False
         result = {'account': {'email': 'dev@example.invalid', 'planType': 'pro', 'other': 'PRIVATE'}, 'other': 'PRIVATE'}
+        if os.getenv('SIGNED_OUT'):
+            result = {'account': None}
     else:
         sys.exit(9)
     print(json.dumps({'method': 'ignore-me', 'other': 'PRIVATE'}), flush=True)
@@ -81,6 +86,9 @@ JSON
 # The current directory must never provide Python imports to the probe.
 cd "$root"
 echo 'raise RuntimeError("PRIVATE")' > json.py
+IDENTITY_ONLY=yes ${call("identity")}
+SIGNED_OUT=yes IDENTITY_ONLY=yes ${call("fallback")}
+test ! -e "$HOME/bad-request"
 ${call("codex")}
 rm "$bin/codex"
 ${call("fallback")}
@@ -88,6 +96,9 @@ ${call("claude")}
 ${call("agy")}
 mv "$reports/claude-usage.json" "$root/usage"
 ln -s "$root/usage" "$reports/claude-usage.json"
+${call("claude")}
+rm "$reports/claude-usage.json"
+echo '{"account_email":"former@example.invalid","rate_limits":{"five_hour":{"used_percentage":99}}}' > "$reports/claude-usage.json"
 ${call("claude")}
 grep -q PRIVATE "$CLAUDE_CONFIG_DIR/settings.json"
 `;
@@ -98,7 +109,14 @@ for (const remote of process.argv.includes("--ssh") ? [false, true] : [false]) {
   assert.equal(out.status, 0);
   assert.equal(out.stderr, "");
   const lines = out.stdout.trim().split("\n");
-  assert.equal(lines.length, 5);
+  assert.equal(lines.length, 8);
+  assert.deepEqual(JSON.parse(lines.shift()), { mode: "identity", email: "dev@example.invalid" });
+  const logout = parseCodexCommandOutput(lines.shift(), Date.now(), remote).result;
+  assert.equal(logout.invalidateAccount, true);
+  assert.equal(logout.availability, "unavailable");
+  const changed = parseClaudeRemoteOutput(lines.pop(), Date.now());
+  assert.equal(changed.invalidateAccount, true);
+  assert.equal(changed.windows, undefined);
   for (const raw of lines) {
     const row = JSON.parse(raw);
     const nested = Buffer.from(row.data ?? row.omg_agy_data ?? "", "base64").toString();

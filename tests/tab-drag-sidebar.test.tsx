@@ -126,3 +126,21 @@ test("a tab's new row stays a pane's drop target when its old row goes", async (
   await measureTabTargets();
   expect(tabTargetAt({ x: 5, y: 5 })).toBe(null);
 });
+
+test("a clipped tab cannot take a pane dropped outside its scroll view", async () => {
+  const rect = (x: number, width: number) => () => ({
+    measure: async () => ({ pagePosition: { x, y: 8 }, bounds: { size: { width, height: 30 } } }),
+  });
+  const bar = registerTabTarget("strip", null, rect(80, 120));
+  const tab = registerTabTarget("partly-clipped", 7, rect(50, 44), "strip");
+  try {
+    await measureTabTargets();
+    expect(tabTargetAt({ x: 60, y: 12 })).toBe(null);
+    expect(tabTargetAt({ x: 85, y: 12 })?.tab).toBe(7);
+    expect(tabTargetAt({ x: 110, y: 12 })?.key).toBe("strip");
+  } finally {
+    bar();
+    tab();
+    await measureTabTargets();
+  }
+});

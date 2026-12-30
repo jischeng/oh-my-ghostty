@@ -8,7 +8,7 @@
 
 - 通过 [focusedPaneTarget](../../nex/client.ts) 取得一次性目标。仅由 [runPaneCommand](../../nex/actions.ts) 执行额度查询，通过现有 SSH relay 访问远端。检查目标对象、Pane、SSH 会话、目录和服务代次。无法确认目标时立即清空当前报告，等待重连。没有独立 SSH 连接或额外终端。
 - 面板只查询当前选中的服务。每个服务和主机分别使用独立的 [controller](store.ts) 与 NSH Storage 键。即使不同主机登录了同一邮箱，主应用也不会在主机间共享报告。旧的跨主机共享能力仅存在于可独立注入的 store，主应用不会导入其混合缓存。
-- 报告标明来源、更新时间与新鲜度。Codex 和 Antigravity 报告默认有效 15 分钟，远端 Claude 缓存为 60 秒。窗口处于前台时每分钟检查到期时间。自动失败时指数退避，手动刷新可立即重试。失败只保留同主机该服务上次成功的报告并显示提示。切换 CLI 账号后应手动刷新，缓存命中期间无法推断新的登录状态。
+- 报告标明来源、更新时间与新鲜度。Codex 和 Antigravity 报告默认有效 15 分钟，远端 Claude 缓存为 60 秒。窗口处于前台时每分钟检查到期时间。自动失败时指数退避，手动刷新可立即重试。失败只保留同主机该服务上次成功的报告并显示提示。窗口重新获得焦点、打开面板和前台定时检查时，会核对 Codex 登录账号或重读 Claude 状态行报告。同一 Codex 账号命中缓存时只查询身份。确认换号或登出后清除该主机的旧报告，重新查询失败也不会显示前一个账号的额度。无法判断身份的临时错误不当作登出。
 - 主机身份来自受管 Pane，账号来自该主机非交互环境中的 CLI 或状态行报告。当前交互 Shell 临时设置的 alias、环境变量及目录内的工具均不会生效。手工输入 `ssh` 不能提供受管身份，请使用 **Connect via OMG SSH...**。
 
 ## 数据读取与隐私
@@ -17,9 +17,9 @@
 
 | 服务 | 行为 |
 | --- | --- |
-| [Codex](providers/codex.ts) | 使用 `codex app-server` 调用 `account/rateLimits/read`、`account/read`。只查询额度和账号，不使用重置点数。未安装 CLI 或自动查询失败时，可在目标机检查 `$CODEX_HOME/sessions` 中最新 20 份 JSONL 的最后 256 KiB，返回筛选后的额度字段。会话推断显示为缓存，不绑定账号。 |
-| [Claude](providers/claude.ts) | 只读 OMG 或 Rex 已生成的 `claude-usage.json`，取最近的有效报告。优先采用报告自带邮箱，缺失时可在目标机读取 Claude 个人资料的邮箱并标记为推断。无报告时仅判断已有 `statusLine` 配置状态，不回传命令、不修改设置、不安装脚本。 |
-| [Antigravity](providers/antigravity.ts) | 默认只在手动检查时运行 `agy usage --json`，可通过 Settings 开启自动检查。仅使用 CLI 返回的账号，主应用不扫描登录日志或桌面存储。 |
+| [Codex](providers/codex.ts) | 使用 `codex app-server` 调用 `account/rateLimits/read`、`account/read`。账号核对使用只读的 `account/read`，明确关闭令牌刷新。核对阶段不读取会话日志、额度或重置点数。未安装 CLI 或自动查询失败时，可在目标机检查 `$CODEX_HOME/sessions` 中最新 20 份 JSONL 的最后 256 KiB，返回筛选后的额度字段。会话推断显示为缓存，不绑定账号。 |
+| [Claude](providers/claude.ts) | 只读 OMG 或 Rex 已生成的 `claude-usage.json`，取最近的有效报告。优先采用报告自带邮箱。若与当前 CLI 资料的邮箱不一致，隐藏旧报告并等待新状态行。报告缺失邮箱时仅显示推断的资料身份。无报告时仅判断已有 `statusLine` 配置状态，不回传命令、不修改设置、不安装脚本。 |
+| [Antigravity](providers/antigravity.ts) | 默认只在手动检查时运行 `agy usage --json`，可通过 Settings 开启自动检查。仅使用 CLI 返回的账号，主应用不扫描登录日志或桌面存储。手动模式下只有显式刷新才会发现账号变化。 |
 
 ## Cloud 验证
 
@@ -27,7 +27,7 @@
 
 ```sh
 omg-dev check
-omg-dev test-headless tests/agent-quota-{format,providers,store,security}.test.ts tests/agent-quota-{ui,integration}.test.tsx
+omg-dev test-headless tests/agent-quota-{identity,format,providers,store,security}.test.ts tests/agent-quota-{ui,integration}.test.tsx
 omg-dev exec bun tests/agent-quota-probes.mjs --ssh
 mkdir -p .nsh/agent-quota
 omg-dev test-gui tests/agent-quota/gtk.test.tsx

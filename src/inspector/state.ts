@@ -1,7 +1,7 @@
 import { batch, computed, signal } from "nsh";
 import { focusedPaneId } from "../nex/client";
 import { settings, setSetting } from "../state/settings";
-import { panesCovered, settingsOpen, terminalRef } from "../state/ui";
+import { find, panesCovered, settingsOpen, terminalRef } from "../state/ui";
 
 export const inspectorOpen = computed(() => settings().inspectorVisible);
 export function setInspectorVisible(show: boolean) {
@@ -18,6 +18,7 @@ export function setInspectorVisible(show: boolean) {
 export function toggleInspector(id: string) {
   const close = inspectorOpen() && settings().inspectorTab === id;
   batch(() => {
+    if (find()) find.set(null);
     if (!close) setSetting("inspectorTab", id);
     setInspectorVisible(!close);
   });

@@ -56,10 +56,15 @@ fn emit(event: Json) {
     }
 }
 
-/// Where Nex's config lives: `$XDG_CONFIG_HOME/omg-nex-dev`, `~/.config/omg-nex-dev`
+/// A preview can isolate OMG's plugins without changing the configuration
+/// directory inherited by every shell (notably fish and Starship).
+/// Otherwise use `$XDG_CONFIG_HOME/omg-nex-dev`, `~/.config/omg-nex-dev`
 /// (macOS too, as Rex's `~/.config/rex`), `%APPDATA%\omg-nex-dev` on Windows.
 /// Not `NEX_HOME`: that is where the server keeps its data.
 pub fn config_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("OMG_CONFIG_DIR").map(PathBuf::from).filter(|dir| dir.is_absolute()) {
+        return dir;
+    }
     if cfg!(windows) {
         if let Ok(d) = std::env::var("APPDATA") {
             return PathBuf::from(d).join("omg-nex-dev");
@@ -129,7 +134,7 @@ pub fn invoke(name: String, ctx: Json, args: Json) -> Result<Json, String> {
             send(Msg::Do { name, ctx, args, reply });
         }
     }
-    rx.recv().unwrap_or_else(|_| Err("Nex's plugins are not running".into()))
+    rx.recv().unwrap_or_else(|_| Err("OMG's plugins are not running".into()))
 }
 
 /// Scripts (`rex do`) waiting for events, each with its own Lua.
@@ -711,7 +716,7 @@ mod tests {
 
     #[test]
     fn config_dir_is_in_the_home_folder() {
-        if cfg!(windows) || std::env::var_os("XDG_CONFIG_HOME").is_some() {
+        if cfg!(windows) || std::env::var_os("XDG_CONFIG_HOME").is_some() || std::env::var_os("OMG_CONFIG_DIR").is_some() {
             return;
         }
         let home = PathBuf::from(std::env::var_os("HOME").unwrap());

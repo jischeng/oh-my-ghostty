@@ -7,8 +7,8 @@ import { cleanup, Clipboard, computed, effect, LayoutAnimation, openUrl, signal,
 import { Menu } from "nsh/desktop";
 import { NexTerminal, type NexTerminalRef } from "nex-native";
 import * as A from "../nex/actions";
-import { currentSession, currentTab, focusedPaneId, paneInfo } from "../nex/client";
-import { layoutPanes, type TabInfo } from "../nex/types";
+import { currentSession, currentTab, focusedPaneId, model, paneInfo, status } from "../nex/client";
+import { layoutPanes, sshTarget, type TabInfo } from "../nex/types";
 import { terminalTheme, appearance } from "../state/appearance";
 import { mix, shaded } from "../state/themes";
 import { bindingsOf, commandsById, openFind } from "../state/commands";
@@ -16,8 +16,10 @@ import { measureTabTargets, setPaneDragHandlers, tabDropKey, tabTargetAt } from 
 import { requestClosePane } from "../state/closing";
 import { BASE_LINE, blinkPeriod, settings } from "../state/settings";
 import { showToast } from "../state/toasts";
-import { dialogsOpen, find, openPalette, overlay, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, windowMaximized, hoveredPane } from "../state/ui";
-import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, WindowControls, AppMark, Button, popTransition, paneGlassEdge, radius, paneGlassOutline, paneGlassGlow, glassGlow, GLOW_DEPTH, ProgramGlyph, shadow } from "../ui";
+import { dialogsOpen, find, openPalette, overlay, paneInputCovered, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, hoveredPane } from "../state/ui";
+import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, AppMark, Button, popTransition, paneGlassEdge, radius, paneGlassOutline, paneGlassGlow, glassGlow, GLOW_DEPTH, ProgramGlyph, shadow, tooltip } from "../ui";
+import { WorkspaceButtonsInset } from "../inspector/InspectorButton";
+import { visibleView } from "../extensions/pane";
 import { FindBar } from "../overlays/FindBar";
 import { computeRects, dragShares, withShares, type DividerRect } from "./layout";
 import { panesSliding, sidebarRoom, sidebarRoomTakes } from "./Sidebar";
@@ -25,6 +27,8 @@ import { paneTitle, paneTitleParts } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 
 const HEADER = 32;
+// Four 24 pt actions, title glyph and padding. Below this, use one menu.
+const ACTIONS_WIDTH = 146;
 
 /** An edge between panes is being dragged. The pointer then runs ahead of
  * the edge and over the panes beside it, which is no hover: each would put
@@ -51,6 +55,12 @@ function shortcutOf(id: string): string | undefined {
  * Ctrl+V for an image. */
 function terminalMenu(pane: number, hasSelection: boolean, programSelects: boolean, at?: { x: number; y: number }) {
   const multi = (currentTab() ? layoutPanes(currentTab()!.layout).length : 1) > 1;
+  const info = paneInfo(pane);
+  const ssh = sshTarget(info);
+  const server = status();
+  const unavailable = !!ssh && (server.state !== "connected" || info?.context.state !== "Ready");
+  const canRetry = ssh && server.state === "connected" && info?.exited == null &&
+    (info?.context.state === "Reconnecting" || info?.context.state === "Attention");
   return Menu.popup(
     [
       {
@@ -61,19 +71,31 @@ function terminalMenu(pane: number, hasSelection: boolean, programSelects: boole
       },
       { label: "Paste", shortcut: shortcutOf("pane.paste"), onSelect: () => commandsById.get("pane.paste")!.run() },
       { label: "Select All", onSelect: () => terminalRef(pane)?.selectAll() },
+      ...(hasSelection && pane === focusedPaneId() ? [...commandsById.values()]
+        .filter(c => c.terminalSelection && (!c.enabled || c.enabled()))
+        .map(c => ({ label: c.title, shortcut: shortcutOf(c.id), onSelect: () => {
+          if (pane === focusedPaneId() && (!c.enabled || c.enabled())) c.run();
+        } })) : []),
       { type: "separator" },
-      { label: "Split Right", shortcut: shortcutOf("pane.splitRight"), onSelect: () => A.split(pane, "Right") },
-      { label: "Split Left", shortcut: shortcutOf("pane.splitLeft"), onSelect: () => A.split(pane, "Left") },
-      { label: "Split Down", shortcut: shortcutOf("pane.splitDown"), onSelect: () => A.split(pane, "Down") },
-      { label: "Split Up", shortcut: shortcutOf("pane.splitUp"), onSelect: () => A.split(pane, "Up") },
+      ...(canRetry ? [
+        { label: "Retry SSH Connection", onSelect: () => {
+          if (status().state === "connected" && status().generation === server.generation &&
+              paneInfo(pane)?.context.generation === info.context.generation) void A.retrySsh(pane);
+        } },
+        { type: "separator" as const },
+      ] : []),
+      { label: "Split Right", disabled: unavailable, shortcut: shortcutOf("pane.splitRight"), onSelect: () => A.split(pane, "Right") },
+      { label: "Split Left", disabled: unavailable, shortcut: shortcutOf("pane.splitLeft"), onSelect: () => A.split(pane, "Left") },
+      { label: "Split Down", disabled: unavailable, shortcut: shortcutOf("pane.splitDown"), onSelect: () => A.split(pane, "Down") },
+      { label: "Split Up", disabled: unavailable, shortcut: shortcutOf("pane.splitUp"), onSelect: () => A.split(pane, "Up") },
       ...(paneInfo(pane)?.context.location !== "Local"
         ? [{ label: "Split with Local Shell", onSelect: () => A.splitLocal(pane) }]
         : []),
       { label: "Zoom Pane", shortcut: shortcutOf("pane.zoom"), disabled: !multi, onSelect: () => A.zoom(pane) },
       { type: "separator" },
       { label: "Find…", shortcut: shortcutOf("find.find"), onSelect: () => openFind() },
-      { label: "Go to Directory…", shortcut: shortcutOf("pane.goToDirectory"), onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: false }) },
-      { label: "Insert Path…", shortcut: shortcutOf("pane.insertPath"), onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: true }) },
+      { label: "Go to Directory…", disabled: unavailable, shortcut: shortcutOf("pane.goToDirectory"), onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: false }) },
+      { label: "Insert Path…", disabled: unavailable, shortcut: shortcutOf("pane.insertPath"), onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: true }) },
       { label: "Rename Pane…", onSelect: () => openPalette({ kind: "renamePane", pane }) },
       { type: "separator" },
       { label: "Close Pane", shortcut: shortcutOf("pane.close"), onSelect: () => requestClosePane(pane) },
@@ -96,7 +118,8 @@ function PaneCard(props: {
   w: number;
   h: number;
   visible: boolean;
-  windowControls?: boolean;
+  /** Space taken by the shared controls at the window's trailing edge. */
+  trailingInset?: number;
   /** Points its header keeps clear at the start (macOS's traffic lights
    * over the window's top left pane); it keeps its header then. */
   leadingInset?: number;
@@ -116,6 +139,18 @@ function PaneCard(props: {
 }) {
   let ref: NexTerminalRef | undefined;
   const info = () => paneInfo(props.id);
+  const title = computed(() => paneTitleParts(info()));
+  const view = computed(() => visibleView(props.id));
+  const overTerminal = signal(false);
+  const filesOver = signal(false);
+  effect(() => {
+    if (view()) untracked(() => {
+      if (ref) unregisterTerminal(props.id, ref);
+      if (terminalFocused() === props.id) terminalFocused.set(null);
+      overTerminal.set(false);
+      filesOver.set(false);
+    });
+  });
   const focused = () => props.tab.focused === props.id;
   const multi = () => !!props.floating || layoutPanes(props.tab.layout).length > 1;
   const zoomed = () => props.tab.zoomed === props.id;
@@ -123,8 +158,6 @@ function PaneCard(props: {
   // Hovered: over its terminal (which says so itself: the pointer over a
   // native view is the view's, and its parent may hear a leave as the
   // pointer goes into it), or over the rest of the pane.
-  const overTerminal = signal(false);
-  const filesOver = signal(false);
   const overPane = signal(false);
   const hovered = computed(() => !dividing() && (overTerminal() || overPane()));
   effect(() => {
@@ -135,12 +168,15 @@ function PaneCard(props: {
     });
   });
   cleanup(() => {
+    if (ref) unregisterTerminal(props.id, ref);
     if (hoveredPane() === props.id) hoveredPane.set(null);
     if (terminalFocused() === props.id) terminalFocused.set(null);
+    if (ref) unregisterTerminal(props.id, ref);
   });
+  const headerRoom = () => props.w - (props.leadingInset ?? 0) - (props.trailingInset ?? 0);
   const headerShown = () => {
     // The pane holding the window's buttons keeps its header.
-    if (props.windowControls || (props.leadingInset ?? 0) > 0) return true;
+    if ((props.trailingInset ?? 0) > 0 || (props.leadingInset ?? 0) > 0) return true;
     const b = settings().paneHeaderBehavior;
     if (b === "hidden") return false;
     // Rex: the focused pane keeps its header; the others show it on hover.
@@ -153,14 +189,13 @@ function PaneCard(props: {
     let d = 0;
     if (content && multi() && !focused() && !zoomed()) d = 0.15;
     if (settings().fadeForInactiveWindows && !windowFocused()) d = Math.max(d, 0.18);
-    if (find()?.pane === props.id) d = Math.max(d, 0.35);
+    if (find()?.pane === props.id) d = Math.max(d, 0.15);
     // Behind a dialog the terminals recede: the dialog is see-through, and
     // their text would otherwise read through it.
     if (dialogsOpen() > 0) d = Math.max(d, 0.7);
     return d;
   };
-  // While Find is open the pane's ground darkens, so the bar and the
-  // matches stand out (Rex: #0f1217 → #080a0c).
+  // Dim the ground gently so light themes retain their contrast in Find.
   // Rex: the focused pane stands out as a whole on the theme's own ground
   // (the darkest in a dark theme, the lightest in a light one); the others
   // sit a step toward the text colour (with several panes and Fade inactive
@@ -229,10 +264,11 @@ function PaneCard(props: {
     >
       {headerShown() ? (
         <View
-          class={`flex-row items-center pl-3 gap-1.5 ${props.windowControls ? "" : "pr-1.5"}`}
+          class="flex-row items-center pl-3 pr-1.5 gap-1.5 overflow-hidden"
           style={{
             height: HEADER,
             paddingLeft: 12 + (props.leadingInset ?? 0),
+            marginRight: props.trailingInset ?? 0,
             opacity: !focused() && multi() && settings().fadeInactive.startsWith("surface") ? 0.75 : 1,
           }}
           testID="pane-header"
@@ -241,13 +277,14 @@ function PaneCard(props: {
           // too) drags the window, a click there still focuses the pane.
           desktop={{ windowDrag: props.titleBar ? true : undefined }}
           onPress={() => A.focusPane(props.id)}
-          onContextMenu={() => terminalMenu(props.id, !!selectedPanes()[props.id], false)}
+          onContextMenu={() => { if (!view()) terminalMenu(props.id, !!selectedPanes()[props.id], false); }}
         >
           {/* The title: what the pane drags by (elsewhere, Super-drag on the
               terminal), lit on hover (Rex). A lone pane has nowhere to go:
               its title drags the window as the rest of the header does. */}
           <View
             testID="pane-title"
+            tooltip={tooltip([title().main, title().detail].filter(Boolean).join(" · "), "bottom")}
             class={`flex-row items-center gap-1.5 h-6 px-1.5 -ml-1.5 rounded-[6px] shrink ${multi() ? (glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover") : ""}`}
             style={colorTransition()}
             desktop={{ windowDrag: multi() ? false : props.titleBar ? true : undefined }}
@@ -265,19 +302,21 @@ function PaneCard(props: {
               if (!e.cancelled) props.onDragEnd?.({ x: e.origin.x + e.translation.x, y: e.origin.y + e.translation.y });
             }}
           >
-            <ProgramGlyph pane={info()} size={13} />
-            <TitleLabel fit class="shrink" parts={paneTitleParts(info())} />
+            <ProgramGlyph pane={info()} kind={view()?.program()} size={13} />
+            <TitleLabel fit strong={focused()} class="shrink" parts={title()} />
           </View>
           <View class="flex-1" />
-          {info()?.progress != null ? <Text class="text-[11px] text-fg-muted">{`${info()!.progress}%`}</Text> : null}
+          {headerRoom() >= 206 && info()?.progress != null ? <Text class="text-[11px] text-fg-muted">{`${info()!.progress}%`}</Text> : null}
           {/* Rex: the pane's buttons show on the focused pane, and on a hovered one. */}
-          {focused() || hovered() ? (
+          {headerRoom() >= ACTIONS_WIDTH && (focused() || hovered()) ? (
             // No gap: the 24 pt buttons are 24 pt apart (Rex).
             <View class="flex-row items-center">
-              <IconButton variant="pane" icon="splitRight" label={labelWith("Split Right", "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
-              <IconButton variant="pane" icon="splitDown" label={labelWith("Split Down", "pane.splitDown")} onPress={() => A.split(props.id, "Down")} />
+              <IconButton variant="pane" hintSide="bottom" hintAlign="end" icon="splitRight" label={labelWith("Split Right", "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
+              <IconButton variant="pane" hintSide="bottom" hintAlign="end" icon="splitDown" label={labelWith("Split Down", "pane.splitDown")} onPress={() => A.split(props.id, "Down")} />
               <IconButton
                 variant="pane"
+                hintSide="bottom"
+                hintAlign="end"
                 icon={zoomed() ? "unzoom" : "zoom"}
                 size={12.5}
                 active={zoomed()}
@@ -285,12 +324,22 @@ function PaneCard(props: {
                 disabled={!multi()}
                 onPress={() => A.zoom(props.id)}
               />
-              <IconButton testID="pane-close" variant="pane" icon="close" label={labelWith("Close Pane", "pane.close")} disabled={!multi()} onPress={() => requestClosePane(props.id)} />
+              {/* The close glyph should not replace the editor or terminal as
+                  the native alert's return-focus target. */}
+              <IconButton testID="pane-close" focusable={false} variant="pane" hintSide="bottom" hintAlign="end" icon="close" label={labelWith("Close Pane", "pane.close")} disabled={!multi()} onPress={() => requestClosePane(props.id)} />
             </View>
           ) : null}
-          {props.windowControls ? <WindowControls class="self-start ml-1" maximized={windowMaximized()} height={HEADER} /> : null}
+          {/* A narrow split can fit a menu but not four pane actions. */}
+          {headerRoom() >= 78 && headerRoom() < ACTIONS_WIDTH && (focused() || hovered()) ? (
+            <IconButton variant="pane" icon="dots" label="Pane Actions" testID="pane-actions"
+              onPress={() => terminalMenu(props.id, !!selectedPanes()[props.id], false)} />
+          ) : null}
         </View>
       ) : null}
+      <Each of={view() ? [view()!] : []} key={v => v.key}>
+        {v => v().render()}
+      </Each>
+      <If when={!view()}>{() => (
       <NexTerminal
         ref={(r) => {
           ref = r;
@@ -298,7 +347,7 @@ function PaneCard(props: {
           // A pane focused before its terminal was made (a float just
           // opened, a pane just floated): the area's focus effect found no
           // terminal (or the one it left), so take the keyboard now.
-          const free = () => focused() && !panesCovered();
+          const free = () => focused() && !dialogsOpen() && !panesCovered();
           if (r && untracked(free)) setTimeout(() => untracked(free) && r.focus(), 0);
         }}
         class="flex-1"
@@ -356,7 +405,7 @@ function PaneCard(props: {
             setTimeout(() => {
               const p = focusedPaneId();
               if (p == null || p === props.id || pressedPane === props.id) return;
-              if (!panesCovered()) terminalRef(p)?.focus();
+              if (!dialogsOpen() && !panesCovered()) terminalRef(p)?.focus();
             }, 0);
           }
         }}
@@ -379,11 +428,9 @@ function PaneCard(props: {
         }}
         onSearchResults={(e) => find.update((f) => (f && f.pane === props.id ? { ...f, count: e.count, current: e.current } : f))}
       />
+      )}</If>
       {/* Where files dragged in will go. */}
       {filesOver() ? <View testID="pane-file-drop" class="pointer-events-none absolute inset-0 rounded-(--radius-pane) border-2 border-ring" /> : null}
-      <If when={find()?.pane === props.id}>
-        <FindBar pane={props.id} />
-      </If>
       {glassOn() && !compact() && !lit() && !props.floating && panesSliding() ? <SlidingEdges ground={paneTheme().background} /> : null}
     </View>
   );
@@ -465,9 +512,9 @@ function Divider(props: { d: DividerRect; onDragStart: (d: DividerRect, at: numb
       class="absolute"
       style={{ left: props.d.x, top: props.d.y, width: props.d.w, height: props.d.h, cursor: horizontal() ? "col-resize" : "row-resize" }}
       onPressDown={(e: any) => props.onDragStart(props.d, horizontal() ? e.pagePosition?.x ?? e.position.x : e.pagePosition?.y ?? e.position.y)}
-      onPress={(e: any) => {
+      onPress={(e) => {
         // A double press balances the split, as Rex does.
-        if (e?.clicks === 2) A.balance(currentTab()!.id);
+        if (e.clickCount === 2) A.balance(currentTab()!.id);
       }}
     >
       {/* Compact: the 1 pt gap between panes is drawn as a hairline, or
@@ -489,23 +536,25 @@ function Divider(props: { d: DividerRect; onDragStart: (d: DividerRect, at: numb
 
 /** A session whose tabs were all moved to others (Rex keeps it). Where the
  * panes' headers are the title bar, its top is. */
-function EmptySession(props: { windowControls: boolean; titleBar?: boolean }) {
+function EmptySession(props: { titleBar?: boolean }) {
+  const hiddenTabs = () => model().sessions.some(s => s.id === currentSession()?.id && s.tabs.length > 0);
   return (
     <View testID="empty-session" class="absolute inset-0">
-      <View class="flex-row" style={{ height: HEADER }} desktop={{ windowDrag: props.titleBar ? true : undefined }}>
-        <View class="flex-1" />
-        {props.windowControls ? <WindowControls class="self-start" maximized={windowMaximized()} height={HEADER} /> : null}
-      </View>
+      <View style={{ height: HEADER }} desktop={{ windowDrag: props.titleBar ? true : undefined }} />
       <View class="flex-1 items-center justify-center gap-3" style={{ paddingBottom: HEADER }}>
-        <Text class="text-[13px] text-fg-muted">No tabs in this session</Text>
+        <Text class="text-[13px] text-fg-muted">{hiddenTabs() ? "No tabs in this group" : "No tabs in this session"}</Text>
         <Button testID="empty-session-new-tab" label="New Tab" onPress={() => void A.newTab()} />
       </View>
     </View>
   );
 }
 
-export function PaneArea(props: { windowControls: boolean; leadingInset?: number; titleBar?: boolean }) {
+export function PaneArea(props: { leadingInset?: number; titleBar?: boolean }) {
   const measured = signal({ w: 0, h: 0, room: false });
+  // The title bar belongs to the window. A thin rightmost split can
+  // be narrower than the system buttons, so reserve their overlap in
+  // every top-row header, without changing a single terminal's width.
+  const buttonsWidth = WorkspaceButtonsInset();
   // As the sidebar starts to slide, the size the area is about to have: told
   // only once laid out, the panes would keep their old one into the slide
   // and run past the window's edge.
@@ -615,6 +664,14 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
     return computeRects(l, 0, 0, w, h, gap());
   });
   const floats = computed(() => tab()?.floats ?? []);
+  const searchPane = computed(() => find()?.pane);
+  const searchAnchor = computed(() => {
+    const pane = searchPane();
+    if (pane == null) return null;
+    const b = floats().find(f => f.pane === pane && !f.minimized)?.bounds;
+    const { w, h } = size();
+    return b ? { x: b[0] * w, y: b[1] * h, w: b[2] * w } : ownRect(pane);
+  });
   const paneIds = computed(() => {
     const t = tab();
     return t ? layoutPanes(t.layout) : [];
@@ -627,9 +684,10 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
     // The server has answered (or moved the focus itself): a press waits
     // no longer.
     pressedPane = null;
-    if (p == null || panesCovered()) return;
+    if (p == null || paneInputCovered()) return;
     untracked(() => {
-      setTimeout(() => { if (p === focusedPaneId() && !panesCovered()) terminalRef(p)?.focus(); }, 0);
+      if (panesCovered()) return;
+      setTimeout(() => { if (p === focusedPaneId() && !dialogsOpen() && !panesCovered()) terminalRef(p)?.focus(); }, 0);
       const info = paneInfo(p);
       if (info && (info.bell || info.activity === "Done")) A.markSeen(p);
     });
@@ -658,12 +716,18 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
         dividing.set(false);
       }}
     >
-      {currentSession() && !tab() ? <EmptySession windowControls={props.windowControls} titleBar={props.titleBar} /> : null}
+      {currentSession() && !tab() ? <EmptySession titleBar={props.titleBar} /> : null}
       <Each of={paneIds()} key={(id) => id}>
         {(id) => {
           const r = () => rects().panes.find((p) => p.id === id());
           const z = () => tab()?.zoomed;
           const visible = () => !z() || z() === id();
+          const trailingInset = () => {
+            const rect = r();
+            if (z()) return buttonsWidth();
+            if (!rect || rect.y !== 0) return 0;
+            return Math.max(0, buttonsWidth() - (size().w - rect.x - rect.w));
+          };
           return (
             <PaneCard
               id={id()}
@@ -679,9 +743,7 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
                 moveDock(at);
                 endDock();
               }}
-              // The pane at the top right holds the window's buttons in its
-              // header (the sidebar layout, off macOS).
-              windowControls={props.windowControls && (z() ? true : (r()?.y ?? 1) === 0 && (r()?.x ?? 0) + (r()?.w ?? 0) >= size().w - 1)}
+              trailingInset={trailingInset()}
               // The top row's headers are the window's title bar.
               titleBar={!!props.titleBar && (!!z() || (r()?.y ?? 1) === 0)}
               // The pane at the top left keeps clear of macOS's traffic lights.
@@ -721,6 +783,9 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
           );
         }}
       </Each>
+      <If when={searchAnchor() != null}>
+        <FindBar pane={searchPane()!} anchor={searchAnchor()!} area={size()} />
+      </If>
       {/* Made once per drag, then moved: its frame animates between zones.
           The dragged pane lights as the drag starts, and while the pointer
           stays over it. */}

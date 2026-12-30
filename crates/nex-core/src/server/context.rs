@@ -16,12 +16,16 @@ pub(super) struct PaneInput {
     tx: Sender<(u64, Packet)>,
     pending: Arc<AtomicBool>,
     epoch: Arc<AtomicU64>,
+    restored_ready: Option<Arc<AtomicBool>>,
 }
 
 impl PaneInput {
-    pub(super) fn start(id: PaneId, mut writer: Box<dyn Write + Send>) -> Result<Self, String> {
+    pub(super) fn start(
+        id: PaneId, mut writer: Box<dyn Write + Send>, restored_ready: Option<Arc<AtomicBool>>,
+    ) -> Result<Self, String> {
         let (tx, rx) = channel::<(u64, Packet)>();
-        let epoch = Arc::new(AtomicU64::new(1));
+        let epoch = Arc::new(AtomicU64::new(if restored_ready.is_some() { 2 } else { 1 }));
+        let ready = restored_ready.clone();
         let active = epoch.clone();
         let pending = Arc::new(AtomicBool::new(false));
         let busy = pending.clone();
@@ -29,7 +33,8 @@ impl PaneInput {
             .name(format!("pane-{id}-in"))
             .spawn(move || {
                 while let Ok((generation, packet)) = rx.recv() {
-                    let current = || generation == active.load(Ordering::Acquire);
+                    let current = || generation == active.load(Ordering::Acquire)
+                        && ready.as_ref().is_none_or(|r| r.load(Ordering::Acquire));
                     match packet {
                         Packet::Raw(data) => {
                             for part in data.chunks(4096) {
@@ -53,10 +58,16 @@ impl PaneInput {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { tx, epoch, pending })
+        Ok(Self { tx, epoch, pending, restored_ready })
     }
 
     pub(super) fn epoch(&self) -> u64 {
+        // The viewer normally permits typing at authentication and
+        // Enter-to-recreate prompts. Automatic restores must reject both,
+        // including Rex writes, terminal replies and already queued input.
+        if self.restored_ready.as_ref().is_some_and(|r| !r.load(Ordering::Acquire)) {
+            return 0;
+        }
         self.epoch.load(Ordering::Acquire)
     }
 
@@ -309,96 +320,107 @@ impl State {
             PaneLocation::Unknown => Err("Cannot inherit an unknown pane location".into()),
         }
     }
+}
 
-    #[cfg(unix)]
-    pub(super) fn watch_viewer(
-        &self,
-        id: PaneId,
-        pid: u32,
-        viewer: Arc<crate::remote::Viewer>,
-        local: PathBuf,
-    ) -> Result<(), String> {
-        let weak = self.weak.clone().expect("server state");
-        thread::Builder::new()
-            .name(format!("pane-{id}-ssh"))
-            .spawn(move || {
-                let stopped = || {
-                    weak.upgrade()
-                        .is_none_or(|st| !st.lock().panes.contains_key(&id))
-                };
-                if let Err(e) = viewer.accept(pid, &local, stopped) {
-                    if let Some(state) = weak.upgrade() {
-                        let mut st = state.lock();
-                        if let Some(p) = st.panes.get_mut(&id) {
-                            log::warn!("OMG handoff for pane {id}: {e}");
-                            p.stop();
-                        }
-                    }
-                    return;
-                }
-                // The pane owns the directory. The observer must not keep
-                // it alive while sleeping or when the server shuts down.
-                let weak_viewer = Arc::downgrade(&viewer);
-                drop(viewer);
-                let mut connected_once = false;
-                let mut stamp = None;
-                // The helper atomically renames a private file on control
-                // transitions. Read outside the global state lock. Unchanged
-                // records require neither JSON decoding nor the server lock.
-                while let Some(change) = weak_viewer.upgrade().map(|v| v.poll(&mut stamp)) {
-                    if let Some(view) = change {
-                        let Some(state) = weak.upgrade() else { break };
-                        let mut st = state.lock();
-                        let st = &mut *st;
-                        let Some(p) = st.panes.get_mut(&id) else {
-                            break;
-                        };
-                        if p.info.exited.is_some() {
-                            break;
-                        }
-                        let state = match view.state {
-                            // Only the user's explicit retry of an attention
-                            // prompt hands the tty back to OpenSSH for auth.
-                            ConnectionState::Connecting
-                                if connected_once
-                                    && p.info.context.state != ConnectionState::Attention
-                                    && p.info.context.state != ConnectionState::Connecting =>
-                            {
-                                ConnectionState::Reconnecting
-                            }
-                            state => state,
-                        };
-                        connected_once |= state == ConnectionState::Ready;
-                        if p.attachment != view.attachment || p.info.context.state != state {
-                            // Before the first snapshot, OpenSSH may own the cooked
-                            // TTY for authentication. After a loss discard input.
-                            p.input.transition(matches!(
-                                state,
-                                ConnectionState::Ready
-                                    | ConnectionState::Connecting
-                                    | ConnectionState::SessionGone
-                            ));
-                        }
-                        if p.attachment != view.attachment
-                            || p.info.context.state != state
-                            || p.info.cwd != view.cwd
+/// The SSH waiter owns the child, its relay directory and its close channel.
+/// A close may arrive while a control record is being read or before the
+/// handoff completes. Only a positive close request may end the remote PTY.
+#[cfg(unix)]
+pub(super) fn watch_viewer(
+    weak: &std::sync::Weak<Mutex<State>>,
+    id: PaneId,
+    viewer: &crate::remote::Viewer,
+    local: &Path,
+    child: &mut dyn portable_pty::Child,
+    stop: Receiver<Stop>,
+) {
+    use std::sync::mpsc::RecvTimeoutError;
+    let pid = child.process_id();
+    let stopped = || {
+        !matches!(child.try_wait(), Ok(None))
+            || weak
+                .upgrade()
+                .is_none_or(|st| !st.lock().panes.contains_key(&id))
+    };
+    let handoff = pid
+        .ok_or_else(|| io::Error::other("missing omgd process ID"))
+        .and_then(|pid| viewer.accept(pid, local, stopped));
+    if let Err(e) = handoff {
+        log::warn!("OMG handoff for pane {id}: {e}");
+    } else {
+        let mut connected_once = false;
+        let mut stamp = None;
+        loop {
+            if !matches!(child.try_wait(), Ok(None)) {
+                return;
+            }
+            // Read records outside State. A removed pane can still have a
+            // close pending, so never infer a detach from a missing model.
+            if let Some(view) = viewer.poll(&mut stamp)
+                && let Some(state) = weak.upgrade()
+            {
+                let mut st = state.lock();
+                let st = &mut *st;
+                if let Some(p) = st.panes.get_mut(&id) {
+                    let state = match view.state {
+                        // Only the user's explicit retry of an attention
+                        // prompt hands the tty back to OpenSSH for auth.
+                        ConnectionState::Connecting
+                            if connected_once
+                                && p.info.context.state != ConnectionState::Attention
+                                && p.info.context.state != ConnectionState::Connecting =>
                         {
-                            p.attachment = view.attachment;
-                            p.info.context.state = state;
-                            p.info.context.generation = random_token();
-                            p.info.cwd = view.cwd;
-                            st.dirty = true;
+                            ConnectionState::Reconnecting
                         }
-                        if p.info.password_input != view.password_input {
-                            p.info.password_input = view.password_input;
-                            st.dirty = true;
-                        }
+                        state => state,
+                    };
+                    connected_once |= state == ConnectionState::Ready;
+                    if p.attachment != view.attachment || p.info.context.state != state {
+                        // Before the first snapshot, OpenSSH may own the cooked
+                        // TTY for authentication. After a loss discard input.
+                        p.input.transition(matches!(
+                            state,
+                            ConnectionState::Ready
+                                | ConnectionState::Connecting
+                                | ConnectionState::SessionGone
+                        ));
                     }
-                    thread::sleep(Duration::from_millis(80));
+                    if p.attachment != view.attachment
+                        || p.info.context.state != state
+                        || p.info.cwd != view.cwd
+                    {
+                        p.attachment = view.attachment;
+                        p.info.context.state = state;
+                        p.info.context.generation = random_token();
+                        p.info.cwd = view.cwd;
+                        st.dirty = true;
+                    }
+                    if p.info.password_input != view.password_input {
+                        p.info.password_input = view.password_input;
+                        st.dirty = true;
+                    }
                 }
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(())
+            }
+            match stop.recv_timeout(Duration::from_millis(80)) {
+                Err(RecvTimeoutError::Timeout) => continue,
+                Ok(Stop::Close) => {
+                    // Allow a previously attached relay one full backoff window.
+                    // Never start a new connection or replay input on its behalf.
+                    let timeout = Duration::from_secs(if connected_once { 45 } else { 2 });
+                    let stopping = || weak.upgrade().is_none_or(|st| st.lock().stopping);
+                    if let Err(e) = viewer.request_close(timeout, stopping) {
+                        log::warn!("Could not confirm remote close for pane {id}: {e}");
+                    }
+                    break;
+                }
+                Ok(Stop::Detach) | Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    }
+    // The helper can exit by itself as soon as the relay acknowledges.
+    // Do not signal a PID after it has been reaped.
+    if matches!(child.try_wait(), Ok(None)) {
+        let _ = child.kill();
     }
 }
 
@@ -410,6 +432,7 @@ mod tests {
     fn queued_pastes_and_late_replies_never_cross_attachments() {
         let (tx, rx) = channel();
         let input = PaneInput {
+            restored_ready: None,
             tx,
             epoch: Arc::new(AtomicU64::new(1)),
             pending: Arc::new(AtomicBool::new(false)),

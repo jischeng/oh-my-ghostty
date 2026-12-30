@@ -13,7 +13,7 @@ import {
   type DiffStats,
   type DiffViewRef,
 } from "nsh/base";
-import { Icon, IconButton, middleTruncate, Pressable, Segmented, type IconName } from "../../ui";
+import { Icon, IconButton, InspectorHeading, InspectorRow, InspectorTabs, Pressable, ToolbarToggle, tooltip, type IconName } from "../../ui";
 import {
   decideHighlight,
   detectLanguage,
@@ -48,6 +48,7 @@ import {
   ViewerFindBar,
   ViewerNotice,
   ViewerStatusBar,
+  ViewerToolbar,
   ViewerToolbarToggle,
 } from "./ViewerBars";
 
@@ -61,6 +62,13 @@ interface TextMetrics {
 
 const utf8Encoder = new TextEncoder();
 const INLINE_MODES: readonly DiffInlineMode[] = ["wordAlt", "word", "char", "none"];
+
+const LAYOUTS = [
+  { value: "auto", label: "Auto" },
+  { value: "split", label: "Split" },
+  { value: "unified", label: "Unified" },
+] as const;
+const INLINE_LABEL = { wordAlt: "Smart words", word: "Words", char: "Characters", none: "Off" };
 
 /** Single-pass O(n) text metrics without allocating split line arrays. */
 function measureText(text: string): TextMetrics {
@@ -593,7 +601,7 @@ export function DiffViewer(props: DiffViewerProps) {
     () => layoutPreference() === "auto" && isNarrow(),
   );
   const isCompactToolbar = computed(() => containerWidth() < 960);
-  const isVeryNarrow = computed(() => containerWidth() < 640);
+  const stackToolbar = computed(() => containerWidth() < 680);
 
   // Classify non-renderable special states (never show an empty blank canvas!).
   interface SpecialNotice {
@@ -796,11 +804,7 @@ export function DiffViewer(props: DiffViewerProps) {
               : fileStatus === "deleted"
                 ? "Empty file deleted"
                 : "Metadata-only change",
-        detail:
-          summary.note ??
-          (isRename
-            ? "100% pure rename with 0 diff hunks."
-            : "File metadata or mode changed without text diff hunks."),
+        detail: isRename || isCopy ? "" : summary.note ?? "File metadata or mode changed without text diff hunks.",
       };
     }
 
@@ -1137,16 +1141,7 @@ export function DiffViewer(props: DiffViewerProps) {
 
   const statusLeft = computed<ViewerStatusItem[]>(() => {
     const items: ViewerStatusItem[] = [];
-    const host = hostInfo();
-    if (host) {
-      items.push({
-        id: "host",
-        icon: host.remote ? "cloud" : "laptop",
-        label: host.host,
-        tone: host.remote ? "accent" : "muted",
-        testID: `${rootId()}-status-host`,
-      });
-    }
+    if (!canRenderDiff()) return items;
     const layoutText =
       layoutPreference() === "auto"
         ? effectiveLayout() === "unified"
@@ -1162,16 +1157,14 @@ export function DiffViewer(props: DiffViewerProps) {
       onPress: () => layoutPreference.set(effectiveLayout() === "split" ? "unified" : "split"),
       testID: `${rootId()}-status-layout`,
     });
-    if (canRenderDiff()) {
-      items.push({
-        id: "inline",
-        label: `Inline: ${inlineMode() === "none" ? "Off" : inlineMode()}`,
-        tone: inlineMode() === "none" ? "muted" : "default",
-        onPress: cycleInlineMode,
-        testID: `${rootId()}-status-inline`,
-      });
-    }
-    if (canRenderDiff() && highlightDecision().degraded && !highlightingEnabled()) {
+    items.push({
+      id: "inline",
+      label: `Inline: ${INLINE_LABEL[inlineMode()]}`,
+      tone: inlineMode() === "none" ? "muted" : "default",
+      onPress: cycleInlineMode,
+      testID: `${rootId()}-status-inline`,
+    });
+    if (highlightDecision().degraded && !highlightingEnabled()) {
       items.push({
         id: "degraded",
         icon: "warning",
@@ -1196,22 +1189,14 @@ export function DiffViewer(props: DiffViewerProps) {
       });
     }
     if (canRenderDiff()) {
-      const stats = effectiveStats();
-      items.push({
-        id: "stats",
-        label: `+${formatCount(stats.added)} -${formatCount(stats.deleted)}`,
-        mono: true,
-        tone: "default",
-        testID: `${rootId()}-status-stats`,
-      });
-      items.push({
-        id: "hunks",
-        label: hunkLabel(),
-        mono: true,
-        tone: "muted",
-        onPress: hunkTotal() > 0 ? () => void goNextHunk() : undefined,
-        testID: `${rootId()}-status-hunks`,
-      });
+      // The title already shows additions and deletions at wider sizes.
+      if (containerWidth() < 400) {
+        const stats = effectiveStats();
+        items.push({
+          id: "stats", label: `+${formatCount(stats.added)} -${formatCount(stats.deleted)}`,
+          mono: true, tone: "default", testID: `${rootId()}-status-stats`,
+        });
+      }
       items.push({
         id: "language",
         label: resolvedLanguage() ?? (isMultiFile() ? "Multi-file" : "Plain Text"),
@@ -1245,222 +1230,64 @@ export function DiffViewer(props: DiffViewerProps) {
         if (w > 0) containerWidth.set(w);
       }}
     >
-      {/* Compact DiffViewer toolbar (h-9) */}
-      <View
-        testID={`${rootId()}-toolbar`}
-        class="h-9 px-2.5 flex-row items-center gap-1.5 bg-chrome border-b border-pane-border overflow-hidden"
-      >
-        <Icon name={headerIcon()} size={14} tone="fg-secondary" />
-        <View class="flex-1 min-w-0 flex-row items-center gap-1.5 overflow-hidden">
-          <Text
-            testID={`${rootId()}-title`}
-            class="text-[12px] font-medium text-foreground line-clamp-1"
-            style={{ flexShrink: 1 }}
-          >
-            {headerTitle()}
-          </Text>
-          {headerBadge() ? (
-            <DiffStatusBadge
-              kind={headerBadge()!}
-              compact={isVeryNarrow()}
-              testID={`${rootId()}-status-badge`}
-            />
-          ) : null}
-          {canRenderDiff() ? (
-            <View testID={`${rootId()}-stats`} class="flex-row items-center gap-1 shrink-0">
-              <Text class="font-mono text-[11px] font-medium text-success">
-                {`+${formatCount(effectiveStats().added)}`}
-              </Text>
-              <Text class="font-mono text-[11px] font-medium text-destructive">
-                {`-${formatCount(effectiveStats().deleted)}`}
-              </Text>
+      <ViewerToolbar id={rootId()} icon={headerIcon()} title={headerTitle()}
+        path={formatPathPair(resolved()?.path, resolved()?.oldPath)} stacked={stackToolbar()}
+        onClose={props.onClose} loading={gitLoading()} reloadLabel="Reload Diff"
+        onReload={gitMeta()?.source ? () => reloadNonce.update(n => n + 1) : undefined}
+        detail={canRenderDiff() && containerWidth() >= 400 ? <>
+          {headerBadge() ? <DiffStatusBadge kind={headerBadge()!} compact={isCompactToolbar()} testID={`${rootId()}-status-badge`} /> : null}
+          <View testID={`${rootId()}-stats`} class="flex-row items-center gap-1 shrink-0">
+            <Text class="font-mono text-[11px] font-medium text-success">{`+${formatCount(effectiveStats().added)}`}</Text>
+            <Text class="font-mono text-[11px] font-medium text-destructive">{`-${formatCount(effectiveStats().deleted)}`}</Text>
+          </View>
+        </> : null}
+        tools={() => canRenderDiff() ? (
+          <View class={`flex-row items-center gap-1.5 min-w-0 ${stackToolbar() ? "flex-wrap pb-1" : ""}`}>
+            <View class="shrink-0">
+              <InspectorTabs testID={`${rootId()}-layout`} label="Diff Layout"
+                options={LAYOUTS} value={layoutPreference()} onChange={mode => layoutPreference.set(mode)} />
             </View>
-          ) : null}
-        </View>
-
-        <View class="flex-row items-center gap-1 shrink-0">
-          {canRenderDiff() ? (
-            <>
-              <Segmented<DiffLayout>
-                testID={`${rootId()}-layout-segmented`}
-                label="Diff Layout"
-                value={effectiveLayout()}
-                options={[
-                  { value: "split", label: "Split" },
-                  { value: "unified", label: "Unified" },
-                ]}
-                onChange={(next) => layoutPreference.set(next)}
-              />
-
-              {autoCollapsedToUnified() && !isVeryNarrow() ? (
-                <View
-                  testID={`${rootId()}-narrow-badge`}
-                  class="h-5 px-2 rounded-full bg-button-tinted border border-ring/30 items-center justify-center shrink-0"
-                >
-                  <Text class="text-[10px] font-medium text-link">Narrow → Unified</Text>
-                </View>
-              ) : layoutPreference() !== "auto" && !isVeryNarrow() ? (
-                <Pressable
-                  testID={`${rootId()}-layout-auto-btn`}
-                  label="Restore Auto Layout"
-                  onPress={() => layoutPreference.set("auto")}
-                  class="h-5 px-1.5 rounded-full bg-button hover:bg-segment-selected items-center justify-center shrink-0"
-                >
-                  <Text class="text-[10px] text-fg-secondary">Auto</Text>
-                </Pressable>
+            <View class="flex-row gap-0.5 items-center">
+              <ViewerToolbarToggle testID={`${rootId()}-inline-btn`} icon="inlineDiff"
+                label={inlineMode() === "none" ? "Enable Inline Diff" : "Disable Inline Diff"}
+                caption={isCompactToolbar() ? undefined : "Inline"} active={inlineMode() !== "none"} onPress={toggleInline} />
+              <ViewerToolbarToggle testID={`${rootId()}-whitespace-btn`} icon="whitespace"
+                label="Ignore Whitespace" active={ignoreWhitespace()} onPress={() => ignoreWhitespace.update(v => !v)} />
+              <ViewerToolbarToggle testID={`${rootId()}-wrap-btn`} icon="returnKey"
+                label="Toggle Soft Wrap" active={softWrap()} caption={isCompactToolbar() ? undefined : "Wrap"}
+                onPress={() => softWrap.update(v => !v)} />
+              {isTextsMode() ? (
+                <ViewerToolbarToggle testID={`${rootId()}-expand-btn`} icon={expandAll() ? "unzoom" : "zoom"}
+                  label={expandAll() ? "Collapse Context" : "Expand Context"} active={expandAll()}
+                  caption={isCompactToolbar() ? undefined : "Context"} onPress={toggleExpandAll} />
               ) : null}
-
-              {!isVeryNarrow() ? (
-                <>
-                  <ViewerToolbarToggle
-                    testID={`${rootId()}-inline-btn`}
-                    icon="sparkles"
-                    label={inlineMode() === "none" ? "Enable Inline Diff" : "Disable Inline Diff"}
-                    active={inlineMode() !== "none"}
-                    onPress={toggleInline}
-                  >
-                    {!isCompactToolbar() ? (
-                      <Text
-                        class={`text-[11px] ${
-                          inlineMode() !== "none" ? "text-link font-medium" : "text-fg-secondary"
-                        }`}
-                      >
-                        Inline
-                      </Text>
-                    ) : null}
-                  </ViewerToolbarToggle>
-
-                  <ViewerToolbarToggle
-                    testID={`${rootId()}-whitespace-btn`}
-                    icon="dots"
-                    label="Ignore Whitespace"
-                    active={ignoreWhitespace()}
-                    onPress={() => ignoreWhitespace.update((v) => !v)}
-                  />
-
-                  <ViewerToolbarToggle
-                    testID={`${rootId()}-wrap-btn`}
-                    icon="returnKey"
-                    label="Toggle Soft Wrap"
-                    active={softWrap()}
-                    onPress={() => softWrap.update((v) => !v)}
-                  >
-                    {!isCompactToolbar() ? (
-                      <Text
-                        class={`text-[11px] ${
-                          softWrap() ? "text-link font-medium" : "text-fg-secondary"
-                        }`}
-                      >
-                        Wrap
-                      </Text>
-                    ) : null}
-                  </ViewerToolbarToggle>
-
-                  {isTextsMode() ? (
-                    <ViewerToolbarToggle
-                      testID={`${rootId()}-expand-btn`}
-                      icon={expandAll() ? "unzoom" : "zoom"}
-                      label={expandAll() ? "Collapse Context" : "Expand Context"}
-                      active={expandAll()}
-                      onPress={toggleExpandAll}
-                    >
-                      {!isCompactToolbar() ? (
-                        <Text
-                          class={`text-[11px] ${
-                            expandAll() ? "text-link font-medium" : "text-fg-secondary"
-                          }`}
-                        >
-                          {expandAll() ? "Collapse" : "Expand"}
-                        </Text>
-                      ) : null}
-                    </ViewerToolbarToggle>
-                  ) : null}
-                </>
-              ) : null}
-
-              <ViewerDivider />
-
-              <IconButton
-                testID={`${rootId()}-prev-hunk-btn`}
-                icon="chevronUp"
-                label="Previous Hunk"
-                dim={hunkTotal() === 0}
-                disabled={hunkTotal() === 0}
-                onPress={() => void goPrevHunk()}
-              />
-              <Text
-                testID={`${rootId()}-hunk-counter`}
-                class="font-mono text-[11px] text-fg-secondary px-0.5 shrink-0"
-              >
-                {hunkLabel()}
-              </Text>
-              <IconButton
-                testID={`${rootId()}-next-hunk-btn`}
-                icon="chevronDown"
-                label="Next Hunk"
-                dim={hunkTotal() === 0}
-                disabled={hunkTotal() === 0}
-                onPress={() => void goNextHunk()}
-              />
-
-              <ViewerDivider />
-
-              <ViewerToolbarToggle
-                testID={`${rootId()}-find-btn`}
-                icon="search"
-                label="Find in Diff"
-                active={findOpen()}
-                onPress={() => (findOpen() ? closeFind() : openFind())}
-              >
-                {!isCompactToolbar() ? (
-                  <Text class={`text-[11px] ${findOpen() ? "text-link font-medium" : "text-fg-secondary"}`}>
-                    Find
-                  </Text>
-                ) : null}
-              </ViewerToolbarToggle>
-
-              <ViewerToolbarToggle
-                testID={`${rootId()}-copy-btn`}
-                icon={copied() ? "check" : "copy"}
-                label={hasLineSelection() ? "Copy Selected Lines" : "Copy Diff"}
-                active={copied()}
-                onPress={() => void handleCopy()}
-              >
-                {!isCompactToolbar() ? (
-                  <Text class={`text-[11px] ${copied() ? "text-link font-medium" : "text-fg-secondary"}`}>
-                    {copied() ? "Copied" : hasLineSelection() ? "Copy Sel" : "Copy"}
-                  </Text>
-                ) : null}
-              </ViewerToolbarToggle>
-            </>
-          ) : null}
-
-          {props.input.kind === "git" && gitMeta()?.source ? (
-            <IconButton
-              testID={`${rootId()}-reload-btn`}
-              icon="refresh"
-              label="Reload Diff"
-              disabled={gitLoading()}
-              onPress={() => reloadNonce.update((n) => n + 1)}
-            />
-          ) : null}
-
-          {props.onClose ? (
-            <IconButton
-              testID={`${rootId()}-close-btn`}
-              icon="close"
-              label="Close Diff Viewer"
-              onPress={props.onClose}
-            />
-          ) : null}
-        </View>
-      </View>
+            </View>
+            <View class="flex-row items-center shrink-0">
+              <IconButton testID={`${rootId()}-prev-hunk-btn`} variant="pane" icon="chevronUp" label="Previous Hunk"
+                hintSide="bottom" hintAlign="end" disabled={!hunkTotal()} onPress={() => void goPrevHunk()} />
+              <Text testID={`${rootId()}-hunk-counter`} class="text-center text-[11px] text-fg-secondary line-clamp-1"
+                tooltip={tooltip(hunkLabel(), "bottom", "end")}
+                style={{ width: isCompactToolbar() ? 64 : 84, fontVariant: ["tabular-nums"] }}>{hunkLabel()}</Text>
+              <IconButton testID={`${rootId()}-next-hunk-btn`} variant="pane" icon="chevronDown" label="Next Hunk"
+                hintSide="bottom" hintAlign="end" disabled={!hunkTotal()} onPress={() => void goNextHunk()} />
+            </View>
+          </View>
+        ) : null}
+        actions={canRenderDiff() ? <>
+          {stackToolbar() ? null : <ViewerDivider />}
+          <ViewerToolbarToggle testID={`${rootId()}-find-btn`} icon="search" label="Find in Diff" active={findOpen()}
+            caption={isCompactToolbar() ? undefined : "Find"} onPress={() => findOpen() ? closeFind() : openFind()} />
+          <ViewerToolbarToggle testID={`${rootId()}-copy-btn`} icon={copied() ? "check" : "copy"}
+            label={hasLineSelection() ? "Copy Selected Lines" : "Copy Diff"} active={copied()} onPress={() => void handleCopy()}
+            width={isCompactToolbar() ? 24 : 72} caption={isCompactToolbar() ? undefined : copied() ? "Copied" : "Copy"} />
+        </> : null}
+      />
 
       {/* Multi-file commit / oversized --numstat file jumper bar */}
       {fileJumperEntries().files.length > 0 && specialNotice()?.testID !== `${rootId()}-oversized` ? (
         <View
           testID={`${rootId()}-file-jumper`}
-          class="h-8 px-2.5 flex-row items-center gap-1.5 bg-chrome border-b border-pane-border overflow-hidden"
+          class="h-8 px-3 flex-row items-center gap-1.5 bg-sidebar border-b border-separator overflow-hidden"
         >
           <Text class="text-[11px] font-medium text-fg-muted shrink-0">
             {`Files (${formatCount(fileJumperEntries().files.length)})`}
@@ -1487,31 +1314,19 @@ export function DiffViewer(props: DiffViewerProps) {
                   : activeFilePath()) === file.path;
               const badgeKind: BadgeKind = file.binary ? "binary" : file.status;
               return (
-                <Pressable
+                <ToolbarToggle
                   testID={`${rootId()}-file-chip-${idx}`}
-                  label={file.path}
+                  label={formatPathPair(file.path, file.oldPath)}
                   selected={isSelected()}
                   onPress={() => selectFile(file)}
-                  class={`h-6 px-2 flex-row items-center gap-1.5 rounded-[5px] border shrink-0 ${
-                    isSelected()
-                      ? "bg-button-tinted border-ring/40"
-                      : "bg-card border-pane-border hover:bg-tab-hover"
-                  }`}
                 >
                   <DiffStatusBadge kind={badgeKind} compact />
-                  <Text
-                    class={`font-mono text-[11px] ${
-                      isSelected() ? "text-link font-medium" : "text-foreground"
-                    }`}
-                  >
-                    {middleTruncate(formatBasePair(file.path, file.oldPath) || file.path, 28)}
+                  <Text class={`text-[12px] line-clamp-1 ${isSelected() ? "font-medium text-foreground" : "text-fg-secondary"}`}
+                    style={{ maxWidth: 180, textOverflow: "ellipsis-middle" }}>
+                    {formatBasePair(file.path, file.oldPath)}
                   </Text>
-                  {!file.binary ? (
-                    <Text class="font-mono text-[10px] text-fg-muted">
-                      {`+${file.added} -${file.deleted}`}
-                    </Text>
-                  ) : null}
-                </Pressable>
+                  {!file.binary ? <Text class="font-mono text-[11px] text-fg-secondary">{`+${file.added} -${file.deleted}`}</Text> : null}
+                </ToolbarToggle>
               );
             })}
           </Scroll>
@@ -1572,23 +1387,21 @@ export function DiffViewer(props: DiffViewerProps) {
               tone="warning"
               text={`${specialNotice()!.title} — ${specialNotice()!.detail}`}
             />
-            <Scroll class="flex-1 min-h-0" contentClass="p-3 gap-1.5">
-              <Text class="text-[11px] font-medium text-fg-secondary px-1 pb-1">
-                {`Changed files (${formatCount(specialNotice()!.oversizedFiles!.length)}) — select a file to load its diff`}
-              </Text>
+            <Scroll class="flex-1 min-h-0" contentClass="pb-2">
+              <InspectorHeading title="Changed files" count={specialNotice()!.oversizedFiles!.length} />
               {specialNotice()!.oversizedFiles!.map((file, idx) => {
                 const badgeKind: BadgeKind = file.binary ? "binary" : file.status;
                 return (
-                  <Pressable
+                  <InspectorRow
                     testID={`${rootId()}-oversized-file-${idx}`}
-                    label={`Inspect ${file.path}`}
+                    label={`Inspect ${sanitizeInlineText(file.path)}`}
+                    tooltip={formatPathPair(file.path, file.oldPath)}
                     onPress={() => selectedFileOverride.set(file.path)}
-                    class="min-h-8 px-2.5 py-1.5 flex-row items-center gap-2 rounded-(--radius-row) bg-card border border-pane-border hover:bg-tab-hover active:bg-toolbar-pressed"
                   >
                     <DiffStatusBadge kind={badgeKind} />
                     <Text
                       class="flex-1 font-mono text-[12px] text-foreground line-clamp-1"
-                      style={{ flexShrink: 1 }}
+                      style={{ flexShrink: 1, textOverflow: "ellipsis-middle" }}
                     >
                       {formatPathPair(file.path, file.oldPath)}
                     </Text>
@@ -1601,7 +1414,7 @@ export function DiffViewer(props: DiffViewerProps) {
                       </View>
                     )}
                     <Icon name="chevronRight" size={12} tone="fg-muted" />
-                  </Pressable>
+                  </InspectorRow>
                 );
               })}
             </Scroll>
@@ -1621,10 +1434,11 @@ export function DiffViewer(props: DiffViewerProps) {
                 ) : null}
                 {specialNotice()!.pathLabel ? (
                   <Text
-                    testID={`${rootId()}-notice-path`}
+                    testID={`${rootId()}-notice-path`} style={{ textOverflow: "ellipsis-middle" }}
+                    tooltip={tooltip(specialNotice()!.pathLabel, "bottom")}
                     class="flex-1 min-w-0 font-mono text-[12px] text-fg-secondary line-clamp-1"
                   >
-                    {middleTruncate(specialNotice()!.pathLabel!, 96)}
+                    {specialNotice()!.pathLabel!}
                   </Text>
                 ) : null}
               </View>
@@ -1693,6 +1507,7 @@ export function DiffViewer(props: DiffViewerProps) {
       {/* Compact bottom status bar */}
       <ViewerStatusBar
         testID={`${rootId()}-status-bar`}
+        host={hostInfo()} hostTestID={`${rootId()}-status-host`}
         left={statusLeft()}
         right={statusRight()}
       />

@@ -1,5 +1,5 @@
 // The Session Switcher (⌘K, or the session pill): anchored under the
-// pill, 195 pt wide. Typing filters the sessions; a name that matches none
+// pill. Typing filters the sessions. A name that matches none
 // is offered as a new session. ⌘1–⌘9 pick a session, Enter the selected
 // one; the current session carries a check.
 
@@ -12,23 +12,24 @@ import { fuzzyFilter } from "../state/fuzzy";
 import { settings } from "../state/settings";
 import { sessionTitle } from "../workspace/titles";
 import { sidebarHidden } from "../workspace/Sidebar";
-import { closeOverlay } from "../state/ui";
-import { PanelFrame, PanelRow, PanelSearch, PanelSeparator, shortcutLabel, size } from "../ui";
+import { cancelOverlay, closeOverlay } from "../state/ui";
+import { PanelFrame, PanelResults, PanelRow, PanelSearch, PanelSeparator, shortcutLabel, size } from "../ui";
 
 export function SessionSwitcher() {
   const query = signal("");
+  const edge = 42;
   // Start on the current session, as Rex does.
   let running = false;
   const runSelected = () => {
     if (running) return;
     running = true;
     queueMicrotask(() => (running = false));
-    items()[selected()]?.run();
+    items()[index()]?.run();
   };
   const selected = signal(Math.max(0, sessions().findIndex((s) => s.id === currentSessionId())));
   const mac = platform.os === "macos";
 
-  type Item = { key: string; label: string; matches?: number[]; check?: boolean; shortcut?: string | null; icon?: "stackPlus"; run: () => void; sep?: "before" | "inset" };
+  type Item = { key: string; label: string; matches?: number[]; check?: boolean; shortcut?: string | null; icon?: "stackPlus"; run: () => void };
 
   const items = computed<Item[]>(() => {
     const q = query().trim();
@@ -50,7 +51,6 @@ export function SessionSwitcher() {
       label: q && !exact ? `New Session “${q}”` : "New Session",
       icon: "stackPlus",
       shortcut: shortcutLabel(bindingsOf(commandsById.get("session.new")!)[0]),
-      sep: "before",
       run: () => {
         closeOverlay();
         A.newSession(q && !exact ? q : undefined);
@@ -59,14 +59,17 @@ export function SessionSwitcher() {
     return out;
   });
 
+  const matches = computed(() => items().slice(0, -1));
+  const create = computed(() => items()[items().length - 1]);
+  const index = computed(() => Math.min(selected(), items().length - 1));
   const move = (d: number) => {
     const n = items().length;
-    selected.set((selected() + d + n) % n);
+    selected.set((index() + d + n) % n);
   };
   const bindings: Record<string, () => void> = {
     up: () => move(-1),
     down: () => move(1),
-    escape: closeOverlay,
+    escape: cancelOverlay,
     enter: runSelected,
   };
   for (let i = 1; i <= 9; i++) {
@@ -85,8 +88,8 @@ export function SessionSwitcher() {
   const left = () => Math.max(3, titleBar().left + 8 + (sidebarHidden() ? 34 : 0) - 7);
 
   return (
-    <View class="absolute inset-0" onPress={closeOverlay}>
-      <View class="absolute" style={settings().toolbarLayout === "below" ? { left: 3, bottom: 42 } : { left: left(), top: 42 }}>
+    <View class="absolute inset-0" onPress={cancelOverlay}>
+      <View class="absolute" style={settings().toolbarLayout === "below" ? { left: 3, bottom: edge } : { left: left(), top: edge }}>
         <PanelFrame width={size.switcherWidth} testID="session-switcher">
           <View onPress={() => {}}>
             <PanelSearch
@@ -99,27 +102,22 @@ export function SessionSwitcher() {
               }}
               onSubmit={runSelected}
             />
-            <View class="mt-1.5">
-              <Each of={items()} key={(it) => it.key}>
-                {(it, i) => (
-                  <View>
-                    {it().sep === "before" ? <PanelSeparator /> : it().sep === "inset" ? <PanelSeparator inset /> : null}
-                    <PanelRow
-                      testID={`switcher-${it().key}`}
-                      label={it().label}
-                      matches={it().matches}
-                      check={it().check}
-                      checkColumn
-                      icon={it().icon}
-                      bold={!it().icon}
-                      shortcut={it().shortcut}
-                      selected={i() === selected()}
-                      onPress={() => it().run()}
-                    />
-                  </View>
-                )}
-              </Each>
-            </View>
+            <If when={matches().length > 0}>
+              <View class="mt-1.5">
+                <PanelResults testID="switcher-list" edge={edge} query={query()} rowHeight={size.panelRow} footer={size.panelRow + 9}>
+                  <Each of={matches()} key={it => it.key}>
+                    {(it, i) => (
+                      <PanelRow testID={`switcher-${it().key}`} label={it().label} matches={it().matches}
+                        check={it().check} checkColumn bold shortcut={it().shortcut}
+                        selected={i() === index()} onPress={() => it().run()} />
+                    )}
+                  </Each>
+                </PanelResults>
+              </View>
+            </If>
+            <PanelSeparator />
+            <PanelRow testID="switcher-new" label={create().label} checkColumn icon={create().icon}
+              shortcut={create().shortcut} selected={index() === matches().length} onPress={() => create().run()} />
           </View>
         </PanelFrame>
       </View>

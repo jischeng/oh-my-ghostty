@@ -314,6 +314,40 @@ describe("Quick Input native UI", () => {
     expect(app.texts("id:harness-delivered-count")[0]).toBe("delivered:2");
   });
 
+  test("history reveals the keyboard selection and confirms clearing across panes", async () => {
+    const app = await launchHarness({ autoOpen: true, width: 440, height: 460 });
+    try {
+      await app.press("id:quick-input-pin");
+      for (let i = 0; i < 9; i++) {
+        await app.type("id:quick-input-editor", `item ${i}`);
+        await app.press("id:quick-input-enqueue");
+      }
+      await app.type("id:quick-input-editor", "draft");
+      await app.press("id:quick-input-history-toggle");
+      await app.waitFor("id:quick-input-history-search");
+      for (let i = 0; i < 7; i++) await app.keyboard.press("down");
+      const seventh = "id:quick-input-history-row-7";
+      await app.waitUntil(() => app.layout(seventh)?.clipped === false);
+      expect(app.accessibility(seventh)?.selected).toBe(true);
+      await app.type("id:quick-input-history-search", "8");
+      await app.waitUntil(() => app.layout("id:quick-input-history-row-0")?.clipped === false);
+      let title = "";
+      app.onDialog(dialog => { title = dialog.title ?? ""; return "Cancel"; });
+      await app.press("id:quick-input-history-clear");
+      await app.waitUntil(() => title.includes("all Quick Input history"));
+      expect(app.shows("id:quick-input-history-row-0")).toBe(true);
+      app.onDialog(() => "Clear All");
+      await app.press("id:quick-input-history-clear");
+      await app.waitUntil(() => !app.shows("id:quick-input-history-row-0"));
+      await app.press("id:quick-input-history-clear-query");
+      expect(app.count("id:quick-input-history-row-0")).toBe(0);
+      await app.keyboard.press("escape");
+      expect(app.value("id:quick-input-editor")).toBe("draft");
+      expect(app.texts("id:quick-input-queue-toggle").join(" ")).toContain("Queue · 9");
+      expect(app.texts("id:harness-delivered-count")).toEqual(["delivered:0"]);
+    } finally { app.dispose(); }
+  }, 30000);
+
   test("inline Up/Down arrow history recall uses two-press entry, continuous step, and restores stashed draft", async () => {
     const app = await launchHarness({ autoOpen: true });
     await app.press("id:quick-input-pin");

@@ -1,9 +1,13 @@
 # OMG 1.0 Remote Runtime 可靠性实测审计报告
 
+> **后续修复**　下文保留审计基线的复现结果和当时的候选补丁。主动关闭现在通过原 relay 按 UUID 释放远端会话，原 `BUG-RR-01` 已转成默认回归测试。关闭确认会校验连接和窗格代次，取消后恢复键盘焦点。服务断开时隐藏过期目录，首次连接失败时保留窗格，重连期间有右键重试入口。复测方法和长时间离线的限制见[当前运行时说明](remote-runtime.md#主动关闭断线和退出)。不要在新版上重复应用原候选补丁。
+
 > 审计对象：OMG 1.0 (`nex/main` Protocol 10 + `omgd` inline viewer/relay 远程运行时)
 > 工作树与分支：`/home/chengjisheng/omg-dev/worktrees/remote-reliability`（分支 `nex/remote-reliability`，基线 `origin/nex/main` @ `315455b`）
 > 演进说明：初始审计于 Protocol 9 基线 `95d60f3` 完成，随后变基至合入 `nex/alpha2`（Protocol 10 @ `f161352`）及 `files-inspector`/`code-viewer` 的最新 `origin/nex/main` (`315455b`)，将 4 项已修复 P1 转为严格回归测试并完成全量门禁复验
 > 实测日期：2026-12-29
+>
+> 本文记录审计当时的结果。后续 [SSH 重启恢复](ssh-recovery.md)已将 RR-P1-03 的两条复现用例转为默认回归，新的验收命令见恢复说明。
 
 ---
 

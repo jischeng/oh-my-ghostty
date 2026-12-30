@@ -31,7 +31,7 @@ test("Activity shows a program's latest brief from a child record", async () => 
   await app.waitFor("text:Reviewing changes", { timeout: 4000 });
   expect(app.shows("text:Reviewing changes")).toBe(true);
   await app.type("id:activity-filter", "nomatch");
-  await app.waitFor("text:No programs are working or waiting.", { timeout: 4000 });
+  await app.waitFor("text:No matching activity", { timeout: 4000 });
   app.dispose();
 }, 60000);
 

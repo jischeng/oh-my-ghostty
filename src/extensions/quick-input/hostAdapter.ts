@@ -71,6 +71,8 @@ export function createMockPane(overrides: Partial<PaneSnapshot> = {}): PaneSnaps
   const paneId = overrides.paneId ?? 1;
   return {
     paneId,
+    serverInstance: overrides.serverInstance,
+    privateInput: overrides.privateInput,
     tabId: overrides.tabId !== undefined ? overrides.tabId : 1,
     sessionId: overrides.sessionId !== undefined ? overrides.sessionId : 1,
     cwd: overrides.cwd ?? "/Users/dev/project",

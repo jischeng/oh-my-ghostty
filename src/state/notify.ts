@@ -5,7 +5,7 @@
 // quiet; a pane in view gets no system notification or sound.
 
 import { Clipboard, Notifications } from "nsh";
-import { currentSessionId, focusedPaneId, onPaneEvent, paneInfo, tabOfPane } from "../nex/client";
+import { currentTab, focusedPaneId, onPaneEvent, paneInfo, tabOfPane } from "../nex/client";
 import { sshTarget, type PaneEvent } from "../nex/types";
 import { settings, type StatusKind } from "./settings";
 import { playSound, willPlay } from "./sounds";
@@ -15,7 +15,7 @@ import { paneTitle } from "../workspace/titles";
 
 function inView(pane: number): boolean {
   const where = tabOfPane(pane);
-  return !!where && windowFocused() && where.session.id === currentSessionId() && where.session.active_tab === where.tab.id;
+  return !!where && windowFocused() && currentTab()?.id === where.tab.id;
 }
 
 let permissionAsked = false;

@@ -1,11 +1,15 @@
 // Trusted, statically linked extensions. Commands use Nex's command table,
 // preferences use its Settings and the same pane target drives every slot.
 import { cleanup, computed, effect, signal, untracked, type JSX } from "nsh";
+import { inPaneView } from "./pane";
+import { agentSessions } from "./agent-sessions/integration";
 import type { Command } from "../state/commands";
 import { aiRename, AiRenameSettings } from "./ai-rename/integration";
 import { settings, setSetting, type Settings } from "../state/settings";
-import { focusedWindow } from "nsh/desktop";
+import { focusedWindow, type MenuItem } from "nsh/desktop";
+import { tabGroups } from "./tab-groups/integration";
 import { mainWindow, openSettings, editorOpen } from "../state/ui";
+import { renderFilesInspector } from "../inspector/files";
 import { renderGitInspector } from "../inspector/git";
 import { inspectorOpen, setInspectorVisible, toggleInspector } from "../inspector/state";
 import { quickInput, QuickInputSettings, renderQuickInput, startQuickInput } from "./quick-input/integration";
@@ -25,6 +29,7 @@ export interface BuiltIn {
   activate?: () => void;
   dispose?: () => void;
   inspector?: { label: string; icon: IconName; command: string; render: () => JSX.Element };
+  pane?: { icon: IconName; command: string; visible: () => boolean; toggle: () => void };
   bottom?: {
     icon: IconName;
     command: string;
@@ -32,11 +37,14 @@ export interface BuiltIn {
     toggle: () => void;
     render: () => JSX.Element;
   };
+  sidebarHeader?: (hint: (id: string) => string) => JSX.Element;
+  tabMenu?: (tab: number) => MenuItem;
   preferences?: () => JSX.Element;
   commands: Command[];
 }
 
 export const builtins: BuiltIn[] = [
+  agentSessions,
   {
     id: "git", title: "Git Inspector", setting: "gitInspectorEnabled",
     description: "View changes, diffs and recent commits beside the focused terminal.",
@@ -44,6 +52,15 @@ export const builtins: BuiltIn[] = [
     commands: [
       { id: "view.toggleGit", title: "Toggle Git Inspector", group: "View", mac: ["cmd+alt+g"], other: ["ctrl+alt+g"],
         palette: true, keywords: "diff history status changes", run: () => toggleInspector("git") },
+    ],
+  },
+  {
+    id: "files", title: "Files Inspector", setting: "filesInspectorEnabled",
+    description: "Browse the focused terminal’s directory and preview files on its host.",
+    inspector: { label: "Files", icon: "folder", command: "view.toggleFiles", render: renderFilesInspector },
+    commands: [
+      { id: "view.toggleFiles", title: "Toggle Files Inspector", group: "View", mac: ["cmd+alt+f"], other: ["ctrl+alt+f"],
+        palette: true, keywords: "files directory browse tree explorer preview", run: () => toggleInspector("files") },
     ],
   },
   {
@@ -103,27 +120,76 @@ export const builtins: BuiltIn[] = [
         keywords: "ai rename title", enabled: aiRename.canRestore, run: aiRename.restore },
     ],
   },
+  tabGroups,
 ];
 
 export const enabled = (ext: BuiltIn) => settings()[ext.setting];
+export const sidebarHeaders = builtins.filter(ext => ext.sidebarHeader);
+export const tabMenuItems = (tab: number) => builtins.flatMap(ext => ext.tabMenu && enabled(ext) ? [ext.tabMenu(tab)] : []);
+export const panePanels = builtins.filter(ext => ext.pane);
 export const bottomPanels = builtins.filter(ext => ext.bottom);
-export const panels = computed(() => builtins.filter(ext => ext.inspector && enabled(ext)));
+// Persist IDs, not positions. Ignore stale IDs, keep disabled entries in
+// place and append newly installed panels in registration order.
+const registeredPanels = builtins.filter(ext => ext.inspector);
+export const orderedPanels = computed(() => {
+  const saved = settings().inspectorOrder;
+  const remaining = new Map(registeredPanels.map(ext => [ext.id, ext]));
+  const ordered: BuiltIn[] = [];
+  for (const id of saved) {
+    const panel = remaining.get(id);
+    if (panel) {
+      ordered.push(panel);
+      remaining.delete(id);
+    }
+  }
+  return [...ordered, ...remaining.values()];
+});
+export const panels = computed(() => orderedPanels().filter(enabled));
 export const selectedPanel = computed(() => panels().find(ext => ext.id === settings().inspectorTab));
 export const visiblePanel = computed(() => inspectorOpen() ? selectedPanel() : undefined);
+
+export const preferredPanel = computed(() => selectedPanel() ?? panels()[0]);
+
+export function toggleRightSidebar() {
+  const panel = preferredPanel();
+  if (panel) toggleInspector(panel.id);
+}
+
+/** Drop into another visible slot. An extension disabled in Plugins keeps
+ * its saved position, even when its neighbours move across it. */
+export function movePanel(id: string, destination: string) {
+  const visible = panels().map(ext => ext.id);
+  const from = visible.indexOf(id);
+  const to = visible.indexOf(destination);
+  if (from < 0 || to < 0 || from === to) return;
+  visible.splice(from, 1);
+  visible.splice(to, 0, id);
+  let index = 0;
+  setSetting("inspectorOrder", orderedPanels().map(ext => enabled(ext) ? visible[index++] : ext.id));
+}
 
 export function toggleBuiltIn(ext: BuiltIn, on: boolean) {
   if (!on && visiblePanel() === ext) setInspectorVisible(false);
   setSetting(ext.setting, on);
 }
 
-export const builtinCommands: Command[] = builtins.flatMap(ext => ext.commands.map(c => ({
+function mainWindowActive() {
+  const front = focusedWindow();
+  return !front || !mainWindow() || front.id === mainWindow()?.id;
+}
+
+export const builtinCommands: Command[] = [{
+  id: "view.toggleInspector", title: "Toggle Right Sidebar", group: "View",
+  mac: ["cmd+shift+b"], other: ["ctrl+shift+b"], palette: true, keywords: "inspector panels",
+  available: () => panels().length > 0,
+  enabled: () => panels().length > 0 && mainWindowActive(),
+  run: toggleRightSidebar,
+}, ...builtins.flatMap(ext => ext.commands.map(c => ({
   ...c,
+  inspectorPanel: ext.inspector?.command === c.id,
   available: () => enabled(ext),
-  enabled: () => {
-    const front = focusedWindow();
-    return enabled(ext) && !(ext.bottom && editorOpen()) && (!front || !mainWindow() || front.id === mainWindow()?.id) && (!c.enabled || c.enabled());
-  },
-})));
+  enabled: () => enabled(ext) && !(ext.bottom && inPaneView()) && !((ext.bottom || ext.pane) && editorOpen()) && mainWindowActive() && (!c.enabled || c.enabled()),
+})))];
 
 export function startBuiltins(settingsLoaded: Promise<void>) {
   const ready = signal(false);

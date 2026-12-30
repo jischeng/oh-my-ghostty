@@ -5,12 +5,13 @@
 
 import { computed, platform, untracked } from "nsh";
 import { Clipboard, keymap } from "nsh";
-import { builtinCommands } from "../extensions/builtins";
+import { inPaneView } from "../extensions/pane";
+import { builtinCommands, panels } from "../extensions/builtins";
 import { focusedWindow, Window } from "nsh/desktop";
 import * as A from "../nex/actions";
-import { canMoveToSession, currentSession, currentSessionId, currentTab, focusedPaneId, paneInfo, sessions, tabOfPane } from "../nex/client";
+import { canMoveToSession, currentSession, currentSessionId, currentTab, focusedPaneId, focusedPaneTarget, paneInfo, sessions, tabOfPane } from "../nex/client";
 import { layoutPanes } from "../nex/types";
-import { bottomPanelFocused, closeOverlay, diagnosticsOpen, find, hoveredPane, mainWindow, openPalette, overlay, openSettings, terminalHasKeyboard, terminalRef } from "./ui";
+import { bottomPanelFocused, closeOverlay, diagnosticsOpen, editorOpen, find, hoveredPane, mainWindow, openPalette, overlay, openSettings, terminalHasKeyboard, terminalRef, toggleActivity } from "./ui";
 import { DEFAULT_FONT_SIZE, setSetting, settings, type SuperKey } from "./settings";
 import { showToast } from "./toasts";
 import { appVersion, canInstallUpdate, checkForUpdates, installUpdate } from "./updates";
@@ -30,6 +31,10 @@ export interface Command {
   other?: string[];
   /** Windows' own, in place of `other`'s. */
   windows?: string[];
+  /** Number keys for panel commands follow the visible Inspector order. */
+  inspectorPanel?: boolean;
+  /** Also offered in the focused terminal's menu when there is a selection. */
+  terminalSelection?: boolean;
   /** Shown in the Command Palette. */
   palette?: boolean;
   /** Opens a palette page of its own (a chevron in the list). */
@@ -55,6 +60,7 @@ const pointedPane = () => {
   return h != null && tabOfPane(h)?.tab.id === currentTab()?.id ? h : pane();
 };
 const hasPane = () => pane() != null;
+const hasTerminal = () => hasPane() && !inPaneView();
 /** The app's other window in front (Settings, Diagnostics), if one is:
  * Close and Close Pane close it, as Cmd+W closes the key window, rather
  * than the pane behind it. */
@@ -127,6 +133,9 @@ export const commands: Command[] = [
   { id: "app.installUpdate", title: "Install Update and Relaunch", group: "App", mac: ["cmd+shift+u"], palette: true, enabled: () => canInstallUpdate(), run: () => void installUpdate() },
   { id: "app.dismissNotice", title: "Dismiss Notice", group: "App", mac: ["cmd+shift+."], palette: false, run: () => dismissNotices() },
   { id: "app.defaultShell", title: "Choose Default Shell...", group: "App", palette: true, page: true, keywords: "powershell pwsh nushell nu cmd wsl linux", enabled: () => shellChoices().length > 0, run: () => openPalette({ kind: "defaultShell" }) },
+  { id: "app.forwardPort", title: "Forward SSH Port...", group: "App", palette: true, keywords: "ports localhost tunnel manage local",
+    enabled: () => { const target = focusedPaneTarget(); return target != null && target.location !== "Local"; },
+    run: () => openSettings("remote-hosts") },
   { id: "app.changeShortcut", title: "Change Shortcut...", group: "App", palette: true, run: () => openSettings("shortcuts") },
   { id: "app.reloadPlugins", title: "Reload Plugins", group: "App", palette: true, keywords: "rex lua init.lua", run: () => reloadPlugins() },
   // Session
@@ -209,24 +218,24 @@ export const commands: Command[] = [
   { id: "pane.balance", title: "Balance Splits", group: "Pane", palette: true, enabled: multiPane, run: () => A.balance(currentTab()!.id) },
   { id: "pane.toNewTab", title: "Move Pane to New Tab", group: "Pane", palette: true, enabled: multiPane, run: () => A.movePaneToTab(pane()!, null) },
   { id: "pane.toTab", title: "Move Pane to Tab...", group: "Pane", palette: true, page: true, enabled: () => hasPane() && (currentSession()?.tabs.length ?? 0) > 1, run: () => openPalette({ kind: "moveToTab", pane: pane()! }) },
-  { id: "pane.goToDirectory", title: "Go to Directory...", group: "Pane", mac: ["cmd+shift+g"], other: ["ctrl+shift+g"], palette: true, page: true, enabled: hasPane, run: () => openPalette({ kind: "goToDirectory", pane: pane()!, insert: false }) },
-  { id: "pane.insertPath", title: "Insert Path...", group: "Pane", mac: ["ctrl+cmd+i"], other: ["ctrl+shift+i"], palette: true, page: true, enabled: hasPane, run: () => openPalette({ kind: "goToDirectory", pane: pane()!, insert: true }) },
+  { id: "pane.goToDirectory", title: "Go to Directory...", group: "Pane", mac: ["cmd+shift+g"], other: ["ctrl+shift+g"], palette: true, page: true, enabled: hasTerminal, run: () => openPalette({ kind: "goToDirectory", pane: pane()!, insert: false }) },
+  { id: "pane.insertPath", title: "Insert Path...", group: "Pane", mac: ["ctrl+cmd+i"], other: ["ctrl+shift+i"], palette: true, page: true, enabled: hasTerminal, run: () => openPalette({ kind: "goToDirectory", pane: pane()!, insert: true }) },
   { id: "pane.viewActivity", title: "View Activity...", group: "Pane", palette: true, run: () => overlay.set({ kind: "activity" }) },
   { id: "pane.copyId", title: "Copy Pane ID", group: "Pane", palette: true, enabled: hasPane, run: () => Clipboard.writeText(String(pane())) },
   { id: "pane.rename", title: "Rename Pane", group: "Pane", palette: true, page: true, enabled: hasPane, run: () => openPalette({ kind: "renamePane", pane: pane()! }) },
-  { id: "pane.copy", title: "Copy from Pane", group: "Edit", mac: ["cmd+c"], other: ["ctrl+shift+c"], palette: true, enabled: hasPane, editRole: "copy", run: () => copySelection() },
-  { id: "pane.paste", title: "Paste into Pane", group: "Edit", mac: ["cmd+v"], other: ["ctrl+shift+v", "shift+insert"], windows: ["ctrl+v", "ctrl+shift+v", "shift+insert"], palette: true, enabled: hasPane, editRole: "paste", run: () => pasteClipboard() },
-  { id: "pane.selectAll", title: "Select All in Pane", group: "Edit", mac: ["cmd+a"], other: ["ctrl+shift+a"], palette: true, enabled: hasPane, editRole: "selectAll", run: () => terminalRef(pane())?.selectAll() },
-  { id: "pane.previousPrompt", title: "Jump to Previous Prompt", group: "Pane", mac: ["cmd+up"], other: ["ctrl+shift+up"], palette: true, enabled: hasPane, run: () => terminalRef(pane())?.scrollToPrompt(true) },
-  { id: "pane.nextPrompt", title: "Jump to Next Prompt", group: "Pane", mac: ["cmd+down"], other: ["ctrl+shift+down"], palette: true, enabled: hasPane, run: () => terminalRef(pane())?.scrollToPrompt(false) },
-  { id: "pane.pageUp", title: "Scroll Page Up", group: "Pane", palette: true, enabled: hasPane, run: () => terminalRef(pane())?.scrollPage(true) },
-  { id: "pane.pageDown", title: "Scroll Page Down", group: "Pane", palette: true, enabled: hasPane, run: () => terminalRef(pane())?.scrollPage(false) },
-  { id: "pane.scrollTop", title: "Scroll to Top", group: "Pane", mac: ["cmd+home"], other: ["ctrl+shift+home"], palette: true, enabled: hasPane, run: () => terminalRef(pane())?.scrollToTop() },
-  { id: "pane.scrollBottom", title: "Scroll to Bottom", group: "Pane", mac: ["cmd+end"], other: ["ctrl+shift+end"], palette: true, enabled: hasPane, run: () => terminalRef(pane())?.scrollToBottom() },
-  { id: "pane.clear", title: "Clear Terminal", group: "Pane", palette: true, enabled: hasPane, run: () => A.clearScrollback(pane()!, true) },
-  { id: "pane.reset", title: "Reset Terminal", group: "Pane", palette: true, enabled: hasPane, run: () => terminalRef(pane())?.sendText("\x1bc") },
+  { id: "pane.copy", title: "Copy from Pane", group: "Edit", mac: ["cmd+c"], other: ["ctrl+shift+c"], palette: true, enabled: hasTerminal, editRole: "copy", run: () => copySelection() },
+  { id: "pane.paste", title: "Paste into Pane", group: "Edit", mac: ["cmd+v"], other: ["ctrl+shift+v", "shift+insert"], windows: ["ctrl+v", "ctrl+shift+v", "shift+insert"], palette: true, enabled: hasTerminal, editRole: "paste", run: () => pasteClipboard() },
+  { id: "pane.selectAll", title: "Select All in Pane", group: "Edit", mac: ["cmd+a"], other: ["ctrl+shift+a"], palette: true, enabled: hasTerminal, editRole: "selectAll", run: () => terminalRef(pane())?.selectAll() },
+  { id: "pane.previousPrompt", title: "Jump to Previous Prompt", group: "Pane", mac: ["cmd+up"], other: ["ctrl+shift+up"], palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollToPrompt(true) },
+  { id: "pane.nextPrompt", title: "Jump to Next Prompt", group: "Pane", mac: ["cmd+down"], other: ["ctrl+shift+down"], palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollToPrompt(false) },
+  { id: "pane.pageUp", title: "Scroll Page Up", group: "Pane", palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollPage(true) },
+  { id: "pane.pageDown", title: "Scroll Page Down", group: "Pane", palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollPage(false) },
+  { id: "pane.scrollTop", title: "Scroll to Top", group: "Pane", mac: ["cmd+home"], other: ["ctrl+shift+home"], palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollToTop() },
+  { id: "pane.scrollBottom", title: "Scroll to Bottom", group: "Pane", mac: ["cmd+end"], other: ["ctrl+shift+end"], palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollToBottom() },
+  { id: "pane.clear", title: "Clear Terminal", group: "Pane", palette: true, enabled: hasTerminal, run: () => A.clearScrollback(pane()!, true) },
+  { id: "pane.reset", title: "Reset Terminal", group: "Pane", palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.sendText("\x1bc") },
   // Find
-  { id: "find.find", title: "Find...", group: "Find", mac: ["cmd+f"], other: ["ctrl+shift+f"], palette: true, enabled: hasPane, run: () => openFind() },
+  { id: "find.find", title: "Find...", group: "Find", mac: ["cmd+f"], other: ["ctrl+shift+f"], palette: true, enabled: hasTerminal, run: () => openFind() },
   { id: "find.next", title: "Find Next", group: "Find", mac: ["cmd+g"], other: ["f3"], palette: true, enabled: () => !!find(), run: () => findStep(false) },
   { id: "find.previous", title: "Find Previous", group: "Find", mac: ["cmd+shift+g"], other: ["shift+f3"], palette: true, enabled: () => !!find(), run: () => findStep(true) },
   // View
@@ -235,7 +244,7 @@ export const commands: Command[] = [
   { id: "view.fontReset", title: "Reset Font Size", group: "View", mac: ["cmd+0"], other: ["ctrl+0"], palette: true, run: () => fontSize(null) },
   ...builtinCommands,
   { id: "view.toggleSidebar", title: "Toggle Sidebar", group: "View", mac: ["cmd+/"], other: ["ctrl+shift+/"], palette: true, run: () => toggleSidebar() },
-  { id: "view.toggleActivity", title: "Toggle Activity", group: "View", mac: ["cmd+."], other: ["ctrl+shift+."], palette: true, run: () => overlay.set(overlay()?.kind === "activity" ? null : { kind: "activity" }) },
+  { id: "view.toggleActivity", title: "Toggle Activity", group: "View", mac: ["cmd+."], other: ["ctrl+shift+."], palette: true, run: toggleActivity },
   { id: "view.toggleToolbarLayout", title: "Toggle Toolbar Layout", group: "View", mac: ["cmd+shift+s"], palette: true, run: () => toggleToolbarLayout() },
   { id: "view.changeTheme", title: "Change Theme...", group: "View", palette: true, page: true, run: () => openPalette({ kind: "theme" }) },
   { id: "view.toggleInterfaceStyle", title: "Toggle Interface Style", group: "View", palette: true, keywords: "glass classic liquid", run: () => setSetting("interfaceStyle", settings().interfaceStyle === "glass" ? "classic" : "glass") },
@@ -256,10 +265,14 @@ export function openDiagnostics() {
 }
 
 export function openFind() {
+  // A preview has its own Find. Never start a second hidden terminal search.
+  if (editorOpen()) return;
   const p = pane();
   if (p == null) return;
   const f = find();
-  find.set({ pane: p, query: f?.pane === p ? f.query : "", regex: f?.regex ?? false, count: 0, current: -1 });
+  find.set(f?.pane === p
+    ? { ...f, focusRequest: f.focusRequest + 1 }
+    : { pane: p, query: "", regex: false, count: 0, current: -1, focusRequest: 0 });
 }
 
 function findStep(backwards: boolean) {
@@ -324,23 +337,33 @@ async function copyDebugInfo() {
   showToast({ kind: "success", title: "Debug info copied" }, 2500);
 }
 
-/** A command's keystrokes on this platform, with the user's override. */
-/** A command's keystrokes as shown: Omarchy's say Super, whatever key the
- * Super key setting has stand in for it. */
-export function bindingsOf(c: Command): string[] {
+// Saved shortcuts are aliases for named commands. Moving a panel must
+// never move a user-recorded shortcut to another command.
+function commandKeys(c: Command, display: boolean): string[] {
   const over = settings().shortcuts[c.id];
   if (over === null) return [];
   if (typeof over === "string") return [over];
-  return keymapBindings(c, settings().keymap, settings().superKey, true);
+  return keymapBindings(c, settings().keymap, settings().superKey, display);
 }
 
-/** A command's keystrokes as bound: Super as the Super key setting has it. */
+function resolvedKeys(c: Command, display: boolean): string[] {
+  const base = commandKeys(c, display);
+  if (!c.inspectorPanel) return base;
+  const slot = inspectorNumbers().find(entry => entry.id === c.id);
+  if (!slot?.key || slot.conflict) return base;
+  return [slot.key, ...base.filter(k => keyId(k) !== keyId(slot.key))];
+}
+
+/** Omarchy's display spelling remains Super even with a stand-in. */
+export function bindingsOf(c: Command): string[] {
+  return resolvedKeys(c, true);
+}
+
 export function keysOf(c: Command): string[] {
   if (c.available && !c.available()) return [];
-  const over = settings().shortcuts[c.id];
-  const keys = over === null ? [] : typeof over === "string" ? [over] : keymapBindings(c, settings().keymap);
-  if (!bottomPanelFocused()) return keys;
-  const reserved = ["mod+enter", "mod+alt+enter"].map(keyId);
+  const keys = resolvedKeys(c, false);
+  if (!bottomPanelFocused() && !inPaneView()) return keys;
+  const reserved = (bottomPanelFocused() ? ["mod+enter", "mod+alt+enter"] : ["mod+enter"]).map(keyId);
   return keys.filter(key => !reserved.includes(keyId(key)));
 }
 
@@ -461,6 +484,30 @@ export const OMARCHY: Record<string, string[]> = {
   "pane.focusNext": ["alt+tab"],
   "pane.focusPrevious": ["alt+shift+tab"],
 };
+
+/** Numbering is positional. Do not claim a key already owned by another
+ * command (including Tab shortcuts and Omarchy's remapped Super key).
+ * Skipping a busy key leaves the other panel numbers stable. */
+export const inspectorNumbers = computed(() => {
+  const modifier = settings().inspectorModifier;
+  const entries = panels().slice(0, 9).map((ext, index) => ({
+    id: ext.inspector!.command, label: ext.inspector!.label,
+    key: modifier === "off" ? "" : `${modifier}+${index + 1}`,
+    conflict: "",
+  }));
+  if (modifier === "off" || !entries.length) return entries;
+  const numbered = new Map(entries.map(entry => [keyId(entry.key), entry]));
+  for (const command of commands) {
+    if (command.available && !command.available()) continue;
+    for (const key of commandKeys(command, false)) {
+      if (!/\+[1-9]$/.test(key)) continue;
+      const entry = numbered.get(keyId(key));
+      if (!entry || command.id === entry.id || entry.conflict) continue;
+      entry.conflict = command.title;
+    }
+  }
+  return entries;
+});
 
 export const commandsById = new Map(commands.map((c) => [c.id, c]));
 

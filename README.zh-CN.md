@@ -8,7 +8,7 @@ OMG 是面向本地与远程开发的终端工作区。1.x 基于 [Nex](https://
 
 **当前为 1.0.0-alpha.2 开发源码。** 还没有发布 1.x 安装包。开发版使用独立的应用标识、会话和插件目录，关闭了上游自动更新和使用统计。
 
-- [Quick Input](src/extensions/quick-input/README.md) · [Agent Quota](src/extensions/agent-quota/README.md) · [AI Rename](src/extensions/ai-rename/README.md)
+- [智能体会话](src/extensions/agent-sessions/README.md) · [Quick Input](src/extensions/quick-input/README.md) · [Agent Quota](src/extensions/agent-quota/README.md) · [AI Rename](src/extensions/ai-rename/README.md) · [标签组](src/extensions/tab-groups/README.md)
 - [OMG Agent 技能与命令行](docs/agent-integration.md)
 - [远程开发、独立构建和 SSH 验证](docs/remote-runtime.md)
 - [迁移计划与验收标准](docs/omg-1.x.md)

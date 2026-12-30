@@ -5,25 +5,18 @@
 // update cleanly with zero stale state. Never overflows even in 220px panels.
 
 import { computed, Text, View, type Point } from "nsh";
-import { Tooltip } from "nsh/base";
-import { color, colorTransition, glassOn } from "../../ui";
+import { color, colorTransition, glassOn, rowFill, tooltip } from "../../ui";
 import { FilesIcon } from "./FilesIcon";
 import { gitStatusPresentation, resolveEntryIcon } from "./icons";
 import { sanitizeDisplayName } from "./paths";
 import type { FlattenedFileRow } from "./types";
 
 export const FILE_ROW_HEIGHT = 26;
-const MAX_VISUAL_DEPTH = 10;
+// Bound visual indent so deep file extensions and Git status still fit.
+const MAX_VISUAL_DEPTH = 8;
 
 function rowTooltip(row: FlattenedFileRow) {
-  if (!row.entry) {
-    if (!row.message) return undefined;
-    return (
-      <Tooltip class="rounded-[6px] border border-panel-border bg-panel px-2 py-1">
-        <Text class="text-[11px] text-popover-foreground">{row.message}</Text>
-      </Tooltip>
-    );
-  }
+  if (!row.entry) return tooltip(row.message, "top", "end");
 
   const lines: string[] = [sanitizeDisplayName(row.entry.path)];
   if (row.entry.isSymlink) {
@@ -46,11 +39,7 @@ function rowTooltip(row: FlattenedFileRow) {
     lines.push(`Git: ${n} ${n === 1 ? "change" : "changes"} inside`);
   }
 
-  return (
-    <Tooltip class="rounded-[6px] border border-panel-border bg-panel px-2 py-1">
-      <Text class="text-[11px] text-popover-foreground">{lines.join("\n")}</Text>
-    </Tooltip>
-  );
+  return tooltip(lines.join("\n"), "top", "end");
 }
 
 /** Single-line filename with search match character emphasis. */
@@ -80,7 +69,6 @@ function HighlightedFilename(props: {
   });
 
   const baseColor = () => {
-    if (props.selected) return "text-selection-row-foreground";
     if (props.broken) return "text-destructive";
     if (props.dimmed) return "text-fg-secondary";
     return "text-foreground";
@@ -88,23 +76,17 @@ function HighlightedFilename(props: {
 
   return (
     <Text
-      class={`text-[13px] line-clamp-1 ${baseColor()}`}
+      class={`text-[13px] line-clamp-1 ${baseColor()} ${props.selected ? "font-medium" : ""}`}
       style={{
         flexShrink: 1,
         minWidth: 0,
         numberOfLines: 1,
-        textOverflow: "ellipsis",
+        textOverflow: "ellipsis-middle",
       }}
     >
       {segments().map((seg) =>
         seg.match ? (
-          <Text
-            class={
-              props.selected
-                ? "font-semibold text-selection-row-foreground"
-                : "font-semibold text-link"
-            }
-          >
+          <Text class="font-semibold text-link">
             {seg.text}
           </Text>
         ) : (
@@ -126,13 +108,12 @@ export interface FileRowProps {
 }
 
 export function FileRow(props: FileRowProps) {
-  const indentStep = () => (props.narrow() ? 11 : 14);
+  const indentStep = () => (props.narrow() ? 8 : 14);
   const clampedDepth = () => Math.min(props.row().depth, MAX_VISUAL_DEPTH);
   const indentPx = () => clampedDepth() * indentStep();
 
   const isSelected = () => props.row().isSelected;
   const isStrongSelection = () => isSelected() && props.panelFocused();
-  const isSoftSelection = () => isSelected() && !props.panelFocused();
   const isMenuTarget = () =>
     !isSelected() && props.menuTargetPath() === props.row().path && props.row().rowKind === "entry";
 
@@ -144,8 +125,7 @@ export function FileRow(props: FileRowProps) {
   };
 
   const rowBgClass = () => {
-    if (isStrongSelection()) return "bg-selection-row";
-    if (isSoftSelection()) return "bg-button-tinted";
+    if (isSelected()) return "";
     if (isMenuTarget()) return "bg-panel-hover";
     return glassOn()
       ? "hover:bg-glass-hover active:bg-glass-pressed"
@@ -228,11 +208,12 @@ export function FileRow(props: FileRowProps) {
                 expanded: entry().isDirectory ? props.row().isExpanded : undefined,
               }}
               tooltip={rowTooltip(props.row())}
-              class={`flex-1 flex-row items-center px-1.5 rounded-[6px] min-w-0 overflow-hidden ${rowBgClass()}`}
-              style={colorTransition()}
+              class={`flex-1 flex-row items-center px-2 rounded-(--radius-row) min-w-0 overflow-hidden ${rowBgClass()}`}
+              style={{ ...colorTransition(), ...(isSelected() ? { backgroundColor: rowFill(strongSel(), true) } : {}) }}
               onPress={() => props.onActivate(props.row())}
               onContextMenu={(e) => props.onContextMenu(props.row(), e.pagePosition)}
             >
+              {strongSel() ? <View class="absolute left-0.5 h-3.5 w-[2px] rounded-full bg-ring" /> : null}
               {/* Indentation & subtle vertical guides */}
               <If when={indentPx() > 0}>
                 <View
@@ -241,12 +222,10 @@ export function FileRow(props: FileRowProps) {
                 >
                   {guideDepths().map((d) => (
                     <View
-                      class={`absolute top-0 bottom-0 w-px ${
-                        strongSel() ? "bg-selection-row-foreground" : "bg-separator"
-                      }`}
+                      class="absolute top-0 bottom-0 w-px bg-pane-border-active"
                       style={{
                         left: d * indentStep() + 7,
-                        opacity: strongSel() ? 0.22 : 0.45,
+                        opacity: 0.75,
                       }}
                     />
                   ))}
@@ -268,7 +247,7 @@ export function FileRow(props: FileRowProps) {
                           : "chevronRight"
                     }
                     size={props.row().isLoading ? 11 : 12}
-                    tone={strongSel() ? "selection-row-foreground" : "fg-muted"}
+                    tone="fg-secondary"
                   />
                 </If>
               </View>
@@ -278,14 +257,14 @@ export function FileRow(props: FileRowProps) {
                 <FilesIcon
                   name={iconMeta().glyph}
                   size={14}
-                  tone={strongSel() ? "selection-row-foreground" : iconMeta().tone}
+                  tone={iconMeta().tone}
                 />
               </View>
 
               {/* Single-line truncated filename with search highlights */}
               <View
+                testID={`files-row-label-${props.index()}`}
                 class="flex-1 flex-row items-center min-w-0 overflow-hidden"
-                style={{ flexShrink: 1, minWidth: 0 }}
               >
                 <HighlightedFilename
                   text={displayName()}
@@ -306,55 +285,47 @@ export function FileRow(props: FileRowProps) {
                   <FilesIcon
                     name={entry().symlinkTargetKind === "broken" ? "warning" : "link"}
                     size={10}
-                    tone={
-                      strongSel()
-                        ? "shortcut-selected"
-                        : entry().symlinkTargetKind === "broken"
-                          ? "destructive"
-                          : "fg-muted"
-                    }
+                    tone={entry().symlinkTargetKind === "broken" ? "destructive" : "fg-muted"}
                   />
                 </View>
               </If>
 
               {/* Right-aligned Git status indicator (M/A/D/U/R/C/! or dirty dot for folders) */}
-              <If when={gitBadge()}>
-                {(status) => {
-                  const pres = () => gitStatusPresentation(status().kind);
-                  return (
-                    <Text
-                      testID={`files-row-git-${props.index()}`}
-                      class={`ml-1.5 w-3 text-right font-mono text-[11px] font-semibold shrink-0 ${
-                        strongSel() ? "text-selection-row-foreground" : pres().badgeClass
-                      }`}
-                      style={{ flexShrink: 0, numberOfLines: 1 }}
-                    >
-                      {status().badge}
-                    </Text>
-                  );
-                }}
-              </If>
-              <If when={gitRollup()}>
-                {(rollup) => {
-                  const pres = () => gitStatusPresentation(rollup().status);
-                  return (
-                    <View
-                      testID={`files-row-git-rollup-${props.index()}`}
-                      class="ml-1.5 w-3 items-center justify-center shrink-0"
-                      style={{ flexShrink: 0 }}
-                    >
+              <View class="ml-1.5 w-4 items-center justify-center shrink-0">
+                <If when={gitBadge()}>
+                  {(status) => {
+                    const pres = () => gitStatusPresentation(status().kind);
+                    return (
+                      <Text
+                        testID={`files-row-git-${props.index()}`}
+                        class={`font-mono text-[12px] font-semibold shrink-0 ${pres().badgeClass}`}
+                        style={{ flexShrink: 0, numberOfLines: 1 }}
+                      >
+                        {status().badge}
+                      </Text>
+                    );
+                  }}
+                </If>
+                <If when={gitRollup()}>
+                  {(rollup) => {
+                    const pres = () => gitStatusPresentation(rollup().status);
+                    return (
                       <View
-                        class="w-[6px] h-[6px] rounded-full"
-                        style={{
-                          backgroundColor: color(
-                            strongSel() ? "selection-row-foreground" : pres().dotToken,
-                          ),
-                        }}
-                      />
-                    </View>
-                  );
-                }}
-              </If>
+                        testID={`files-row-git-rollup-${props.index()}`}
+                        class="items-center justify-center shrink-0"
+                        style={{ flexShrink: 0 }}
+                      >
+                        <View
+                          class="w-[6px] h-[6px] rounded-full"
+                          style={{
+                            backgroundColor: color(pres().dotToken),
+                          }}
+                        />
+                      </View>
+                    );
+                  }}
+                </If>
+              </View>
             </View>
           );
         }}

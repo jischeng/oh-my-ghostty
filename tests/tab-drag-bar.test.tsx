@@ -76,17 +76,20 @@ test("a tab dragged along the tab bar goes to the gap the others leave it", asyn
 
 test("in a bar too narrow for its tabs, a tab still goes where the pointer is", async () => {
   const app = await start("above", 520);
-  // The last tabs are clipped, so only those on screen count.
+  // Offscreen tabs remain accessible inside the native scroller. Check
+  // actual geometry, including the active tab after the user scrolls back.
   for (let n = 0; n < 12; n++) {
     await app.press("id:toolbar-new-tab");
     await app.wait(300);
   }
-  expect(app.count("role:tab") < 12).toBe(true);
-  await app.press("id:tab-0");
+  expect(app.layout("id:tab-strip")!.width).toBeGreaterThan(app.layout("id:tab-scroll")!.width);
+  expect(app.layout("id:tab-0")?.clipped).toBe(true);
+  await app.keyboard.press("cmd+1");
+  await app.waitUntil(() => app.layout("id:tab-0")?.clipped === false);
   await nameTab(app, "first");
   const from = at(app, "first").x;
   const step = app.layout("id:tab-1")!.x - from;
-  await app.drag('role:tab[first]', { x: step * 3.1, y: 0 }, { hold: 150 });
+  await app.drag('role:tab[first]', { x: step * 3.1, y: 0 });
   await app.waitUntil(() => Math.abs(at(app, "first").x - (from + 3 * step)) < 2, { timeout: 5000 });
 }, 90000);
 

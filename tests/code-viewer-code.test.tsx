@@ -68,16 +68,16 @@ test("Find bar supports case/word/regex options, prev/next, and Escape closes Fi
     // Case-insensitive default matches NeedleOne, needleone, NeedleOneExtra, plus 40 generated rows.
     await app.waitUntil(() => {
       const text = app.texts("id:viewer-find-count").join("");
-      return /^(?:\d+|–)\/43$/.test(text);
+      return /^(?:\d+\/43|43 matches)$/.test(text);
     });
 
     // Enable Case Sensitive -> drops `needleone` (42 matches).
     await app.press("id:viewer-find-case");
-    await app.waitUntil(() => /^(?:\d+|–)\/42$/.test(app.texts("id:viewer-find-count").join("")));
+    await app.waitUntil(() => /^(?:\d+\/42|42 matches)$/.test(app.texts("id:viewer-find-count").join("")));
 
     // Enable Whole Word -> drops `NeedleOneExtra` (41 matches).
     await app.press("id:viewer-find-word");
-    await app.waitUntil(() => /^(?:\d+|–)\/41$/.test(app.texts("id:viewer-find-count").join("")));
+    await app.waitUntil(() => /^(?:\d+\/41|41 matches)$/.test(app.texts("id:viewer-find-count").join("")));
 
     // Step forward and backward through matches.
     await app.press("id:viewer-find-next");
@@ -91,6 +91,8 @@ test("Find bar supports case/word/regex options, prev/next, and Escape closes Fi
 
     // Invalid regex reports clear error state.
     await app.press("id:viewer-find-regex");
+    await app.keyboard.press("x");
+    expect(app.value("id:viewer-find-input")).toBe("NeedleOnex");
     await app.clear("id:viewer-find-input");
     await app.type("id:viewer-find-input", "[unclosed");
     await app.waitUntil(() => app.texts("id:viewer-find-count").join("") === "Invalid regex");
@@ -164,9 +166,13 @@ test("Soft Wrap, Whitespace toggle, and Copy button work cleanly", async () => {
     await app.waitUntil(() => app.accessibility("id:cv-whitespace-btn")?.selected === true);
 
     // Copy full file into clipboard with visual "Copied" feedback.
+    const tools = ["find", "goto", "wrap", "whitespace", "copy", "close"];
+    const positions = () => tools.map(id => app.layout(`id:cv-${id}-btn`)!.x);
+    const beforeCopy = positions();
     await app.press("id:cv-copy-btn");
     await app.waitUntil(() => (app.clipboard() ?? "").includes("export interface TelemetryFrame"));
     expect(app.texts("id:cv-copy-btn").join("")).toContain("Copied");
+    expect(positions()).toEqual(beforeCopy);
   } finally {
     app.dispose();
   }
@@ -269,4 +275,43 @@ test("degrades syntax highlighting for ultra-long lines and allows user override
   } finally {
     app.dispose();
   }
+});
+
+test("a narrow code preview keeps Find, invalid input and Go to Line within the viewer", async () => {
+  const app = await openCodeHarness();
+  try {
+    await app.waitFor("id:cv-editor");
+    const naturalTitle = app.layout("id:cv-title")!.width;
+    await app.keyboard.press("cmd+f");
+    await app.waitFor("id:viewer-find-input");
+    const width = () => app.layout("id:viewer-find-input")!.width;
+    const emptyWidth = width();
+    await app.type("id:viewer-find-input", "NeedleOne");
+    await app.waitFor("id:viewer-find-count");
+    expect(width()).toBe(emptyWidth);
+    for (const w of [520, 420, 360, 320]) {
+      await app.setViewport(w, 640);
+      const right = app.layout("id:cv")!.x + app.layout("id:cv")!.width;
+      expect(app.layout("id:cv-title")!.width).toBeGreaterThanOrEqual(naturalTitle - 1);
+      for (const id of ["cv-title", "cv-close-btn", "cv-find-btn", "cv-wrap-btn", "cv-copy-btn",
+        "cv-whitespace-btn", "cv-goto-btn", "viewer-find-input", "viewer-find-count", "viewer-find-close"]) {
+        const frame = app.layout("id:" + id)!;
+        expect(frame.clipped).toBe(false);
+        expect(frame.x + frame.width).toBeLessThanOrEqual(right + 1);
+      }
+      expect(width()).toBeGreaterThan(80);
+      expect(app.value("id:viewer-find-input")).toBe("NeedleOne");
+    }
+    await app.press("id:viewer-find-regex");
+    await app.clear("id:viewer-find-input");
+    await app.type("id:viewer-find-input", "[");
+    await app.waitFor("text:Invalid regex");
+    expect(app.enabled("id:viewer-find-next")).toBe(false);
+    await app.keyboard.press("cmd+g");
+    await app.waitFor("id:viewer-goto-input");
+    expect(app.layout("id:viewer-goto-close")!.clipped).toBe(false);
+    await app.press("id:viewer-goto-close");
+    await app.press("id:cv-close-btn");
+    await app.waitFor("id:host-closed-placeholder");
+  } finally { app.dispose(); }
 });

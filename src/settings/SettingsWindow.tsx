@@ -19,6 +19,7 @@ import { PluginPage, PluginsPage } from "./PluginsPage";
 import { pluginName } from "../state/plugins";
 import { GeneralPage } from "./GeneralPage";
 import { RemoteHostsPage } from "./RemoteHostsPage";
+import { ForwardSection } from "./ForwardSection";
 
 type Tone = Parameters<typeof AppIcon>[0]["tone"];
 
@@ -33,14 +34,14 @@ interface PageDef {
 }
 
 export const PAGES: PageDef[] = [
-  { id: "general", title: "General", icon: "gear", tone: "general", keywords: "update version check install automatic about github nsh twitter privacy usage analytics" },
+  { id: "general", title: "General", icon: "gear", tone: "general", keywords: "update version check install automatic about github nsh app icon dock status agent activity" },
   { id: "interface", title: "Interface", icon: "window", tone: "interface", keywords: "appearance color scheme toolbar panes animation" },
   { id: "tabs", title: "Tabs", icon: "window", tone: "interface", parent: "interface", keywords: "tab icons fill numbers" },
   { id: "panes", title: "Panes", icon: "window", tone: "interface", parent: "interface", keywords: "padding fade focus follows mouse closing" },
   { id: "themes", title: "Themes", icon: "palette", tone: "themes", keywords: "color theme dark light tint" },
   { id: "terminal", title: "Terminal", icon: "terminal", tone: "terminal", keywords: "font cursor blink thickness rounded smooth force contrast palette bold option alt keyboard scrolling selection links" },
   { id: "terminal:font", title: "Advanced Font Settings", icon: "terminal", tone: "terminal", parent: "terminal", keywords: "character spacing fallback fonts" },
-  { id: "shortcuts", title: "Shortcuts", icon: "command", tone: "shortcuts", keywords: "keys keybinding record" },
+  { id: "shortcuts", title: "Shortcuts", icon: "command", tone: "shortcuts", keywords: "keys keybinding record right sidebar inspector switch panels number modifier option" },
   { id: "notifications", title: "Notifications", icon: "bell", tone: "notifications", keywords: "activity sounds status working blocked error done" },
   { id: "status:working", title: "Working", icon: "bell", tone: "notifications", parent: "notifications" },
   { id: "status:blocked", title: "Blocked", icon: "bell", tone: "notifications", parent: "notifications" },
@@ -49,7 +50,7 @@ export const PAGES: PageDef[] = [
   { id: "plugins", title: "Plugins", icon: "plug", tone: "plugins", keywords: "rex lua plugin marketplace actions extensions install diffdeck linear jira homemade" },
   ...builtins.filter(ext => ext.preferences).map(({id, title}) =>
     ({ id, title, icon: "plug", tone: "plugins", parent: "plugins" } as const)),
-  { id: "remote-hosts", title: "Remote Hosts", icon: "globe", tone: "remote", keywords: "server servers host hosts remote pair pairing revoke unpair address" },
+  { id: "remote-hosts", title: "Remote Hosts", icon: "globe", tone: "remote", keywords: "server servers host hosts remote ssh omgd aliases favorites pair pairing revoke unpair address" },
   { id: "developer", title: "Developer", icon: "hammer", tone: "developer", keywords: "diagnostics debug version fps performance frame rate" },
 ];
 
@@ -189,7 +190,7 @@ function Page() {
         <If when={id() === ext.id}>{() => enabled(ext) ? <Preferences ext={ext} /> : <PluginsPage />}</If>
       ))}
       {id().startsWith("plugin:") ? <PluginPage id={id().slice(7)} /> : null}
-      {id() === "remote-hosts" ? <RemoteHostsPage /> : null}
+      {id() === "remote-hosts" ? <><ForwardSection /><RemoteHostsPage /></> : null}
       {id() === "developer" ? <DeveloperPage /> : null}
     </>
   );

@@ -4,9 +4,11 @@
 
 import { cleanup, Clipboard, colorScheme, computed, effect, keymap, platform, signal, Text, untracked, View } from "nsh";
 import { Editor, type EditorRef, type EditorSearch, type EditorSearchResult, type EditorSelection } from "nsh/base";
-import { Icon, IconButton, middleTruncate } from "../../ui";
+import { tooltip } from "../../ui";
 import { decideHighlight, detectLanguage } from "./diffModel";
 import { loadFileBounded, resolveViewerSource } from "./source";
+import { MarkdownDocument } from "../../ui/markdown";
+import type { TextViewRef } from "nsh/base";
 import {
   DEFAULT_CHUNK_BYTES,
   DEFAULT_HIGHLIGHT_MAX_BYTES,
@@ -28,6 +30,7 @@ import {
   ViewerFindBar,
   ViewerNotice,
   ViewerStatusBar,
+  ViewerToolbar,
   ViewerToolbarToggle,
 } from "./ViewerBars";
 
@@ -184,6 +187,9 @@ export function CodeViewer(props: CodeViewerProps) {
   const cursorCol = signal(1);
   const hasSelection = signal(false);
   const copied = signal(false);
+  const preview = signal(false);
+  let documentRef: TextViewRef | undefined;
+  let savedCursor: { line: number; column: number } | null = null;
 
   let editorRef: EditorRef | undefined;
   let revision = 0;
@@ -191,6 +197,7 @@ export function CodeViewer(props: CodeViewerProps) {
   let activeAbort: AbortController | undefined;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   let focusTimer: ReturnType<typeof setTimeout> | undefined;
+  let initialLineTimer: ReturnType<typeof setTimeout> | undefined;
   let appliedInitialKey = "";
 
   const focusEditorLater = () => {
@@ -207,6 +214,7 @@ export function CodeViewer(props: CodeViewerProps) {
     activeAbort = undefined;
     clearTimeout(copyTimer);
     clearTimeout(focusTimer);
+    clearTimeout(initialLineTimer);
   });
 
   // Load file whenever target/source, path, or manual reload changes.
@@ -224,6 +232,14 @@ export function CodeViewer(props: CodeViewerProps) {
       const id = ++revision;
       activeAbort?.abort();
       activeAbort = undefined;
+      // A file-backed editor is unmounted while the next target loads.
+      // Don't send a delayed focus or initial-line call to its retired ref.
+      clearTimeout(focusTimer);
+      clearTimeout(initialLineTimer);
+      if (!isInline) editorRef = undefined;
+      preview.set(false);
+      documentRef = undefined;
+      savedCursor = null;
       byteBudget.set(maxBytes);
       highlightOverride.set(null);
       bannerDismissed.set(false);
@@ -345,7 +361,16 @@ export function CodeViewer(props: CodeViewerProps) {
     appliedInitialKey = key;
     const maxLine = Math.max(1, activeLineCount());
     const zeroBased = Math.max(0, Math.min(targetLine - 1, maxLine - 1));
-    editorRef.goToLine(zeroBased);
+    const ref = editorRef;
+    if (inlineMode()) ref.goToLine(zeroBased);
+    else {
+      // For asynchronously loaded files the native editor is installed
+      // after the ref callback. Do not target a retired component.
+      clearTimeout(initialLineTimer);
+      initialLineTimer = setTimeout(() => {
+        if (!disposed && editorRef === ref && appliedInitialKey === key) ref.goToLine(zeroBased);
+      }, 0);
+    }
     cursorLine.set(zeroBased + 1);
     cursorCol.set(1);
   };
@@ -356,7 +381,47 @@ export function CodeViewer(props: CodeViewerProps) {
     untracked(applyInitialLine);
   });
 
+  // TextView lays out the entire document. Keep the virtualized editor
+  // for partial, lossy or unusually large input, without another file read.
+  const markdown = computed(() => /^(md|markdown)$/i.test(resolvedLanguage() ?? ""));
+  const canPreview = computed(() => markdown() && !loading() && !loadingMore() &&
+    !loadError() && !staleNotice() && !loaded()?.truncated && loaded()?.encoding !== "utf-8-lossy" &&
+    activeBytes() > 0 && activeBytes() <= 256 * 1024 && activeMaxLineLength() <= 8192 &&
+    activeLineCount() <= 5000 && !!activeText()?.trim());
+  const previewing = computed(() => preview() && canPreview());
+
+  function showSource() {
+    if (!preview()) return;
+    documentRef = undefined;
+    hasSelection.set(false);
+    preview.set(false);
+  }
+  function toggleMarkdown() {
+    if (!canPreview()) return;
+    if (previewing()) {
+      showSource();
+      focusEditorLater();
+      return;
+    }
+    savedCursor = { line: cursorLine() - 1, column: cursorCol() - 1 };
+    editorRef = undefined;
+    hasSelection.set(false);
+    findOpen.set(false);
+    gotoOpen.set(false);
+    preview.set(true);
+  }
+  effect(() => {
+    if (canPreview()) cleanup(keymap.bind({ "mod+shift+m": toggleMarkdown }, { when: "always", overFocused: true }));
+  });
+  // Editor-only commands reveal the source, including the toolbar toggles.
+  effect(() => {
+    softWrap();
+    showWhitespaces();
+    untracked(showSource);
+  });
+
   const openFind = () => {
+    showSource();
     if (!canRenderEditor()) return;
     gotoOpen.set(false);
     findOpen.set(true);
@@ -371,6 +436,7 @@ export function CodeViewer(props: CodeViewerProps) {
   };
 
   const openGoToLine = () => {
+    showSource();
     if (!canRenderEditor()) return;
     findOpen.set(false);
     gotoOpen.set(true);
@@ -404,13 +470,16 @@ export function CodeViewer(props: CodeViewerProps) {
     const text = activeText();
     if (text == null) return;
     let payload = "";
-    if (hasSelection() && editorRef) {
+    const selection = previewing() ? documentRef : editorRef;
+    const id = revision;
+    if (hasSelection() && selection) {
       try {
-        payload = await editorRef.selectedText();
+        payload = await selection.selectedText();
       } catch {
         payload = "";
       }
     }
+    if (disposed || id !== revision || activeText() !== text) return;
     if (!payload) payload = text;
     await Clipboard.writeText(payload);
     copied.set(true);
@@ -505,7 +574,11 @@ export function CodeViewer(props: CodeViewerProps) {
     return slash > 0 ? sanitizeInlineText(p.slice(0, slash + 1)) : "";
   });
 
-  const compactToolbar = computed(() => containerWidth() < 560);
+  const compactToolbar = computed(() => containerWidth() < 600);
+  // Below this width even a short filename competes with seven icons.
+  // Keep Copy, Reload and Close in the title row, as the diff viewer does.
+  const stackToolbar = computed(() => containerWidth() < 380);
+  const toolLabels = () => !compactToolbar() || (stackToolbar() && containerWidth() >= 248);
   const canRenderEditor = computed(() => activeText() !== null && !loadError() && !staleNotice());
   const fontSize = () => props.fontSize ?? 13;
   const lineHeight = () => Math.round(fontSize() * 1.54);
@@ -534,16 +607,6 @@ export function CodeViewer(props: CodeViewerProps) {
 
   const statusLeft = computed<ViewerStatusItem[]>(() => {
     const items: ViewerStatusItem[] = [];
-    const src = effectiveSource();
-    if (src) {
-      items.push({
-        id: "host",
-        icon: src.remote ? "cloud" : "laptop",
-        label: src.host,
-        tone: src.remote ? "accent" : "muted",
-        testID: `${rootId()}-status-host`,
-      });
-    }
     if (loaded()?.truncated) {
       items.push({
         id: "truncated",
@@ -569,6 +632,14 @@ export function CodeViewer(props: CodeViewerProps) {
   const statusRight = computed<ViewerStatusItem[]>(() => {
     const items: ViewerStatusItem[] = [];
     if (canRenderEditor()) {
+      if (canPreview()) {
+        items.push({
+          id: "markdown", icon: previewing() ? "file" : "eye",
+          label: previewing() ? "Source" : "Preview", tone: "accent",
+          onPress: toggleMarkdown, testID: rootId() + "-markdown-toggle",
+        });
+        if (containerWidth() < 510 || previewing()) return items;
+      }
       items.push({
         id: "cursor",
         label: `Ln ${formatCount(cursorLine())}, Col ${formatCount(cursorCol())}`,
@@ -615,122 +686,36 @@ export function CodeViewer(props: CodeViewerProps) {
         if (w > 0) containerWidth.set(w);
       }}
     >
-      {/* Compact viewer toolbar */}
-      <View
-        testID={`${rootId()}-toolbar`}
-        class="h-9 px-2.5 flex-row items-center gap-1.5 bg-chrome border-b border-pane-border"
-      >
-        <Icon name="file" size={14} tone="fg-secondary" />
-        <View class="flex-1 flex-row items-center gap-1.5 overflow-hidden">
-          <Text
-            testID={`${rootId()}-title`}
-            class="text-[12px] font-medium text-foreground line-clamp-1"
-            style={{ flexShrink: 1 }}
-          >
-            {headerTitle()}
+      <ViewerToolbar id={rootId()} icon="file" title={headerTitle()} path={sanitizeInlineText(effectivePath() ?? "")}
+        onClose={props.onClose} loading={loading() || loadingMore()} reloadLabel="Reload File"
+        onReload={!inlineMode() && effectiveSource() && effectivePath() ? () => reloadNonce.update(n => n + 1) : undefined}
+        detail={!compactToolbar() && headerDir() ? (
+          <Text class="text-[11px] text-fg-secondary line-clamp-1 shrink min-w-0"
+            style={{ maxWidth: "50%", textOverflow: "ellipsis-start" }} tooltip={tooltip(headerDir(), "bottom")}>
+            {headerDir()}
           </Text>
-          {!compactToolbar() && headerDir() ? (
-            <Text
-              class="text-[11px] font-mono text-fg-muted line-clamp-1"
-              style={{ flexShrink: 2 }}
-            >
-              {middleTruncate(headerDir(), 44)}
-            </Text>
-          ) : null}
-        </View>
-
-        <View class="flex-row items-center gap-0.5 shrink-0">
-          <ViewerToolbarToggle
-            testID={`${rootId()}-find-btn`}
-            icon="search"
-            label="Find"
-            active={findOpen()}
-            disabled={!canRenderEditor()}
-            onPress={() => (findOpen() ? closeFind() : openFind())}
-          >
-            {!compactToolbar() ? (
-              <Text class={`text-[11px] ${findOpen() ? "text-link font-medium" : "text-fg-secondary"}`}>
-                Find
-              </Text>
-            ) : null}
-          </ViewerToolbarToggle>
-
-          <ViewerToolbarToggle
-            testID={`${rootId()}-goto-btn`}
-            icon="arrowDown"
-            label="Go to Line"
-            active={gotoOpen()}
-            disabled={!canRenderEditor()}
-            onPress={() => (gotoOpen() ? closeGoToLine() : openGoToLine())}
-          >
-            {!compactToolbar() ? (
-              <Text class={`text-[11px] ${gotoOpen() ? "text-link font-medium" : "text-fg-secondary"}`}>
-                Line
-              </Text>
-            ) : null}
-          </ViewerToolbarToggle>
-
-          <ViewerDivider />
-
-          <ViewerToolbarToggle
-            testID={`${rootId()}-wrap-btn`}
-            icon="returnKey"
-            label="Toggle Soft Wrap"
-            active={softWrap()}
-            disabled={!canRenderEditor()}
-            onPress={() => softWrap.update((v) => !v)}
-          >
-            {!compactToolbar() ? (
-              <Text class={`text-[11px] ${softWrap() ? "text-link font-medium" : "text-fg-secondary"}`}>
-                Wrap
-              </Text>
-            ) : null}
-          </ViewerToolbarToggle>
-
-          <ViewerToolbarToggle
-            testID={`${rootId()}-whitespace-btn`}
-            icon="dots"
-            label="Toggle Whitespace"
-            active={showWhitespaces()}
-            disabled={!canRenderEditor()}
-            onPress={() => showWhitespaces.update((v) => !v)}
-          />
-
-          <ViewerToolbarToggle
-            testID={`${rootId()}-copy-btn`}
-            icon={copied() ? "check" : "copy"}
-            label={hasSelection() ? "Copy Selection" : "Copy File"}
-            active={copied()}
-            disabled={!canRenderEditor()}
-            onPress={() => void handleCopy()}
-          >
-            {!compactToolbar() ? (
-              <Text class={`text-[11px] ${copied() ? "text-link font-medium" : "text-fg-secondary"}`}>
-                {copied() ? "Copied" : hasSelection() ? "Copy Sel" : "Copy"}
-              </Text>
-            ) : null}
-          </ViewerToolbarToggle>
-
-          {!inlineMode() && effectiveSource() && effectivePath() ? (
-            <IconButton
-              testID={`${rootId()}-reload-btn`}
-              icon="refresh"
-              label="Reload File"
-              disabled={loading() || loadingMore()}
-              onPress={() => reloadNonce.update((n) => n + 1)}
-            />
-          ) : null}
-
-          {props.onClose ? (
-            <IconButton
-              testID={`${rootId()}-close-btn`}
-              icon="close"
-              label="Close Viewer"
-              onPress={props.onClose}
-            />
-          ) : null}
-        </View>
-      </View>
+        ) : null}
+        stacked={stackToolbar()}
+        tools={() => canRenderEditor() ? (
+          <View class={`flex-row items-center gap-0.5 ${stackToolbar() ? "pb-1" : ""}`}>
+            <ViewerToolbarToggle testID={`${rootId()}-find-btn`} icon="search" label="Find"
+              caption={toolLabels() ? "Find" : undefined} active={findOpen()} onPress={() => findOpen() ? closeFind() : openFind()} />
+            <ViewerToolbarToggle testID={`${rootId()}-goto-btn`} icon="arrowDown" label="Go to Line"
+              caption={toolLabels() ? "Line" : undefined} active={gotoOpen()} onPress={() => gotoOpen() ? closeGoToLine() : openGoToLine()} />
+            <ViewerDivider />
+            <ViewerToolbarToggle testID={`${rootId()}-wrap-btn`} icon="returnKey" label="Toggle Soft Wrap"
+              caption={toolLabels() ? "Wrap" : undefined} active={softWrap()} onPress={() => softWrap.update(v => !v)} />
+            <ViewerToolbarToggle testID={`${rootId()}-whitespace-btn`} icon="whitespace" label="Show Whitespace"
+              active={showWhitespaces()} onPress={() => showWhitespaces.update(v => !v)} />
+          </View>
+        ) : null}
+        actions={canRenderEditor() ? <>
+          {!stackToolbar() ? <ViewerDivider /> : null}
+          <ViewerToolbarToggle testID={`${rootId()}-copy-btn`} icon={copied() ? "check" : "copy"}
+            label={hasSelection() ? "Copy Selection" : "Copy File"} active={copied()} onPress={() => void handleCopy()}
+            width={compactToolbar() ? 24 : 72} caption={compactToolbar() ? undefined : copied() ? "Copied" : "Copy"} />
+        </> : null}
+      />
 
       {/* Docked Find & Go-to-Line bars */}
       {findOpen() && canRenderEditor() ? (
@@ -850,11 +835,22 @@ export function CodeViewer(props: CodeViewerProps) {
           title={`Loading ${headerTitle()}…`}
           detail={effectiveSource()?.remote ? `Reading from ${effectiveSource()!.host}` : effectivePath()}
         />
+      ) : previewing() ? (
+        <MarkdownDocument id={rootId() + "-markdown"} text={activeText()!}
+          onRef={ref => { documentRef = ref; }}
+          onSelect={selected => { if (previewing()) hasSelection.set(selected); }} />
       ) : (
         <Editor
           ref={(r) => {
             editorRef = r;
-            applyInitialLine();
+            if (savedCursor) {
+              const pos = savedCursor;
+              savedCursor = null;
+              r.setSelections([{ anchor: pos, head: pos }]);
+              r.revealPosition(pos, true);
+            } else {
+              applyInitialLine();
+            }
           }}
           testID={`${rootId()}-editor`}
           class="flex-1 min-h-0 bg-pane"
@@ -891,6 +887,7 @@ export function CodeViewer(props: CodeViewerProps) {
       {/* Status bar */}
       <ViewerStatusBar
         testID={`${rootId()}-status-bar`}
+        host={effectiveSource()} hostTestID={`${rootId()}-status-host`}
         left={statusLeft()}
         right={statusRight()}
       />

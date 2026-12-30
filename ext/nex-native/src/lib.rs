@@ -7,12 +7,14 @@
 //! The server, the protocol and the emulation are `nex-core`'s, shared
 //! with `nexd`.
 
+mod acp;
 mod app_icon;
 mod children;
 mod disk_access;
 mod draw;
 mod files;
 mod fonts;
+mod git_action;
 mod keys;
 mod launch;
 mod omarchy;
@@ -33,7 +35,7 @@ pub use terminal::{NexTerminal, NexTerminalApi, NexTerminalEvent, NexTerminalPro
 /// What the nshm exports to TSX.
 #[native_module("nex-native")]
 fn native(registry: &mut Registry) {
-    registry.register::<NexTerminal>().module::<Nex>().module::<stats::Diagnostics>();
+    registry.register::<NexTerminal>().module::<Nex>().module::<acp::Acp>().module::<stats::Diagnostics>();
 }
 
 /// Changes the plugins' files off the engine's thread, then loads them
@@ -91,12 +93,26 @@ impl Nex {
         }
     }
 
+    /// Read only literal aliases and the packaged runtime revision. Never launch SSH.
+    pub async fn ssh_host_catalog() -> Result<JsonValue, String> {
+        #[cfg(unix)]
+        return blocking(|| nex_core::remote::Config::from_env().host_catalog())
+            .await.map_err(|e| e.to_string());
+        #[cfg(not(unix))]
+        Ok(serde_json::json!({ "aliases": [], "status": "unsupported", "revision": null }))
+    }
+
     /// Calls `listener` with each terminal event: `{ type: "bell" |
     /// "notify" | "activity" | "clipboard" | "exited", pane, ... }`.
     pub fn on_event(#[args(event)] listener: Callback<JsonValue>, _cx: &mut ModuleCx) -> Stop {
         let s = store::store();
         let id = s.add_listener(listener);
         Stop::new(move || store::store().remove_listener(id))
+    }
+
+    /// Execute a typed Git operation against the exact focused pane.
+    pub async fn git_action(target: JsonValue, operation: JsonValue) -> Result<JsonValue, String> {
+        git_action::execute(target, operation).await
     }
 
     /// Sends `text` to `pane`'s program as typed (a command palette's

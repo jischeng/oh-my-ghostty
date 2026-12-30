@@ -43,7 +43,7 @@ export const glassAlpha = {
    * keep desktop wallpaper highlights softly diffused (as Rex's sidebar does)
    * while letting ambient colour and depth show through. */
   groundWashDark: 0.66,
-  groundWashLight: 0.56,
+  groundWashLight: 0.82,
   /** A pane's terminal ground stays opaque (Rex keeps Liquid Glass on the
    * sidebar, toolbar, pane gaps and overlays, never washing out a terminal
    * theme's background behind the text). */
@@ -104,7 +104,7 @@ export function glassGround(chrome: string, active: boolean) {
         ? {
             glassEffect: "regular" as const,
             glassTintColor: "rgba(255, 255, 255, 0.42)",
-            backgroundColor: "rgba(255, 255, 255, 0.5)",
+            backgroundColor: translucent(chrome, glassAlpha.groundWashLight),
           }
         : {
             glassEffect: "regular" as const,

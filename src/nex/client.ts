@@ -4,6 +4,7 @@
 
 import { computed, effect, signal } from "nsh";
 import { Nex } from "nex-native";
+import { rememberSSHHost } from "../state/sshHosts";
 import { share } from "./share";
 import { resolveTarget, type PaneTarget } from "./target";
 import { emptyModel, tabPanes, type Model, type PaneEvent, type PaneInfo, type SessionInfo, type Status, type TabInfo } from "./types";
@@ -38,8 +39,16 @@ export const canMoveToSession = computed(() => (status().server?.protocol ?? 0) 
 /** The session this window shows (client-side: other clients show their own). */
 export const currentSessionId = signal<number | null>(null);
 
-/** Sessions in server order. */
-export const sessions = computed(() => model().sessions);
+/** Server ownership stays intact even when a window filters its tabs. */
+export const serverSessions = computed(() => model().sessions);
+
+/** Optional presentation supplied by a built-in. All tab navigation,
+ * dragging and bulk tab actions use the same visible order. */
+export const tabView = signal<{
+  project: (all: SessionInfo[]) => SessionInfo[];
+  reveal: (tab: number) => void;
+} | null>(null);
+export const sessions = computed(() => tabView()?.project(serverSessions()) ?? serverSessions());
 
 /** A tab this window follows to another session: shown wherever it is until
  * the move is done, so no other tab shows (and counts as seen) meanwhile. */
@@ -103,7 +112,15 @@ export async function startRex(): Promise<void> {
   if (started) return;
   started = true;
   // Observe intermediate focus changes while an inspector awaits a reply.
-  effect(() => { focusedPaneTarget(); });
+  effect(() => {
+    const target = focusedPaneTarget();
+    if (!target || target.location === "Local") return;
+    const host = target.location.Ssh.host;
+    // Persist outside the model effect. Never record a failed connection.
+    void Promise.resolve().then(() => {
+      if (focusedPaneTarget() === target) rememberSSHHost(host);
+    });
+  });
   modelSource.set(await Nex.model());
   statusSource.set(await Nex.status());
   await Nex.onEvent((e) => {

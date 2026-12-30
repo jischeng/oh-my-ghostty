@@ -1,16 +1,20 @@
 //! OMG's private inline viewer handoff. The server picks the destination,
 //! runtime, PTY UUID and socket. Only the viewer updates the active record.
 //! OSC 7/3008, the terminal title and all other PTY bytes are untrusted.
+mod hosts;
+
 use crate::proto::{ConnectionState, PaneLocation};
 use serde_json::{Value, json};
 use std::{
     env, fs,
     io::{self, IsTerminal, Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
 };
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use tempfile::TempDir;
 
 #[derive(Clone, Debug, Default)]
@@ -47,7 +51,7 @@ impl Config {
     }
 }
 
-fn destination(text: &str) -> bool {
+pub(crate) fn destination(text: &str) -> bool {
     let mut parts = text.split('@');
     let name = |s: &str| {
         !s.is_empty()
@@ -101,6 +105,7 @@ pub(crate) struct Viewer {
     token: String,
     host: String,
     session: String,
+    pub(crate) restored_ready: Option<Arc<AtomicBool>>,
     cwd: Option<String>,
     helper: PathBuf,
 }
@@ -120,19 +125,38 @@ impl Viewer {
         cwd: Option<String>,
         local: &Path,
     ) -> io::Result<Self> {
+        Self::prepare(config, host, cwd, local, None)
+    }
+
+    /// A missing old PTY must never turn into a fresh shell.
+    pub(crate) fn attach(
+        config: &Config,
+        host: String,
+        session: String,
+        local: &Path,
+    ) -> io::Result<Self> {
+        Self::prepare(config, host, None, local, Some(session))
+    }
+
+    fn prepare(
+        config: &Config,
+        host: String,
+        cwd: Option<String>,
+        local: &Path,
+        existing: Option<String>,
+    ) -> io::Result<Self> {
+        let attach_only = existing.is_some();
         if !destination(&host) || cwd.as_deref().is_some_and(|p| !valid_cwd(p)) {
             return Err(io::Error::other("invalid OMG SSH target"));
         }
         let bundle = config.runtime()?;
         let version = fs::read_to_string(bundle.join("revision"))?;
         let revision = version.trim();
-        if revision.is_empty()
-            || revision.len() > 128
-            || !revision.bytes().all(|b| b.is_ascii_hexdigit())
-        {
+        if !hosts::valid_revision(revision) {
             return Err(io::Error::other("invalid OMG runtime revision"));
         }
-        let mut args = vec!["-T".to_owned(), "-o".to_owned(), "BatchMode=no".to_owned()];
+        let batch = if attach_only { "BatchMode=yes" } else { "BatchMode=no" };
+        let mut args = vec!["-T".to_owned(), "-o".to_owned(), batch.to_owned()];
         if let Some(path) = &config.ssh_config {
             if !path.is_absolute() || !path.is_file() {
                 return Err(io::Error::other(
@@ -165,7 +189,8 @@ impl Viewer {
             dir,
             token: crate::server::random_token(),
             host,
-            session: crate::server::random_uuid(),
+            session: existing.unwrap_or_else(crate::server::random_uuid),
+            restored_ready: attach_only.then(|| Arc::new(AtomicBool::new(false))),
             cwd,
             helper: bundle.join("omgd"),
         };
@@ -268,7 +293,7 @@ impl Viewer {
             json!({
                 "helper": self.helper, "configuration": dir.join("connection.json"),
                 "socket": self.socket(),
-                "open": {"id": self.session, "policy": {}, "create": true, "inline_viewer": true, "cwd": self.cwd},
+                "open": {"id": self.session, "policy": {}, "create": self.restored_ready.is_none(), "inline_viewer": true, "cwd": self.cwd},
                 "context": {"connection_id": self.connection_id(), "target": self.host, "local_cwd": local,
                             "active_record": self.record()}
             }),
@@ -284,7 +309,11 @@ impl Viewer {
             return None;
         }
         *stamp = next;
-        Some(self.view())
+        let view = self.view();
+        if let Some(ready) = &self.restored_ready {
+            ready.store(view.state == ConnectionState::Ready, Ordering::Release);
+        }
+        Some(view)
     }
 
     pub fn view(&self) -> View {
@@ -312,7 +341,32 @@ impl Viewer {
         let password_input = record["passwordInput"]
             .as_bool()
             .filter(|_| state == ConnectionState::Ready);
-        View { state, attachment, cwd, password_input }
+        View {
+            state,
+            attachment,
+            cwd,
+            password_input,
+        }
+    }
+
+    /// Send the same private control frame as omgd close-local. That CLI
+    /// maps both a durable "pending" acknowledgement and transport errors to
+    /// exit 1. The relay distinguishes them, so we can release the viewer
+    /// as soon as the host has accepted responsibility for this exact UUID.
+    pub(crate) fn request_close(
+        &self,
+        timeout: Duration,
+        stopping: impl Fn() -> bool,
+    ) -> io::Result<()> {
+        let mut relay = UnixStream::connect(self.socket())?;
+        let deadline = Instant::now() + timeout;
+        relay.set_write_timeout(Some(timeout.min(Duration::from_secs(1))))?;
+        let mut frame = [0u8; 13 + 36];
+        frame[0] = b'K'; // kind, u64 sequence 0, u32 payload length (big endian)
+        frame[9..13].copy_from_slice(&36u32.to_be_bytes());
+        frame[13..].copy_from_slice(self.session.as_bytes());
+        relay.write_all(&frame)?;
+        close_ack(&mut relay, deadline, stopping)
     }
 
     pub fn retry(&self, interactive: bool) -> Command {
@@ -333,6 +387,65 @@ impl Viewer {
             .arg(limit.to_string())
             .arg(shell_command(cwd, argv));
         cmd
+    }
+}
+
+/// Status events can precede the acknowledgement. Bound the entire
+/// exchange, even if the relay keeps sending partial frames or statuses.
+fn close_ack(
+    relay: &mut UnixStream,
+    deadline: Instant,
+    stopping: impl Fn() -> bool,
+) -> io::Result<()> {
+    // Permit a disconnected relay to recover, without holding up a daemon
+    // shutdown for an entire reconnect timeout. Send the request only once.
+    let shutdown_deadline = Instant::now() + Duration::from_secs(2);
+    let mut read = |mut bytes: &mut [u8]| -> io::Result<()> {
+        while !bytes.is_empty() {
+            let until = if stopping() {
+                deadline.min(shutdown_deadline)
+            } else {
+                deadline
+            };
+            let remaining = until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            relay.set_read_timeout(Some(remaining.min(Duration::from_millis(250))))?;
+            match relay.read(bytes) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => bytes = &mut bytes[n..],
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::TimedOut
+                            | io::ErrorKind::WouldBlock
+                            | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    };
+    loop {
+        let mut header = [0; 13];
+        read(&mut header)?;
+        let len = u32::from_be_bytes(header[9..].try_into().unwrap()) as usize;
+        if len > 65536 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut data = vec![0; len];
+        read(&mut data)?;
+        if header[0] == b'T' {
+            continue;
+        }
+        return match (header[0], data.as_slice()) {
+            (b'K', b"pending" | b"closed") if header[1..9] == [0; 8] => Ok(()),
+            _ => Err(io::Error::other("relay did not accept remote close")),
+        };
     }
 }
 
@@ -403,6 +516,46 @@ mod tests {
         };
         let viewer = Viewer::new(&cfg, "alias".into(), Some("/work".into()), root.path()).unwrap();
         (root, viewer)
+    }
+
+    #[test]
+    fn close_uses_only_the_viewer_socket_and_uuid() {
+        use std::os::unix::net::UnixListener;
+        let (_bundle, v) = fixture();
+        let listener = UnixListener::bind(v.socket()).unwrap();
+        let uuid = v.session.clone();
+        let peer = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            let mut request = [0; 49];
+            client.read_exact(&mut request).unwrap();
+            assert_eq!(&request[..13], b"K\0\0\0\0\0\0\0\0\0\0\0\x24");
+            assert_eq!(&request[13..], uuid.as_bytes());
+            client
+                .write_all(b"T\0\0\0\0\0\0\0\x01\0\0\0\x02{}")
+                .unwrap();
+            client
+                .write_all(b"K\0\0\0\0\0\0\0\0\0\0\0\x07pending")
+                .unwrap();
+        });
+        v.request_close(Duration::from_secs(2), || false).unwrap();
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn close_ack_rejects_errors_and_partial_or_oversized_frames() {
+        let ack = |data: &[u8]| {
+            let (mut a, mut b) = UnixStream::pair().unwrap();
+            b.write_all(data).unwrap();
+            drop(b);
+            close_ack(&mut a, Instant::now() + Duration::from_secs(1), || false)
+        };
+        assert!(ack(b"K\0\0\0\0\0\0\0\0\0\0\0\x06closed").is_ok());
+        assert!(ack(b"E\0\0\0\0\0\0\0\0\0\0\0\x06closed").is_err());
+        assert!(ack(b"K\0\0\0\0\0\0\0\x01\0\0\0\x06closed").is_err());
+        assert!(ack(b"K\0\0\0\0\0\0\0\0\0\0\0\x06clo").is_err());
+        assert!(ack(b"T\0\0\0\0\0\0\0\0\xff\xff\xff\xff").is_err());
+        let (mut a, _b) = UnixStream::pair().unwrap();
+        assert!(close_ack(&mut a, Instant::now() + Duration::from_millis(50), || false).is_err());
     }
 
     #[test]

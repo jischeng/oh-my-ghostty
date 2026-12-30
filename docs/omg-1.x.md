@@ -1,7 +1,7 @@
 # OMG 1.x 开发路线
 
 2026 年 12 月 29 日建立 `nex/main`，首个稳定版目标为 **OMG 1.0.0**。
-源码标识为 `1.0.0-alpha.2`。沿用 OMG 的 1024 像素应用图标。开发 Bundle ID 为 `com.jischeng.omg.nex.dev`，避免和 0.x、OMG Dev、原版 Nex 冲突。默认数据目录和插件目录名为 `omg-nex-dev`。显式的 `NEX_HOME` 和 `NEX_SERVER_BIN` 会覆盖默认路径，请给测试使用单独的目录和二进制。上游更新与统计已停用。仓库内的上游安装脚本仍指向 Nex。
+源码标识为 `1.0.0-alpha.2`。沿用 OMG 的普通、成功、错误和等待确认四套图标。首次引导使用普通和成功图标。Settings → General 可选默认图标。macOS 和 Windows 默认根据未读状态临时切换图标，优先显示等待确认，其次是错误和成功。开发 Bundle ID 为 `com.jischeng.omg.nex.dev`，避免和 0.x、OMG Dev、原版 Nex 冲突。默认数据目录和插件目录名为 `omg-nex-dev`。显式的 `NEX_HOME` 和 `NEX_SERVER_BIN` 会覆盖默认路径，请给测试使用单独的目录和二进制。上游更新与统计已停用。仓库内的上游安装脚本仍指向 Nex。
 
 ## 为什么继续做 OMG
 
@@ -13,21 +13,37 @@
 
 ### 1.0.0-alpha.2
 
-2026 年 12 月 29 日。第二轮基于 Cloud `origin/nex/main` 的 `95d60f3`。以下进展对应同一个主应用。当前交付为开发源码，未发布安装包。
+2026 年 12 月 30 日。此并行验收分支从 Cloud `origin/nex/main` 的 `275f975` 起步，整合了下列功能。当前交付为开发源码，未发布安装包。
 
 | 功能 | 本轮完成 | 仍需验证或实现 |
 | --- | --- | --- |
-| [内置扩展](../src/extensions/builtins.tsx) | 统一登记 Inspector、底部面板、命令、快捷键、设置和生命周期。Git Diff 使用[只读编辑区](../src/extensions/editor.tsx)。四项可在 Settings → Plugins → Built-in 独立启停 | 新面板继续使用现有入口，按实际需求扩展 |
+| [内置扩展](../src/extensions/builtins.tsx) | 统一登记 Inspector、底部面板、命令、快捷键、设置和生命周期。Files 与 Git 共用[只读编辑区](../src/extensions/editor.tsx)。可在 Settings → Plugins → Built-in 独立启停 | 新面板继续使用现有入口，按实际需求扩展 |
+| [Tab Groups](../src/extensions/tab-groups/README.md) | 给侧栏标签加一层可切换的分组，记录各组焦点，支持快捷切回和移动标签 | 新服务只按相同主机和完整 PTY UUID 集合恢复远端标签归属。仅数字编号相同无法恢复 |
+| [智能体会话](../src/extensions/agent-sessions/README.md) | 在本地窗格切换终端和 ACP 会话。原生呈现流式 Markdown、计划、工具、Diff 与审批。支持选区引用、按标题、ID 或日期检索当前目录已加载的历史、恢复对话及配置适配器 | 远端尚无双向管道，SSH 窗格禁止启动本地适配器。真实账号和模型需要单独验收 |
 | [Quick Input](../src/extensions/quick-input/README.md) | 原生多行输入、按 Pane 隔离的草稿和队列、历史搜索、固定、拖高、中文组词保护。协议 10 在写入交互 PTY 前核对目标、代次、前台和密码态 | SSH 缺少可信前台进程组，仅允许手动发送和手动出队。自动出队限明确开启且能通过系统核验的本地 Agent |
-| [Git Inspector](git-inspector.md) | Git 与 Quota 共用右侧面板，拖宽、窄窗覆盖、切换和收起保留终端及分屏。变更与历史 Diff 可展开，Escape 返回 | 继续只读。暂存、提交等写入操作仍需目标复核 |
-| [Agent Quota](../src/extensions/agent-quota/README.md) | 按目标主机查询 Codex、Claude、Antigravity，只挂载当前服务，支持账号来源、缓存、刷新及断线清空。远端不读取本机报告 | 登录账号在缓存有效期内改变时需要手动刷新。已登录厂商 CLI 的实际数据仍需验收 |
+| [Git Inspector](git-inspector.md) | Git、Files 与 Quota 共用右侧面板，拖宽、窄窗覆盖、切换和收起保留终端及分屏。变更与历史 Diff 可展开，Escape 返回 | 写入时复核窗格、仓库和索引。支持文件或分块暂存、取消暂存、提交和 Amend。AI 草稿只取经用户确认的暂存摘录，真实计费服务待验收 |
+| [Files Inspector](../src/extensions/files/README.md) | 跟随当前窗格的已验证目录，支持筛选、子目录搜索和 Git 状态。点击文件进入[原生代码预览](../src/extensions/code-viewer/README.md)。主机或目录变化时关闭旧预览 | 支持离线 Markdown 预览，保留源码与行号定位。仅读取文件，远端需要受管 SSH 连接 |
+| [Agent Quota](../src/extensions/agent-quota/README.md) | 按目标主机查询 Codex、Claude、Antigravity，只挂载当前服务，支持账号来源、缓存、刷新及断线清空。远端不读取本机报告 | Codex 账号核对、Claude 报告切换及缓存失效已接入。真实登录数据待验收 |
 | [AI Rename](../src/extensions/ai-rename/README.md) | Session、Tab、Pane 使用独立展示名。手动命名优先，显式恢复才清除。默认停用扩展与外部请求。支持命令、设置、受限上下文、冷却、过期结果丢弃 | 需有可识别的 Agent 元数据。未使用真实计费服务 |
-| [远端运行时](remote-runtime.md) | 复用受管 SSH、omgd 和 relay。服务端新增检查式交互输入，保留协议 4–9 的兼容布局。Linux 命令面板可连接受管主机 | 尚未支持跨 nexd 重启恢复、自动安装远端运行时和嵌套 SSH 的受管身份 |
+| [远端运行时](remote-runtime.md) | 复用受管 SSH、omgd 和 relay。服务端支持检查式输入、主动关闭和[回环端口转发](port-forwarding.md)。协议 11 可与版本 4 至 10 协商。Remote Hosts 支持 SSH 主机选择 | [重启恢复](ssh-recovery.md)仅限原 PTY 仍在的受管 SSH 窗格。尚未支持自动安装远端运行时和嵌套 SSH 的受管身份 |
+
+组合验收命令见 [Cloud 开发环境](CLOUD_DEVELOPMENT.md#independent-ssh-capacity-for-parallel-worktrees)。`test-recovery` 覆盖服务重启、标签组、草稿及未发送队列。`workflow.test.tsx` 验证同一 SSH 文件在 Files 中显示工作区内容，而 Git 草稿只使用暂存内容。
 
 ### 如何验收
 
+在同时处理多个 Agent 的环境中，可以运行以下独立验收。每条 SSH 命令都在测试目标内使用专用的临时服务，无需改动共享网络。智能体与模型使用测试替身，不调用计费服务。
+
+```sh
+./scripts/cloud/omg-dev isolated-ssh verify
+./scripts/cloud/omg-dev isolated-ssh ssh-omgd-e2e
+./scripts/cloud/omg-dev isolated-ssh test-recovery
+./scripts/cloud/omg-dev isolated-ssh test-gui scripts/cloud/workflow.test.tsx scripts/cloud/port-forwarding.test.tsx
+./scripts/cloud/omg-dev test-gui scripts/cloud/history-search.test.tsx scripts/cloud/git-commit-draft.test.tsx scripts/cloud/markdown-gtk.test.tsx tests/agent-quota-integration.test.tsx
+./scripts/cloud/omg-dev gui-smoke
+```
+
 1. 启动两个本地窗格，在输入区写不同草稿并排队，拖动切换面板后仍可继续输入。查看[主应用测试](../tests/builtin-extensions.test.tsx)，覆盖中文组词、键盘、焦点、启停、关闭、无回显提示、手动命名和恢复。
-2. 打开 Git，查看变更和只读 Diff。切到 Quota 后只有当前主机的数据。关闭或停用面板不能创建或终止 PTY。[主应用模拟模型测试](../tests/ai-rename-app.test.tsx) 还会核对外发请求次数和内容，排除终端文本与未发送的草稿。
+2. 打开 Git，展开只读 Diff 并切换单栏和双栏。进入 Files，筛选并打开文件，在预览中查找，依次按 Escape 关闭查找和预览。切到 Quota 后只有当前主机的数据。关闭或停用面板不能创建或终止 PTY。[主应用模拟模型测试](../tests/ai-rename-app.test.tsx) 还会核对外发请求次数和内容，排除终端文本与未发送的草稿。
 3. Cloud 运行[GTK4 验收脚本](CLOUD_DEVELOPMENT.md#integrated-extension-tests)。本地使用前台程序夹具检查 FIFO 和原始粘贴字节。受管 SSH 与本地分屏共存，在私有代理上断流，核对重连后原 Shell PID、未投递的队列和本地额度隔离。无需中断其他测试的网络。
 4. **留给 macOS**。用独立开发 Bundle 复测系统拼音选词、候选窗与 Enter、菜单快捷键冲突、切换窗口和重开后的焦点、原生拖动与 Liquid Glass。再检查 Keychain 存取和删除、终端 termios、前台进程识别、Mac 打包版 omgd 密码状态与重连。Linux 的模拟平台按键测试无法替代这些检查。
 5. **发布前另行安排**。验证登录真实服务的额度与密钥权限、外网 SSH、实际日常使用、签名、公证、安装、升级和回退。
@@ -70,7 +86,7 @@ python3 scripts/test-omg-ssh.py "$PWD/target/omgd/session-runtime"
 | OMG 宿主与 Rust 服务 | 管理 Inspector、底部输入区、编辑区、生命周期和焦点恢复。提供可信的主机与目录信息，统一执行 Git 和文件操作。远端失败时禁止转到本地执行 |
 | 可信功能插件 | 用 NSH / TSX 实现 Git、文件、快速输入等界面并注册命令。插件停用后，基础终端仍可完整使用 |
 
-注册入口为 [builtins.tsx](../src/extensions/builtins.tsx)。按需提供 `inspector`、`bottom`、`preferences` 和 `commands`。仅面板可见时才需要的资源随组件挂载并用 NSH `cleanup` 释放。常驻监听放入 `activate`，关闭时撤销，应用退出时 `dispose`。新增 Files 等模块无须修改 `App.tsx` 的窗口布局。编辑区与当前目标绑定，目标改变或所属面板卸载时释放。现有 Lua 插件继续用于命令、快捷键与自动化，暂缓第三方市场和公开 SDK。
+注册入口为 [builtins.tsx](../src/extensions/builtins.tsx)。按需提供 `pane`、`inspector`、`bottom`、`sidebarHeader`、`tabMenu`、`preferences` 和 `commands`。窗格视图可以临时接管键盘，底层 PTY 保持存活。仅面板可见时才需要的资源随组件挂载并用 NSH `cleanup` 释放。常驻监听放入 `activate`，关闭时撤销，应用退出时 `dispose`。新增 Files 等模块无须修改 `App.tsx` 的窗口布局。编辑区与当前目标绑定，目标改变或所属面板卸载时释放。现有 Lua 插件继续用于命令、快捷键与自动化，暂缓第三方市场和公开 SDK。
 
 所有扩展沿用 [Nex Pane 上下文](../src/nex/client.ts)。只读工具捕获一次 `focusedPaneTarget()`，将同一目标传入 `runPaneCommand`，失效时丢弃旧结果。交互输入只走 `submitPaneInput`，不以后台 Shell 命令替代输入。标题展示与用户手动名称分开，任何终端标题或路径都不能决定 SSH 身份。
 
@@ -82,7 +98,7 @@ python3 scripts/test-omg-ssh.py "$PWD/target/omgd/session-runtime"
 | P1 | 文件浏览、Agent 状态、额度、AI 命名和提交信息 |
 | P2 | Workspace 分组与切换、Markdown、轻量编辑、端口转发、移动端兼容性评估 |
 
-分屏布局归 Tab，草稿与队列归 Pane。Git 仓库状态按主机和工作树隔离。当前 Inspector 的选择、宽度与开关保存在应用设置。后续 Workspace 组织 Nex Session 时再按工作区保存显示偏好。
+分屏布局归 Tab，草稿与队列归 Pane。Git 仓库状态按主机和工作树隔离。当前 Inspector 的选择、顺序、数字快捷键修饰键、宽度与开关保存在应用设置。拖动右栏标签调整顺序，在 Shortcuts 选择数字快捷键，在 Plugins 启停插件。后续 Workspace 组织 Nex Session 时再按工作区保存显示偏好。
 
 ## 开发与发布
 

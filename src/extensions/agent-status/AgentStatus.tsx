@@ -14,6 +14,14 @@ const choices = [{ value: "project", label: "Project" }, { value: "host", label:
 /** Persist group selection across Inspector tab switches. */
 const savedGroup = signal<GroupBy>("project");
 
+/** Middle-truncate the project path before appending the host label so
+ * `· Local` or `· SSH · host` is never clipped off by `line-clamp-1`. */
+function groupHeading(row: Entry, by: GroupBy): string {
+  if (!row.heading) return "";
+  if (by === "project") return `${middleTruncate(row.project, 30)} · ${middleTruncate(row.host, 24)}`;
+  return middleTruncate(row.host, 36);
+}
+
 /** Entirely mount-scoped. The existing server model is the only subscription. */
 export function AgentStatus() {
   const rows = computed<Entry[]>((last) => share(last, entries(model(), status(), savedGroup())));
@@ -28,21 +36,23 @@ export function AgentStatus() {
   };
   return (
     <View class="flex-1 min-h-0" testID="agent-status-inspector">
-      <View class="flex-row items-center justify-between px-3 border-b border-separator gap-2" testID="agent-status-header">
+      <View class="flex-row items-center px-3 border-b border-separator/70" testID="agent-status-header">
         <InspectorTabs
           testID="agent-status-group"
           label="Group by"
           value={savedGroup()}
           options={choices}
           onChange={(value) => savedGroup.set(value)}
+          trailing={
+            <Text
+              testID="agent-status-count"
+              class="text-[11px] text-fg-muted shrink-0"
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
+              {countLabel()}
+            </Text>
+          }
         />
-        <Text
-          testID="agent-status-count"
-          class="text-[11px] text-fg-muted shrink-0"
-          style={{ fontVariant: ["tabular-nums"] }}
-        >
-          {countLabel()}
-        </Text>
       </View>
       {rows().length ? (
         <List class="flex-1" testID="agent-status-list" each={rows()} keyExtractor={(row) => String(row.pane)} estimatedItemSize={80}>
@@ -51,7 +61,7 @@ export function AgentStatus() {
             return (
               <View>
                 {item().heading ? (
-                  <InspectorHeading title={middleTruncate(item().heading, 68)} count={item().groupCount} />
+                  <InspectorHeading title={groupHeading(item(), savedGroup())} count={item().groupCount} />
                 ) : null}
                 <View
                   class="mx-1 rounded-(--radius-row)"
@@ -87,8 +97,9 @@ export function AgentStatus() {
         <InspectorNote
           testID="agent-status-empty"
           icon="sparkles"
+          title={status().state === "connected" ? "No active agents" : undefined}
           text={status().state === "connected"
-            ? "No active agents. Panes reporting progress or waiting for input appear here."
+            ? "Panes reporting progress or waiting for input appear here."
             : "Waiting for the session server…"}
         />
       )}

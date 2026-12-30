@@ -25,6 +25,7 @@ mod stats;
 mod store;
 mod superkeys;
 mod terminal;
+mod window;
 
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
@@ -169,6 +170,18 @@ impl Nex {
     /// elsewhere. Rejects when it isn't a PNG or no window took it.
     pub async fn set_app_icon(png: Vec<u8>) -> Result<(), String> {
         run_on_main_thread(move || app_icon::set(&png)).await.map_err(|e| format!("{e:?}"))?
+    }
+
+    /// Configures a secondary macOS window (matched by title prefix, e.g.
+    /// `"Settings"`) as a fullscreen-auxiliary window (`MoveToActiveSpace |
+    /// FullScreenAuxiliary | FullScreenDisallowsTiling`, tabbing disallowed,
+    /// zoom button disabled) so opening it over a macOS Full Screen Space
+    /// floats cleanly without spawning a new Full Screen Space or bleeding
+    /// onto other Spaces. Returns `false` off macOS or when no window matches.
+    pub async fn configure_auxiliary_window(title_prefix: String) -> bool {
+        run_on_main_thread(move || window::configure_auxiliary(&title_prefix))
+            .await
+            .unwrap_or(false)
     }
 
     /// Demo mode's scene player (`nex-demo`): `NEX_DEMO`'s path, or null

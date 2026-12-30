@@ -6,7 +6,8 @@
 import { cleanup, computed, effect, platform, Scroll, signal, Storage, Text, untracked, View, type ScrollRef } from "nsh";
 import { TitleBar } from "nsh/base";
 import { Window, type WindowRef } from "nsh/desktop";
-import { ownWindowControls, settingsOpen, settingsPage } from "../state/ui";
+import { Nex } from "nex-native";
+import { mainWindow, ownWindowControls, settingsOpen, settingsPage } from "../state/ui";
 import { AppIcon, color, colorTransition, glassBackdrop, glassOn, Icon, sidebarBevel, glassSurface, IconButton, NavPill, SearchField, secondaryWindowMaterial, WindowControls, type IconName } from "../ui";
 import { InterfacePage, PanesPage, TabsPage } from "./InterfacePages";
 import { ThemesPage } from "./ThemesPage";
@@ -421,10 +422,40 @@ export function SettingsWindow() {
     settingsPage();
     untracked(() => scroll?.scrollTo({ y: 0, animated: false }));
   });
-  // Once it has opened (and the platform has placed it), keep it on screen.
+  const applyMacAuxiliaryBehavior = () => {
+    if (platform.os !== "macos") return;
+    void Nex.configureAuxiliaryWindow?.("Settings").catch(() => {});
+  };
+  // Snapshot whether the main window is in macOS Full Screen at the moment
+  // Settings opens. Using `workspaces="all"` solely for initial presentation
+  // over a Full Screen Space lets AppKit include `FullScreenAuxiliary` before
+  // `makeKeyAndOrderFront:` (preventing a Space jump or new Full Screen Space);
+  // `configureAuxiliaryWindow` immediately refines it to
+  // `MoveToActiveSpace | FullScreenAuxiliary` so Settings never bleeds onto
+  // other Spaces.
+  let openInFullScreen = false;
+  let lastOpenState = false;
+  const workspacesForOpen = (): "all" | "current" => {
+    const open = settingsOpen();
+    if (open !== lastOpenState) {
+      lastOpenState = open;
+      openInFullScreen =
+        open &&
+        platform.os === "macos" &&
+        untracked(() => mainWindow()?.state()?.mode === "fullScreen");
+    }
+    return openInFullScreen ? "all" : "current";
+  };
+  // Configure macOS auxiliary window flags once the native NSWindow exists and
+  // keep the window whole on its display once placed.
   effect(() => {
     if (!settingsOpen()) return;
-    const t = setTimeout(() => win && fitOnScreen(win), 50);
+    settingsWindow()?.state();
+    applyMacAuxiliaryBehavior();
+    const t = setTimeout(() => {
+      applyMacAuxiliaryBehavior();
+      if (win) fitOnScreen(win);
+    }, 50);
     cleanup(() => clearTimeout(t));
   });
   const title = () => pageOf(settingsPage())?.title ?? "Settings";
@@ -446,9 +477,12 @@ export function SettingsWindow() {
       // Over the middle of the main window, sized to fit beside it.
       parent="main"
       defaultPosition="parentCenter"
-      // Rex's: 740 × 570 pt (its sidebar 214).
+      // Rex's: 740 × 570 pt (its sidebar 214). Never fullscreenable/maximizable
+      // so macOS never spawns a dedicated Full Screen Space for Settings.
       defaultSize={{ width: 740, height: 570 }}
       minSize={{ width: 640, height: 440 }}
+      maximizable={false}
+      workspaces={workspacesForOpen()}
       transparent={secondaryWindowMaterial().transparent}
       backdrop={secondaryWindowMaterial().backdrop}
       closeOnEscape

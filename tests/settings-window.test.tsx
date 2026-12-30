@@ -332,3 +332,33 @@ test("Settings sidebar Extensions collapsed state persists across reopens and co
   settings2.dispose();
   app2.dispose();
 }, 50000);
+
+test("Settings window configures macOS auxiliary fullscreen behavior and never enters fullscreen", async () => {
+  const configuredPrefixes: string[] = [];
+  const app = await open("../App.tsx", {
+    width: 1100,
+    height: 700,
+    platform: "macos",
+    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, shareUsage: false, revision: 9 }) },
+    modules: {
+      "nex-native": {
+        "Nex.configureAuxiliaryWindow": (prefix: string) => {
+          configuredPrefixes.push(prefix);
+          return true;
+        },
+      },
+    },
+  });
+  try {
+    await app.waitFor("id:pane-terminal", { timeout: 20000 });
+    const settings = app.window("settings");
+    await app.keyboard.press("cmd+,");
+    await app.waitFor("id:settings-window", { timeout: 10000 });
+    await app.waitUntil(() => configuredPrefixes.includes("Settings"), { timeout: 5000 });
+    expect(settings.state()?.mode).toBe("normal");
+    expect(settings.state()?.focused).toBe(true);
+    settings.dispose();
+  } finally {
+    app.dispose();
+  }
+}, 40000);

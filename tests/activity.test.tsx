@@ -56,20 +56,20 @@ test("Activity switches the sidebar into Inbox mode (comfortable and compact) an
     try {
       await app.waitFor("id:session-sidebar", { timeout: 20000 });
       await app.waitFor("id:sidebar-list", { timeout: 10000 });
-      await app.waitFor("id:tab-group-dock", { timeout: 10000 });
+      await app.waitFor("id:tab-group-capsule", { timeout: 10000 });
+      expect(app.count("id:tab-group-dock")).toBe(0);
 
       // Clicking [👁] in sidebar switches the sidebar body cleanly to InboxSidebar.
       await app.press("id:toolbar-activity");
       await app.waitFor("id:inbox-sidebar", { timeout: 5000 });
       expect(app.count("id:activity-popover")).toBe(0);
       expect(app.count("id:sidebar-list")).toBe(0);
-      expect(app.count("id:tab-group-dock")).toBe(0);
       expect(app.accessibility("id:toolbar-activity")?.selected).toBe(true);
 
-      // Clicking [👁] again smoothly returns to normal Sessions + GroupDock view.
+      // Clicking [👁] again smoothly returns to normal Sessions view.
       await app.press("id:toolbar-activity");
       await app.waitFor("id:sidebar-list", { timeout: 5000 });
-      await app.waitFor("id:tab-group-dock", { timeout: 5000 });
+      expect(app.shows("id:tab-group-capsule")).toBe(true);
       expect(app.count("id:inbox-sidebar")).toBe(0);
       expect(app.accessibility("id:toolbar-activity")?.selected).toBe(false);
 

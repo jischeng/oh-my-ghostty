@@ -5,7 +5,21 @@ import type { SessionInfo } from "../../nex/types";
 import { closeInbox, inboxOpen } from "../../state/inbox";
 import { showToast } from "../../state/toasts";
 import { closeOverlay, find, overlay } from "../../state/ui";
-import { initialGroups, project, readGroups, reconcile, remoteTabs, removeGroup, selectGroup, validName, type Groups } from "./model";
+import {
+  initialGroups,
+  isValidGroupIcon,
+  nextDefaultGroupName,
+  nextUnusedIcon,
+  project,
+  readGroups,
+  reconcile,
+  remoteTabs,
+  removeGroup,
+  selectGroup,
+  validName,
+  type Groups,
+  type TabGroupIconName,
+} from "./model";
 
 const KEY = "omg.tab-groups.v1";
 export const state = signal(initialGroups());
@@ -17,8 +31,13 @@ function save(next: Groups) {
   const old = state();
   if (old === next) return;
   state.set(next);
-  // Until a group is created, ordinary tab changes cost no disk writes.
-  if (next.groups.length === 1 && old.groups.length === 1 && next.groups[0].name === old.groups[0].name) return;
+  // Until a group is created or customized, ordinary tab changes cost no disk writes.
+  if (
+    next.groups.length === 1 &&
+    old.groups.length === 1 &&
+    next.groups[0].name === old.groups[0].name &&
+    next.groups[0].icon === old.groups[0].icon
+  ) return;
   writes = writes.then(async () => {
     await Storage.setItem(KEY, JSON.stringify(state()));
   }).catch(() => {
@@ -79,23 +98,34 @@ export function moveTo(tab: number, id: number, s = state()) {
   if (!running() || !sessionOfTab(tab) || !s.groups.some(g => g.id === id)) return;
   const next = {
     ...s, membership: { ...s.membership, [tab]: id },
-    groups: s.groups.map(g => g.last === tab ? { id: g.id, name: g.name } : g),
+    groups: s.groups.map(g => g.last === tab
+      ? { id: g.id, name: g.name, ...(g.icon ? { icon: g.icon } : {}) }
+      : g),
   };
   if (currentTab()?.id === tab) show(remember(selectGroup(next, id), tab));
   else save(next);
 }
 
-export function create(name: string, tab?: number) {
+export function create(name?: string, tab?: number, icon?: TabGroupIconName) {
   const s = state();
-  if (!running() || !validName(s.groups, name)) return;
+  if (!running()) return;
+  const chosenIcon = icon && isValidGroupIcon(icon) ? icon : nextUnusedIcon(s.groups);
+  const resolvedName = name?.trim() ? name.trim() : nextDefaultGroupName(s.groups, chosenIcon);
+  if (!validName(s.groups, resolvedName)) return;
   const id = Math.max(...s.groups.map(g => g.id)) + 1;
-  const next = { ...s, groups: [...s.groups, { id, name: name.trim() }] };
+  const next = { ...s, groups: [...s.groups, { id, name: resolvedName, icon: chosenIcon }] };
   if (tab != null) moveTo(tab, id, next);
   else {
     if (inboxOpen()) closeInbox();
     find.set(null);
     show(selectGroup(next, id));
   }
+}
+
+export function setIcon(id: number, icon: TabGroupIconName) {
+  const s = state();
+  if (!running() || !isValidGroupIcon(icon) || !s.groups.some(g => g.id === id)) return;
+  save({ ...s, groups: s.groups.map(g => g.id === id ? { ...g, icon } : g) });
 }
 
 export function rename(id: number, name: string) {
@@ -105,11 +135,16 @@ export function rename(id: number, name: string) {
 }
 
 export function remove(id: number) {
-  if (!running() || !id || state().active !== id) return;
-  if (inboxOpen()) closeInbox();
-  const tab = currentTab()?.id;
-  const next = removeGroup(state(), id);
-  show(tab != null ? remember(next, tab) : next);
+  const s = state();
+  if (!running() || !id || !s.groups.some(g => g.id === id)) return;
+  if (s.active === id) {
+    if (inboxOpen()) closeInbox();
+    const tab = currentTab()?.id;
+    const next = removeGroup(s, id);
+    show(tab != null ? remember(next, tab) : next);
+  } else {
+    save(removeGroup(s, id));
+  }
 }
 
 export function startTabGroups() {

@@ -8,8 +8,21 @@ import { Button, IconButton, PreserveInputFocus } from "./button";
 import { translucent } from "./glass";
 import { Icon, type IconTone } from "./icon";
 import type { IconName } from "./icons";
+import {
+  activeCapsuleSurface,
+  CAPSULE_GAP,
+  CAPSULE_ITEM_SIZE,
+  CAPSULE_PAD,
+  capsuleHoverFill,
+  capsulePressedFill,
+  capsuleTrackFill,
+  computeCapsuleWindow,
+  LogoCapsule,
+} from "./logo-capsule";
 import { color, colorTransition, duration, motion, rowFill, shadow, size } from "./tokens";
 import { tooltip } from "./tooltip";
+
+export { activeCapsuleSurface, capsuleHoverFill, capsulePressedFill, capsuleTrackFill } from "./logo-capsule";
 
 interface InspectorChoice<T> {
   value: T;
@@ -18,41 +31,29 @@ interface InspectorChoice<T> {
   shortcut?: string;
 }
 
-const TAB_SIZE = 28;
-const TAB_GAP = 4;
+const TAB_SIZE = CAPSULE_ITEM_SIZE;
+const TAB_GAP = CAPSULE_GAP;
 
-/** Width of a Row 1 tab: uniform 28×28 icon square for all icon tabs; falls
- * back to compact text width only if a custom extension omits an icon. */
+/** Width of a Row 1 tab: uniform 24×24 icon circle inside the 28pt capsule;
+ * falls back to compact text width only if a custom extension omits an icon. */
 function tabWidth<T>(o: InspectorChoice<T>): number {
   if (o.icon) return TAB_SIZE;
-  return Math.max(50, Math.min(92, 16 + Math.ceil(o.label.length * 6.8)));
+  return Math.max(48, Math.min(92, 16 + Math.ceil(o.label.length * 6.8)));
 }
 
-/** Quiet hover wash for borderless Row 1 icon tabs and controls. */
+/** Quiet hover wash for borderless Row 1 icon controls. */
 function hoverWash(): string {
-  const dark = appearance() === "dark";
-  return translucent(color("foreground"), dark ? 0.055 : 0.045);
+  return capsuleHoverFill();
 }
 
 /** Quiet pressed wash matching `rowFill`, visible on both Glass and Classic. */
 function pressedFill(): string {
-  const dark = appearance() === "dark";
-  return translucent(color("foreground"), dark ? 0.095 : 0.075);
-}
-
-/** Calm borderless tonal surface for the active Row 1 icon tab (zero outline). */
-function activeTabSurface() {
-  const dark = appearance() === "dark";
-  return {
-    backgroundColor: dark
-      ? translucent(color("foreground"), 0.11)
-      : "rgba(0,0,0,0.08)",
-  };
+  return capsulePressedFill();
 }
 
 /** Subtle borderless capsule track fill for inline `InspectorPillSwitch` controls. */
 function pillTrackFill(): string {
-  return translucent(color("foreground"), 0.045);
+  return capsuleTrackFill();
 }
 
 /** Whisper hover wash for inactive options inside `InspectorPillSwitch`. */
@@ -64,15 +65,7 @@ function pillHoverFill(): string {
 /** Borderless tonal surface for the active `InspectorPillSwitch` option.
  * Zero outer or inner border outline in both dark and light appearances. */
 function activePillSurface() {
-  const dark = appearance() === "dark";
-  return dark
-    ? {
-        backgroundColor: translucent(color("foreground"), 0.11),
-      }
-    : {
-        backgroundColor: "#ffffff",
-        boxShadow: "0 1px 2px rgba(0,0,0,0.06)",
-      };
+  return activeCapsuleSurface();
 }
 
 /** Uniform 28×28 borderless icon button shared by Row 1 chrome controls
@@ -103,7 +96,7 @@ export function InspectorIconButton(props: {
       onPress={props.onPress}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
-      class="w-7 h-7 rounded-[8px] items-center justify-center shrink-0 focus-visible:outline-2 focus-visible:outline-ring"
+      class="w-7 h-7 rounded-full items-center justify-center shrink-0 focus-visible:outline-2 focus-visible:outline-ring"
       style={animate() ? colorTransition() : undefined}
       hoverStyle={props.disabled ? undefined : { backgroundColor: hoverWash() }}
       activeStyle={props.disabled ? undefined : { backgroundColor: pressedFill() }}
@@ -186,10 +179,11 @@ export function InspectorHeader<T extends string>(props: {
   );
 }
 
-/** Uniform, symmetrical, borderless icon tabs (`28×28`, `rounded-[8px]`, `gap-1`).
- * Zero layout shift, zero mode switching, and zero clipping across 220–720px;
- * retains drag-to-reorder, context-menu reorder, keyboard Arrow navigation,
- * and delayed tooltips with shortcuts. */
+/** Uniform, symmetrical, iOS Action Button-style sliding-window logo capsule
+ * (`24×24` circular icon buttons inside a `28pt` `rounded-full` pill track).
+ * Scales cleanly to 10–16+ plugins without wrapping, clipping, or shrinking;
+ * retains drag-to-reorder, context-menu reorder, wheel/trackpad stepping,
+ * keyboard Arrow navigation, and delayed tooltips with shortcuts. */
 function PanelTabs<T extends string>(props: {
   options: readonly InspectorChoice<T>[];
   value: T;
@@ -199,6 +193,9 @@ function PanelTabs<T extends string>(props: {
   onReset?: () => void;
 }) {
   const preserve = PreserveInputFocus();
+  const activeIndex = computed(() => Math.max(0, props.options.findIndex(o => o.value === props.value)));
+  const maxWidth = computed(() => Math.max(28, props.available || 240));
+  const win = computed(() => computeCapsuleWindow(props.options.length, activeIndex(), maxWidth()));
   const tabWidths = computed(() => props.options.map(tabWidth));
   const tabLefts = computed(() => {
     const ws = tabWidths();
@@ -218,10 +215,12 @@ function PanelTabs<T extends string>(props: {
     return props.options.findIndex(option => option.value === panel);
   };
   function destination(x: number) {
+    // Convert pointer x relative to the outer strip into track coordinates.
+    const trackX = x - CAPSULE_PAD - win().translateX;
     const ws = tabWidths();
     let acc = 0;
     for (let i = 0; i < ws.length; i++) {
-      if (x < acc + ws[i]! + TAB_GAP / 2) return i;
+      if (trackX < acc + ws[i]! + TAB_GAP / 2) return i;
       acc += ws[i]! + TAB_GAP;
     }
     return Math.max(0, ws.length - 1);
@@ -248,137 +247,161 @@ function PanelTabs<T extends string>(props: {
       { label: "Reset Panel Order", disabled: !props.onReset, onSelect: () => props.onReset?.() },
     ]);
   }
-  const line = () => {
+  const dropLineX = (w: ReturnType<typeof computeCapsuleWindow>) => {
     const d = drag();
     if (!d || d.from === d.to) return null;
     const lefts = tabLefts();
     const ws = tabWidths();
-    if (d.to > d.from) return (lefts[d.to] ?? 0) + (ws[d.to] ?? 0) + TAB_GAP / 2;
-    return Math.max(1, (lefts[d.to] ?? 0) - TAB_GAP / 2);
+    const trackPos =
+      d.to > d.from
+        ? (lefts[d.to] ?? 0) + (ws[d.to] ?? 0) + TAB_GAP / 2
+        : Math.max(1, (lefts[d.to] ?? 0) - TAB_GAP / 2);
+    return Math.max(1, Math.min(w.viewportWidth - 1, trackPos + w.translateX));
   };
   return (
-    <Scroll horizontal class="shrink min-w-0" scrollbar={false}>
-      <View
-        testID="inspector-panel-strip"
-        class="justify-center"
-        canDrop={v => !!props.onMove && sourceIndex(v) >= 0}
-        onDragOver={e => {
-          const from = sourceIndex(e.value);
-          const to = destination(e.x);
-          if (from >= 0 && (drag()?.from !== from || drag()?.to !== to)) drag.set({ from, to });
+    <View
+      testID="inspector-panel-strip"
+      class="justify-center shrink min-w-0"
+      canDrop={v => !!props.onMove && sourceIndex(v) >= 0}
+      onDragOver={e => {
+        const from = sourceIndex(e.value);
+        const to = destination(e.x);
+        if (from >= 0 && (drag()?.from !== from || drag()?.to !== to)) drag.set({ from, to });
+      }}
+      onDragLeave={() => drag.set(null)}
+      onDrop={e => { drag.set(null); move(sourceIndex(e.value), destination(e.x)); }}
+    >
+      <LogoCapsule
+        testID="inspector-tabs"
+        viewportTestID="inspector-tabs-viewport"
+        items={props.options}
+        itemKey={o => o.value}
+        activeIndex={activeIndex()}
+        maxWidth={maxWidth()}
+        onStep={nextIdx => {
+          const target = props.options[nextIdx];
+          if (target && target.value !== props.value) props.onChange(target.value);
         }}
-        onDragLeave={() => drag.set(null)}
-        onDrop={e => { drag.set(null); move(sourceIndex(e.value), destination(e.x)); }}
-      >
-        <Tabs
-          testID="inspector-tabs"
-          accessibilityLabel="Inspector"
-          orientation="horizontal"
-          class="flex-row items-center h-7"
-          style={{ gap: TAB_GAP }}
-        >
-          <Each of={props.options} key={o => o.value}>
-            {(o, index) => {
-              const active = () => o().value === props.value;
-              const w = () => tabWidths()[index()] ?? TAB_SIZE;
-              const focused = signal(false);
-              const hovered = signal(false);
-              let ref: ViewRef | undefined;
-              effect(() => {
-                const position = index();
-                if (active() && props.available > 0) ref?.reveal({ horizontal: "nearest", vertical: "nearest", animated: false });
-                if (!focused() || !props.onMove) return;
-                cleanup(keymap.bind({
-                  "ctrl+shift+left": () => move(position, position - 1),
-                  "ctrl+shift+right": () => move(position, position + 1),
-                }, { when: "notEditing", overFocused: true }));
-              });
-              const hint = () => (o().shortcut ? `${o().label} (${o().shortcut})` : o().label);
-              return (
+        renderTrack={(children, trackStyle) => (
+          <Tabs
+            accessibilityLabel="Inspector"
+            orientation="horizontal"
+            class="absolute top-0 bottom-0 flex-row items-center"
+            style={trackStyle()}
+          >
+            {children}
+          </Tabs>
+        )}
+        viewportOverlay={(w) => {
+          const x = dropLineX(w);
+          return x != null ? (
+            <View
+              testID="inspector-drop-line"
+              class="absolute w-[2px] h-4 bg-ring rounded-full"
+              style={{ left: x - 1, pointerEvents: "none" }}
+            />
+          ) : null;
+        }}
+        renderItem={({ item: o, index, active, visual }) => {
+          const w = () => tabWidths()[index()] ?? TAB_SIZE;
+          const focused = signal(false);
+          const hovered = signal(false);
+          effect(() => {
+            const position = index();
+            if (!focused() || !props.onMove) return;
+            cleanup(keymap.bind({
+              "ctrl+shift+left": () => move(position, position - 1),
+              "ctrl+shift+right": () => move(position, position + 1),
+            }, { when: "notEditing", overFocused: true }));
+          });
+          const hint = () => (o().shortcut ? `${o().label} (${o().shortcut})` : o().label);
+          const slotOpacity = () => {
+            const vis = visual();
+            return hovered() && vis.peeking ? 0.9 : vis.opacity;
+          };
+          const slotScale = () => {
+            const vis = visual();
+            if (!vis.inWindow) return vis.scale;
+            if (!vis.peeking) return 1;
+            return hovered() ? 0.98 : vis.scale;
+          };
+          return (
+            <View
+              testID={`inspector-slot-${o().value}`}
+              desktop={{ windowDrag: false }}
+              class={`h-6 justify-center shrink-0 ${animate() ? "data-dragging:opacity-0" : ""}`}
+              style={{
+                width: w(),
+                cursor: drag() ? "grabbing" : props.onMove ? "grab" : "pointer",
+                transform: `translateX(${offset(index())}px)`,
+                ...(drag() && animate()
+                  ? { transitionProperty: "transform", transitionDuration: duration(motion.popover), transitionTimingFunction: motion.spring }
+                  : {}),
+              }}
+              dragValue={props.onMove ? { inspectorPanel: o().value } : undefined}
+              dragPreview={props.onMove && animate() ? (
                 <View
-                  testID={`inspector-slot-${o().value}`}
-                  desktop={{ windowDrag: false }}
-                  class={`h-7 justify-center ${animate() ? "data-dragging:opacity-0" : ""}`}
+                  class="h-6 flex-row items-center justify-center rounded-full"
                   style={{
                     width: w(),
-                    cursor: drag() ? "grabbing" : props.onMove ? "grab" : "pointer",
-                    transform: `translateX(${offset(index())}px)`,
-                    ...(drag() && animate()
-                      ? { transitionProperty: "transform", transitionDuration: duration(motion.popover), transitionTimingFunction: motion.spring }
-                      : {}),
+                    ...activeCapsuleSurface(),
+                    boxShadow: shadow.glass,
+                    transform: `translate(${-w() / 2}px, -12px)`,
                   }}
-                  dragValue={props.onMove ? { inspectorPanel: o().value } : undefined}
-                  dragPreview={props.onMove && animate() ? (
-                    <View
-                      class="h-7 flex-row items-center justify-center rounded-[8px]"
-                      style={{
-                        width: w(),
-                        ...activeTabSurface(),
-                        boxShadow: shadow.glass,
-                        transform: `translate(${-w() / 2}px, -14px)`,
-                      }}
-                    >
-                      {o().icon ? (
-                        <Icon name={o().icon!} size={15} tone="foreground" />
-                      ) : (
-                        <Text class="text-[12px] text-foreground font-medium">{o().label}</Text>
-                      )}
-                    </View>
-                  ) : undefined}
-                  onContextMenu={() => menu(index())}
-                  onFocusIn={() => focused.set(true)}
-                  onFocusOut={() => focused.set(false)}
                 >
-                  <Tab
-                    testID={`inspector-tabs-${o().value}`}
-                    ref={r => { ref = r; }}
-                    accessibilityLabel={o().label}
-                    selected={active()}
-                    accessibilityDescription={props.onMove ? "Drag or use Control Shift Left or Right to reorder." : undefined}
-                    tooltip={drag() ? undefined : tooltip(hint(), "bottom", "start")}
-                    focusable={preserve() ? false : undefined}
-                    onPress={() => { if (!active()) props.onChange(o().value); }}
-                    onMouseEnter={() => hovered.set(true)}
-                    onMouseLeave={() => hovered.set(false)}
-                    class={`h-7 flex-row items-center justify-center rounded-[8px] focus-visible:outline-2 focus-visible:outline-ring ${
-                      o().icon ? "" : "px-2"
-                    }`}
-                    style={{
-                      ...(animate() ? colorTransition() : {}),
-                      ...(active() ? activeTabSurface() : {}),
-                    }}
-                    hoverStyle={active() || drag() ? undefined : { backgroundColor: hoverWash() }}
-                    activeStyle={active() || drag() ? undefined : { backgroundColor: pressedFill() }}
-                  >
-                    {o().icon ? (
-                      <Icon
-                        name={o().icon!}
-                        size={15}
-                        tone={active() || hovered() ? "foreground" : "fg-muted"}
-                      />
-                    ) : (
-                      <Text
-                        class={`text-[12px] font-medium line-clamp-1 ${active() || hovered() ? "text-foreground" : "text-fg-muted"}`}
-                        style={{ transform: "translateY(-0.5px)" }}
-                      >
-                        {o().label}
-                      </Text>
-                    )}
-                  </Tab>
+                  {o().icon ? (
+                    <Icon name={o().icon!} size={14} tone="foreground" />
+                  ) : (
+                    <Text class="text-[12px] text-foreground font-medium">{o().label}</Text>
+                  )}
                 </View>
-              );
-            }}
-          </Each>
-        </Tabs>
-        {line() != null ? (
-          <View
-            testID="inspector-drop-line"
-            class="absolute w-[2px] h-4 bg-ring rounded-full"
-            style={{ left: line()! - 1, pointerEvents: "none" }}
-          />
-        ) : null}
-      </View>
-    </Scroll>
+              ) : undefined}
+              onContextMenu={() => menu(index())}
+              onFocusIn={() => focused.set(true)}
+              onFocusOut={() => focused.set(false)}
+            >
+              <Tab
+                testID={`inspector-tabs-${o().value}`}
+                accessibilityLabel={o().label}
+                selected={active()}
+                accessibilityDescription={props.onMove ? "Drag or use Control Shift Left or Right to reorder." : undefined}
+                tooltip={drag() || !visual().inWindow ? undefined : tooltip(hint(), "bottom", "start")}
+                focusable={preserve() ? false : undefined}
+                onPress={() => { if (!active()) props.onChange(o().value); }}
+                onMouseEnter={() => hovered.set(true)}
+                onMouseLeave={() => hovered.set(false)}
+                class={`h-6 flex-row items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-ring ${
+                  o().icon ? "" : "px-2"
+                }`}
+                style={{
+                  ...(animate() ? colorTransition() : {}),
+                  ...(active() ? activeCapsuleSurface() : {}),
+                  opacity: slotOpacity(),
+                  ...(slotScale() !== 1 ? { transform: `scale(${slotScale()})` } : {}),
+                }}
+                hoverStyle={active() || drag() ? undefined : { backgroundColor: capsuleHoverFill() }}
+                activeStyle={active() || drag() ? undefined : { backgroundColor: capsulePressedFill() }}
+              >
+                {o().icon ? (
+                  <Icon
+                    name={o().icon!}
+                    size={14}
+                    tone={active() || hovered() ? "foreground" : "fg-muted"}
+                  />
+                ) : (
+                  <Text
+                    class={`text-[12px] font-medium line-clamp-1 ${active() || hovered() ? "text-foreground" : "text-fg-muted"}`}
+                    style={{ transform: "translateY(-0.5px)" }}
+                  >
+                    {o().label}
+                  </Text>
+                )}
+              </Tab>
+            </View>
+          );
+        }}
+      />
+    </View>
   );
 }
 

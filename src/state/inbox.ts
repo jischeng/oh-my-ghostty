@@ -51,13 +51,19 @@ export interface InboxRecord {
 }
 
 export interface InboxItem {
+  /** Representative (most urgent) pane ID inside this tab; clicking jumps here. */
   paneId: number;
   tabId: number;
   sessionId: number;
   pane: PaneInfo;
+  tab: TabInfo;
+  /** Total number of panes inside this tab (1 for single-pane, >1 for split). */
+  paneCount: number;
+  /** Number of panes in this tab with non-dismissed inbox records. */
+  activePaneCount: number;
   bucket: InboxBucket;
   state: InboxActiveState;
-  /** Primary row line: concise task or pane title. */
+  /** Primary row line: concise tab title or urgent pane task title. */
   title: string;
   /** Secondary row line: session name (or `host · session` across hosts). */
   subtitle: string;
@@ -89,7 +95,7 @@ export interface InboxSection {
 
 export interface InboxOrderGroup {
   id: InboxBucket;
-  paneIds: number[];
+  tabIds: number[];
 }
 
 interface PersistedInbox {
@@ -147,7 +153,7 @@ export function waitsForUser(state: InboxEffectiveState | null | undefined): boo
   return state === "Blocked" || state === "Error" || state === "Bell" || state === "Done";
 }
 
-/** OMG 0.x `TabInboxModel.continueRank`: urgency ordering within attention/inbox. */
+/** OMG 0.x `TabInboxModel.continueRank`: urgency ordering across tabs within attention/inbox. */
 export function inboxUrgencyRank(state: InboxEffectiveState | null | undefined): number {
   switch (state) {
     case "Blocked": return 0;
@@ -155,6 +161,21 @@ export function inboxUrgencyRank(state: InboxEffectiveState | null | undefined):
     case "Bell": return 2;
     case "Done": return 3;
     case "Working": return 4;
+    default: return 5;
+  }
+}
+
+/** Within-tab aggregation urgency when a tab has multiple split panes:
+ * `Blocked > Error > Bell > Working > Done > Idle` so a tab with an active
+ * working pane stays in `Working` (not `Done`), while any blocked/error/bell
+ * sibling escalates the tab straight to `Needs Attention`. */
+export function tabAggregateUrgencyRank(state: InboxEffectiveState | null | undefined): number {
+  switch (state) {
+    case "Blocked": return 0;
+    case "Error": return 1;
+    case "Bell": return 2;
+    case "Working": return 3;
+    case "Done": return 4;
     default: return 5;
   }
 }
@@ -199,28 +220,28 @@ export function formatInboxAge(timestampMs: number, nowMs = Date.now()): string 
   return `${Math.floor(hours / 24)}d`;
 }
 
-/** OMG 0.x `TabInboxModel.holding`: preserves row positions while the pointer
- * rests over the list. Surviving rows stay put, removed/dismissed rows leave
- * immediately, and new rows enter above the next already-displayed sibling in
+/** OMG 0.x `TabInboxModel.holding`: preserves tab row positions while the pointer
+ * rests over the list. Surviving tabs stay put, removed/dismissed tabs leave
+ * immediately, and new tabs enter above the next already-displayed sibling in
  * their fresh section. */
 export function holdInboxOrder(
   fresh: readonly InboxOrderGroup[],
   displayed: readonly InboxOrderGroup[],
 ): InboxOrderGroup[] {
   const live = new Set<number>();
-  for (const g of fresh) for (const id of g.paneIds) live.add(id);
+  for (const g of fresh) for (const id of g.tabIds) live.add(id);
 
   const result: InboxOrderGroup[] = displayed.map((g) => ({
     id: g.id,
-    paneIds: g.paneIds.filter((id) => live.has(id)),
+    tabIds: g.tabIds.filter((id) => live.has(id)),
   }));
   const placed = new Set<number>();
-  for (const g of result) for (const id of g.paneIds) placed.add(id);
+  for (const g of result) for (const id of g.tabIds) placed.add(id);
 
   for (let pos = 0; pos < fresh.length; pos++) {
     const group = fresh[pos]!;
-    for (let offset = 0; offset < group.paneIds.length; offset++) {
-      const id = group.paneIds[offset]!;
+    for (let offset = 0; offset < group.tabIds.length; offset++) {
+      const id = group.tabIds[offset]!;
       if (placed.has(id)) continue;
 
       let groupIndex = result.findIndex((g) => g.id === group.id);
@@ -233,14 +254,14 @@ export function holdInboxOrder(
             break;
           }
         }
-        result.splice(insertAt, 0, { id: group.id, paneIds: [] });
+        result.splice(insertAt, 0, { id: group.id, tabIds: [] });
         groupIndex = insertAt;
       }
 
-      const target = result[groupIndex]!.paneIds;
+      const target = result[groupIndex]!.tabIds;
       let anchor = target.length;
-      for (let nextOffset = offset + 1; nextOffset < group.paneIds.length; nextOffset++) {
-        const idx = target.indexOf(group.paneIds[nextOffset]!);
+      for (let nextOffset = offset + 1; nextOffset < group.tabIds.length; nextOffset++) {
+        const idx = target.indexOf(group.tabIds[nextOffset]!);
         if (idx !== -1) {
           anchor = idx;
           break;
@@ -251,10 +272,10 @@ export function holdInboxOrder(
     }
   }
 
-  return result.filter((g) => g.paneIds.length > 0);
+  return result.filter((g) => g.tabIds.length > 0);
 }
 
-/** Fuzzy-filters inbox sections across title, message, subtitle, host, and cwd. */
+/** Fuzzy-filters inbox sections across tab title, message, subtitle, host, and cwd. */
 export function filterInboxSections(sections: readonly InboxSection[], query: string): InboxSection[] {
   const q = query.trim();
   if (!q) return sections.slice();
@@ -263,7 +284,7 @@ export function filterInboxSections(sections: readonly InboxSection[], query: st
     const matches = fuzzyFilter(
       q,
       section.items,
-      (item) => `${item.title} ${item.message} ${item.subtitle} ${item.sessionName} ${item.remoteHost ?? ""} ${item.pane.cwd}`,
+      (item) => `${item.title} ${item.tab.name ?? ""} ${item.message} ${item.subtitle} ${item.sessionName} ${item.remoteHost ?? ""} ${item.pane.cwd}`,
     ).map((m) => m.item);
     if (matches.length > 0) {
       filtered.push({ ...section, items: matches });
@@ -500,14 +521,20 @@ export interface InboxStore {
   /** Start reactive model/focus/event tracking (idempotent within a reactive root). */
   start(): () => void;
 
-  /** Mark a pane's inbox entry read without removing Done history or bumping recency. */
+  /** Mark a pane's tab inbox entry read without removing Done history or bumping recency. */
   markRead(paneId: number): void;
-  /** Dismiss a Done (or acknowledged) inbox entry until the pane starts new activity. */
+  /** Mark every tracked pane in a tab read. */
+  markTabRead(tabId: number): void;
+  /** Dismiss a pane's entire tab inbox entry until any pane in that tab starts new activity. */
   dismiss(paneId: number): void;
+  /** Dismiss every tracked pane in a tab. */
+  dismissTab(tabId: number): void;
   /** Dismiss every entry currently in the Done bucket. */
   clearDone(): void;
   /** Jump to a pane (across sessions and Tab Groups) without closing Inbox mode. */
   jumpTo(paneId: number): void;
+  /** Jump straight to the most urgent pane inside a tab without closing Inbox mode. */
+  jumpToTab(tabId: number): void;
   /** Flush any pending debounced persistence write immediately. */
   flush(): Promise<void>;
   /** Reset in-memory state (useful for tests). */
@@ -643,6 +670,8 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     }
 
     const statusEnabled = (kind: StatusKind) => cfg.status[kind]?.enabled ?? true;
+    // Tab-level read semantics (OMG 0.x): focusing ANY pane in a tab acknowledges the tab.
+    const focusedTabId = winFocused && focusedId != null ? (liveLocations.get(focusedId)?.tab.id ?? null) : null;
 
     for (const [paneId, pane] of livePanes) {
       const loc = liveLocations.get(paneId)!;
@@ -653,7 +682,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         nativeActivity: getViewActivity(paneId),
         statusEnabled,
       });
-      const focused = winFocused && focusedId === paneId;
+      const focused = focusedTabId !== null && focusedTabId === loc.tab.id;
       const sig = makeReportSignature(live, pane);
       const viewTitle = getViewTitle(paneId);
       const providedTitle = provider?.(pane) ?? null;
@@ -888,7 +917,9 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     if (!pane || !loc) return;
 
     const cfg = untracked(getSettings);
-    const focused = untracked(isWindowFocused) && untracked(options.focusedPaneId) === event.pane;
+    const focusedId = untracked(options.focusedPaneId);
+    const focusedTabId = untracked(isWindowFocused) && focusedId != null ? (locatePane(m, focusedId)?.tab.id ?? null) : null;
+    const focused = focusedTabId !== null && focusedTabId === loc.tab.id;
     const prevMap = untracked(recordsSig);
     const prev = prevMap.get(event.pane);
     const ts = now();
@@ -985,74 +1016,123 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     }
   }
 
-  function markRead(paneId: number): void {
-    const prevMap = untracked(recordsSig);
-    const prev = prevMap.get(paneId);
-    const pane = untracked(options.model).panes.find((p) => p.id === paneId);
-    if (pane && (pane.bell || pane.activity === "Done")) {
-      options.onMarkSeen?.(paneId);
+  function locateTab(m: Model, tabId: number): { session: SessionInfo; tab: TabInfo } | undefined {
+    for (const s of m.sessions) {
+      for (const t of s.tabs) {
+        if (t.id === tabId) return { session: s, tab: t };
+      }
     }
-    if (!prev) return;
+    return undefined;
+  }
 
-    const ts = now();
-    const isIdleAttention =
-      prev.bucket === "attention" &&
-      prev.state === "Bell" &&
-      (!pane || (pane.activity === "Idle" && !pane.bell));
-
-    if (!prev.unread && !isIdleAttention) return;
-
+  function markPaneIdsRead(paneIds: readonly number[]): void {
+    const m = untracked(options.model);
+    const panesById = new Map<number, PaneInfo>(m.panes.map((p) => [p.id, p]));
+    const prevMap = untracked(recordsSig);
     const nextMap = new Map(prevMap);
-    nextMap.set(paneId, {
-      ...prev,
-      bucket: isIdleAttention ? "done" : prev.bucket,
-      state: isIdleAttention ? "Done" : prev.state,
-      completedAt: isIdleAttention ? (prev.completedAt ?? prev.lastActivityAt) : prev.completedAt,
-      unread: false,
-      acknowledgedAt: ts,
-    });
-    commitRecords(nextMap, true);
+    const ts = now();
+    let changed = false;
+
+    for (const id of paneIds) {
+      const pane = panesById.get(id);
+      if (pane && (pane.bell || pane.activity === "Done")) {
+        options.onMarkSeen?.(id);
+      }
+      const prev = prevMap.get(id);
+      if (!prev) continue;
+
+      const isIdleAttention =
+        prev.bucket === "attention" &&
+        prev.state === "Bell" &&
+        (!pane || (pane.activity === "Idle" && !pane.bell));
+
+      if (!prev.unread && !isIdleAttention) continue;
+
+      nextMap.set(id, {
+        ...prev,
+        bucket: isIdleAttention ? "done" : prev.bucket,
+        state: isIdleAttention ? "Done" : prev.state,
+        completedAt: isIdleAttention ? (prev.completedAt ?? prev.lastActivityAt) : prev.completedAt,
+        unread: false,
+        acknowledgedAt: ts,
+      });
+      changed = true;
+    }
+
+    if (changed) commitRecords(nextMap, true);
+  }
+
+  function markTabRead(tabId: number): void {
+    const where = locateTab(untracked(options.model), tabId);
+    if (!where) return;
+    markPaneIdsRead(tabPanes(where.tab));
+  }
+
+  function markRead(paneId: number): void {
+    const where = locatePane(untracked(options.model), paneId);
+    const paneIds = where ? tabPanes(where.tab) : [paneId];
+    markPaneIdsRead(paneIds);
+  }
+
+  function dismissPaneIds(paneIds: readonly number[]): void {
+    const prevMap = untracked(recordsSig);
+    const nextMap = new Map(prevMap);
+    const ts = now();
+    let changed = false;
+    for (const id of paneIds) {
+      const prev = prevMap.get(id);
+      if (!prev || prev.dismissed) continue;
+      nextMap.set(id, {
+        ...prev,
+        dismissed: true,
+        unread: false,
+        acknowledgedAt: ts,
+      });
+      changed = true;
+    }
+    if (changed) commitRecords(nextMap, true);
+  }
+
+  function dismissTab(tabId: number): void {
+    const where = locateTab(untracked(options.model), tabId);
+    if (!where) return;
+    dismissPaneIds(tabPanes(where.tab));
   }
 
   function dismiss(paneId: number): void {
-    const prevMap = untracked(recordsSig);
-    const prev = prevMap.get(paneId);
-    if (!prev || prev.dismissed) return;
-    const ts = now();
-    const nextMap = new Map(prevMap);
-    nextMap.set(paneId, {
-      ...prev,
-      dismissed: true,
-      unread: false,
-      acknowledgedAt: ts,
-    });
-    commitRecords(nextMap, true);
+    const where = locatePane(untracked(options.model), paneId);
+    const paneIds = where ? tabPanes(where.tab) : [paneId];
+    dismissPaneIds(paneIds);
   }
 
   function clearDone(): void {
-    const prevMap = untracked(recordsSig);
-    const ts = now();
-    let changed = false;
-    const nextMap = new Map(prevMap);
-    for (const [id, rec] of prevMap) {
-      if (rec.bucket === "done" && !rec.dismissed) {
-        nextMap.set(id, {
-          ...rec,
-          dismissed: true,
-          unread: false,
-          acknowledgedAt: ts,
-        });
-        changed = true;
-      }
+    const doneTabs = untracked(allSections).find((s) => s.id === "done")?.items ?? [];
+    if (doneTabs.length === 0) return;
+    const ids: number[] = [];
+    for (const item of doneTabs) {
+      for (const paneId of tabPanes(item.tab)) ids.push(paneId);
     }
-    if (changed) commitRecords(nextMap, true);
+    dismissPaneIds(ids);
   }
 
   function jumpTo(paneId: number): void {
     const where = locatePane(untracked(options.model), paneId);
     if (!where) return;
     options.onJumpToPane?.(paneId, where);
-    markRead(paneId);
+    markTabRead(where.tab.id);
+  }
+
+  function jumpToTab(tabId: number): void {
+    const item = untracked(items).find((i) => i.tabId === tabId)
+      ?? untracked(allSections).flatMap((s) => s.items).find((i) => i.tabId === tabId);
+    if (item) {
+      jumpTo(item.paneId);
+      return;
+    }
+    const where = locateTab(untracked(options.model), tabId);
+    if (!where) return;
+    const targetPane = where.tab.focused || tabPanes(where.tab)[0];
+    if (targetPane != null) jumpTo(targetPane);
   }
 
   async function load(): Promise<void> {
@@ -1133,20 +1213,23 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     }
     const panesById = new Map<number, PaneInfo>(m.panes.map((p) => [p.id, p]));
 
-    // Collect active non-dismissed entries first so we can apply OMG 0.x's
-    // single-host SSH omission across all visible inbox rows.
-    interface RawRow {
+    // Aggregate non-dismissed live records by Tab (`tab.id`), producing at most
+    // ONE Inbox item per Tab (matching OMG 0.x `TabInboxModel`).
+    interface PaneCandidate {
       record: InboxRecord;
       pane: PaneInfo;
-      session: SessionInfo;
-      tab: TabInfo;
       remoteHost: string | null;
     }
 
-    const rawRows: RawRow[] = [];
-    const distinctRemoteHosts = new Set<string>();
-    let hasLocal = false;
+    interface TabAggregate {
+      session: SessionInfo;
+      tab: TabInfo;
+      candidates: PaneCandidate[];
+      rep: PaneCandidate;
+      remoteHost: string | null;
+    }
 
+    const byTab = new Map<number, { session: SessionInfo; tab: TabInfo; candidates: PaneCandidate[] }>();
     for (const record of recs.values()) {
       if (record.dismissed) continue;
       const pane = panesById.get(record.paneId);
@@ -1154,12 +1237,52 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
       if (!pane || !loc) continue;
       const ssh = sshTarget(pane);
       const remoteHost = ssh ? cleanText(ssh.host) || null : null;
-      if (remoteHost) distinctRemoteHosts.add(remoteHost.toLowerCase());
-      else hasLocal = true;
-      rawRows.push({ record, pane, session: loc.session, tab: loc.tab, remoteHost });
+      let group = byTab.get(loc.tab.id);
+      if (!group) {
+        group = { session: loc.session, tab: loc.tab, candidates: [] };
+        byTab.set(loc.tab.id, group);
+      }
+      group.candidates.push({ record, pane, remoteHost });
     }
 
-    if (rawRows.length === 0) return [];
+    if (byTab.size === 0) return [];
+
+    const tabAggregates: TabAggregate[] = [];
+    const distinctRemoteHosts = new Set<string>();
+    let hasLocal = false;
+
+    const candidateRecency = (c: PaneCandidate): number =>
+      c.record.bucket === "done"
+        ? (c.record.completedAt ?? c.record.lastActivityAt)
+        : Math.max(c.record.startedAt, c.record.lastActivityAt);
+
+    for (const group of byTab.values()) {
+      // Pick highest-urgency pane inside the tab:
+      // Blocked > Error > Bell > Working > Done > Idle; tie-break by unread,
+      // most recent transition, focused pane in tab, then paneId.
+      group.candidates.sort((a, b) => {
+        const rank = tabAggregateUrgencyRank(a.record.state) - tabAggregateUrgencyRank(b.record.state);
+        if (rank !== 0) return rank;
+        if (a.record.unread !== b.record.unread) return a.record.unread ? -1 : 1;
+        const tsDiff = candidateRecency(b) - candidateRecency(a);
+        if (tsDiff !== 0) return tsDiff;
+        const aFocused = a.pane.id === group.tab.focused;
+        const bFocused = b.pane.id === group.tab.focused;
+        if (aFocused !== bFocused) return aFocused ? -1 : 1;
+        return a.pane.id - b.pane.id;
+      });
+      const rep = group.candidates[0]!;
+      const remoteHost = rep.remoteHost ?? group.candidates.find((c) => c.remoteHost != null)?.remoteHost ?? null;
+      if (remoteHost) distinctRemoteHosts.add(remoteHost.toLowerCase());
+      else hasLocal = true;
+      tabAggregates.push({
+        session: group.session,
+        tab: group.tab,
+        candidates: group.candidates,
+        rep,
+        remoteHost,
+      });
+    }
 
     // OMG 0.x commit `5014d4857`: omit redundant SSH host prefix when every
     // visible inbox row belongs to a single remote host.
@@ -1171,14 +1294,17 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
       done: [],
     };
 
-    for (const { record, pane, session, tab, remoteHost } of rawRows) {
+    for (const { session, tab, candidates, rep, remoteHost } of tabAggregates) {
+      const { record, pane } = rep;
       const sName = cleanText(sessionTitle(session));
+      const manualTabName = cleanText(tab.name);
       const isExplicitNotification =
         record.bucket === "attention" &&
         record.state === "Bell" &&
         record.reportSignature.startsWith("notify\0") &&
         !!record.titleSnapshot;
       const title =
+        manualTabName ||
         cleanText(pane.name) ||
         (isExplicitNotification ? record.titleSnapshot : "") ||
         resolveBestLiveTitle(pane, tab, {
@@ -1201,11 +1327,14 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         subtitle = sName || cleanText(baseName(pane.cwd)) || "Local";
       }
 
-      const recencyAt = Math.max(record.startedAt, record.lastActivityAt);
-      const continueAnchorAt = Math.max(recencyAt, record.acknowledgedAt ?? 0);
+      const recencyAt = Math.max(...candidates.map((c) => Math.max(c.record.startedAt, c.record.lastActivityAt)));
+      const continueAnchorAt = Math.max(
+        recencyAt,
+        ...candidates.map((c) => c.record.acknowledgedAt ?? 0),
+      );
       const timestamp =
         record.bucket === "done"
-          ? (record.completedAt ?? record.lastActivityAt)
+          ? Math.max(...candidates.map((c) => c.record.completedAt ?? c.record.lastActivityAt))
           : record.bucket === "working"
             ? record.startedAt
             : record.lastActivityAt;
@@ -1215,26 +1344,50 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
           ? record.messageSnapshot
           : cleanText(pane.activity_message) || record.messageSnapshot;
 
+      let progress: number | null = null;
+      if (record.bucket === "working") {
+        progress = clampProgress(pane.progress);
+        if (progress == null) {
+          for (const c of candidates) {
+            if (c.record.bucket === "working") {
+              const p = clampProgress(c.pane.progress);
+              if (p != null) {
+                progress = p;
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      const unread = candidates.some((c) => c.record.unread && c.record.bucket === record.bucket);
       const dismissible =
         record.bucket === "done" ||
-        (record.bucket === "attention" && record.state === "Bell" && pane.activity === "Idle");
+        (record.bucket === "attention" &&
+          record.state === "Bell" &&
+          candidates.every((c) => c.record.bucket === "done" || (c.record.state === "Bell" && c.pane.activity === "Idle")));
+
+      const allTabPaneIds = tabPanes(tab);
 
       buckets[record.bucket].push({
         paneId: pane.id,
         tabId: tab.id,
         sessionId: session.id,
         pane,
+        tab,
+        paneCount: allTabPaneIds.length,
+        activePaneCount: candidates.length,
         bucket: record.bucket,
         state: record.state,
         title,
         subtitle,
         message,
-        progress: record.bucket === "working" ? clampProgress(pane.progress) : null,
+        progress,
         remote: remoteHost != null,
         remoteHost,
         sessionName: sName,
-        unread: record.unread,
-        active: focusedId === pane.id,
+        unread,
+        active: focusedId != null && allTabPaneIds.includes(focusedId),
         muted: tab.muted,
         timestamp,
         recencyAt,
@@ -1249,18 +1402,18 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
       if (rank !== 0) return rank;
       if (a.unread !== b.unread) return a.unread ? -1 : 1;
       if (b.recencyAt !== a.recencyAt) return b.recencyAt - a.recencyAt;
-      return a.paneId - b.paneId;
+      return a.tabId - b.tabId;
     });
 
     buckets.working.sort((a, b) => {
       if (b.recencyAt !== a.recencyAt) return b.recencyAt - a.recencyAt;
-      return a.paneId - b.paneId;
+      return a.tabId - b.tabId;
     });
 
     buckets.done.sort((a, b) => {
       if (b.timestamp !== a.timestamp) return b.timestamp - a.timestamp;
       if (a.unread !== b.unread) return a.unread ? -1 : 1;
-      return a.paneId - b.paneId;
+      return a.tabId - b.tabId;
     });
 
     const sections: InboxSection[] = [];
@@ -1387,9 +1540,12 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     handleEvent,
     start,
     markRead,
+    markTabRead,
     dismiss,
+    dismissTab,
     clearDone,
     jumpTo,
+    jumpToTab,
     flush,
     reset,
   };
@@ -1473,8 +1629,16 @@ export function markInboxRead(paneId: number): void {
   defaultInboxStore.markRead(paneId);
 }
 
+export function markInboxTabRead(tabId: number): void {
+  defaultInboxStore.markTabRead(tabId);
+}
+
 export function dismissInboxItem(paneId: number): void {
   defaultInboxStore.dismiss(paneId);
+}
+
+export function dismissInboxTab(tabId: number): void {
+  defaultInboxStore.dismissTab(tabId);
 }
 
 export function clearDoneInbox(): void {
@@ -1483,6 +1647,10 @@ export function clearDoneInbox(): void {
 
 export function jumpToInboxPane(paneId: number): void {
   defaultInboxStore.jumpTo(paneId);
+}
+
+export function jumpToInboxTab(tabId: number): void {
+  defaultInboxStore.jumpToTab(tabId);
 }
 
 /** True when Activity / Inbox (`⌘.` / `[👁]`) belongs inside the Left/Right

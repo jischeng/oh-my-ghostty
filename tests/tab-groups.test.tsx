@@ -1,6 +1,17 @@
 // The real app, embedded server, terminal panes and both tab layouts.
 import { expect, open, test } from "nsh/test";
-import { initialGroups, project, readGroups, reconcile, removeGroup, selectGroup, validName } from "../src/extensions/tab-groups/model";
+import {
+  groupIcon,
+  initialGroups,
+  nextDefaultGroupName,
+  nextUnusedIcon,
+  project,
+  readGroups,
+  reconcile,
+  removeGroup,
+  selectGroup,
+  validName,
+} from "../src/extensions/tab-groups/model";
 import type { SessionInfo, TabInfo } from "../src/nex/types";
 
 function session(id: number, tabs: number[]): SessionInfo {
@@ -40,14 +51,29 @@ test("tab IDs follow live tab moves, are retired on close and never cross server
   expect(ids(project(removeGroup(s, 1), all, 1))).toEqual(ids(all));
 });
 
-test("bad storage and duplicate or blank names cannot hide tabs", () => {
+test("bad storage, duplicate or blank names, and icon assignment/persistence stay consistent", () => {
   const s = initialGroups();
+  expect(s.groups[0]!.icon).toBe("home");
   expect(readGroups("{")).toEqual(s);
   expect(readGroups('{"groups":[]}')).toEqual(s);
   expect(validName(s.groups, " MaIN ")).toBe(false);
   expect(validName(s.groups, "  ")).toBe(false);
   expect(validName(s.groups, "two\nlines")).toBe(false);
   expect(validName(s.groups, " 工作 ")).toBe(true);
+  // Distinct icons auto-assign without forcing users to type names.
+  const secondIcon = nextUnusedIcon(s.groups);
+  expect(secondIcon).not.toBe("home");
+  const secondName = nextDefaultGroupName(s.groups, secondIcon);
+  expect(validName(s.groups, secondName)).toBe(true);
+  const parsed = readGroups(JSON.stringify({
+    ...s,
+    groups: [
+      { id: 0, name: "Main", icon: "rocket" },
+      { id: 1, name: "Code", icon: "code" },
+    ],
+  }));
+  expect(groupIcon(parsed.groups[0]!, 0)).toBe("rocket");
+  expect(groupIcon(parsed.groups[1]!, 1)).toBe("code");
 });
 
 const key = "nex.settings.v1";
@@ -99,22 +125,26 @@ test("the sidebar switches sets with live splits, local tab order, safe removal 
     await app.waitFor(terminal, { timeout: 25000 });
     await app.waitFor(picker);
     const edge = app.layout("id:pane-area")!.x;
-    // Tab group switcher mounts in `<GroupDock>` cleanly above the balanced Rex footer,
-    // aligned strictly on the 12px left/right rail so the footer keeps `[✨ ⌨ | ⚙] ... [⊞+]`.
-    await app.waitFor("id:tab-group-dock");
-    const dockBox = app.layout("id:tab-group-dock")!;
+    // Tab group icon-only logo capsule mounts directly in the bottom-right of
+    // `sidebar-footer` (replacing `[⊞+]` New Session, zero GroupDock row above).
+    await app.waitFor("id:tab-group-capsule");
+    expect(app.count("id:tab-group-dock")).toBe(0);
+    expect(app.count("id:sidebar-new-session")).toBe(0);
     const footerBox = app.layout("id:sidebar-footer")!;
     const settingsBox = app.layout("id:sidebar-settings")!;
+    const capsuleBox = app.layout("id:tab-group-capsule")!;
     const pickerBox = app.layout(picker)!;
-    const newSessionBox = app.layout("id:sidebar-new-session")!;
     const hideBox = app.layout("id:hide-sidebar")!;
-    expect(pickerBox.y).toBeGreaterThan(hideBox.y + hideBox.height);
-    expect(dockBox.y + dockBox.height).toBeLessThanOrEqual(footerBox.y + 1);
-    expect(pickerBox.y + pickerBox.height).toBeLessThanOrEqual(settingsBox.y + 1);
-    expect(pickerBox.x).toBeGreaterThanOrEqual(11);
-    expect(pickerBox.x + pickerBox.width).toBeLessThanOrEqual(180 - 11);
-    expect(settingsBox.x + settingsBox.width).toBeLessThan(newSessionBox.x);
-    expect(newSessionBox.x + newSessionBox.width).toBeLessThanOrEqual(180);
+    expect(capsuleBox.y).toBeGreaterThan(hideBox.y + hideBox.height);
+    expect(capsuleBox.y).toBeGreaterThanOrEqual(footerBox.y - 1);
+    expect(capsuleBox.y + capsuleBox.height).toBeLessThanOrEqual(footerBox.y + footerBox.height + 1);
+    expect(capsuleBox.height).toBe(28);
+    expect(pickerBox.width).toBe(24);
+    expect(pickerBox.height).toBe(24);
+    expect(settingsBox.x + settingsBox.width).toBeLessThan(capsuleBox.x);
+    expect(capsuleBox.x + capsuleBox.width).toBeLessThanOrEqual(180);
+    // Capsule is strictly icon-only (zero text labels inside the capsule).
+    expect(app.texts("id:tab-group-capsule").join("")).toBe("");
     expect(app.count("id:tab-group-last")).toBe(0);
     await nameTab(app, "Build");
     await app.keyboard.press("cmd+t");
@@ -125,27 +155,39 @@ test("the sidebar switches sets with live splits, local tab order, safe removal 
 
     await app.press(picker);
     await app.waitFor("id:tab-group-popover");
-    const triggerBox = app.layout(picker)!;
+    const triggerBox = app.layout("id:tab-group-capsule")!;
     const popoverBox = app.layout("id:tab-group-popover")!;
-    // Footer popover opens cleanly UPWARD above the trigger.
+    // Footer popover opens cleanly UPWARD above the capsule.
     expect(popoverBox.y + popoverBox.height).toBeLessThanOrEqual(triggerBox.y + 1);
+    // Direct visual Icon Picker grid lets users pick an icon in 1 click.
+    await app.waitFor("id:tab-group-icon-picker");
+    await app.press("id:tab-group-icon-rocket");
+    await app.waitUntil(() => JSON.parse(app.storage()[saved] ?? "{}").groups?.[0]?.icon === "rocket");
+    // Optional Rename… still works for custom tooltip labels.
     await app.press("id:tab-group-rename");
     await app.waitFor("id:tab-group-inline-input");
     await app.clear("id:tab-group-inline-input");
     await app.type("id:tab-group-inline-input", "Work");
     await app.keyboard.press("enter");
     await app.waitUntil(() => app.count("id:tab-group-popover") === 0);
+    // Creating a New Tab Group requires NO forced name — creates immediately with next distinct icon!
     await app.press(picker);
     await app.waitFor("id:tab-group-new");
     await app.press("id:tab-group-new");
+    await app.waitUntil(() => app.count("id:tab-group-popover") === 0);
+    await app.waitFor("id:empty-session-new-tab");
+    // Optional rename of the new group validates duplicate names and accepts CJK labels.
+    await app.press(picker);
+    await app.waitFor("id:tab-group-rename");
+    await app.press("id:tab-group-rename");
     await app.waitFor("id:tab-group-inline-input");
+    await app.clear("id:tab-group-inline-input");
     await app.type("id:tab-group-inline-input", " work ");
     expect(app.enabled("id:tab-group-save")).toBe(false);
     await app.clear("id:tab-group-inline-input");
     await app.type("id:tab-group-inline-input", "休息一下");
     await app.keyboard.press("enter");
     await app.waitUntil(() => app.count("id:tab-group-popover") === 0);
-    await app.waitFor("id:empty-session-new-tab");
     expect(app.count("role:tab")).toBe(0);
     expect(app.count(terminal)).toBe(0);
     await app.press("id:empty-session-new-tab");
@@ -290,61 +332,141 @@ test("a group spans sessions and restores the selected tab on reattach to the sa
   } finally { app.dispose(); }
 }, 60000);
 
-test("workspace switcher renders tonal pill for 1 group, Arc inline pill strip for 2-3 groups, and collapses cleanly at 4+ groups", async () => {
+test("bottom-right logo capsule creates groups via top [+] menu, switches in 1 click, picks icons, and handles overflow", async () => {
   const app = await open("../App.tsx", {
     platform: "macos", width: 1200, height: 696,
-    storage: { [key]: JSON.stringify({ ...options, sidebarWidth: 360 }) },
+    storage: { [key]: JSON.stringify({ ...options, sidebarWidth: 260 }) },
   });
   try {
     await app.waitFor(terminal, { timeout: 25000 });
+    await app.waitFor("id:tab-group-capsule");
     await app.waitFor(picker);
-    // 1 group: compact borderless tonal pill, no inline strip.
-    expect(app.count("id:tab-group-strip")).toBe(0);
+    // Single group: sleek icon-only capsule at bottom-right, zero text inside.
+    expect(app.texts("id:tab-group-capsule").join("")).toBe("");
     expect(app.accessibility(picker)?.name).toBe("Tab group: Main");
+    expect(app.shows("id:tab-group-pill-0")).toBe(true);
 
-    const addGroup = async (name: string) => {
-      await app.press(picker);
-      await app.waitFor("id:tab-group-new");
-      await app.press("id:tab-group-new");
-      await app.waitFor("id:tab-group-inline-input");
-      await app.type("id:tab-group-inline-input", name);
-      await app.keyboard.press("enter");
-      await app.waitUntil(() => app.count("id:tab-group-popover") === 0);
-    };
-
-    // 2 groups: Arc-style inline pill strip with 1-click switching and trailing ⌃⌄ trigger.
-    await addGroup("omg");
-    await app.waitFor("id:tab-group-strip");
+    // Consolidated top [+] creation menu creates a New Tab Group instantaneously with next distinct icon.
+    await app.press("id:toolbar-new-menu");
+    await app.chooseMenuItem("New Tab Group");
+    await app.waitFor("id:tab-group-pill-1");
     expect(app.shows("id:tab-group-pill-0")).toBe(true);
     expect(app.shows("id:tab-group-pill-1")).toBe(true);
-    expect(app.accessibility(picker)?.name).toBe("Tab group: omg");
+    expect(app.texts("id:tab-group-capsule").join("")).toBe("");
+    const storedAfter2 = JSON.parse(app.storage()[saved] ?? "{}");
+    expect(storedAfter2.groups.length).toBe(2);
+    expect(storedAfter2.groups[0].icon).not.toBe(storedAfter2.groups[1].icon);
 
-    // 1-click switch to inactive Main pill switches immediately without opening popover.
+    // 1-click switch to inactive group 0 switches immediately without opening popover.
     await app.press("id:tab-group-pill-0");
     await app.waitUntil(() => app.accessibility(picker)?.name === "Tab group: Main");
     expect(app.count("id:tab-group-popover")).toBe(0);
 
-    // Clicking the active pill opens the upward management popover.
-    await app.press("id:tab-group-pill-0");
+    // Clicking the active group icon opens the upward management + icon picker popover.
+    await app.press(picker);
     await app.waitFor("id:tab-group-popover");
-    const stripBox = app.layout("id:tab-group-strip")!;
+    await app.waitFor("id:tab-group-icon-picker");
+    const capsuleBox = app.layout("id:tab-group-capsule")!;
     const popoverBox = app.layout("id:tab-group-popover")!;
-    expect(popoverBox.y + popoverBox.height).toBeLessThanOrEqual(stripBox.y + 1);
+    expect(popoverBox.y + popoverBox.height).toBeLessThanOrEqual(capsuleBox.y + 1);
     await app.keyboard.press("escape");
     await app.waitUntil(() => app.count("id:tab-group-popover") === 0);
 
-    // 3 groups: stays in sleek inline pill strip.
-    await addGroup("ops");
-    await app.waitFor("id:tab-group-pill-2");
-    expect(app.count("id:tab-group-strip")).toBe(1);
+    // Right-clicking an inactive group icon targets it directly for icon customization without switching away.
+    await app.rightClick("id:tab-group-pill-1");
+    await app.waitFor("id:tab-group-icon-flame");
+    await app.press("id:tab-group-icon-flame");
+    await app.waitUntil(() => JSON.parse(app.storage()[saved] ?? "{}").groups?.[1]?.icon === "flame");
+    expect(app.accessibility(picker)?.name).toBe("Tab group: Main");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => app.count("id:tab-group-popover") === 0);
 
-    // 4 groups: seamlessly collapses back to compact tonal pill trigger.
-    await addGroup("docs");
-    await app.waitUntil(() => app.count("id:tab-group-strip") === 0);
-    expect(app.accessibility(picker)?.name).toBe("Tab group: docs");
+    // Creating a new Session via the same top [+] menu works seamlessly.
+    await app.press("id:toolbar-new-menu");
+    await app.chooseMenuItem("New Session");
+    await app.waitFor("id:sidebar-session-1");
+  } finally { app.dispose(); }
+}, 90000);
+
+test("sliding-window LogoCapsule scales to 12 tab groups with bounded viewport and smoothly shifts focus from 0 -> 6 -> 11", async () => {
+  const icons = ["home", "sparkles", "code", "rocket", "terminal", "layers", "flame", "globe", "briefcase", "folder", "cpu", "star"] as const;
+  const twelveGroups = icons.map((icon, id) => ({ id, name: `G${id}`, icon }));
+  const app = await open("../App.tsx", {
+    platform: "macos", width: 1200, height: 696,
+    storage: {
+      [key]: JSON.stringify({ ...options, sidebarWidth: 220 }),
+      [saved]: JSON.stringify({
+        groups: twelveGroups,
+        active: 0,
+        previous: 0,
+        server: "",
+        membership: {},
+      }),
+    },
+  });
+  try {
+    await app.waitFor(terminal, { timeout: 25000 });
+    await app.waitFor("id:tab-group-capsule");
+    await app.waitFor(picker);
+
+    const capsuleBox = app.layout("id:tab-group-capsule")!;
+    const footerBox = app.layout("id:sidebar-footer")!;
+    // Bounded sliding window (3-4 visible slots): stays well within the 220px sidebar without shrinking icons.
+    expect(capsuleBox.height).toBe(28);
+    expect(capsuleBox.width).toBeLessThanOrEqual(112);
+    expect(capsuleBox.x + capsuleBox.width).toBeLessThanOrEqual(220);
+    expect(capsuleBox.y).toBeGreaterThanOrEqual(footerBox.y - 1);
+
+    const assertPickerInsideCapsule = () => {
+      const cap = app.layout("id:tab-group-capsule")!;
+      const p = app.layout(picker)!;
+      expect(p.width).toBe(24);
+      expect(p.height).toBe(24);
+      expect(p.clipped).toBe(false);
+      expect(p.x).toBeGreaterThanOrEqual(cap.x);
+      expect(p.x + p.width).toBeLessThanOrEqual(cap.x + cap.width);
+    };
+
+    // Index 0: active pill 0 is inside the capsule viewport; distant pills 6 & 11 are clipped off the right edge.
+    assertPickerInsideCapsule();
+    expect(app.accessibility(picker)?.name).toBe("Tab group: G0");
+    expect(app.shows("id:tab-group-pill-0")).toBe(true);
+    expect(app.shows("id:tab-group-pill-1")).toBe(true);
+    expect(app.layout("id:tab-group-pill-6")?.clipped ?? true).toBe(true);
+    expect(app.layout("id:tab-group-pill-11")?.clipped ?? true).toBe(true);
+
+    // Click visible neighbor pill 1 -> glides smoothly into focus!
+    await app.press("id:tab-group-pill-1");
+    await app.waitUntil(() => app.accessibility(picker)?.name === "Tab group: G1");
+    assertPickerInsideCapsule();
+
+    // Jump to middle index 6 via popover -> sliding window centers around index 6!
     await app.press(picker);
-    await app.waitFor("id:tab-group-popover");
-    expect(app.shows("id:tab-group-row-0")).toBe(true);
-    expect(app.shows("id:tab-group-row-3")).toBe(true);
+    await app.waitFor("id:tab-group-search");
+    await app.type("id:tab-group-search", "G6");
+    await app.press("id:tab-group-row-6");
+    await app.waitUntil(() => app.accessibility(picker)?.name === "Tab group: G6");
+    assertPickerInsideCapsule();
+    const pill6At6 = app.layout("id:tab-group-pill-6")!;
+    expect(pill6At6.clipped).toBe(false);
+    expect(pill6At6.x).toBeGreaterThanOrEqual(capsuleBox.x);
+    expect(pill6At6.x + pill6At6.width).toBeLessThanOrEqual(capsuleBox.x + capsuleBox.width);
+    // Pill 0 has now slid off the left edge of the viewport; pill 5 & 7 flank pill 6.
+    expect(app.layout("id:tab-group-pill-0")?.clipped ?? true).toBe(true);
+    expect(app.layout("id:tab-group-pill-5")?.clipped).toBe(false);
+    expect(app.layout("id:tab-group-pill-7")?.clipped).toBe(false);
+
+    // Jump to final index 11 -> sliding window clamps cleanly to the tail [..11].
+    await app.press(picker);
+    await app.waitFor("id:tab-group-search");
+    await app.type("id:tab-group-search", "G11");
+    await app.press("id:tab-group-row-11");
+    await app.waitUntil(() => app.accessibility(picker)?.name === "Tab group: G11");
+    assertPickerInsideCapsule();
+    const pill11At11 = app.layout("id:tab-group-pill-11")!;
+    expect(pill11At11.clipped).toBe(false);
+    expect(pill11At11.x).toBeGreaterThanOrEqual(capsuleBox.x);
+    expect(pill11At11.x + pill11At11.width).toBeLessThanOrEqual(capsuleBox.x + capsuleBox.width);
+    expect(app.layout("id:tab-group-pill-10")?.clipped).toBe(false);
   } finally { app.dispose(); }
 }, 90000);

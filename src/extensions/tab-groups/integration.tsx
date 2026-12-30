@@ -1,9 +1,23 @@
 import { cleanup, computed, effect, keymap, platform, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { Button as BaseButton, Input, Popover } from "nsh/base";
 import type { MenuItem } from "nsh/desktop";
+import { Icon as NshIcon } from "nsh-icon";
+import {
+  Briefcase,
+  Code2,
+  Cpu,
+  Flame,
+  Folder,
+  Globe,
+  House,
+  Layers,
+  Rocket,
+  Sparkles,
+  Star,
+  Terminal,
+} from "nsh-icon-lucide";
 import type { BuiltIn } from "../builtins";
 import { currentTab } from "../../nex/client";
-import { appearance } from "../../state/appearance";
 import { fuzzyFilter } from "../../state/fuzzy";
 import { settings } from "../../state/settings";
 import { SidebarHeaderRoom, sidebarWidth } from "../../state/sidebar";
@@ -14,26 +28,77 @@ import {
   colorTransition,
   EmptyRow,
   glassOn,
+  Highlighted,
   Icon,
   IconButton,
   PanelFrame,
   PanelRow,
   PanelSearch,
   PanelSeparator,
-  PickerButton,
   tooltip,
   translucent,
+  type IconName,
 } from "../../ui";
-import type { IconName } from "../../ui";
-import { activeGroup, create, moveTo, previousGroup, remove, rename, running, startTabGroups, state, switchTo } from "./controller";
-import { validName } from "./model";
+import {
+  activeCapsuleSurface,
+  capsuleHoverFill,
+  capsulePressedFill,
+  LogoCapsule,
+} from "../../ui/logo-capsule";
+import { activeGroup, create, moveTo, previousGroup, remove, rename, running, setIcon, startTabGroups, state, switchTo } from "./controller";
+import {
+  groupIcon,
+  TAB_GROUP_ICON_LABELS,
+  TAB_GROUP_ICONS,
+  validName,
+  type TabGroupIconName,
+} from "./model";
 
 const owner = "tab-groups";
+
+const GROUP_GLYPHS: Readonly<Record<TabGroupIconName, string>> = {
+  home: House,
+  sparkles: Sparkles,
+  code: Code2,
+  rocket: Rocket,
+  terminal: Terminal,
+  layers: Layers,
+  flame: Flame,
+  globe: Globe,
+  briefcase: Briefcase,
+  folder: Folder,
+  cpu: Cpu,
+  star: Star,
+};
+
+const GROUP_TONE_CLASS = {
+  foreground: "text-foreground",
+  "fg-secondary": "text-fg-secondary",
+  "fg-muted": "text-fg-muted",
+  "selection-row-foreground": "text-selection-row-foreground",
+} as const;
+
+function GroupGlyph(props: {
+  icon: TabGroupIconName;
+  size?: number;
+  tone?: keyof typeof GROUP_TONE_CLASS;
+}) {
+  const s = () => props.size ?? 14;
+  return (
+    <NshIcon
+      icon={GROUP_GLYPHS[props.icon]}
+      size={s()}
+      strokeWidth={s() <= 13 ? 2.1 : 1.9}
+      class={GROUP_TONE_CLASS[props.tone ?? "foreground"]}
+    />
+  );
+}
 
 type PopoverMode = null | "list" | "new" | "rename";
 
 const popoverMode = signal<PopoverMode>(null);
 const popoverFromList = signal(false);
+const popoverTargetId = signal<number | null>(null);
 const mountedControls = signal(0);
 
 function sidebarShowing() {
@@ -41,21 +106,23 @@ function sidebarShowing() {
   return mountedControls() > 0 && s.sidebarVisible && (s.toolbarLayout === "left" || s.toolbarLayout === "right");
 }
 
-function openAnchored(mode: Exclude<PopoverMode, null>, fromList = false) {
+function openAnchored(mode: Exclude<PopoverMode, null>, fromList = false, targetId?: number) {
   closeOverlay();
   popoverFromList.set(fromList);
+  popoverTargetId.set(targetId ?? activeGroup().id);
   popoverMode.set(mode);
 }
 
 function closeAnchored() {
   popoverMode.set(null);
   popoverFromList.set(false);
+  popoverTargetId.set(null);
 }
 
 function nameGroup(options: { rename?: number; tab?: number } = {}) {
   const id = options.rename;
   if (options.tab == null && sidebarShowing()) {
-    openAnchored(id != null ? "rename" : "new", false);
+    openAnchored(id != null ? "rename" : "new", false, id);
     return;
   }
   openPalette({
@@ -78,15 +145,16 @@ function nameGroup(options: { rename?: number; tab?: number } = {}) {
   });
 }
 
-function askRemove() {
-  const { id, name } = activeGroup();
-  if (!id) return;
+function askRemove(targetId?: number) {
+  const target = state().groups.find(g => g.id === (targetId ?? activeGroup().id));
+  if (!target || !target.id) return;
+  const { id, name } = target;
   closeAnchored();
   closeOverlay();
   confirmClose.set({
     title: `Remove tab group “${name}”?`,
     body: `Its tabs will move to “${state().groups[0].name}”. All programs will keep running.`,
-    valid: () => running() && activeGroup().id === id && activeGroup().name === name,
+    valid: () => running() && state().groups.some(g => g.id === id && g.name === name),
     confirm: "Remove Group", run: () => remove(id),
   });
 }
@@ -119,18 +187,17 @@ function pickGroup(tab?: number) {
       const name = q.trim();
       if (!name || validName(groups, name)) {
         rows.push({
-          key: "group-new", label: name ? `New Tab Group “${name}”` : "New Tab Group…",
-          icon: "folderPlus", chevron: !name,
+          key: "group-new", label: name ? `New Tab Group “${name}”` : "New Tab Group",
+          icon: "folderPlus",
           run() {
-            if (!name) return nameGroup({ tab });
             closeOverlay();
-            create(name, tab);
+            create(name || undefined, tab);
           },
         });
       }
       if (!name && tab == null) {
         rows.push({ key: "group-rename", label: "Rename Tab Group…", icon: "pencil", chevron: true, run: () => nameGroup({ rename: active }) });
-        if (active !== 0) rows.push({ key: "group-remove", label: "Remove Tab Group…", icon: "trash", run: askRemove });
+        if (active !== 0) rows.push({ key: "group-remove", label: "Remove Tab Group…", icon: "trash", run: () => askRemove(active) });
       }
       return rows;
     },
@@ -143,7 +210,7 @@ function moveMenu(tab: number): MenuItem {
     label: "Move to Tab Group",
     submenu: [
       ...groups.filter(g => g.id !== membership[tab]).map(g => ({ label: g.name, onSelect: () => moveTo(tab, g.id) })),
-      { label: "New Tab Group…", onSelect: () => nameGroup({ tab }) },
+      { label: "New Tab Group", onSelect: () => create(undefined, tab) },
     ],
   };
 }
@@ -153,21 +220,107 @@ function switchBack() {
   if (previous && !dialogsOpen()) switchTo(previous.id);
 }
 
-interface PopoverEntry {
+/** Creates a brand-new Tab Group immediately with the next distinct logo
+ * without forcing the user to type a name. */
+export function createTabGroup(): void {
+  closeAnchored();
+  create();
+}
+
+export { running as tabGroupsRunning };
+
+interface GroupRowEntry {
+  kind: "group";
+  key: string;
+  testID: string;
+  groupId: number;
+  label: string;
+  icon: TabGroupIconName;
+  matches?: number[];
+  check: boolean;
+  detail: string;
+  run: () => void;
+}
+
+interface ActionRowEntry {
+  kind: "action";
   key: string;
   testID: string;
   label: string;
-  matches?: number[];
-  icon?: IconName;
-  check?: boolean;
-  detail?: string;
+  icon: IconName;
   destructive?: boolean;
   run: () => void;
 }
 
+type PopoverEntry = GroupRowEntry | ActionRowEntry;
+
+function GroupListRow(props: {
+  entry: GroupRowEntry;
+  selected: boolean;
+  onHover: () => void;
+}) {
+  return (
+    <View
+      testID={props.entry.testID}
+      role="menuitem"
+      accessibilityLabel={props.entry.label}
+      accessibilityState={{ selected: props.selected }}
+      class={`h-[30px] px-2 rounded-[6px] flex-row items-center gap-2 ${props.selected ? "bg-selection-row" : ""}`}
+      style={{ ...colorTransition(), cursor: "pointer" }}
+      onMouseEnter={props.onHover}
+      onPress={props.entry.run}
+    >
+      <View class="w-4 h-4 items-center justify-center shrink-0">
+        <GroupGlyph
+          icon={props.entry.icon}
+          size={14}
+          tone={props.selected ? "selection-row-foreground" : props.entry.check ? "foreground" : "fg-secondary"}
+        />
+      </View>
+      <View class="flex-1 min-w-0">
+        <Highlighted
+          text={props.entry.label}
+          matches={props.entry.matches}
+          selected={props.selected}
+          class={`text-[12.5px] line-clamp-1 ${
+            props.selected
+              ? "text-selection-row-foreground font-medium"
+              : props.entry.check
+                ? "text-foreground font-medium"
+                : "text-foreground"
+          }`}
+        />
+      </View>
+      <View class="flex-row items-center gap-1.5 shrink-0">
+        <Text
+          class={`text-[11px] ${props.selected ? "text-selection-row-foreground" : "text-fg-muted"}`}
+          style={{ fontVariant: ["tabular-nums"] }}
+        >
+          {props.entry.detail}
+        </Text>
+        <View class="w-3.5 items-center justify-center">
+          {props.entry.check ? (
+            <Icon name="check" size={12} tone={props.selected ? "selection-row-foreground" : "foreground"} />
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+}
+
 function GroupPopoverContent() {
   const query = signal("");
-  const draft = signal(popoverMode() === "rename" ? activeGroup().name : "");
+  const targetGroup = computed(() => {
+    const id = popoverTargetId();
+    return state().groups.find(g => g.id === id) ?? activeGroup();
+  });
+  const targetIndex = computed(() => {
+    const id = targetGroup().id;
+    return Math.max(0, state().groups.findIndex(g => g.id === id));
+  });
+  const targetIcon = computed(() => groupIcon(targetGroup(), targetIndex()));
+
+  const draft = signal(popoverMode() === "rename" ? targetGroup().name : "");
   const selected = signal(0);
 
   const showSearch = computed(() => state().groups.length >= 6);
@@ -176,17 +329,17 @@ function GroupPopoverContent() {
   effect(() => {
     const mode = popoverMode();
     untracked(() => {
-      if (mode === "rename") draft.set(activeGroup().name);
+      if (mode === "rename") draft.set(targetGroup().name);
       else if (mode === "new") draft.set("");
       else if (mode === "list") {
         query.set("");
-        const idx = state().groups.findIndex(g => g.id === state().active);
+        const idx = state().groups.findIndex(g => g.id === targetGroup().id);
         selected.set(Math.max(0, idx));
       }
     });
   });
 
-  const groupRows = computed<PopoverEntry[]>(() => {
+  const groupRows = computed<GroupRowEntry[]>(() => {
     const { groups, active, membership } = state();
     const counts = new Map<number, number>();
     for (const id of Object.values(membership)) counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -194,60 +347,68 @@ function GroupPopoverContent() {
     const list = q.trim()
       ? fuzzyFilter(q, groups, g => g.name)
       : groups.map(item => ({ item, match: { indices: [] as number[] } }));
-    return list.map(({ item, match }) => ({
-      key: `group-${item.id}`,
-      testID: `tab-group-row-${item.id}`,
-      label: item.name,
-      matches: match.indices.length ? match.indices : undefined,
-      check: item.id === active,
-      detail: String(counts.get(item.id) ?? 0),
-      run() {
-        closeAnchored();
-        switchTo(item.id);
-      },
-    }));
+    return list.map(({ item, match }) => {
+      const idx = groups.findIndex(g => g.id === item.id);
+      return {
+        kind: "group",
+        key: `group-${item.id}`,
+        testID: `tab-group-row-${item.id}`,
+        groupId: item.id,
+        label: item.name,
+        icon: groupIcon(item, Math.max(0, idx)),
+        matches: match.indices.length ? match.indices : undefined,
+        check: item.id === active,
+        detail: String(counts.get(item.id) ?? 0),
+        run() {
+          closeAnchored();
+          switchTo(item.id);
+        },
+      };
+    });
   });
 
-  const actionRows = computed<PopoverEntry[]>(() => {
-    const active = activeGroup();
-    const rows: PopoverEntry[] = [
+  const actionRows = computed<ActionRowEntry[]>(() => {
+    const target = targetGroup();
+    const rows: ActionRowEntry[] = [
       {
+        kind: "action",
         key: "new",
         testID: "tab-group-new",
-        label: "New Tab Group…",
+        label: "New Tab Group",
         icon: "folderPlus",
         run() {
-          popoverFromList.set(true);
-          draft.set("");
-          popoverMode.set("new");
+          closeAnchored();
+          create();
         },
       },
       {
+        kind: "action",
         key: "rename",
         testID: "tab-group-rename",
-        label: `Rename “${active.name}”…`,
+        label: `Rename “${target.name}”…`,
         icon: "pencil",
         run() {
           popoverFromList.set(true);
-          draft.set(active.name);
+          draft.set(target.name);
           popoverMode.set("rename");
         },
       },
     ];
-    if (active.id !== 0) {
+    if (target.id !== 0) {
       rows.push({
+        kind: "action",
         key: "remove",
         testID: "tab-group-remove",
-        label: `Remove “${active.name}”…`,
+        label: `Remove “${target.name}”…`,
         icon: "trash",
         destructive: true,
-        run: askRemove,
+        run: () => askRemove(target.id),
       });
     }
     return rows;
   });
 
-  const allEntries = computed(() => [...groupRows(), ...actionRows()]);
+  const allEntries = computed<PopoverEntry[]>(() => [...groupRows(), ...actionRows()]);
 
   effect(() => {
     const n = allEntries().length;
@@ -257,7 +418,7 @@ function GroupPopoverContent() {
   const inlineValid = computed(() => {
     const mode = popoverMode();
     if (mode !== "new" && mode !== "rename") return false;
-    return validName(state().groups, draft(), mode === "rename" ? activeGroup().id : undefined);
+    return validName(state().groups, draft(), mode === "rename" ? targetGroup().id : undefined);
   });
 
   const inlineError = computed(() => {
@@ -281,7 +442,7 @@ function GroupPopoverContent() {
     queueMicrotask(() => (activating = false));
     const mode = popoverMode();
     const name = draft().trim();
-    const id = activeGroup().id;
+    const id = targetGroup().id;
     closeAnchored();
     if (mode === "rename") rename(id, name);
     else if (mode === "new") create(name);
@@ -325,8 +486,11 @@ function GroupPopoverContent() {
     }
   });
 
+  const iconRow1 = TAB_GROUP_ICONS.slice(0, 6);
+  const iconRow2 = TAB_GROUP_ICONS.slice(6, 12);
+
   return (
-    <PanelFrame width={232} enter="none" testID="tab-group-popover">
+    <PanelFrame width={224} enter="none" testID="tab-group-popover">
       {popoverMode() === "list" ? (
         <View>
           {showSearch() ? (
@@ -346,25 +510,57 @@ function GroupPopoverContent() {
           {groupRows().length === 0 ? (
             <EmptyRow text="No matching groups" />
           ) : (
-            <Scroll style={{ maxHeight: 224 }}>
+            <Scroll style={{ maxHeight: 196 }}>
               <View>
                 {groupRows().map((row, idx) => (
-                  <PanelRow
-                    testID={row.testID}
-                    label={row.label}
-                    matches={row.matches}
-                    check={row.check}
-                    checkColumn
-                    bold={row.check}
-                    detail={row.detail}
+                  <GroupListRow
+                    entry={row}
                     selected={selected() === idx}
                     onHover={() => selected.set(idx)}
-                    onPress={row.run}
                   />
                 ))}
               </View>
             </Scroll>
           )}
+          <PanelSeparator />
+          {/* Direct visual Icon Picker grid for the targeted Tab Group */}
+          <View testID="tab-group-icon-picker" class="px-1.5 py-1 gap-1">
+            <Text class="text-[11px] font-medium text-fg-muted px-0.5">
+              {`Icon · ${targetGroup().name}`}
+            </Text>
+            {[iconRow1, iconRow2].map((row) => (
+              <View class="flex-row items-center justify-between">
+                {row.map((iconName) => {
+                  const chosen = () => targetIcon() === iconName;
+                  const hovered = signal(false);
+                  return (
+                    <BaseButton
+                      testID={`tab-group-icon-${iconName}`}
+                      accessibilityLabel={`Use ${TAB_GROUP_ICON_LABELS[iconName]} icon`}
+                      selected={chosen()}
+                      tooltip={tooltip(TAB_GROUP_ICON_LABELS[iconName], "top", "center")}
+                      onPress={() => setIcon(targetGroup().id, iconName)}
+                      onMouseEnter={() => hovered.set(true)}
+                      onMouseLeave={() => hovered.set(false)}
+                      class="w-7 h-7 rounded-full items-center justify-center focus-visible:outline-2 focus-visible:outline-ring"
+                      style={{
+                        ...colorTransition(),
+                        ...(chosen() ? activeCapsuleSurface() : {}),
+                      }}
+                      hoverStyle={chosen() ? undefined : { backgroundColor: capsuleHoverFill() }}
+                      activeStyle={chosen() ? undefined : { backgroundColor: capsulePressedFill() }}
+                    >
+                      <GroupGlyph
+                        icon={iconName}
+                        size={14}
+                        tone={chosen() || hovered() ? "foreground" : "fg-muted"}
+                      />
+                    </BaseButton>
+                  );
+                })}
+              </View>
+            ))}
+          </View>
           <PanelSeparator />
           {actionRows().map((row, i) => {
             const idx = () => groupRows().length + i;
@@ -374,7 +570,6 @@ function GroupPopoverContent() {
                 label={row.label}
                 icon={row.icon}
                 destructive={row.destructive}
-                checkColumn
                 selected={selected() === idx()}
                 onHover={() => selected.set(idx())}
                 onPress={row.run}
@@ -410,7 +605,7 @@ function GroupPopoverContent() {
               accessibilityLabel={popoverMode() === "rename" ? "Tab group name" : "New tab group name"}
               class="flex-1 min-w-0 text-[13px] text-foreground placeholder:text-panel-placeholder"
               style={{ backgroundColor: "transparent", borderWidth: 0, padding: 0 }}
-              placeholder={popoverMode() === "rename" ? activeGroup().name : "Group name…"}
+              placeholder={popoverMode() === "rename" ? targetGroup().name : "Group name…"}
               value={draft()}
               autoFocus
               selectTextOnFocus={popoverMode() === "rename"}
@@ -443,38 +638,13 @@ function GroupPopoverContent() {
   );
 }
 
-/** Borderless tonal fills shared by the 2–3 group inline pill strip, matched
- * to `InspectorPillSwitch` so dark and light modes stay crisp without outlines. */
-function stripTrackFill(): string {
-  return translucent(color("foreground"), appearance() === "dark" ? 0.045 : 0.04);
-}
-
-function stripHoverFill(): string {
-  return translucent(color("foreground"), appearance() === "dark" ? 0.055 : 0.045);
-}
-
-function stripPressedFill(): string {
-  return translucent(color("foreground"), appearance() === "dark" ? 0.095 : 0.075);
-}
-
-function activePillSurface() {
-  if (appearance() === "dark") {
-    return { backgroundColor: translucent(color("foreground"), 0.11) };
-  }
-  return {
-    backgroundColor: "#ffffff",
-    boxShadow: "0 1px 2px rgba(0,0,0,0.06)",
-  };
-}
-
-/** Calm, borderless tonal workspace switcher:
- * - 1 group (`Main`): compact tonal pill (`[layers] Main ⌃⌄`) opening an upward
- *   management popover.
- * - 2–3 groups (with `>= 210px` sidebar room): Arc-style borderless inline pill
- *   strip for 1-click switching + compact `22×22` `⌃⌄` management popover trigger.
- * - 4+ groups or narrow (`< 210px`): compact tonal pill with full list + search
- *   (`>= 6` groups) in the upward popover. */
-export function GroupFooterControl(props: { hint: (id: string) => string; mode?: "dock" | "footer" }) {
+/** iOS Action Button-style sliding-window Tab Group logo capsule (`24×24`
+ * circular icon buttons inside a `28pt` `rounded-full` pill track), visually
+ * unified 1:1 with the Right Sidebar top logo capsule (`InspectorHeader`).
+ * Mounts directly in the bottom-right corner of the Left Sidebar footer and
+ * scales smoothly to 10–16+ groups via centered sliding focus, edge falloff,
+ * click-to-glide, trackpad/wheel stepping, and Arrow Left/Right navigation. */
+export function GroupFooterControl(props: { hint: (id: string) => string }) {
   mountedControls.update((n) => n + 1);
   cleanup(() => {
     mountedControls.update((n) => Math.max(0, n - 1));
@@ -484,197 +654,135 @@ export function GroupFooterControl(props: { hint: (id: string) => string; mode?:
   effect(() => {
     if (!sidebarShowing() && untracked(popoverMode) !== null) closeAnchored();
   });
-  const align = () => (settings().toolbarLayout === "right" ? "end" : "start") as "start" | "end";
   const footerRoom = SidebarHeaderRoom();
-  const measured = signal<number | null>(null);
-  const stripAnchor = signal<ViewRef | null>(null);
-  let outsideClosedAt = 0;
+  const capsuleAnchor = signal<ViewRef | null>(null);
 
-  const isDock = () => props.mode === "dock";
-  const availableRoom = () =>
-    isDock()
-      ? (measured() ?? Math.max(0, sidebarWidth() - 24))
-      : footerRoom();
-  const groups = () => state().groups;
-  const useInlineStrip = () => {
-    const count = groups().length;
-    if (count < 2 || count > 3) return false;
-    return isDock()
-      ? sidebarWidth() >= 210 && availableRoom() >= 180
-      : availableRoom() >= 196;
-  };
-  // Drop the leading workspace glyph before truncating the group name; at
-  // minimum footer width collapse cleanly to a circular tonal icon pill.
-  const iconOnly = () => !isDock() && availableRoom() < 44;
-  const showIcon = () => iconOnly() || availableRoom() >= 78;
+  const activeIndex = computed(() =>
+    Math.max(0, state().groups.findIndex(g => g.id === state().active)),
+  );
+  const maxWidth = computed(() => {
+    const room = footerRoom();
+    return Math.max(28, room > 0 ? room : Math.max(28, sidebarWidth() - 120));
+  });
 
   const handleOpenChange = (e: { open: boolean; reason?: string }) => {
     if (e.open) {
-      openAnchored("list", false);
+      openAnchored("list", false, activeGroup().id);
     } else {
-      if (e.reason === "pressOutside") outsideClosedAt = Date.now();
       closeAnchored();
     }
   };
 
   return (
-    <View
-      class={`min-w-0 flex-row items-center ${isDock() ? `w-full ${settings().toolbarLayout === "right" ? "justify-end" : "justify-start"}` : "shrink"}`}
-      testID="tab-group-footer"
-      onLayout={isDock() ? (e) => {
-        if (e.bounds.size.width > 0) measured.set(e.bounds.size.width);
-      } : undefined}
-    >
-      <If
-        when={useInlineStrip()}
-        else={
-          <Popover
-            class="min-w-0 shrink"
-            open={popoverMode() !== null}
-            onOpenChange={handleOpenChange}
-            placement="top"
-            align={align()}
-            offset={6}
-            margin={8}
-            closeOnEscape={popoverMode() === "list"}
-            closeOnPressOutside
-            popupClass="rounded-(--radius-panel)"
-            popupMacos={platform.os === "macos" ? { backdrop: { material: "menu", blending: "behindWindow" } } : undefined}
-            trigger={
-              <PickerButton
-                testID="tab-group-picker"
-                icon={showIcon() ? "layers" : undefined}
-                chevron="chevronUpDown"
-                tonal
-                iconOnly={iconOnly()}
-                value={activeGroup().name}
-                placement="top"
-                align={align()}
-                expanded={popoverMode() !== null}
-                label={`Tab group: ${activeGroup().name}`}
-                hint={props.hint("tabGroups.switch")}
-              />
+    <If when={running()}>
+      <View testID="tab-group-footer" class="min-w-0 shrink flex-row items-center justify-end">
+        <LogoCapsule
+          testID="tab-group-capsule"
+          viewportTestID="tab-group-capsule-viewport"
+          capsuleRef={(r) => capsuleAnchor.set(r)}
+          items={state().groups}
+          itemKey={(g) => g.id}
+          activeIndex={activeIndex()}
+          maxWidth={maxWidth()}
+          arrowNavigation={popoverMode() === null}
+          onStep={(nextIdx) => {
+            const target = state().groups[nextIdx];
+            if (target && target.id !== state().active) {
+              closeAnchored();
+              switchTo(target.id);
             }
-          >
-            <GroupPopoverContent />
-          </Popover>
-        }
-      >
-        <View
-          ref={(r) => stripAnchor.set(r)}
-          testID="tab-group-strip"
-          class="h-7 max-w-full min-w-0 p-[2px] rounded-full flex-row items-center gap-0.5"
-          style={{ backgroundColor: stripTrackFill() }}
-        >
-          <Each of={groups()} key={(g) => g.id}>
-            {(g) => {
-              const active = () => g().id === state().active;
-              const hovered = signal(false);
-              return (
-                <BaseButton
-                  testID={`tab-group-pill-${g().id}`}
-                  accessibilityLabel={active() ? `Manage tab group ${g().name}` : `Switch to tab group ${g().name}`}
-                  selected={active()}
-                  tooltip={
-                    popoverMode() !== null
-                      ? undefined
-                      : tooltip(
-                          active()
-                            ? `${g().name} (${props.hint("tabGroups.switch")})`
-                            : `Switch to ${g().name}`,
-                          "top",
-                          align(),
-                        )
-                  }
-                  onPress={() => {
-                    if (active()) {
-                      if (popoverMode() !== null) closeAnchored();
-                      else if (Date.now() - outsideClosedAt > 180) openAnchored("list", false);
-                    } else {
-                      closeAnchored();
-                      switchTo(g().id);
-                    }
-                  }}
-                  onMouseEnter={() => hovered.set(true)}
-                  onMouseLeave={() => hovered.set(false)}
-                  class="h-6 min-w-0 shrink px-2.5 rounded-full flex-row items-center justify-center focus-visible:outline-2 focus-visible:outline-ring"
-                  style={{
-                    ...colorTransition(),
-                    ...(active() ? activePillSurface() : {}),
-                  }}
-                  hoverStyle={active() ? undefined : { backgroundColor: stripHoverFill() }}
-                  activeStyle={active() ? undefined : { backgroundColor: stripPressedFill() }}
-                >
-                  <Text
-                    class={`text-[12px] font-medium line-clamp-1 ${
-                      active() ? "text-foreground" : hovered() ? "text-fg-secondary" : "text-fg-muted"
-                    }`}
-                  >
-                    {g().name}
-                  </Text>
-                </BaseButton>
-              );
-            }}
-          </Each>
-          <Popover
-            open={popoverMode() !== null}
-            onOpenChange={handleOpenChange}
-            anchor={stripAnchor()}
-            placement="top"
-            align={align()}
-            offset={6}
-            margin={8}
-            closeOnEscape={popoverMode() === "list"}
-            closeOnPressOutside
-            popupClass="rounded-(--radius-panel)"
-            popupMacos={platform.os === "macos" ? { backdrop: { material: "menu", blending: "behindWindow" } } : undefined}
-            trigger={
+          }}
+          renderItem={({ item: g, index, active, visual }) => {
+            const hovered = signal(false);
+            const iconName = () => groupIcon(g(), index());
+            const tabCount = () => {
+              let n = 0;
+              const m = state().membership;
+              for (const id of Object.values(m)) if (id === g().id) n++;
+              return n;
+            };
+            const tipText = () => {
+              const n = tabCount();
+              const countLabel = n === 1 ? "1 tab" : `${n} tabs`;
+              return active()
+                ? `${g().name} · ${countLabel} (${props.hint("tabGroups.switch")})`
+                : `${g().name} · ${countLabel}`;
+            };
+            const slotOpacity = () => {
+              const vis = visual();
+              return hovered() && vis.peeking ? 0.9 : vis.opacity;
+            };
+            const slotScale = () => {
+              const vis = visual();
+              if (!vis.inWindow) return vis.scale;
+              if (!vis.peeking) return 1;
+              return hovered() ? 0.98 : vis.scale;
+            };
+
+            const buttonEl = (isPicker: boolean) => (
               <BaseButton
-                testID="tab-group-picker"
-                accessibilityLabel={`Tab group: ${activeGroup().name}`}
-                selected={popoverMode() !== null}
-                tooltip={
-                  popoverMode() !== null
+                testID={isPicker ? "tab-group-picker" : `tab-group-pill-${g().id}`}
+                accessibilityLabel={isPicker ? `Tab group: ${g().name}` : `Switch to tab group ${g().name}`}
+                selected={active()}
+                focusable={visual().inWindow ? undefined : false}
+                tooltip={popoverMode() !== null || !visual().inWindow ? undefined : tooltip(tipText(), "top", "end")}
+                onPress={
+                  isPicker
                     ? undefined
-                    : tooltip(`${activeGroup().name} · ${props.hint("tabGroups.switch")}`, "top", align())
+                    : () => {
+                        closeAnchored();
+                        switchTo(g().id);
+                      }
                 }
-                class="w-[22px] h-[22px] rounded-full items-center justify-center shrink-0 focus-visible:outline-2 focus-visible:outline-ring"
+                onContextMenu={() => openAnchored("list", false, g().id)}
+                onMouseEnter={() => hovered.set(true)}
+                onMouseLeave={() => hovered.set(false)}
+                class="w-6 h-6 rounded-full items-center justify-center shrink-0 focus-visible:outline-2 focus-visible:outline-ring"
                 style={{
                   ...colorTransition(),
-                  ...(popoverMode() !== null ? { backgroundColor: stripPressedFill() } : {}),
+                  ...(active() ? activeCapsuleSurface() : {}),
+                  opacity: slotOpacity(),
+                  ...(slotScale() !== 1 ? { transform: `scale(${slotScale()})` } : {}),
                 }}
-                hoverStyle={{ backgroundColor: stripHoverFill() }}
-                activeStyle={{ backgroundColor: stripPressedFill() }}
+                hoverStyle={active() ? undefined : { backgroundColor: capsuleHoverFill() }}
+                activeStyle={active() ? undefined : { backgroundColor: capsulePressedFill() }}
               >
-                <Icon
-                  name="chevronUpDown"
-                  size={11}
-                  tone={popoverMode() !== null ? "foreground" : "fg-muted"}
+                <GroupGlyph
+                  icon={iconName()}
+                  size={14}
+                  tone={active() || hovered() ? "foreground" : "fg-muted"}
                 />
               </BaseButton>
-            }
-          >
-            <GroupPopoverContent />
-          </Popover>
-        </View>
-      </If>
-    </View>
-  );
-}
+            );
 
-/** Dedicated Tab Groups dock bar (`px-3 pb-1.5`) designed to mount cleanly
- * above the balanced Rex sidebar footer (`[✨ ⌨ | ⚙]     [⊞+]`). Renders
- * nothing when Tab Groups is disabled. */
-export function GroupDock(props: { hint: (id: string) => string }) {
-  return (
-    <If when={running()}>
-      <View
-        testID="tab-group-dock"
-        class={`px-3 pb-1.5 flex-row items-center min-w-0 ${
-          settings().toolbarLayout === "right" ? "justify-end" : "justify-start"
-        }`}
-      >
-        <GroupFooterControl hint={props.hint} mode="dock" />
+            return (
+              <If when={active()} else={buttonEl(false)}>
+                <View
+                  testID={`tab-group-pill-${g().id}`}
+                  class="w-6 h-6 shrink-0"
+                  onContextMenu={() => openAnchored("list", false, g().id)}
+                >
+                  <Popover
+                    open={popoverMode() !== null}
+                    onOpenChange={handleOpenChange}
+                    anchor={capsuleAnchor()}
+                    placement="top"
+                    align="end"
+                    offset={6}
+                    margin={8}
+                    closeOnEscape={popoverMode() === "list"}
+                    closeOnPressOutside
+                    popupClass="rounded-(--radius-panel)"
+                    popupMacos={platform.os === "macos" ? { backdrop: { material: "menu", blending: "behindWindow" } } : undefined}
+                    trigger={buttonEl(true)}
+                  >
+                    <GroupPopoverContent />
+                  </Popover>
+                </View>
+              </If>
+            );
+          }}
+        />
       </View>
     </If>
   );
@@ -693,9 +801,9 @@ export const tabGroups: BuiltIn = {
       mac: ["cmd+alt+k"], other: ["ctrl+alt+k"], enabled: running, run: () => pickGroup() },
     { id: "tabGroups.last", title: "Switch to Last Tab Group", group: "Tab", keywords: "previous toggle",
       mac: ["cmd+shift+j"], other: ["ctrl+shift+j"], enabled: () => running() && !!previousGroup(), run: switchBack },
-    { id: "tabGroups.new", title: "New Tab Group...", group: "Tab", page: true, enabled: running, run: () => nameGroup() },
+    { id: "tabGroups.new", title: "New Tab Group", group: "Tab", keywords: "group workspace 新建分组", enabled: running, run: createTabGroup },
     { id: "tabGroups.move", title: "Move Tab to Group...", group: "Tab", page: true, enabled: () => running() && !!currentTab(), run: () => pickGroup(currentTab()!.id) },
     { id: "tabGroups.rename", title: "Rename Tab Group...", group: "Tab", page: true, enabled: running, run: () => nameGroup({ rename: activeGroup().id }) },
-    { id: "tabGroups.remove", title: "Remove Tab Group...", group: "Tab", enabled: () => running() && activeGroup().id !== 0, run: askRemove },
+    { id: "tabGroups.remove", title: "Remove Tab Group...", group: "Tab", enabled: () => running() && activeGroup().id !== 0, run: () => askRemove() },
   ],
 };

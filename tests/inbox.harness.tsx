@@ -34,8 +34,13 @@ function pane(id: number, overrides: Partial<PaneInfo> = {}): PaneInfo {
   };
 }
 
-function tab(id: number, paneId: number): TabInfo {
-  return { id, name: null, layout: { Pane: paneId }, focused: paneId, zoomed: null, muted: false, floats: [] };
+function tab(id: number, paneIds: number | number[], name: string | null = null): TabInfo {
+  const list = Array.isArray(paneIds) ? paneIds : [paneIds];
+  const layout =
+    list.length <= 1
+      ? { Pane: list[0]! }
+      : { Split: { axis: "Horizontal" as const, children: list.map((p) => [1, { Pane: p }] as [number, { Pane: number }]) } };
+  return { id, name, layout, focused: list[0]!, zoomed: null, muted: false, floats: [] };
 }
 
 function session(id: number, name: string, tabs: TabInfo[]): SessionInfo {
@@ -63,8 +68,21 @@ function Harness() {
       program: "codex",
       title: "Audit pp agent bot",
       activity: "Working",
+      activity_message: "Indexing repository files and verifying long progress summary text",
       progress: 45,
       last_output_ms: 6 * 3_600_000,
+    }),
+    pane(21, {
+      program: "zsh",
+      title: "zsh",
+      activity: "Idle",
+      last_output_ms: 10_000,
+    }),
+    pane(22, {
+      program: "claude",
+      title: "Sibling test runner",
+      activity: "Done",
+      last_output_ms: 4 * 60_000,
     }),
     pane(3, {
       program: "agy",
@@ -84,7 +102,8 @@ function Harness() {
   const model = signal<Model>({
     version: 1,
     sessions: [
-      session(1, "deeproute", [tab(10, 1), tab(11, 2)]),
+      // Tab 11 is a 3-pane split tab (pane 2 Working, pane 21 Idle, pane 22 Done) -> must render as 1 Inbox row!
+      session(1, "deeproute", [tab(10, 1), tab(11, [2, 21, 22])]),
       session(2, "solar-oasis", [tab(12, 3), tab(13, 4)]),
     ],
     panes: initialPanes,

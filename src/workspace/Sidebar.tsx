@@ -4,11 +4,11 @@
 import { cleanup, computed, effect, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { registerTabTarget, tabDropKey } from "../state/paneDrag";
 import { TitleBar } from "nsh/base";
-import { Menu, titleBar } from "nsh/desktop";
+import { Menu, titleBar, type MenuItem } from "nsh/desktop";
 import * as A from "../nex/actions";
 import { bottomPanels, enabled, panePanels, sidebarFooters, tabMenuItems } from "../extensions/builtins";
 import { extensionById } from "../extensions/registry";
-import { GroupDock } from "../extensions/tab-groups/integration";
+import { createTabGroup, GroupFooterControl, tabGroupsRunning } from "../extensions/tab-groups/integration";
 import { ExtensionButtons } from "../inspector/Inspector";
 import { canMoveToSession, currentSessionId, currentTab, model, sessions } from "../nex/client";
 import { tabPanes, type SessionInfo, type TabInfo } from "../nex/types";
@@ -413,25 +413,56 @@ export function SessionSidebar() {
     if (inboxOpen()) closeInbox();
     void A.newSession();
   };
-  const shellMenu = () =>
-    void Menu.popup(shellChoices().map((c) => ({
-      label: c.name,
-      onSelect: () => {
-        if (inboxOpen()) closeInbox();
-        newTabWithShell(c.id);
+  const createMenu = () => {
+    const items: MenuItem[] = [
+      {
+        label: "New Tab",
+        shortcut: bindingsOf(commandsById.get("tab.new")!)[0],
+        onSelect: newTab,
       },
-    })));
+      {
+        label: "New Session",
+        shortcut: bindingsOf(commandsById.get("session.new")!)[0],
+        onSelect: newSession,
+      },
+    ];
+    if (tabGroupsEnabled() && tabGroupsRunning()) {
+      items.push({
+        label: "New Tab Group",
+        onSelect: () => {
+          if (inboxOpen()) closeInbox();
+          createTabGroup();
+        },
+      });
+    }
+    const shells = shellChoices();
+    if (shells.length > 1) {
+      items.push(
+        { type: "separator" },
+        ...shells.map((c) => ({
+          label: c.name,
+          onSelect: () => {
+            if (inboxOpen()) closeInbox();
+            newTabWithShell(c.id);
+          },
+        })),
+      );
+    }
+    void Menu.popup(items);
+  };
   // Pure Rex top bar thresholds: hide secondary buttons (Activity first, then
-  // Command Palette) when narrowed so `+` never clips against the sidebar edge.
-  const showPalette = () => sidebarTitleRoom() >= 118;
-  const showActivity = () => sidebarTitleRoom() >= 152;
-  // Remaining horizontal room in the sidebar footer for the Tab Groups pill
-  // beside New Session (`[⊞+]`), accounting for extension buttons and Settings.
+  // Command Palette) when narrowed so `[+][⌄]` never clips against the sidebar edge.
+  // `sidebarTitleRoom` already accounts for 16px when multiple shells are present.
+  const titleRoom = () => sidebarTitleRoom() - (shellChoices().length > 1 ? 0 : 16);
+  const showPalette = () => titleRoom() >= 118;
+  const showActivity = () => titleRoom() >= 152;
+  // Remaining horizontal room in the sidebar footer for the bottom-right Tab
+  // Group icon capsule, accounting for extension buttons and Settings.
   const footerRoom = computed(() => {
     const count = extCount();
-    // px-1.5 (12) + ext buttons (count * 32 + sep 5) + gear (26) + new session (26) + gap (6)
+    // px-1.5 (12) + ext buttons (count * 32 + sep 5) + gear (26) + gap (8)
     const extW = count > 0 ? count * 32 + 5 : 0;
-    return Math.max(0, sidebarWidth() - 12 - extW - 26 - 26 - 6);
+    return Math.max(0, sidebarWidth() - 12 - extW - 26 - 8);
   });
   return (
     <SidebarDrawer
@@ -493,11 +524,9 @@ export function SessionSidebar() {
               onPress={() => openPalette()}
             />
           ) : null}
-          <View class="flex-row items-center" onContextMenu={shellChoices().length > 0 ? shellMenu : undefined}>
+          <View class="flex-row items-center" onContextMenu={createMenu}>
             <IconButton variant="toolbar" hintSide="bottom" hintAlign={right() ? "end" : "start"} testID="toolbar-new-tab" icon="plus" label={hint("tab.new")} onPress={newTab} />
-            {shellChoices().length > 1 ? (
-              <IconButton variant="menu" testID="toolbar-new-tab-shell" icon="chevronDown" label="New Tab with Shell" onPress={shellMenu} />
-            ) : null}
+            <IconButton variant="menu" testID="toolbar-new-menu" hintSide="bottom" hintAlign="end" icon="chevronDown" label="New Tab, Session, or Tab Group" onPress={createMenu} />
           </View>
           </View>
         </View>
@@ -536,9 +565,6 @@ export function SessionSidebar() {
                 <SidebarHostList sessions={sessions()} sessionComponent={SessionGroup} />
               </View>
             </Scroll>
-            <If when={tabGroupsEnabled()}>
-              <GroupDock hint={hint} />
-            </If>
           </>
         }
       >
@@ -551,20 +577,20 @@ export function SessionSidebar() {
           <IconButton variant="sidebar" size={16} icon="gear" hintAlign={right() ? "end" : "start"} testID="sidebar-settings" label={hint("app.settings")} onPress={() => openSettings()} />
         </View>
         <View class="flex-1 min-w-0" />
-        <View class="min-w-0 shrink flex-row items-center gap-0.5">
-          {sidebarFooters.length > 0 ? (
-            <SidebarHeaderRoom.Provider value={footerRoom}>
+        <SidebarHeaderRoom.Provider value={footerRoom}>
+          <View class="min-w-0 shrink flex-row items-center gap-0.5">
+            {sidebarFooters.length > 0 ? (
               <View class="min-w-0 shrink flex-row items-center">
                 {sidebarFooters.map(ext => (
                   <If when={enabled(ext)}>{ext.sidebarFooter!(hint)}</If>
                 ))}
               </View>
-            </SidebarHeaderRoom.Provider>
-          ) : null}
-          <View class="shrink-0">
-            <IconButton variant="sidebar" size={16} icon="stackPlus" hintAlign={right() ? "end" : "start"} testID="sidebar-new-session" label={hint("session.new")} onPress={newSession} />
+            ) : null}
+            <If when={tabGroupsEnabled()}>
+              <GroupFooterControl hint={hint} />
+            </If>
           </View>
-        </View>
+        </SidebarHeaderRoom.Provider>
       </View>
       {settings().paneStyle === "compact" && shown() ? (
         <View

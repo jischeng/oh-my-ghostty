@@ -135,8 +135,8 @@ const ICON_VARIANT: Record<IconButtonVariant, { box: string; live: string; size:
   plain: { box: "w-6 h-6 rounded-full", live: "hover:bg-panel-field active:bg-panel-border", size: 14, tone: "fg-muted", pressedTone: "foreground" },
   filled: { box: "w-6 h-6 rounded-full bg-toolbar-pressed", live: "hover:opacity-80", size: 13, tone: "foreground", pressedTone: "foreground" },
   capsule: { box: "w-9 h-6 rounded-full bg-button", live: "hover:bg-segment-selected", size: 13, tone: "foreground", pressedTone: "foreground" },
-  /** A toolbar button's menu (the ⌄ beside +): narrow, softly squared. */
-  menu: { box: "w-4 h-6 rounded-[5px]", live: "hover:bg-tab-hover active:bg-toolbar-pressed", size: 12, tone: "toolbar-icon", pressedTone: "foreground" },
+  /** A toolbar button's menu (the ⌄ beside +): compact 16×28 pill-aligned chevron. */
+  menu: { box: "w-4 h-7 rounded-[6px]", live: "hover:bg-tab-hover active:bg-toolbar-pressed", size: 11, tone: "toolbar-icon", pressedTone: "foreground" },
 };
 
 export function IconButton(props: {

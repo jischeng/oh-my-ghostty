@@ -1,4 +1,61 @@
 import { expect, open, test } from "nsh/test";
+import { capsuleSlotVisual, computeCapsuleWindow } from "../src/ui/logo-capsule";
+
+test("LogoCapsule sliding window bounds 12-16+ candidates to 3-4 visible slots, centers focus from 0 -> 6 -> 11, and applies progressive edge falloff", () => {
+  // 12 candidates in a 108px max width -> exactly 4 visible slots (106px capsule).
+  const at0 = computeCapsuleWindow(12, 0, 108);
+  expect(at0.visibleSlots).toBe(4);
+  expect(at0.capsuleWidth).toBe(106);
+  expect(at0.startIndex).toBe(0);
+  expect(at0.endIndex).toBe(3);
+  expect(at0.translateX).toBe(0);
+  expect(at0.hasMoreLeft).toBe(false);
+  expect(at0.hasMoreRight).toBe(true);
+  // Active index 0 is full opacity; outermost right peeking slot (3) tapers to 0.45 / 0.9.
+  expect(capsuleSlotVisual(0, at0)).toEqual({ opacity: 1, scale: 1, peeking: false, inWindow: true });
+  expect(capsuleSlotVisual(1, at0)).toEqual({ opacity: 1, scale: 1, peeking: false, inWindow: true });
+  expect(capsuleSlotVisual(3, at0)).toEqual({ opacity: 0.45, scale: 0.9, peeking: true, inWindow: true });
+  expect(capsuleSlotVisual(4, at0).inWindow).toBe(false);
+
+  // Move to middle index 6 -> window slides to [5, 6, 7, 8], BOTH edges taper gently.
+  const at6 = computeCapsuleWindow(12, 6, 108);
+  expect(at6.startIndex).toBe(5);
+  expect(at6.endIndex).toBe(8);
+  expect(at6.translateX).toBe(-5 * 26);
+  expect(at6.hasMoreLeft).toBe(true);
+  expect(at6.hasMoreRight).toBe(true);
+  expect(capsuleSlotVisual(5, at6)).toEqual({ opacity: 0.45, scale: 0.9, peeking: true, inWindow: true });
+  expect(capsuleSlotVisual(6, at6)).toEqual({ opacity: 1, scale: 1, peeking: false, inWindow: true });
+  expect(capsuleSlotVisual(8, at6)).toEqual({ opacity: 0.45, scale: 0.9, peeking: true, inWindow: true });
+
+  // Move to end index 11 -> window clamps to [8, 9, 10, 11], only left edge tapers.
+  const at11 = computeCapsuleWindow(12, 11, 108);
+  expect(at11.startIndex).toBe(8);
+  expect(at11.endIndex).toBe(11);
+  expect(at11.translateX).toBe(-8 * 26);
+  expect(at11.hasMoreLeft).toBe(true);
+  expect(at11.hasMoreRight).toBe(false);
+  expect(capsuleSlotVisual(8, at11)).toEqual({ opacity: 0.45, scale: 0.9, peeking: true, inWindow: true });
+  expect(capsuleSlotVisual(11, at11)).toEqual({ opacity: 1, scale: 1, peeking: false, inWindow: true });
+
+  // 16 candidates in an 84px budget -> 3 visible slots centered strictly on active index.
+  const narrow = computeCapsuleWindow(16, 8, 84);
+  expect(narrow.visibleSlots).toBe(3);
+  expect(narrow.capsuleWidth).toBe(80);
+  expect(narrow.startIndex).toBe(7);
+  expect(narrow.endIndex).toBe(9);
+  expect(capsuleSlotVisual(7, narrow).peeking).toBe(true);
+  expect(capsuleSlotVisual(8, narrow)).toEqual({ opacity: 1, scale: 1, peeking: false, inWindow: true });
+  expect(capsuleSlotVisual(9, narrow).peeking).toBe(true);
+
+  // Non-overflowing capsule (4 candidates in 140px): zero edge dimming.
+  const fits = computeCapsuleWindow(4, 1, 140);
+  expect(fits.overflowing).toBe(false);
+  expect(fits.visibleSlots).toBe(4);
+  for (let i = 0; i < 4; i++) {
+    expect(capsuleSlotVisual(i, fits)).toEqual({ opacity: 1, scale: 1, peeking: false, inWindow: true });
+  }
+});
 
 test("Git, Files and Quota share one header, fixed action slots and a keyboard tab list", async () => {
   const app = await open("./inspector.harness.tsx", { platform: "macos", width: 220, height: 540 });
@@ -7,11 +64,12 @@ test("Git, Files and Quota share one header, fixed action slots and a keyboard t
     await app.waitFor("id:git-file-0");
     const close = rect("git-close");
     const refresh = rect("git-refresh-slot");
+    expect(rect("inspector-tabs").height).toBe(28);
     for (const tab of ["git", "files", "agent-quota"]) {
       const box = rect("inspector-tabs-" + tab);
       expect(box.clipped).toBe(false);
-      expect(box.width).toBe(28);
-      expect(box.height).toBe(28);
+      expect(box.width).toBe(24);
+      expect(box.height).toBe(24);
     }
     expect(close.x + close.width).toBe(refresh.x + refresh.width);
     await app.keyboard.press("tab");
@@ -91,11 +149,12 @@ test("narrow 4-tab macOS right sidebar stays on one 32pt row beside the toggle w
     expect(tabsNarrow.y).toBeLessThan(closeNarrow.y + closeNarrow.height);
     expect(tabsNarrow.x + tabsNarrow.width).toBeLessThanOrEqual(closeNarrow.x);
     const ids = ["git", "files", "agent-quota", "agent-status"] as const;
+    expect(tabsNarrow.height).toBe(28);
     const beforeBoxes = ids.map((id) => app.layout(`id:inspector-tabs-${id}`)!);
     for (const box of beforeBoxes) {
       expect(box.clipped).toBe(false);
-      expect(box.width).toBe(28);
-      expect(box.height).toBe(28);
+      expect(box.width).toBe(24);
+      expect(box.height).toBe(24);
     }
     // Right toggle shares the exact 28×28 geometry and 12px right rail with Row 2.
     const groupPill = app.layout("id:agent-status-group")!;

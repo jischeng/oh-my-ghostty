@@ -7,6 +7,7 @@
 // so terminal typing is never intercepted while Inbox stays open in the rail.
 
 import { cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View, type InputRef, type ViewRef } from "nsh";
+import { appearance } from "../state/appearance";
 import { sidebarSide } from "../state/sidebar";
 import {
   defaultInboxStore,
@@ -31,6 +32,7 @@ import {
   rowFill,
   SearchField,
   tooltip,
+  translucent,
   type ColorToken,
 } from "../ui";
 import { shortPath } from "./titles";
@@ -87,9 +89,6 @@ function rowSubtitle(item: InboxItem): string {
   if (item.message && item.message !== item.title) {
     parts.push(item.message);
   }
-  if (item.bucket === "working" && item.progress != null) {
-    parts.push(`${item.progress}%`);
-  }
   return parts.join(" · ") || item.subtitle;
 }
 
@@ -99,9 +98,11 @@ function rowTooltipText(item: InboxItem): string {
     : item.pane.cwd
       ? shortPath(item.pane.cwd)
       : "";
+  const splitNote = item.paneCount > 1 ? `${item.paneCount} panes in tab` : "";
   const lines = [
     item.title,
     stateLabel(item),
+    splitNote,
     item.message && item.message !== item.title ? item.message : "",
     item.subtitle,
     location && location !== item.subtitle && location !== item.title ? location : "",
@@ -113,8 +114,8 @@ function InboxRow(props: {
   item: InboxItem;
   cursor: boolean;
   nowMs: number;
-  onSelect: (paneId: number) => void;
-  onDismiss: (paneId: number) => void;
+  onSelect: (item: InboxItem) => void;
+  onDismiss: (item: InboxItem) => void;
 }) {
   const hovered = signal(false);
   let el: ViewRef | undefined;
@@ -136,6 +137,7 @@ function InboxRow(props: {
   const subtitle = () => rowSubtitle(props.item);
   const ageText = () => formatInboxAge(props.item.timestamp, props.nowMs);
   const hintSide = () => (sidebarSide() === "left" ? "right" : "left");
+  const showProgress = () => props.item.bucket === "working" && props.item.progress != null;
 
   const rowStyle = () => {
     if (lit()) {
@@ -159,7 +161,7 @@ function InboxRow(props: {
 
   return (
     <View
-      testID={`inbox-row-${props.item.paneId}`}
+      testID={`inbox-row-${props.item.tabId}`}
       ref={(r) => { el = r; }}
       role="button"
       accessibilityLabel={`${props.item.title}, ${stateLabel(props.item)}, ${props.item.subtitle}`}
@@ -170,9 +172,9 @@ function InboxRow(props: {
       style={rowStyle()}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
-      onPress={() => props.onSelect(props.item.paneId)}
+      onPress={() => props.onSelect(props.item)}
     >
-      {/* Left: 22x22 program/agent tile + subtle status/unread dot */}
+      {/* Left: 22x22 urgent/primary program tile + subtle status/unread dot */}
       <View class="w-[22px] h-[22px] shrink-0 items-center justify-center relative">
         <ProgramTile
           pane={props.item.pane}
@@ -182,7 +184,7 @@ function InboxRow(props: {
         />
         {dotTone() ? (
           <View
-            testID={`inbox-dot-${props.item.paneId}`}
+            testID={`inbox-dot-${props.item.tabId}`}
             class="absolute -right-[2px] -bottom-[2px] rounded-full"
             style={{
               width: 8,
@@ -198,28 +200,46 @@ function InboxRow(props: {
         ) : null}
       </View>
 
-      {/* Middle: concise title + quiet session/host subtitle */}
+      {/* Middle: concise tab title (+ quiet split count) + session/host/message subtitle */}
       <View class="flex-1 min-w-0 justify-center gap-[1px]">
+        <View class="flex-row items-center gap-1 min-w-0">
+          <Text
+            testID={`inbox-title-${props.item.tabId}`}
+            class="flex-1 min-w-0 line-clamp-1 text-[12.5px] font-medium text-foreground"
+            style={{ opacity: lit() || hovered() || props.item.unread || props.item.bucket !== "done" ? 1 : 0.85 }}
+          >
+            {props.item.title}
+          </Text>
+          {props.item.paneCount > 1 ? (
+            <View
+              testID={`inbox-panes-${props.item.tabId}`}
+              class="px-1 h-[15px] rounded-[4px] items-center justify-center shrink-0"
+              style={{
+                backgroundColor: translucent(color("foreground"), appearance() === "dark" ? 0.065 : 0.055),
+              }}
+            >
+              <Text
+                class="text-[10px] font-medium text-fg-muted"
+                style={{ fontVariant: ["tabular-nums"] }}
+              >
+                {String(props.item.paneCount)}
+              </Text>
+            </View>
+          ) : null}
+        </View>
         <Text
-          testID={`inbox-title-${props.item.paneId}`}
-          class="line-clamp-1 text-[12.5px] font-medium text-foreground"
-          style={{ opacity: lit() || hovered() || props.item.unread || props.item.bucket !== "done" ? 1 : 0.85 }}
-        >
-          {props.item.title}
-        </Text>
-        <Text
-          testID={`inbox-subtitle-${props.item.paneId}`}
+          testID={`inbox-subtitle-${props.item.tabId}`}
           class="line-clamp-1 text-[11px] text-fg-muted"
         >
           {subtitle()}
         </Text>
       </View>
 
-      {/* Right: fixed-width slot swaps relative age -> quiet dismiss x on Done hover */}
-      <View class="w-7 h-6 items-end justify-center shrink-0">
+      {/* Right: fixed trailing column for age + dedicated non-truncating Working % (or hover dismiss x) */}
+      <View class="min-w-7 items-end justify-center shrink-0 gap-[1px]">
         {hovered() && props.item.dismissible ? (
           <IconButton
-            testID={`inbox-dismiss-${props.item.paneId}`}
+            testID={`inbox-dismiss-${props.item.tabId}`}
             variant="pane"
             icon="close"
             size={12}
@@ -227,16 +247,27 @@ function InboxRow(props: {
             hintAlign={sidebarSide() === "right" ? "end" : "start"}
             label={`Dismiss ${props.item.title}`}
             tooltip="Dismiss"
-            onPress={() => props.onDismiss(props.item.paneId)}
+            onPress={() => props.onDismiss(props.item)}
           />
         ) : (
-          <Text
-            testID={`inbox-age-${props.item.paneId}`}
-            class="text-[11px] text-fg-muted"
-            style={{ fontVariant: ["tabular-nums"] }}
-          >
-            {ageText()}
-          </Text>
+          <>
+            <Text
+              testID={`inbox-age-${props.item.tabId}`}
+              class="text-[11px] text-fg-muted"
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
+              {ageText()}
+            </Text>
+            {showProgress() ? (
+              <Text
+                testID={`inbox-progress-${props.item.tabId}`}
+                class="text-[10.5px] font-medium text-status-working"
+                style={{ fontVariant: ["tabular-nums"] }}
+              >
+                {`${props.item.progress}%`}
+              </Text>
+            ) : null}
+          </>
         )}
       </View>
     </View>
@@ -295,13 +326,13 @@ export function InboxSidebar(props: InboxSidebarProps) {
     cleanup(() => clearTimeout(focusTimer));
   });
 
-  // OMG 0.x pointer-hold stability: keep surviving rows stationary while hovered.
+  // OMG 0.x pointer-hold stability: keep surviving tab rows stationary while hovered.
   const displayedSections = computed<InboxSection[]>(() => {
     const fresh = store.sections();
     const query = store.filter().trim();
     const freshOrder: InboxOrderGroup[] = fresh.map((s) => ({
       id: s.id,
-      paneIds: s.items.map((i) => i.paneId),
+      tabIds: s.items.map((i) => i.tabId),
     }));
 
     if (!listHovered() || heldOrder.length === 0 || query.length > 0) {
@@ -309,17 +340,17 @@ export function InboxSidebar(props: InboxSidebarProps) {
       return fresh;
     }
 
-    const byId = new Map<number, InboxItem>();
+    const byTabId = new Map<number, InboxItem>();
     for (const s of fresh) {
-      for (const item of s.items) byId.set(item.paneId, item);
+      for (const item of s.items) byTabId.set(item.tabId, item);
     }
 
     const merged = holdInboxOrder(freshOrder, heldOrder);
     heldOrder = merged;
     const out: InboxSection[] = [];
     for (const group of merged) {
-      const items = group.paneIds
-        .map((id) => byId.get(id))
+      const items = group.tabIds
+        .map((id) => byTabId.get(id))
         .filter((item): item is InboxItem => item != null);
       if (items.length > 0) {
         out.push({ id: group.id, title: SECTION_TITLES[group.id], items });
@@ -343,31 +374,31 @@ export function InboxSidebar(props: InboxSidebarProps) {
       confirmClose() !== null,
   );
 
-  const activatePane = (paneId: number) => {
-    cursor.set(paneId);
+  const activateItem = (item: InboxItem) => {
+    cursor.set(item.tabId);
     if (props.onSelectPane) {
-      props.onSelectPane(paneId);
-      store.markRead(paneId);
+      props.onSelectPane(item.paneId);
+      store.markTabRead(item.tabId);
     } else {
-      store.jumpTo(paneId);
+      store.jumpTo(item.paneId);
     }
   };
 
-  const dismissPane = (paneId: number) => {
+  const dismissItem = (item: InboxItem) => {
     const rows = untracked(flatItems);
-    const idx = rows.findIndex((r) => r.paneId === paneId);
-    store.dismiss(paneId);
-    if (untracked(cursor) === paneId) {
+    const idx = rows.findIndex((r) => r.tabId === item.tabId);
+    store.dismissTab(item.tabId);
+    if (untracked(cursor) === item.tabId) {
       const next = rows[idx + 1] ?? rows[idx - 1] ?? null;
-      cursor.set(next ? next.paneId : null);
+      cursor.set(next ? next.tabId : null);
     }
   };
 
   const clearDone = () => {
     store.clearDone();
     const cur = untracked(cursor);
-    if (cur != null && !untracked(flatItems).some((r) => r.paneId === cur)) {
-      cursor.set(untracked(flatItems)[0]?.paneId ?? null);
+    if (cur != null && !untracked(flatItems).some((r) => r.tabId === cur)) {
+      cursor.set(untracked(flatItems)[0]?.tabId ?? null);
     }
   };
 
@@ -386,13 +417,13 @@ export function InboxSidebar(props: InboxSidebarProps) {
       return;
     }
     const cur = untracked(cursor);
-    let index = cur == null ? rows.findIndex((r) => r.active) : rows.findIndex((r) => r.paneId === cur);
+    let index = cur == null ? rows.findIndex((r) => r.active) : rows.findIndex((r) => r.tabId === cur);
     if (index === -1) {
       index = delta > 0 ? 0 : rows.length - 1;
     } else {
       index = Math.max(0, Math.min(rows.length - 1, index + delta));
     }
-    cursor.set(rows[index]!.paneId);
+    cursor.set(rows[index]!.tabId);
   };
 
   const openInlineFilter = () => {
@@ -420,8 +451,8 @@ export function InboxSidebar(props: InboxSidebarProps) {
   const activateFilteredOrSelected = () => {
     const rows = untracked(flatItems);
     const cur = untracked(cursor);
-    const target = rows.find((r) => r.paneId === cur) ?? rows[0];
-    if (target) activatePane(target.paneId);
+    const target = rows.find((r) => r.tabId === cur) ?? rows[0];
+    if (target) activateItem(target);
   };
 
   // Focus-scoped keyboard navigation: zero bindings active when focus is in a terminal.
@@ -467,8 +498,8 @@ export function InboxSidebar(props: InboxSidebarProps) {
       bind("enter", () => {
         const rows = untracked(flatItems);
         const cur = untracked(cursor);
-        const target = rows.find((r) => r.paneId === cur) ?? rows.find((r) => r.active) ?? rows[0];
-        if (target) activatePane(target.paneId);
+        const target = rows.find((r) => r.tabId === cur) ?? rows.find((r) => r.active) ?? rows[0];
+        if (target) activateItem(target);
       }, { when: "always", overFocused: true });
       bind("escape", () => {
         if (untracked(store.filter).length > 0) {
@@ -483,8 +514,8 @@ export function InboxSidebar(props: InboxSidebarProps) {
       bind("backspace", () => {
         const cur = untracked(cursor);
         if (cur == null) return;
-        const target = untracked(flatItems).find((r) => r.paneId === cur);
-        if (target?.dismissible) dismissPane(target.paneId);
+        const target = untracked(flatItems).find((r) => r.tabId === cur);
+        if (target?.dismissible) dismissItem(target);
       }, { when: "notEditing", overFocused: true });
     }
 
@@ -582,14 +613,14 @@ export function InboxSidebar(props: InboxSidebarProps) {
                       ) : null}
                     </View>
                     <View class="gap-0.5">
-                      <Each of={s().items} key={(item) => item.paneId}>
+                      <Each of={s().items} key={(item) => item.tabId}>
                         {(item) => (
                           <InboxRow
                             item={item()}
-                            cursor={cursor() === item().paneId}
+                            cursor={cursor() === item().tabId}
                             nowMs={currentNow()}
-                            onSelect={activatePane}
-                            onDismiss={dismissPane}
+                            onSelect={activateItem}
+                            onDismiss={dismissItem}
                           />
                         )}
                       </Each>
@@ -606,7 +637,7 @@ export function InboxSidebar(props: InboxSidebarProps) {
               <Text testID="inbox-empty-subtitle" class="text-[11.5px] text-fg-muted text-center">
                 {hasFilterQuery()
                   ? "Try a different search term or press Esc to clear."
-                  : "Working, waiting, and recently finished panes appear here."}
+                  : "Working, waiting, and recently finished tabs appear here."}
               </Text>
             </View>
           </If>

@@ -1,10 +1,77 @@
 import { tabPanes, type PaneInfo, type SessionInfo } from "../../nex/types";
 
-// Group 0 is the permanent home for existing tabs. Names are presentation
-// only. A tab keeps its membership when it moves between Nex sessions.
+export const TAB_GROUP_ICONS = [
+  "home",
+  "sparkles",
+  "code",
+  "rocket",
+  "terminal",
+  "layers",
+  "flame",
+  "globe",
+  "briefcase",
+  "folder",
+  "cpu",
+  "star",
+] as const;
+
+export type TabGroupIconName = (typeof TAB_GROUP_ICONS)[number];
+
+export const TAB_GROUP_ICON_LABELS: Readonly<Record<TabGroupIconName, string>> = {
+  home: "Home",
+  sparkles: "Sparkles",
+  code: "Code",
+  rocket: "Rocket",
+  terminal: "Terminal",
+  layers: "Layers",
+  flame: "Flame",
+  globe: "Globe",
+  briefcase: "Work",
+  folder: "Folder",
+  cpu: "Compute",
+  star: "Star",
+};
+
+const ICON_SET = new Set<string>(TAB_GROUP_ICONS);
+
+export function isValidGroupIcon(value: unknown): value is TabGroupIconName {
+  return typeof value === "string" && ICON_SET.has(value);
+}
+
+export function groupIcon(group: Pick<Group, "id" | "icon">, index = 0): TabGroupIconName {
+  if (isValidGroupIcon(group.icon)) return group.icon;
+  if (group.id === 0) return "home";
+  const slot = index > 0 ? index : Math.max(1, group.id);
+  return TAB_GROUP_ICONS[slot % TAB_GROUP_ICONS.length]!;
+}
+
+export function nextUnusedIcon(groups: readonly Group[]): TabGroupIconName {
+  const used = new Set<TabGroupIconName>();
+  for (let i = 0; i < groups.length; i++) {
+    used.add(groupIcon(groups[i]!, i));
+  }
+  for (const icon of TAB_GROUP_ICONS) {
+    if (!used.has(icon)) return icon;
+  }
+  return TAB_GROUP_ICONS[groups.length % TAB_GROUP_ICONS.length]!;
+}
+
+export function nextDefaultGroupName(groups: readonly Group[], icon?: TabGroupIconName): string {
+  const base = icon ? TAB_GROUP_ICON_LABELS[icon] : "Group";
+  if (validName(groups, base)) return base;
+  for (let n = 2; n < 1000; n++) {
+    const candidate = `${base} ${n}`;
+    if (validName(groups, candidate)) return candidate;
+  }
+  return `Group ${groups.length + 1}`;
+}
+
+// Group 0 is the permanent home for existing tabs. Icons and names are
+// presentation only. A tab keeps its membership when it moves between Nex sessions.
 export interface Group {
   id: number;
   name: string;
+  icon?: TabGroupIconName;
   last?: number;
 }
 
@@ -18,10 +85,10 @@ export interface Groups {
 }
 
 export function initialGroups(): Groups {
-  return { groups: [{ id: 0, name: "Main" }], active: 0, previous: 0, server: "", membership: {} };
+  return { groups: [{ id: 0, name: "Main", icon: "home" }], active: 0, previous: 0, server: "", membership: {} };
 }
 
-export function validName(groups: Group[], name: string, except?: number) {
+export function validName(groups: readonly Group[], name: string, except?: number) {
   return !!name.trim() && !/[\x00-\x1f\x7f]/.test(name) &&
     !groups.some(g => g.id !== except && g.name.toLowerCase() === name.trim().toLowerCase());
 }
@@ -32,10 +99,12 @@ export function readGroups(raw: string | null): Groups {
     const saved: Groups = JSON.parse(raw);
     if (!Array.isArray(saved.groups) || saved.groups[0]?.id !== 0) return initialGroups();
     const groups: Group[] = [];
-    for (const g of saved.groups) {
+    for (let i = 0; i < saved.groups.length; i++) {
+      const g = saved.groups[i]!;
       if (!Number.isSafeInteger(g.id) || g.id < 0 || groups.some(x => x.id === g.id) ||
           typeof g.name !== "string" || !validName(groups, g.name)) return initialGroups();
-      groups.push({ id: g.id, name: g.name.trim(), last: Number.isSafeInteger(g.last) ? g.last : undefined });
+      const icon = isValidGroupIcon(g.icon) ? g.icon : groupIcon({ id: g.id }, i);
+      groups.push({ id: g.id, name: g.name.trim(), icon, last: Number.isSafeInteger(g.last) ? g.last : undefined });
     }
     const known = (id: number) => groups.some(g => g.id === id) ? id : 0;
     return {
@@ -113,7 +182,9 @@ export function reconcile(
   const restored = new Map([...matched].map(([next, prior]) => [prior, next]));
   const groups = s.groups.map(g => {
     const last = same || g.last == null ? g.last : restored.get(g.last);
-    return last != null && membership[last] === g.id ? { ...g, last } : { id: g.id, name: g.name };
+    return last != null && membership[last] === g.id
+      ? { ...g, last }
+      : { id: g.id, name: g.name, ...(g.icon ? { icon: g.icon } : {}) };
   });
   const active = same || Object.values(membership).includes(s.active) ? s.active : 0;
   return { groups, membership, server, remote, active, previous: same || matched.size ? s.previous : 0 };

@@ -54,19 +54,31 @@ test("holding Cmd reveals Rex-style ⌘1..⌘9 jump badges across sessions in th
   });
   try {
     await app.waitFor("id:pane-terminal", { timeout: 20000 });
-    // Pure Rex top bar at default 260px width: all 3 right-side buttons visible,
-    // GroupDock mounts cleanly above the balanced Rex icon footer on the 12px rail.
+    // Pure Rex top bar at default 260px width: all 3 right-side buttons + creation menu chevron
+    // visible; Tab Group logo capsule sits directly in the bottom-right footer (replacing [⊞+]).
     expect(app.shows("id:hide-sidebar")).toBe(true);
     expect(app.shows("id:toolbar-activity")).toBe(true);
     expect(app.shows("id:toolbar-palette")).toBe(true);
     expect(app.shows("id:toolbar-new-tab")).toBe(true);
-    await app.waitFor("id:tab-group-dock");
+    expect(app.shows("id:toolbar-new-menu")).toBe(true);
+    expect(app.count("id:tab-group-dock")).toBe(0);
+    expect(app.count("id:sidebar-new-session")).toBe(0);
+    await app.waitFor("id:tab-group-capsule");
     await app.waitFor("id:tab-group-picker");
-    expect(app.layout("id:tab-group-picker")!.y).toBeGreaterThan(app.layout("id:sidebar-list")!.y);
-    expect(app.layout("id:tab-group-dock")!.y + app.layout("id:tab-group-dock")!.height).toBeLessThanOrEqual(
-      app.layout("id:sidebar-footer")!.y + 1,
-    );
-    expect(app.layout("id:tab-group-picker")!.x).toBeGreaterThanOrEqual(11);
+    const footerBox = app.layout("id:sidebar-footer")!;
+    const settingsBox = app.layout("id:sidebar-settings")!;
+    const capsuleBox = app.layout("id:tab-group-capsule")!;
+    expect(capsuleBox.y).toBeGreaterThanOrEqual(footerBox.y - 1);
+    expect(capsuleBox.y + capsuleBox.height).toBeLessThanOrEqual(footerBox.y + footerBox.height + 1);
+    expect(capsuleBox.x).toBeGreaterThan(settingsBox.x + settingsBox.width);
+    expect(capsuleBox.x + capsuleBox.width).toBeLessThanOrEqual(260);
+    // Top [+] creation menu consolidates New Tab, New Session, and New Tab Group.
+    await app.press("id:toolbar-new-menu");
+    const menuLabels = (app.menu() ?? []).map((m) => m.label);
+    expect(menuLabels).toContain("New Tab");
+    expect(menuLabels).toContain("New Session");
+    expect(menuLabels).toContain("New Tab Group");
+    await app.closeMenu();
     // Single-host mode (0 managed remote hosts): renders flat with zero `This Mac` chrome.
     expect(app.count("id:sidebar-host-local")).toBe(0);
 
@@ -215,22 +227,20 @@ test("sidebar shows persistent managed remote hosts beside This Mac and cleanly 
     await app.waitFor("id:sidebar-host-empty-cloud", { timeout: 10000 });
     expect(app.shows("id:sidebar-tab-0")).toBe(true);
 
-    // GroupDock sits cleanly above the balanced Rex icon footer.
-    await app.waitFor("id:tab-group-dock");
-    expect(app.layout("id:tab-group-dock")!.y + app.layout("id:tab-group-dock")!.height).toBeLessThanOrEqual(
-      app.layout("id:sidebar-footer")!.y + 1,
-    );
+    // Tab Group logo capsule sits directly in the bottom-right footer (no GroupDock row).
+    await app.waitFor("id:tab-group-capsule");
+    expect(app.count("id:tab-group-dock")).toBe(0);
+    expect(app.count("id:sidebar-new-session")).toBe(0);
 
-    // Toggling Inbox swaps sidebar body to InboxSidebar and hides GroupDock + host sections.
+    // Toggling Inbox swaps sidebar body to InboxSidebar and hides host sections cleanly.
     await app.press("id:toolbar-activity");
     await app.waitFor("id:inbox-sidebar", { timeout: 5000 });
-    expect(app.count("id:tab-group-dock")).toBe(0);
     expect(app.count("id:sidebar-host-cloud")).toBe(0);
+    expect(app.shows("id:tab-group-capsule")).toBe(true);
 
-    // Toggling Inbox off restores host sections and GroupDock cleanly.
+    // Toggling Inbox off restores host sections cleanly.
     await app.press("id:toolbar-activity");
     await app.waitFor("id:sidebar-host-cloud", { timeout: 5000 });
-    await app.waitFor("id:tab-group-dock", { timeout: 5000 });
     expect(app.count("id:inbox-sidebar")).toBe(0);
   } finally {
     app.dispose();

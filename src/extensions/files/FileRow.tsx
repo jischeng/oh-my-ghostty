@@ -4,7 +4,8 @@
 // every reactive read stays inside accessors/JSX closures so recycled cells
 // update cleanly with zero stale state. Never overflows even in 220px panels.
 
-import { computed, signal, Text, View, type Point } from "nsh";
+import { computed, Image, signal, Text, View, type Point } from "nsh";
+import { appearance } from "../../state/appearance";
 import { color, colorTransition, rowFill, tooltip } from "../../ui";
 import { FilesIcon } from "./FilesIcon";
 import { gitStatusPresentation, resolveEntryIcon } from "./icons";
@@ -193,7 +194,7 @@ export function FileRow(props: FileRowProps) {
         }
       >
         {(entry) => {
-          const iconMeta = () => resolveEntryIcon(entry(), props.row().isExpanded);
+          const iconMeta = () => resolveEntryIcon(entry(), props.row().isExpanded, appearance() === "light");
           const displayName = () => sanitizeDisplayName(entry().name);
           const gitBadge = () => props.row().gitStatus;
           const gitRollup = () => (!gitBadge() ? props.row().gitRollup : null);
@@ -254,13 +255,33 @@ export function FileRow(props: FileRowProps) {
                 </If>
               </View>
 
-              {/* File-type or folder icon */}
-              <View class="mr-1.5 shrink-0" style={{ flexShrink: 0 }}>
-                <FilesIcon
-                  name={iconMeta().glyph}
-                  size={14}
-                  tone={iconMeta().tone}
-                />
+              {/* File-type or folder icon (OMG 0.x Material Icon Theme SVG) */}
+              <View
+                testID={`files-row-icon-${props.index()}`}
+                class="mr-1.5 w-[15px] h-[15px] items-center justify-center shrink-0"
+                style={{ flexShrink: 0 }}
+              >
+                <If
+                  when={iconMeta().svg}
+                  else={
+                    <FilesIcon
+                      name={iconMeta().glyph}
+                      size={14}
+                      tone={iconMeta().tone}
+                    />
+                  }
+                >
+                  {(src) => (
+                    <Image
+                      src={src()}
+                      style={{
+                        width: 15,
+                        height: 15,
+                        opacity: entry().isHidden ? 0.68 : 1,
+                      }}
+                    />
+                  )}
+                </If>
               </View>
 
               {/* Single-line truncated filename with search highlights */}

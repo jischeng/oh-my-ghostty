@@ -4,6 +4,7 @@
 //   omg-dev test-headless tests/files-inspector.test.tsx
 
 import { describe, expect, open, test, type App, type LayoutTreeNode } from "nsh/test";
+import { resolveEntryIcon } from "../src/extensions/files/icons";
 
 const rexStub = {
   "nex-native": {
@@ -74,6 +75,68 @@ function assertNoHorizontalOverflow(app: App, stageTestID = "files-stage") {
   visit(root!);
   expect(violations).toEqual([]);
 }
+
+describe("OMG 0.x Material Icon Theme resolution", () => {
+  test("resolves distinct Material Icon Theme SVGs for folders, languages, configs, compound extensions, and dark/light contrast", () => {
+    const file = (name: string, extra: Partial<{ isDirectory: boolean; isSymlink: boolean; symlinkTargetKind: "file" | "directory" | "broken" | null; isHidden: boolean }> = {}) => ({
+      name,
+      isDirectory: extra.isDirectory ?? false,
+      isSymlink: extra.isSymlink ?? false,
+      symlinkTargetKind: extra.symlinkTargetKind ?? null,
+      isHidden: extra.isHidden ?? name.startsWith("."),
+    });
+
+    const ts = resolveEntryIcon(file("app.ts"));
+    const tsx = resolveEntryIcon(file("FileRow.tsx"));
+    const dts = resolveEntryIcon(file("types.d.ts"));
+    const testTs = resolveEntryIcon(file("inbox.test.tsx"));
+    const rs = resolveEntryIcon(file("main.rs"));
+    const py = resolveEntryIcon(file("train.py"));
+    const md = resolveEntryIcon(file("notes.md"));
+    const readme = resolveEntryIcon(file("README.md"));
+    const json = resolveEntryIcon(file("data.json"));
+    const pkg = resolveEntryIcon(file("package.json"));
+    const tomlDark = resolveEntryIcon(file("Cargo.toml"), false, false);
+    const tomlLight = resolveEntryIcon(file("Cargo.toml"), false, true);
+    const sh = resolveEntryIcon(file("deploy.sh"));
+    const docker = resolveEntryIcon(file("Dockerfile"));
+    const gitignore = resolveEntryIcon(file(".gitignore"));
+    const png = resolveEntryIcon(file("logo.png"));
+    const srcClosed = resolveEntryIcon(file("src", { isDirectory: true }), false);
+    const srcOpen = resolveEntryIcon(file("src", { isDirectory: true }), true);
+    const testsDir = resolveEntryIcon(file("tests", { isDirectory: true }), false);
+    const gitDir = resolveEntryIcon(file(".git", { isDirectory: true }), false);
+    const broken = resolveEntryIcon(file("broken.lnk", { isSymlink: true, symlinkTargetKind: "broken" }));
+
+    expect(ts.materialKey).toBe("typescript");
+    expect(tsx.materialKey).toBe("react_ts");
+    expect(dts.materialKey).toBe("typescript-def");
+    expect(testTs.materialKey).toBe("test-ts");
+    expect(rs.materialKey).toBe("rust");
+    expect(py.materialKey).toBe("python");
+    expect(md.materialKey).toBe("markdown");
+    expect(readme.materialKey).toBe("readme");
+    expect(json.materialKey).toBe("json");
+    expect(pkg.materialKey).toBe("nodejs");
+    expect(sh.materialKey).toBe("console");
+    expect(docker.materialKey).toBe("docker");
+    expect(gitignore.materialKey).toBe("git");
+    expect(png.materialKey).toBe("image");
+    expect(srcClosed.materialKey).toBe("folder-src");
+    expect(srcOpen.materialKey).toBe("folder-src-open");
+    expect(testsDir.materialKey).toBe("folder-test");
+    expect(gitDir.materialKey).toBe("folder-git");
+
+    // All resolved entries produce valid SVG data URIs with distinct colors; broken symlink falls back to destructive glyph.
+    for (const icon of [ts, tsx, dts, testTs, rs, py, md, readme, json, pkg, tomlDark, sh, docker, gitignore, png, srcClosed, srcOpen, testsDir, gitDir]) {
+      expect(icon.svg?.startsWith("data:image/svg+xml,")).toBe(true);
+    }
+    expect(srcClosed.svg).not.toBe(srcOpen.svg);
+    expect(tomlDark.svg).not.toBe(tomlLight.svg);
+    expect(broken.svg).toBeUndefined();
+    expect(broken.tone).toBe("destructive");
+  });
+});
 
 describe("FilesInspector UI", () => {
   test("renders folders-first natural order, git badges, symlinks, CJK/quotes, expand/collapse & openFile", async () => {

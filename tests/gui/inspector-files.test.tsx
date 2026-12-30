@@ -1,5 +1,4 @@
 // Native GTK and AppKit acceptance without touching a real file or login.
-import { platform } from "nsh";
 import { expect, open, test } from "nsh/test";
 
 for (const mode of ["light", "dark"] as const) {
@@ -39,6 +38,7 @@ for (const mode of ["light", "dark"] as const) {
         "files-close", "files-refresh-slot", "files-search-next", "files-search-clear", "files-search-locate"]) {
         expect(app.layout("id:" + id)?.clipped).toBe(false);
       }
+      await app.hover("id:files-tree-container");
       await app.wait(180);
       const png = await app.screenshot(`.nsh/inspector-files-${mode}.png`);
       expect(png.length).toBeGreaterThan(1024);
@@ -66,11 +66,14 @@ test("the panel capsule previews reordering without selecting the dragged tab", 
     await app.waitFor("id:files-action-search");
     await app.wait(360);
     await app.screenshot(".nsh/inspector-wide.png");
-    if (platform.os === "linux") {
+    // The runner can report a different OS from the native app. GTK can
+    // pause a drag for inspection, while AppKit only supports a full drag.
+    if (app.shows("id:inspector-stage-linux")) {
       await app.dragAndHold("id:inspector-tabs-git", "id:inspector-tabs-agent-quota");
       await app.waitFor("id:inspector-drop-line");
       await app.wait(280);
-      await app.screenshot(".nsh/inspector-drag.png");
+      const preview = await app.screenshot(".nsh/inspector-drag.png");
+      expect(preview.length).toBeGreaterThan(1024);
       await app.drop();
     } else {
       await app.drag("id:inspector-tabs-git", "id:inspector-tabs-agent-quota");
@@ -78,6 +81,7 @@ test("the panel capsule previews reordering without selecting the dragged tab", 
     await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "FilesQuotaGit");
     expect(app.accessibility("id:inspector-tabs-files")?.selected).toBe(true);
     await app.wait(340);
+    await app.hover("id:files-tree-container");
     const selected = app.viewStyle("id:inspector-tabs-files")!;
     expect(selected.effectiveOpacity).toBe(1);
     expect(selected.backgroundColor).toBeDefined();
@@ -94,7 +98,6 @@ test("the panel capsule previews reordering without selecting the dragged tab", 
     await app.screenshot(".nsh/inspector-search.png");
   } finally { app.dispose(); }
 });
-
 
 test("glass retains panel names and the tree position in the compact toolbar", async () => {
   const app = await open("../inspector.harness.tsx", {

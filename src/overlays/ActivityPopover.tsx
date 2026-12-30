@@ -4,7 +4,7 @@
 // it said, where it runs and how long ago; pressing one shows its pane.
 // A filter narrows the list.
 
-import { cleanup, computed, keymap, platform, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, keymap, platform, signal, Text, untracked, View, windowSize } from "nsh";
 import { activityOrder, showActivityPane } from "../nex/activity";
 import { model, sessions, tabOfPane } from "../nex/client";
 import type { Activity, PaneInfo } from "../nex/types";
@@ -14,18 +14,24 @@ import { cancelOverlay, closeOverlay, ownWindowControls } from "../state/ui";
 import { ACTIVITY_TONE, color, Icon, PanelFrame, PanelHeader, PanelItem, PanelResults, PanelSearch, ProgramTile, size } from "../ui";
 import { age, paneTitle, sessionTitle } from "../workspace/titles";
 import { barHeight, sidebarOpen, sidebarSide, sidebarWidth } from "../workspace/Sidebar";
+import { measureActivityTrigger } from "../workspace/tabMove";
 
 const POPOVER_WIDTH = size.activityWidth;
 
-function anchor() {
+function clampLeft(x: number): number {
+  const max = Math.max(8, windowSize().width - POPOVER_WIDTH - 8);
+  return Math.max(8, Math.min(Math.round(x), max));
+}
+
+function fallbackAnchor(): { left?: number; right?: number; top?: number; bottom?: number } {
   if (sidebarOpen()) {
     // 4 pt under the button (32 pt, centered in the bar).
     const top = (barHeight() + 32) / 2 + 4;
-    if (sidebarSide() === "left") return { left: sidebarWidth() - 124, top };
+    if (sidebarSide() === "left") return { left: clampLeft(sidebarWidth() - 124), top };
     return { right: Math.max(8, sidebarWidth() - 8 - POPOVER_WIDTH), top: top + (ownWindowControls ? 32 : 0) };
   }
   if (settings().toolbarLayout === "below") return { right: 70, bottom: 43 };
-  return { right: platform.os === "macos" ? 70 : 210, top: 43 };
+  return { right: platform.os === "macos" ? 104 : 244, top: 43 };
 }
 
 // The popover also includes idle panes with a bell when enabled.
@@ -35,7 +41,37 @@ export function ActivityPopover() {
   const filter = signal("");
   // Keep the keyboard selection on the same pane as reports arrive.
   const cursor = signal<number | null>(null);
-  const position = computed(anchor);
+  const measured = signal<{ x: number; y: number; w: number; h: number } | null>(null);
+
+  // Measure the live Eye button so the popover tracks OMG's variable toolbar/sidebar buttons.
+  effect(() => {
+    windowSize();
+    sidebarOpen();
+    sidebarSide();
+    sidebarWidth();
+    settings().toolbarLayout;
+    let live = true;
+    cleanup(() => { live = false; });
+    untracked(() => {
+      void measureActivityTrigger().then((m) => {
+        if (!live) return;
+        measured.set(m ? { x: m.pagePosition.x, y: m.pagePosition.y, w: m.bounds.size.width, h: m.bounds.size.height } : null);
+      });
+    });
+  });
+
+  const position = computed<{ left?: number; right?: number; top?: number; bottom?: number }>(() => {
+    const m = measured();
+    if (!m) return fallbackAnchor();
+    const below = !sidebarOpen() && settings().toolbarLayout === "below";
+    const leftEdge = sidebarOpen() && sidebarSide() === "left"
+      ? clampLeft(m.x)
+      : clampLeft(m.x + m.w - POPOVER_WIDTH);
+    if (below) {
+      return { left: leftEdge, bottom: Math.max(8, Math.round(windowSize().height - m.y + 4)) };
+    }
+    return { left: leftEdge, top: Math.round(m.y + m.h + 4) };
+  });
 
   const groups = computed(() => {
     const panes = model().panes.filter((p) => p.activity !== "Idle" || (settings().includeIdle && p.bell));
@@ -113,6 +149,7 @@ function ActivityRow(props: { pane: PaneInfo; selected: boolean; onPress: () => 
   const title = computed(() => paneTitle(props.pane));
   const showSession = () => sessions().length > 1 && !!props.pane.activity_message && session() && session() !== title();
   const tone = () => ACTIVITY_TONE[props.pane.activity];
+  const sub = () => (props.selected ? "text-shortcut-selected" : "text-fg-secondary");
   return (
     <PanelItem testID={`activity-pane-${props.pane.id}`} role="button" height={size.activityRow}
       label={`${title()}, ${props.pane.activity === "Idle" ? "Bell" : props.pane.activity}, ${session()}`}
@@ -121,23 +158,23 @@ function ActivityRow(props: { pane: PaneInfo; selected: boolean; onPress: () => 
       <ProgramTile pane={props.pane} size={22} />
       <View class="flex-1 min-w-0 gap-0.5">
         <View class="flex-row items-baseline gap-1.5 min-w-0">
-          <Text class="flex-1 line-clamp-1 text-[13px] font-medium text-foreground">{title()}</Text>
+          <Text class={`flex-1 line-clamp-1 text-[13px] font-medium ${props.selected ? "text-selection-row-foreground" : "text-foreground"}`}>{title()}</Text>
           {showSession() ? (
-            <Text class="max-w-[42%] line-clamp-1 text-[11px] text-fg-secondary" style={{ textOverflow: "ellipsis-middle" }}>
+            <Text class={`max-w-[42%] line-clamp-1 text-[11px] ${sub()}`} style={{ textOverflow: "ellipsis-middle" }}>
               {session()}
             </Text>
           ) : null}
         </View>
-        <Text class="line-clamp-1 text-[11px] text-fg-secondary">{props.pane.activity_message || session()}</Text>
+        <Text class={`line-clamp-1 text-[11px] ${sub()}`}>{props.pane.activity_message || session()}</Text>
       </View>
       <View class="items-end gap-1 shrink-0">
-        {props.pane.activity === "Idle" ? <Icon name="bell" size={12} tone="fg-secondary" /> : props.pane.activity === "Working" ? (
+        {props.pane.activity === "Idle" ? <Icon name="bell" size={12} tone={props.selected ? "selection-row-foreground" : "fg-secondary"} /> : props.pane.activity === "Working" ? (
           <View class="flex-row gap-[3px]">
             {[0, 1, 2].map((i) => (
               <View
                 class="w-1 h-1 rounded-full"
                 style={{
-                  backgroundColor: color(tone()),
+                  backgroundColor: color(props.selected ? "selection-row-foreground" : tone()),
                   animationName: "pulse",
                   animationDuration: 1200,
                   animationDelay: i * 200,
@@ -149,7 +186,7 @@ function ActivityRow(props: { pane: PaneInfo; selected: boolean; onPress: () => 
         ) : (
           <View class="w-2 h-2 rounded-full" style={{ backgroundColor: color(tone()) }} />
         )}
-        <Text class="text-[11px] text-fg-secondary" style={{ fontVariant: ["tabular-nums"] }}>{age(props.pane.last_output_ms)}</Text>
+        <Text class={`text-[11px] ${sub()}`} style={{ fontVariant: ["tabular-nums"] }}>{age(props.pane.last_output_ms)}</Text>
       </View>
     </PanelItem>
   );

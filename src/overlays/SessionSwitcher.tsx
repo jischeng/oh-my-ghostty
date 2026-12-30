@@ -1,9 +1,10 @@
 // The Session Switcher (⌘K, or the session pill): anchored under the
-// pill. Typing filters the sessions. A name that matches none
-// is offered as a new session. ⌘1–⌘9 pick a session, Enter the selected
-// one; the current session carries a check.
+// pill, or neatly at the sidebar edge when the sidebar is open. Typing
+// filters the sessions; a name that matches none is offered as a new
+// session. ⌘1–⌘9 pick a session, Enter the selected one; the current
+// session carries a check.
 
-import { cleanup, computed, keymap, platform, signal, View } from "nsh";
+import { cleanup, computed, effect, keymap, platform, signal, untracked, View, windowSize } from "nsh";
 import { titleBar } from "nsh/desktop";
 import * as A from "../nex/actions";
 import { currentSessionId, sessions } from "../nex/client";
@@ -11,13 +12,14 @@ import { bindingsOf, commandsById } from "../state/commands";
 import { fuzzyFilter } from "../state/fuzzy";
 import { settings } from "../state/settings";
 import { sessionTitle } from "../workspace/titles";
-import { sidebarHidden } from "../workspace/Sidebar";
-import { cancelOverlay, closeOverlay } from "../state/ui";
+import { barHeight, sidebarHidden, sidebarOpen, sidebarSide } from "../workspace/Sidebar";
+import { measureSessionTrigger } from "../workspace/tabMove";
+import { cancelOverlay, closeOverlay, ownWindowControls } from "../state/ui";
 import { PanelFrame, PanelResults, PanelRow, PanelSearch, PanelSeparator, shortcutLabel, size } from "../ui";
 
 export function SessionSwitcher() {
   const query = signal("");
-  const edge = 42;
+  const measured = signal<{ x: number; y: number; w: number; h: number } | null>(null);
   // Start on the current session, as Rex does.
   let running = false;
   const runSelected = () => {
@@ -28,6 +30,24 @@ export function SessionSwitcher() {
   };
   const selected = signal(Math.max(0, sessions().findIndex((s) => s.id === currentSessionId())));
   const mac = platform.os === "macos";
+
+  effect(() => {
+    windowSize();
+    sidebarOpen();
+    settings().toolbarLayout;
+    let live = true;
+    cleanup(() => { live = false; });
+    untracked(() => {
+      if (sidebarOpen()) {
+        measured.set(null);
+        return;
+      }
+      void measureSessionTrigger().then((m) => {
+        if (!live) return;
+        measured.set(m ? { x: m.pagePosition.x, y: m.pagePosition.y, w: m.bounds.size.width, h: m.bounds.size.height } : null);
+      });
+    });
+  });
 
   type Item = { key: string; label: string; matches?: number[]; check?: boolean; shortcut?: string | null; icon?: "stackPlus"; run: () => void };
 
@@ -83,13 +103,31 @@ export function SessionSwitcher() {
   }
   cleanup(keymap.bind(bindings, { when: "always", repeat: true, overFocused: true }));
 
-  // 7 pt left of the pill (Rex), which starts past macOS's traffic lights and
-  // the button that shows a hidden sidebar (32 pt, 2 apart).
-  const left = () => Math.max(3, titleBar().left + 8 + (sidebarHidden() ? 34 : 0) - 7);
+  const position = computed<{ left?: number; right?: number; top?: number; bottom?: number }>(() => {
+    const maxLeft = Math.max(4, windowSize().width - size.switcherWidth - 8);
+    if (sidebarOpen()) {
+      const top = barHeight() + (sidebarSide() === "right" && ownWindowControls ? 32 : 0) + 4;
+      return sidebarSide() === "right" ? { right: 8, top } : { left: 8, top };
+    }
+    const m = measured();
+    if (m) {
+      const left = Math.max(3, Math.min(Math.round(m.x - 7), maxLeft));
+      if (settings().toolbarLayout === "below") {
+        return { left, bottom: Math.max(8, Math.round(windowSize().height - m.y + 4)) };
+      }
+      return { left, top: Math.round(m.y + m.h + 4) };
+    }
+    // 7 pt left of the pill (Rex), which starts past macOS's traffic lights and
+    // the button that shows a hidden sidebar (32 pt, 2 apart).
+    const fallbackLeft = Math.max(3, Math.min(titleBar().left + 8 + (sidebarHidden() ? 34 : 0) - 7, maxLeft));
+    return settings().toolbarLayout === "below" ? { left: 3, bottom: 42 } : { left: fallbackLeft, top: 42 };
+  });
+
+  const edge = () => position().top ?? position().bottom ?? 42;
 
   return (
     <View class="absolute inset-0" onPress={cancelOverlay}>
-      <View class="absolute" style={settings().toolbarLayout === "below" ? { left: 3, bottom: edge } : { left: left(), top: edge }}>
+      <View class="absolute" style={position()}>
         <PanelFrame width={size.switcherWidth} testID="session-switcher">
           <View onPress={() => {}}>
             <PanelSearch
@@ -104,7 +142,7 @@ export function SessionSwitcher() {
             />
             <If when={matches().length > 0}>
               <View class="mt-1.5">
-                <PanelResults testID="switcher-list" edge={edge} query={query()} rowHeight={size.panelRow} footer={size.panelRow + 9}>
+                <PanelResults testID="switcher-list" edge={edge()} query={query()} rowHeight={size.panelRow} footer={size.panelRow + 9}>
                   <Each of={matches()} key={it => it.key}>
                     {(it, i) => (
                       <PanelRow testID={`switcher-${it().key}`} label={it().label} matches={it().matches}

@@ -28,8 +28,8 @@ import { terminalFileLinks } from "./fileLinks";
 import { TitleLabel } from "./TitleLabel";
 
 const HEADER = 32;
-// Four 24 pt actions, title glyph and padding. Below this, use one menu.
-const ACTIONS_WIDTH = 146;
+// Four 24 pt actions, title glyph and readable title room. Below this, use one menu.
+const ACTIONS_WIDTH = 180;
 
 /** An edge between panes is being dragged. The pointer then runs ahead of
  * the edge and over the panes beside it, which is no hover: each would put
@@ -228,7 +228,7 @@ function PaneCard(props: {
       testID={props.floating ? "pane-float" : `pane-${props.id}`}
       class={`absolute overflow-hidden ${
         props.floating ? "rounded-(--radius-pane) border" : compact() ? "" : `rounded-(--radius-pane) ${glassOn() ? "p-px" : "border"}`
-      } ${lit() ? "border-ring" : "border-pane-border"}`}
+      } ${lit() ? "border-ring" : focused() && multi() ? "border-pane-border-active" : "border-pane-border"}`}
       style={{
         left: props.x,
         top: props.y,
@@ -250,7 +250,9 @@ function PaneCard(props: {
               ? `inset 0 0 0 1px ${color("ring")}`
               : panesSliding()
                 ? paneGlassOutline()
-                : paneGlassEdge()
+                : focused() && multi()
+                  ? `inset 0 0 0 1px ${color("pane-border-active")}, ${paneGlassEdge()}`
+                  : paneGlassEdge()
             : undefined,
         backgroundImage: glassOn() && !compact() && !lit() && !props.floating && !panesSliding() ? paneGlassGlow(props.h) : undefined,
       }}
@@ -304,8 +306,8 @@ function PaneCard(props: {
               if (!e.cancelled) props.onDragEnd?.({ x: e.origin.x + e.translation.x, y: e.origin.y + e.translation.y });
             }}
           >
-            <ProgramGlyph pane={info()} kind={view()?.program()} size={13} />
-            <TitleLabel fit strong={focused()} class="shrink" parts={title()} />
+            <ProgramGlyph pane={info()} kind={view()?.program()} size={13} tone={!focused() && multi() ? "fg-secondary" : "foreground"} />
+            <TitleLabel fit strong={focused()} muted={!focused() && multi()} class="shrink" parts={title()} />
           </View>
           <View class="flex-1" />
           {headerRoom() >= 206 && info()?.progress != null ? <Text class="text-[11px] text-fg-muted">{`${info()!.progress}%`}</Text> : null}

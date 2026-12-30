@@ -7,7 +7,7 @@ import type { InputRef } from "nsh";
 import { Icon, type IconTone } from "./icon";
 import { IconButton } from "./button";
 import { tooltip } from "./tooltip";
-import { color, duration, motion, paneGlassEdge, popTransition, rowFill, shadow, size } from "./tokens";
+import { color, duration, motion, paneGlassEdge, popTransition, shadow, size } from "./tokens";
 import { frosted, glassOn, translucent } from "./glass";
 export { Keycap } from "./marks";
 import type { IconName } from "./icons";
@@ -187,10 +187,9 @@ export function PanelItem(props: {
   return (
     <View ref={r => { row = r; }} testID={props.testID} role={props.role ?? "menuitem"}
       accessibilityLabel={props.label} accessibilityState={{ selected: selected() }} tooltip={tooltip(props.hint)}
-      class={`flex-row items-center rounded-(--radius-row) px-2.5 gap-2 ${selected() ? "" : "hover:bg-panel-hover"}`}
-      style={{ height: props.height ?? size.panelRow, backgroundColor: selected() ? rowFill(true) : undefined }}
+      class={`flex-row items-center rounded-(--radius-row) px-2.5 gap-2 ${selected() ? "bg-selection-row" : "hover:bg-panel-hover"}`}
+      style={{ height: props.height ?? size.panelRow }}
       onPress={props.onPress} onMouseEnter={props.onHover}>
-      {selected() ? <View class="absolute left-0.5 w-[2px] h-3.5 bg-ring rounded-full" /> : null}
       {props.children}
     </View>
   );
@@ -204,6 +203,7 @@ export function PanelRow(props: {
   detail?: string;
   icon?: IconName;
   iconTone?: IconTone;
+  destructive?: boolean;
   check?: boolean;
   checkColumn?: boolean;
   /** The check after the label (before the shortcut), the icon column kept
@@ -231,6 +231,8 @@ export function PanelRow(props: {
     chevron: computed(() => !!props.chevron),
     trailingReturn: computed(() => !!props.trailingReturn),
   };
+  const iconTone = (): IconTone =>
+    sel() ? "selection-row-foreground" : props.destructive ? "destructive" : (props.iconTone ?? "fg-secondary");
   return (
     <PanelItem testID={props.testID} label={props.label} selected={sel()}
       height={props.height} onPress={props.onPress} onHover={props.onHover}>
@@ -239,30 +241,36 @@ export function PanelRow(props: {
         // every label starts at the same x.
         <View class="w-[16px] items-center">
           {has.check() ? (
-            <Icon name="check" size={14} strokeWidth={2.5} tone="foreground" />
+            <Icon name="check" size={14} strokeWidth={2.5} tone={sel() ? "selection-row-foreground" : "foreground"} />
           ) : has.icon() ? (
-            <Icon name={props.icon!} size={14} tone={props.iconTone ?? "fg-secondary"} />
+            <Icon name={props.icon!} size={14} tone={iconTone()} />
           ) : null}
         </View>
       ) : has.icon() ? (
-        <Icon name={props.icon!} size={14} tone={props.iconTone ?? "fg-secondary"} />
+        <Icon name={props.icon!} size={14} tone={iconTone()} />
       ) : null}
       <Highlighted
         text={props.label}
         matches={props.matches}
-        class={`flex-1 min-w-0 text-[13px] text-foreground ${props.bold ? "font-semibold" : "font-medium"}`}
+        selected={sel()}
+        class={`flex-1 min-w-0 text-[13px] ${props.bold ? "font-semibold" : "font-medium"} ${
+          sel() ? "text-selection-row-foreground" : props.destructive ? "text-destructive" : "text-foreground"
+        }`}
       />
-      {has.trailingCheck() ? <Icon name="check" size={14} strokeWidth={2.5} tone="fg-secondary" /> : null}
+      {has.trailingCheck() ? <Icon name="check" size={14} strokeWidth={2.5} tone={sel() ? "selection-row-foreground" : "fg-secondary"} /> : null}
       {has.detail() ? (
-        <Text class="line-clamp-1 text-[11px] max-w-[45%] text-fg-secondary">
+        <Text
+          class={`line-clamp-1 text-[11px] max-w-[45%] ${sel() ? "text-shortcut-selected" : "text-shortcut"}`}
+          style={{ fontVariant: ["tabular-nums"] }}
+        >
           {props.detail}
         </Text>
       ) : null}
       {has.shortcut() ? (
-        <Text class="text-[12px] text-fg-secondary">{props.shortcut}</Text>
+        <Text class={`text-[12px] ${sel() ? "text-shortcut-selected" : "text-shortcut"}`}>{props.shortcut}</Text>
       ) : null}
-      {has.chevron() ? <Icon name="chevronRight" size={13} tone="fg-secondary" /> : null}
-      {has.trailingReturn() ? <Icon name="returnKey" size={13} tone="fg-secondary" /> : null}
+      {has.chevron() ? <Icon name="chevronRight" size={13} tone={sel() ? "shortcut-selected" : "panel-placeholder"} /> : null}
+      {has.trailingReturn() ? <Icon name="returnKey" size={13} tone={sel() ? "selection-row-foreground" : "shortcut"} /> : null}
     </PanelItem>
   );
 }

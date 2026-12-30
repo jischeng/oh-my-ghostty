@@ -418,7 +418,7 @@ export function TabIconStack(props: {
           >
             <ProgramTile
               pane={pane}
-              kind={pane && "id" in pane && typeof pane.id === "number" ? visibleView(pane.id)?.program() : undefined}
+              kind={pane?.id != null ? visibleView(pane.id)?.program() : undefined}
               width={g.width}
               height={g.height}
               radius={g.radius}

@@ -119,8 +119,12 @@ test("A narrow tab keeps the focused mark and counts the panes that cannot fit",
     await app.waitFor("id:sidebar-tab-" + i);
   }
   const split = async (count: number) => {
-    await app.press("id:pane-header >> nth=" + (count - 2) + " >> id:pane-split-right");
-    await app.waitUntil(() => app.count("id:pane-header") === count);
+    // The title bar reserves space for window controls on the rightmost
+    // split. Use its real Split Right shortcut when the actions collapse.
+    if (count === 2) await app.press("id:pane-header >> nth=0 >> id:pane-split-right");
+    else await app.keyboard.press("ctrl+shift+d");
+    // A window control can occupy the entire header. Count actual PTYs.
+    await app.waitUntil(() => app.count("id:pane-terminal") === count);
   };
   await split(2);
   await split(3);

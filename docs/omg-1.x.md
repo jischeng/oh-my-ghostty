@@ -13,7 +13,7 @@
 
 ### 1.0.0-alpha.2
 
-2026 年 12 月 30 日。此并行验收分支从 Cloud `origin/nex/main` 的 `275f975` 起步，整合了下列功能。当前交付为开发源码，未发布安装包。
+2026 年 12 月 30 日。Cloud `nex/main` 在 `8a579be` 的并行验收基础上，整合了 Agent 状态与图标、终端文件链接、OMG 命令行、Inspector 拖动和初始工作目录修复。[GTK 性能基线](performance.md)记录了各项测试的环境和测量范围。当前交付为开发源码，未发布安装包。
 
 | 功能 | 本轮完成 | 仍需验证或实现 |
 | --- | --- | --- |
@@ -40,6 +40,10 @@
 ```sh
 ./scripts/cloud/omg-dev isolated-ssh verify
 ./scripts/cloud/omg-dev isolated-ssh ssh-omgd-e2e
+./scripts/cloud/omg-dev isolated-ssh test-file-links
+./scripts/cloud/omg-dev isolated-ssh test-rust nexd --test omg_agent -- --ignored
+./scripts/cloud/omg-dev isolated-ssh test-gui scripts/cloud/agent-status.test.tsx scripts/cloud/agent-sessions-ssh.test.tsx
+./scripts/cloud/omg-dev test-gui scripts/cloud/agent-icons.test.tsx tests/gui/inspector-files.test.tsx
 ./scripts/cloud/omg-dev isolated-ssh test-recovery
 ./scripts/cloud/omg-dev isolated-ssh test-gui scripts/cloud/workflow.test.tsx scripts/cloud/port-forwarding.test.tsx
 ./scripts/cloud/omg-dev test-gui scripts/cloud/history-search.test.tsx scripts/cloud/git-commit-draft.test.tsx scripts/cloud/markdown-gtk.test.tsx tests/agent-quota-integration.test.tsx

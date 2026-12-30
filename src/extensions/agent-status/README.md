@@ -10,5 +10,5 @@
 
 ```sh
 omg-dev test-headless tests/agent-status.test.tsx tests/activity.test.tsx tests/builtin-extensions.test.tsx
-omg-dev test-gui scripts/cloud/agent-status.test.tsx
+omg-dev isolated-ssh test-gui scripts/cloud/agent-status.test.tsx
 ```

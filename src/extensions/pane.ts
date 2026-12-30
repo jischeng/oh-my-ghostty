@@ -3,7 +3,7 @@
 // participate in activity and closing, but never take keyboard focus.
 import { computed, signal, type JSX } from "nsh";
 import { focusedPaneId } from "../nex/client";
-import type { ProgramKind } from "../ui/program-icon";
+import type { ProgramKind } from "../ui/program";
 import { visibleTabActivity } from "../state/settings";
 import type { Activity } from "../nex/types";
 

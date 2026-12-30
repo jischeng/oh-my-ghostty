@@ -3,11 +3,10 @@
 
 import { signal } from "nsh";
 import { homedir } from "os";
-import { visibleView } from "../extensions/pane";
+import { paneTabActivity, visibleView } from "../extensions/pane";
 import { paneInfo, status } from "../nex/client";
 import type { Activity, PaneInfo, SessionInfo, Status, TabInfo } from "../nex/types";
 import { identifyProgram, programNames } from "../ui/program";
-import { paneTabActivity } from "../extensions/pane";
 import { sshTarget, tabPanes } from "../nex/types";
 
 /** A built-in can supply display-only names. A manual rename stays on the

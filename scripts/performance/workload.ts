@@ -61,7 +61,7 @@ export function benchmark(enabled: boolean, inspectDiff = enabled) {
           await app.keyboard.press("ctrl+shift+g");
           await app.waitFor("id:palette-row-item-00000", { timeout: 15000 });
         });
-        await app.keyboard.press("escape"); // back to the root page
+        // This page was opened directly. A second Escape goes to the PTY.
         await app.keyboard.press("escape");
         await app.waitUntil(() => app.count("id:palette-input") === 0);
       }

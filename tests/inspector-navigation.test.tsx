@@ -87,7 +87,9 @@ test("dragging moves only the slot, updates the number keys and leaves the draft
     expect(app.count("id:agent-quota-inspector")).toBe(0);
     await app.drop();
     await app.waitUntil(() => saved().inspectorOrder?.[0] === "agent-quota");
-    expect(saved().inspectorOrder).toEqual(["agent-quota", "git", "files"]);
+    // Persist the disabled panel's slot without assigning it a visible number.
+    expect(saved().inspectorOrder).toEqual(["agent-quota", "git", "files", "agent-status"]);
+    expect(app.count("id:inspector-tabs-agent-status")).toBe(0);
     expect(app.accessibility("id:inspector-tabs-git")?.selected).toBe(true);
     expect(app.layout("id:inspector-tabs-agent-quota")!.x).toBeLessThan(app.layout("id:inspector-tabs-git")!.x);
     await app.keyboard.press("x");
@@ -133,7 +135,7 @@ test("reordering skips disabled panels and keeps their saved positions on re-ena
     await app.waitFor("id:agent-quota-inspector");
     await app.drag("id:inspector-tabs-agent-quota", "id:inspector-tabs-git", { hold: 100 });
     await app.waitUntil(() => JSON.parse(app.storage()[key] ?? "{}").inspectorOrder?.[0] === "agent-quota");
-    expect(JSON.parse(app.storage()[key]).inspectorOrder).toEqual(["agent-quota", "files", "git"]);
+    expect(JSON.parse(app.storage()[key]).inspectorOrder).toEqual(["agent-quota", "files", "git", "agent-status"]);
     await app.keyboard.press("cmd+,");
     await app.waitFor("id:settings-nav-plugins");
     await app.press("id:settings-nav-plugins");
@@ -147,6 +149,30 @@ test("reordering skips disabled panels and keeps their saved positions on re-ena
     await app.waitUntil(() => !app.count("id:inspector"));
   } finally { app.dispose(); }
 });
+
+test("an optional agent panel keeps its saved slot without taking a disabled shortcut", async () => {
+  const order = ["files", "agent-status", "git", "agent-quota"];
+  const app = await workspace({ inspectorOrder: order, agentStatusEnabled: false });
+  try {
+    await app.keyboard.press("alt+2");
+    await app.waitFor("id:git-inspector");
+    await app.keyboard.press("cmd+,");
+    await app.waitFor("id:settings-nav-plugins");
+    await app.press("id:settings-nav-plugins");
+    await app.press("id:agent-status-enabled");
+    await app.keyboard.press("cmd+w");
+    await app.waitUntil(() => !app.count("id:settings-window"));
+    await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "FilesAgentsGitQuota");
+    await app.keyboard.press("alt+2");
+    await app.waitFor("id:agent-status-inspector");
+    await app.keyboard.press("alt+3");
+    await app.waitFor("id:git-inspector");
+    expect(app.count("id:agent-status-inspector")).toBe(0);
+    await app.keyboard.press("alt+4");
+    await app.waitFor("id:agent-quota-inspector");
+    expect(JSON.parse(app.storage()[key]).inspectorOrder).toEqual(order);
+  } finally { app.dispose(); }
+}, 35000);
 
 test("one modifier in Shortcuts controls all panels, including after reopening", async () => {
   const app = await workspace();

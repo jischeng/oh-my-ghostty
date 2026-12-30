@@ -20,7 +20,7 @@
 ```sh
 omg-dev test-rust nex-native terminal::
 omg-dev test-headless tests/terminal-file-links.test.ts tests/terminal-files.test.tsx tests/code-viewer-code.test.tsx
-omg-dev exec bash scripts/cloud/test-file-links.sh
+omg-dev isolated-ssh test-file-links
 ```
 
 GTK4 测试在开发容器和 `omg-ssh-test` 创建同名不同内容的临时文件。覆盖本地与远端、非焦点分屏、仅本地存在的路径、行号、断线、恢复、键盘焦点以及链接偏好。断流只中断该测试自己的 ProxyCommand。

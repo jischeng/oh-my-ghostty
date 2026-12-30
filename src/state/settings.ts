@@ -170,6 +170,7 @@ export interface Settings {
   quickInputEnabled: boolean;
   quickInputAutoSend: boolean;
   quickInputEnterSends: boolean;
+  agentStatusEnabled: boolean;
   agentQuotaEnabled: boolean;
   antigravityManualQuota: boolean;
   aiRenameEnabled: boolean;
@@ -309,6 +310,7 @@ export const defaultSettings: Settings = {
   quickInputEnabled: true,
   quickInputAutoSend: false,
   quickInputEnterSends: false,
+  agentStatusEnabled: false,
   agentQuotaEnabled: true,
   antigravityManualQuota: true,
   aiRenameEnabled: false,

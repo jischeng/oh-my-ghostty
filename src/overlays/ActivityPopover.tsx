@@ -5,8 +5,8 @@
 // A filter narrows the list.
 
 import { cleanup, computed, keymap, platform, signal, Text, View } from "nsh";
-import * as A from "../nex/actions";
-import { currentSessionId, model, sessions, tabOfPane } from "../nex/client";
+import { activityOrder, showActivityPane } from "../nex/activity";
+import { model, sessions, tabOfPane } from "../nex/client";
 import type { Activity, PaneInfo } from "../nex/types";
 import { fuzzyFilter } from "../state/fuzzy";
 import { settings } from "../state/settings";
@@ -28,7 +28,8 @@ function anchor() {
   return { right: platform.os === "macos" ? 70 : 210, top: 43 };
 }
 
-const ORDER: Activity[] = ["Blocked", "Error", "Working", "Done", "Idle"];
+// The popover also includes idle panes with a bell when enabled.
+const ORDER: Activity[] = [...activityOrder, "Idle"];
 
 export function ActivityPopover() {
   const filter = signal("");
@@ -51,12 +52,8 @@ export function ActivityPopover() {
   };
 
   const show = (p: PaneInfo) => {
-    const where = tabOfPane(p.id);
     closeOverlay();
-    if (!where) return;
-    currentSessionId.set(where.session.id);
-    A.selectTab(where.tab.id);
-    A.focusPane(p.id);
+    showActivityPane(p.id);
   };
 
   cleanup(

@@ -13,6 +13,7 @@ import { renderFilesInspector } from "../inspector/files";
 import { renderGitInspector } from "../inspector/git";
 import { inspectorOpen, setInspectorVisible, toggleInspector } from "../inspector/state";
 import { quickInput, QuickInputSettings, renderQuickInput, startQuickInput } from "./quick-input/integration";
+import { AgentStatus } from "./agent-status/AgentStatus";
 import { AgentQuotaInspector, canRefreshAgentQuota, refreshAgentQuota } from "./agent-quota/integration";
 import { Card, Row, Section, Switch } from "../ui";
 import type { IconName } from "../ui";
@@ -121,6 +122,16 @@ export const builtins: BuiltIn[] = [
     ],
   },
   tabGroups,
+  // Existing inspector numbers stay stable when this optional panel is enabled.
+  {
+    id: "agent-status", title: "Agent Status", setting: "agentStatusEnabled",
+    description: "Group reported activity and progress by project directory or host.",
+    inspector: { label: "Agents", icon: "layers", command: "view.toggleAgentStatus", render: () => <AgentStatus /> },
+    commands: [
+      { id: "view.toggleAgentStatus", title: "Toggle Agent Status", group: "View", palette: true,
+        keywords: "agents work progress waiting project host", run: () => toggleInspector("agent-status") },
+    ],
+  },
 ];
 
 export const enabled = (ext: BuiltIn) => settings()[ext.setting];

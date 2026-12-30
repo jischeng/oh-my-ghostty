@@ -15,6 +15,7 @@
 
 import { reduceMotion, Scroll, signal, Text, View } from "nsh";
 import { appearance } from "../../../state/appearance";
+import { t } from "../../../state/i18n";
 import { color, duration, Icon, IconButton, motion, translucent } from "../../../ui";
 import {
   InspectorNote,
@@ -215,7 +216,7 @@ function QuotaProviderCard(props: QuotaProviderCardProps) {
                   </Text>
                   <If when={!props.narrow && props.snapshot.identityConfidence !== "verified"}>
                     <Text class="text-[10px] text-sidebar-label shrink-0" style={{ flexShrink: 0 }}>
-                      {props.snapshot.identityConfidence === "inferred" ? "inferred" : "unconfirmed"}
+                      {props.snapshot.identityConfidence === "inferred" ? t("ext.quota.inferred") : t("ext.quota.unconfirmed")}
                     </Text>
                   </If>
                 </>
@@ -258,7 +259,7 @@ function QuotaProviderCard(props: QuotaProviderCardProps) {
               testID={props.single ? "quota-inspector-disconnected-banner" : `quota-provider-${pid()}-disconnected-banner`}
               tone="warning"
               icon="plug"
-              message="Disconnected. Showing the last report from this host."
+              message={t("ext.quota.disconnectedBanner")}
             />
           </If>
 
@@ -266,7 +267,7 @@ function QuotaProviderCard(props: QuotaProviderCardProps) {
             when={hasWindows()}
             else={
               <Text class="text-[12px] text-sidebar-label">
-                No rate-limit windows reported.
+                {t("ext.quota.noWindows")}
               </Text>
             }
           >
@@ -306,7 +307,7 @@ function QuotaProviderCard(props: QuotaProviderCardProps) {
                 testID={props.single ? "quota-inspector-refresh-error" : `quota-provider-${pid()}-refresh-error`}
                 tone="warning"
                 icon="warning"
-                message={`Refresh failed: ${err()}`}
+                message={t("ext.quota.refreshFailed", { error: String(err()) })}
               />
             )}
           </If>
@@ -327,7 +328,7 @@ function QuotaProviderCard(props: QuotaProviderCardProps) {
               textOverflow: "ellipsis",
             }}
           >
-            {relativeAge() ? `Updated ${relativeAge()}` : ""}
+            {relativeAge() ? t("ext.quota.updatedAge", { age: relativeAge()! }) : ""}
           </Text>
           <View class="flex-row items-center gap-1.5 shrink-0" style={{ flexShrink: 0 }}>
             <If when={!props.narrow ? sourceCaption() : null}>
@@ -416,22 +417,22 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
     if (!isMultiMode() && props.snapshot) {
       return formatRefreshTooltip(props.snapshot, now());
     }
-    return "Refresh all quotas";
+    return t("ext.quota.refreshAll");
   };
 
   const emptySubtitle = () => {
     const host = headerRemoteHost();
     if (host) {
-      return `No configured quota providers found on ${host}.`;
+      return t("ext.quota.emptyRemote", { host });
     }
-    return "Sign in to Codex, Claude, or Antigravity, or install a quota plugin.";
+    return t("ext.quota.emptyLocal");
   };
 
   const disconnectedSubtitle = () => {
     const host = headerRemoteHost();
     return host
-      ? `Reconnect to ${host} to check quotas.`
-      : "Reconnect to this host to check quotas.";
+      ? t("ext.quota.disconnectedRemote", { host })
+      : t("ext.quota.disconnectedLocal");
   };
 
   const emptyOrLoadingView = () => (
@@ -444,12 +445,12 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
             <InspectorNote
               testID="quota-inspector-empty"
               icon="activity"
-              title="No active quotas detected"
+              title={t("ext.quota.emptyTitle")}
               text={emptySubtitle()}
               action={
                 props.onRefresh
                   ? {
-                      label: "Refresh",
+                      label: t("common.refresh"),
                       testID: "quota-inspector-empty-refresh",
                       onPress: props.onRefresh,
                     }
@@ -462,12 +463,12 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
             testID="quota-inspector-disconnected-empty"
             icon="plug"
             tone="status-blocked"
-            title="Remote host disconnected"
+            title={t("ext.quota.disconnectedTitle")}
             text={disconnectedSubtitle()}
             action={
               props.onRefresh
                 ? {
-                    label: "Retry",
+                    label: t("common.retry"),
                     testID: "quota-inspector-empty-refresh",
                     onPress: props.onRefresh,
                   }
@@ -497,7 +498,7 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
         >
           <Icon name="spinner" size={15} tone="fg-secondary" />
         </View>
-        <Text class="text-[12px] text-fg-secondary">Checking quotas…</Text>
+        <Text class="text-[12px] text-fg-secondary">{t("ext.quota.checking")}</Text>
       </View>
     </If>
   );
@@ -546,7 +547,7 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
     >
       <InspectorSectionHeader
         testID="quota-inspector-header"
-        title="Quota"
+        title={t("ext.quota.label")}
         titleID="quota-inspector-title"
         host={isMultiMode() ? headerRemoteHost() ?? undefined : undefined}
         hostID="quota-inspector-host"

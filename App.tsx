@@ -26,6 +26,7 @@ import { startDiskAccessCheck } from "./src/state/diskAccess";
 import { loadSettings, settings } from "./src/state/settings";
 import { startAppIcon } from "./src/state/appIcon";
 import { startAppMenu } from "./src/state/appMenu";
+import { startI18n } from "./src/state/i18n";
 import { demoMode, startDemo } from "./src/state/demo";
 import { toasts } from "./src/state/toasts";
 import { mainWindow, overlay, ownWindowControls, windowFocused } from "./src/state/ui";
@@ -355,6 +356,7 @@ function App() {
     else open.set(true);
   });
   const settingsLoaded = loadSettings();
+  startI18n();
   markDrawerSettingsReady(settingsLoaded);
   startBuiltins(settingsLoaded);
   void loadManagedSSHHosts();

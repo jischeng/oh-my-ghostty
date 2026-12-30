@@ -7,6 +7,7 @@ import { diskAccessPrompt, dismissDiskAccess, openDiskAccessSettings, restartSer
 import { settings } from "../state/settings";
 import { dismissToast, toasts, type Toast } from "../state/toasts";
 import { confirmClose } from "../state/ui";
+import { t } from "../state/i18n";
 import { UpdateNotice } from "./UpdateNotice";
 import { Button, Dialog, Icon, IconButton, PanelFrame, popTransition, type ColorToken, type IconName } from "../ui";
 
@@ -39,16 +40,16 @@ export function Toasts(props: { onShowPane: (pane: number) => void }) {
   };
   return (
     <View class={`absolute gap-2 ${pos().endsWith("Center") ? "items-center" : ""}`} style={place()}>
-      <Each of={toasts()} key={(t) => t.id}>
-        {(t) => {
-          const [icon, tone] = KIND_ICON[t().kind];
+      <Each of={toasts()} key={(toast) => toast.id}>
+        {(toast) => {
+          const [icon, tone] = KIND_ICON[toast().kind];
           return (
             <View
               testID="toast"
               style={popTransition()}
               onPress={() => {
-                if (t().pane != null) props.onShowPane(t().pane!);
-                dismissToast(t().id);
+                if (toast().pane != null) props.onShowPane(toast().pane!);
+                dismissToast(toast().id);
               }}
             >
               <PanelFrame width={320} elevation="toast">
@@ -57,24 +58,24 @@ export function Toasts(props: { onShowPane: (pane: number) => void }) {
                     <Icon name={icon} size={16} tone={tone} />
                   </View>
                   <View class="flex-1 gap-0.5">
-                    <Text class="text-[13px] font-semibold text-foreground">{t().title}</Text>
-                    {t().body ? (
+                    <Text class="text-[13px] font-semibold text-foreground">{toast().title}</Text>
+                    {toast().body ? (
                       <Text  class="line-clamp-3 text-[12px] text-fg-secondary">
-                        {t().body}
+                        {toast().body}
                       </Text>
                     ) : null}
                   </View>
-                  {t().action ? (
+                  {toast().action ? (
                     <Button
                       size="sm"
-                      label={t().action!.label}
+                      label={toast().action!.label}
                       onPress={() => {
-                        t().action!.run();
-                        dismissToast(t().id);
+                        toast().action!.run();
+                        dismissToast(toast().id);
                       }}
                     />
                   ) : null}
-                  <IconButton icon="close" label="Dismiss" onPress={() => dismissToast(t().id)} />
+                  <IconButton icon="close" label={t("common.dismiss")} onPress={() => dismissToast(toast().id)} />
                 </View>
               </PanelFrame>
             </View>
@@ -100,7 +101,7 @@ export function ConfirmClose() {
           title={c().title}
           body={c().body}
           icon="warning"
-          cancel={{ label: "Cancel", testID: "confirm-keep", run: () => confirmClose.set(null) }}
+          cancel={{ label: t("common.cancel"), testID: "confirm-keep", run: () => confirmClose.set(null) }}
           actions={[
             {
               label: c().confirm,
@@ -128,34 +129,27 @@ export function DiskAccessRequest() {
         p() === "grant" ? (
           <Dialog
             testID="disk-access"
-            title="Give OMG Full Disk Access"
-            body={
-              "Without it, macOS keeps asking whether OMG may access data from other apps whenever a program in a terminal reads their files. " +
-              "Turn on OMG under Privacy & Security ▸ Full Disk Access, then quit and reopen OMG. " +
-              "If OMG is already on, an OMG update changed its signature: remove it with − and add it again."
-            }
+            title={t("notices.diskGrantTitle")}
+            body={t("notices.diskGrantBody")}
             icon="warning"
             width={420}
-            cancel={{ label: "Not Now", testID: "disk-access-later", run: () => dismissDiskAccess(false) }}
+            cancel={{ label: t("notices.notNow"), testID: "disk-access-later", run: () => dismissDiskAccess(false) }}
             actions={[
-              { label: "Don't Ask Again", variant: "secondary", testID: "disk-access-never", run: () => dismissDiskAccess(true) },
-              { label: "Open System Settings", variant: "primary", testID: "disk-access-open", run: openDiskAccessSettings },
+              { label: t("notices.dontAskAgain"), variant: "secondary", testID: "disk-access-never", run: () => dismissDiskAccess(true) },
+              { label: t("notices.openSystemSettings"), variant: "primary", testID: "disk-access-open", run: openDiskAccessSettings },
             ]}
           />
         ) : (
           <Dialog
             testID="disk-access"
-            title="Restart the session server?"
-            body={
-              "OMG has Full Disk Access, but its session server was started before it did, so macOS still asks whether OMG may access data from other apps. " +
-              "Restarting the server gives it the access, and ends every program running in OMG."
-            }
+            title={t("notices.diskRestartTitle")}
+            body={t("notices.diskRestartBody")}
             icon="warning"
             width={420}
-            cancel={{ label: "Not Now", testID: "disk-access-later", run: () => dismissDiskAccess(false) }}
+            cancel={{ label: t("notices.notNow"), testID: "disk-access-later", run: () => dismissDiskAccess(false) }}
             actions={[
-              { label: "Don't Ask Again", variant: "secondary", testID: "disk-access-never", run: () => dismissDiskAccess(true) },
-              { label: "Restart Server", variant: "danger", testID: "disk-access-restart", run: restartServer },
+              { label: t("notices.dontAskAgain"), variant: "secondary", testID: "disk-access-never", run: () => dismissDiskAccess(true) },
+              { label: t("notices.restartServer"), variant: "danger", testID: "disk-access-restart", run: restartServer },
             ]}
           />
         )

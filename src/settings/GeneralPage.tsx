@@ -5,6 +5,7 @@
 
 import { cleanup, Image, openUrl, signal, Text, View } from "nsh";
 import { APP_ICONS, appIconDef, supportsActivityIcon } from "../state/appIcon";
+import { availableLanguages, languageDisplayName, resolveSystemLocale, setLanguage, t } from "../state/i18n";
 import { setSetting, settings } from "../state/settings";
 import {
   appVersion,
@@ -15,7 +16,7 @@ import {
   updateState,
   type UpdateState,
 } from "../state/updates";
-import { AppMark, Button, Card, Icon, ProgressBar, Row, Section, Switch, Tile, type AppMarkBadge } from "../ui";
+import { AppMark, Button, Card, Icon, PopupSelect, ProgressBar, Row, Section, Switch, Tile, type AppMarkBadge } from "../ui";
 
 function badgeOf(st: UpdateState): AppMarkBadge {
   switch (st.kind) {
@@ -48,46 +49,46 @@ function UpdateCard() {
       case "unavailable":
         return `OMG ${appVersion()}`;
       case "checking":
-        return "Checking for updates…";
+        return t("settings.general.checkingUpdates");
       case "available":
-        return `OMG ${s.update.version} is available`;
+        return t("settings.general.updateAvailable", { version: s.update.version });
       case "downloading":
-        return `Downloading OMG ${s.update.version}…`;
+        return t("settings.general.downloadingUpdate", { version: s.update.version });
       case "ready":
-        return `OMG ${s.update.version} is ready`;
+        return t("settings.general.updateReady", { version: s.update.version });
       case "error":
-        return "Couldn't check for updates";
+        return t("settings.general.checkFailed");
       default:
-        return "OMG is up to date";
+        return t("settings.general.upToDate");
     }
   };
   const subtitle = () => {
     const s = st();
     switch (s.kind) {
       case "unavailable":
-        return "Development build. Automatic updates are disabled.";
+        return t("settings.general.devBuildSubtitle");
       case "available":
-        return s.update.notes?.split("\n").find((l) => l.trim())?.replace(/^#+\s*/, "") ?? `You have ${installedVersion() ?? appVersion()}.`;
+        return s.update.notes?.split("\n").find((l) => l.trim())?.replace(/^#+\s*/, "") ?? t("settings.general.youHaveVersion", { version: installedVersion() ?? appVersion() });
       case "ready":
-        return s.onQuit ? "Installs when OMG quits. Sessions keep running." : "Restart to install it. Sessions keep running.";
+        return s.onQuit ? t("settings.general.installsOnQuit") : t("settings.general.restartToInstall");
       case "error":
         return s.message;
       case "downloading":
-        return s.progress != null ? `${Math.round(s.progress * 100)}%` : "Starting…";
+        return s.progress != null ? `${Math.round(s.progress * 100)}%` : t("settings.general.starting");
       default:
         return lastCheckedLabel(now());
     }
   };
   const action = () => {
     const s = st();
-    if (s.kind === "ready") return <Button testID="update-restart" variant="primary" label="Restart to Update" onPress={() => void installUpdate()} />;
-    if (s.kind === "available" && s.update.canInstall) return <Button testID="update-install" variant="primary" label="Install Update" onPress={() => void installUpdate()} />;
-    if (s.kind === "available") return <Button testID="update-download" variant="primary" label="Download" onPress={() => void installUpdate()} />;
+    if (s.kind === "ready") return <Button testID="update-restart" variant="primary" label={t("settings.general.restartToUpdate")} onPress={() => void installUpdate()} />;
+    if (s.kind === "available" && s.update.canInstall) return <Button testID="update-install" variant="primary" label={t("settings.general.installUpdate")} onPress={() => void installUpdate()} />;
+    if (s.kind === "available") return <Button testID="update-download" variant="primary" label={t("settings.general.download")} onPress={() => void installUpdate()} />;
     if (s.kind === "downloading") return null;
     return (
       <Button
         testID="update-check"
-        label={s.kind === "error" ? "Try Again" : "Check Now"}
+        label={s.kind === "error" ? t("settings.general.tryAgain") : t("settings.general.checkNow")}
         disabled={s.kind === "checking" || s.kind === "unavailable"}
         onPress={() => void checkForUpdates()}
       />
@@ -113,6 +114,18 @@ function UpdateCard() {
 
 export function GeneralPage() {
   const s = settings;
+  const languageOptions = () => {
+    const sysName = languageDisplayName(resolveSystemLocale());
+    return [
+      { value: "auto", label: t("language.systemDefault", { name: sysName }) },
+      ...availableLanguages().map((lang) => ({ value: lang.locale, label: lang.label })),
+    ];
+  };
+  const currentLanguage = () => {
+    const pref = s().language;
+    if (!pref || pref === "auto") return "auto";
+    return availableLanguages().some((lang) => lang.locale === pref) ? pref : "auto";
+  };
   return (
     <View testID="page-general">
       <Section>
@@ -121,25 +134,25 @@ export function GeneralPage() {
           {updateState().kind !== "unavailable" ? (
             <View>
               <Row
-                label="Download updates automatically"
-                description="Downloads new versions in the background."
+                label={t("settings.general.autoDownload")}
+                description={t("settings.general.autoDownloadDesc")}
                 control={
                   <Switch
                     testID="auto-download-updates"
-                    label="Download updates automatically"
+                    label={t("settings.general.autoDownload")}
                     checked={s().autoDownloadUpdates}
                     onChange={(v) => setSetting("autoDownloadUpdates", v)}
                   />
                 }
               />
               <Row
-                label="Install updates when OMG quits"
-                description="Your sessions keep running in the server."
+                label={t("settings.general.autoInstall")}
+                description={t("settings.general.autoInstallDesc")}
                 disabled={!s().autoDownloadUpdates}
                 control={
                   <Switch
                     testID="auto-install-updates"
-                    label="Install updates when OMG quits"
+                    label={t("settings.general.autoInstall")}
                     checked={s().autoInstallUpdates}
                     disabled={!s().autoDownloadUpdates}
                     onChange={(v) => setSetting("autoInstallUpdates", v)}
@@ -150,21 +163,39 @@ export function GeneralPage() {
           ) : null}
         </Card>
       </Section>
-      <Section title="App Icon" footnote={supportsActivityIcon ? "Unseen activity temporarily replaces your icon. Waiting takes priority over errors, then success." : undefined}>
+      <Section title={t("language.sectionTitle")}>
+        <Card>
+          <Row
+            first
+            label={t("language.rowLabel")}
+            description={t("language.rowDescription")}
+            control={
+              <PopupSelect
+                testID="settings-language"
+                label={t("language.rowLabel")}
+                value={currentLanguage()}
+                options={languageOptions()}
+                onChange={(v) => setLanguage(v)}
+              />
+            }
+          />
+        </Card>
+      </Section>
+      <Section title={t("settings.general.appIcon")} footnote={supportsActivityIcon ? t("settings.general.appIconFootnote") : undefined}>
         <Card>
           <AppIconPicker />
           {supportsActivityIcon ? (
-            <Row label="Show agent activity on the app icon"
-              control={<Switch testID="activity-app-icon" label="Show agent activity on the app icon"
+            <Row label={t("settings.general.activityAppIcon")}
+              control={<Switch testID="activity-app-icon" label={t("settings.general.activityAppIcon")}
                 checked={s().activityAppIcon} onChange={on => setSetting("activityAppIcon", on)} />} />
           ) : null}
         </Card>
       </Section>
-      <Section title="About" footnote="Oh My Ghostty is based on Nex by Jason Lee, NSH and libghostty-vt.">
+      <Section title={t("settings.general.about")} footnote={t("settings.general.aboutFootnote")}>
         <Card>
           <LinkRow first label="GitHub" value="jischeng/oh-my-ghostty" url="https://github.com/jischeng/oh-my-ghostty" testID="about-github" />
           <LinkRow label="NSH" value="nsh.dev" url="https://nsh.dev" testID="about-nsh" />
-          <LinkRow label="Upstream" value="huacnlee/nex" url="https://github.com/huacnlee/nex" testID="about-upstream" />
+          <LinkRow label={t("settings.general.upstream")} value="huacnlee/nex" url="https://github.com/huacnlee/nex" testID="about-upstream" />
         </Card>
       </Section>
     </View>

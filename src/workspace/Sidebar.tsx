@@ -17,6 +17,7 @@ import { appearance } from "../state/appearance";
 import { requestCloseSession, requestCloseTab } from "../state/closing";
 import { bindingsOf, commandsById, openSettings } from "../state/commands";
 import { closeInbox, inboxAttentionCount, inboxOpen, toggleActivity } from "../state/inbox";
+import { t } from "../state/i18n";
 import { tabGroupOrdinal, tabJumpDigit, tabJumpHintsVisible, tabJumpLabel } from "../state/keymap";
 import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, lifted, liftedTab, measureTabsBar, registerTabsBar, sessionShiftStyle, tabGrab, tabShiftStyle, type TabPlace } from "../state/tabDrag";
 import { setSetting, settings } from "../state/settings";
@@ -136,12 +137,12 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
   const hintContent = tabIconTooltip(() => tabTooltip(props.tab), summary, () => sidebarSide() === "left" ? "right" : "left");
   const menu = () =>
     Menu.popup([
-      { label: "Rename Tab…", onSelect: () => openPalette({ kind: "renameTab", tab: props.tab.id }) },
-      { label: props.tab.muted ? "Unmute Tab" : "Mute Tab", onSelect: () => A.muteTab(props.tab.id, !props.tab.muted) },
+      { label: t("workspace.renameTab"), onSelect: () => openPalette({ kind: "renameTab", tab: props.tab.id }) },
+      { label: props.tab.muted ? t("workspace.unmuteTab") : t("workspace.muteTab"), onSelect: () => A.muteTab(props.tab.id, !props.tab.muted) },
       { type: "separator" },
-      { label: "Move Tab Up", shortcut: bindingsOf(commandsById.get("tab.moveBackward")!)[0], disabled: props.index === 0, onSelect: () => A.moveTab(props.tab.id, props.index - 1) },
+      { label: t("workspace.moveTabUp"), shortcut: bindingsOf(commandsById.get("tab.moveBackward")!)[0], disabled: props.index === 0, onSelect: () => A.moveTab(props.tab.id, props.index - 1) },
       {
-        label: "Move Tab Down",
+        label: t("workspace.moveTabDown"),
         shortcut: bindingsOf(commandsById.get("tab.moveForward")!)[0],
         disabled: props.index >= props.session.tabs.length - 1,
         onSelect: () => A.moveTab(props.tab.id, props.index + 1),
@@ -149,7 +150,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       ...tabMenuItems(props.tab.id),
       moveToSessionItem(props.tab.id),
       { type: "separator" },
-      { label: "Close Tab", onSelect: () => requestCloseTab(props.tab.id) },
+      { label: t("workspace.closeTab"), onSelect: () => requestCloseTab(props.tab.id) },
     ]);
   const shift = () => tabShiftStyle(props.tab.id, "Y", ROW_STEP);
   const select = () => {
@@ -215,13 +216,13 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
             </Text>
           </View>
         ) : hot() ? (
-          <IconButton testID={`sidebar-tab-close-${props.index}`} variant="pane" hintAlign={sidebarSide() === "right" ? "end" : "start"} icon="close" label={hint("tab.close", "Close Tab")} onPress={() => requestCloseTab(props.tab.id)} />
+          <IconButton testID={`sidebar-tab-close-${props.index}`} variant="pane" hintAlign={sidebarSide() === "right" ? "end" : "start"} icon="close" label={hint("tab.close", t("workspace.closeTab"))} onPress={() => requestCloseTab(props.tab.id)} />
         ) : !lit() && settings().activityInTabs && activity() !== "Idle" ? (
           <View testID={`sidebar-tab-activity-${props.index}`} accessibilityLabel={activity()}>
             <StatusDot activity={activity()} />
           </View>
         ) : props.tab.muted ? (
-          <Icon name="bellOff" size={13} tone="fg-secondary" label="Muted" />
+          <Icon name="bellOff" size={13} tone="fg-secondary" label={t("workspace.muted")} />
         ) : settings().showTabNumbers ? (
           <Text testID={`sidebar-tab-number-${props.index}`} class="text-[11px] text-fg-secondary" style={{ fontVariant: ["tabular-nums"] }}>{groupOrdinal()}</Text>
         ) : paneCount() > 1 ? (
@@ -319,17 +320,17 @@ function SessionGroup(props: { session: SessionInfo; index: number }) {
   const hovered = signal(false);
   const menu = () =>
     Menu.popup([
-      { label: "New Tab", onSelect: () => void A.newTab({ session: props.session.id }) },
-      { label: "Rename Session…", onSelect: () => openPalette({ kind: "renameSession", session: props.session.id }) },
+      { label: t("palette.newTab"), onSelect: () => void A.newTab({ session: props.session.id }) },
+      { label: t("workspace.renameSession"), onSelect: () => openPalette({ kind: "renameSession", session: props.session.id }) },
       { type: "separator" },
-      { label: "Close Session", onSelect: () => requestCloseSession(props.session.id) },
+      { label: t("workspace.closeSession"), onSelect: () => requestCloseSession(props.session.id) },
     ]);
   return (
     <View class={props.index > 0 ? "mt-4" : ""} style={sessionShiftStyle(props.session.id, ROW_STEP)}>
       <View
         testID={`sidebar-session-${props.index}`}
         role="button"
-        accessibilityLabel={`Session ${sessionTitle(props.session)}`}
+        accessibilityLabel={t("workspace.sessionLabel", { name: sessionTitle(props.session) })}
         accessibilityState={{ selected: current() }}
         class="h-7 flex-row items-center pl-1 gap-1.5 rounded-(--radius-row)"
         style={{ paddingRight: 5, ...colorTransition() }}
@@ -343,7 +344,7 @@ function SessionGroup(props: { session: SessionInfo; index: number }) {
         <Text class={`flex-1 line-clamp-1 text-[12px] font-medium ${hovered() && liftedTab() == null ? "text-foreground" : current() ? "text-fg-secondary" : "text-fg-muted"}`}>{sessionTitle(props.session)}</Text>
         <View class="w-6 h-6 items-center justify-center shrink-0">
           {hovered() && liftedTab() == null ? (
-            <IconButton variant="pane" icon="plus" label="New Tab in Session" onPress={() => void A.newTab({ session: props.session.id })} />
+            <IconButton variant="pane" icon="plus" label={t("workspace.newTabInSession")} onPress={() => void A.newTab({ session: props.session.id })} />
           ) : (
             <Count testID={`sidebar-session-count-${props.index}`} value={props.session.tabs.length} />
           )}
@@ -442,7 +443,7 @@ export function SessionSidebar() {
     if (createMenuOpen()) return;
     const items: MenuItem[] = [
       {
-        label: "New Tab",
+        label: t("palette.newTab"),
         shortcut: bindingsOf(commandsById.get("tab.new")!)[0],
         onSelect: newTab,
       },
@@ -454,14 +455,14 @@ export function SessionSidebar() {
       items.push({ type: "separator" });
     }
     items.push({
-      label: "New Session",
+      label: t("switcher.newSession"),
       shortcut: bindingsOf(commandsById.get("session.new")!)[0],
       onSelect: newSession,
     });
     if (tabGroupsEnabled() && tabGroupsRunning()) {
       const groupNewCmd = commandsById.get("tabGroups.new");
       items.push({
-        label: "New Tab Group",
+        label: t("workspace.newTabGroup"),
         shortcut: groupNewCmd ? bindingsOf(groupNewCmd)[0] : undefined,
         onSelect: () => {
           if (inboxOpen()) closeInbox();
@@ -474,7 +475,7 @@ export function SessionSidebar() {
       items.push(
         { type: "separator" },
         {
-          label: "New Tab with Shell",
+          label: t("workspace.newTabWithShell"),
           submenu: shells.map((c) => ({
             label: c.name,
             onSelect: () => {
@@ -554,7 +555,7 @@ export function SessionSidebar() {
                 testID="toolbar-activity"
                 hintSide="bottom" hintAlign={right() ? "end" : "start"}
                 icon="eye"
-                label={hint("view.toggleActivity", inboxOpen() ? "Show Sessions" : "Show Inbox")}
+                label={hint("view.toggleActivity", inboxOpen() ? t("workspace.showSessions") : t("workspace.showInbox"))}
                 pressed={inboxOpen()}
                 onPress={toggleActivity}
               />
@@ -595,11 +596,11 @@ export function SessionSidebar() {
               label={
                 agentsEnabled()
                   ? tabGroupsEnabled()
-                    ? "New Tab, Agent, Session, or Tab Group"
-                    : "New Tab, Agent, or Session"
+                    ? t("workspace.newCreateAll")
+                    : t("workspace.newCreateAgentSession")
                   : tabGroupsEnabled()
-                    ? "New Tab, Session, or Tab Group"
-                    : "New Tab or Session"
+                    ? t("workspace.newCreateSessionGroup")
+                    : t("workspace.newCreateTabSession")
               }
               pressed={createMenuOpen()}
               onPress={createMenu}

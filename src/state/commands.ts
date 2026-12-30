@@ -16,6 +16,7 @@ import { closeInbox, inboxOpen, openActivity, toggleActivity } from "./inbox";
 import { bottomPanelFocused, closeOverlay, diagnosticsOpen, editorOpen, find, hoveredPane, mainWindow, openPalette, overlay, openSettings, terminalHasKeyboard, terminalRef } from "./ui";
 import { DEFAULT_FONT_SIZE, setSetting, settings, type SuperKey } from "./settings";
 import { showToast } from "./toasts";
+import { t, tEn } from "./i18n";
 import { appVersion, canInstallUpdate, checkForUpdates, installUpdate } from "./updates";
 import { requestClosePane, requestCloseSession, requestCloseTab } from "./closing";
 import { shellChoices } from "./shell";
@@ -24,6 +25,10 @@ import { setSidebarVisible, sidebarOpen, toggleSidebar } from "../workspace/Side
 import { pluginActions, pluginState, reloadPlugins, runPluginAction } from "./plugins";
 
 export type CommandGroup = "Window" | "App" | "Session" | "Tab" | "Pane" | "Find" | "View" | "Edit" | "Plugins";
+
+export function commandGroupLabel(group: CommandGroup): string {
+  return t(`cmd.group.${group}`);
+}
 
 export interface Command {
   id: string;
@@ -121,141 +126,168 @@ function fontSize(delta: number | null) {
   setSetting("fontSize", delta == null ? DEFAULT_FONT_SIZE : Math.max(6, Math.min(48, s + delta)));
 }
 
+function localized(
+  key: Parameters<typeof t>[0],
+  spec: Omit<Command, "title">,
+  params?: Record<string, string | number>,
+): Command {
+  const enTitle = (tEn as (k: string, o?: Record<string, unknown>) => string)(key as string, params);
+  const keywords = spec.keywords ? `${enTitle} ${spec.keywords}` : enTitle;
+  return {
+    ...spec,
+    keywords,
+    get title() {
+      return (t as (k: string, o?: Record<string, unknown>) => string)(key as string, params);
+    },
+  };
+}
+
 const coreCommandsBeforeExtensions: Command[] = [
   // Window
-  { id: "window.toggleFullScreen", title: "Toggle Full Screen", group: "Window", mac: ["ctrl+cmd+f"], other: ["f11"], palette: true, run: () => toggleFullScreen() },
-  { id: "window.close", title: "Close", group: "Window", mac: ["cmd+w"], other: ["ctrl+shift+w"], palette: false, enabled: canClose, run: closeFront },
+  localized("cmd.window.toggleFullScreen", { id: "window.toggleFullScreen", group: "Window", mac: ["ctrl+cmd+f"], other: ["f11"], palette: true, run: () => toggleFullScreen() }),
+  localized("cmd.window.close", { id: "window.close", group: "Window", mac: ["cmd+w"], other: ["ctrl+shift+w"], palette: false, enabled: canClose, run: closeFront }),
   // App
-  { id: "app.commandPalette", title: "Command Palette...", group: "App", mac: ["cmd+shift+p"], other: ["ctrl+shift+p"], run: () => openPalette() },
-  { id: "app.settings", title: "Settings...", group: "App", mac: ["cmd+,"], other: ["ctrl+,"], palette: true, run: () => openSettings() },
-  { id: "app.diagnostics", title: "OMG Diagnostics", group: "App", mac: ["cmd+shift+,"], other: ["ctrl+shift+,"], palette: true, enabled: () => settings().developerMode, run: () => openDiagnostics() },
-  { id: "app.onboarding", title: "Open Onboarding Session...", group: "App", palette: true, run: () => setSetting("onboarded", false) },
-  { id: "app.copyVersion", title: "Copy Version Info", group: "App", palette: true, run: () => copyVersionInfo() },
-  { id: "app.copyDebug", title: "Copy Debug Info", group: "App", palette: true, run: () => copyDebugInfo() },
-  { id: "app.checkForUpdates", title: "Check for Updates...", group: "App", palette: true, keywords: "update upgrade version", run: () => void checkForUpdates() },
-  { id: "app.installUpdate", title: "Install Update and Relaunch", group: "App", mac: ["cmd+shift+u"], palette: true, enabled: () => canInstallUpdate(), run: () => void installUpdate() },
-  { id: "app.dismissNotice", title: "Dismiss Notice", group: "App", mac: ["cmd+shift+."], palette: false, run: () => dismissNotices() },
-  { id: "app.defaultShell", title: "Choose Default Shell...", group: "App", palette: true, page: true, keywords: "powershell pwsh nushell nu cmd wsl linux", enabled: () => shellChoices().length > 0, run: () => openPalette({ kind: "defaultShell" }) },
-  { id: "app.forwardPort", title: "Forward SSH Port...", group: "App", palette: true, keywords: "ports localhost tunnel manage local",
+  localized("cmd.app.commandPalette", { id: "app.commandPalette", group: "App", mac: ["cmd+shift+p"], other: ["ctrl+shift+p"], run: () => openPalette() }),
+  localized("cmd.app.settings", { id: "app.settings", group: "App", mac: ["cmd+,"], other: ["ctrl+,"], palette: true, run: () => openSettings() }),
+  localized("cmd.app.diagnostics", { id: "app.diagnostics", group: "App", mac: ["cmd+shift+,"], other: ["ctrl+shift+,"], palette: true, enabled: () => settings().developerMode, run: () => openDiagnostics() }),
+  localized("cmd.app.onboarding", { id: "app.onboarding", group: "App", palette: true, run: () => setSetting("onboarded", false) }),
+  localized("cmd.app.copyVersion", { id: "app.copyVersion", group: "App", palette: true, run: () => copyVersionInfo() }),
+  localized("cmd.app.copyDebug", { id: "app.copyDebug", group: "App", palette: true, run: () => copyDebugInfo() }),
+  localized("cmd.app.checkForUpdates", { id: "app.checkForUpdates", group: "App", palette: true, keywords: "update upgrade version 更新 检查", run: () => void checkForUpdates() }),
+  localized("cmd.app.installUpdate", { id: "app.installUpdate", group: "App", mac: ["cmd+shift+u"], palette: true, enabled: () => canInstallUpdate(), run: () => void installUpdate() }),
+  localized("cmd.app.dismissNotice", { id: "app.dismissNotice", group: "App", mac: ["cmd+shift+."], palette: false, run: () => dismissNotices() }),
+  localized("cmd.app.defaultShell", { id: "app.defaultShell", group: "App", palette: true, page: true, keywords: "powershell pwsh nushell nu cmd wsl linux", enabled: () => shellChoices().length > 0, run: () => openPalette({ kind: "defaultShell" }) }),
+  localized("cmd.app.forwardPort", { id: "app.forwardPort", group: "App", palette: true, keywords: "ports localhost tunnel manage local 端口 转发",
     enabled: () => { const target = focusedPaneTarget(); return target != null && target.location !== "Local"; },
-    run: () => openSettings("remote-hosts") },
-  { id: "app.changeShortcut", title: "Change Shortcut...", group: "App", palette: true, run: () => openSettings("shortcuts") },
-  { id: "app.reloadPlugins", title: "Reload Plugins", group: "App", palette: true, keywords: "rex lua init.lua", run: () => reloadPlugins() },
+    run: () => openSettings("remote-hosts") }),
+  localized("cmd.app.changeShortcut", { id: "app.changeShortcut", group: "App", palette: true, run: () => openSettings("shortcuts") }),
+  localized("cmd.app.reloadPlugins", { id: "app.reloadPlugins", group: "App", palette: true, keywords: "rex lua init.lua 插件", run: () => reloadPlugins() }),
   // Session
-  { id: "session.new", title: "New Session", group: "Session", mac: ["cmd+shift+n"], other: ["ctrl+shift+n"], palette: true, run: () => { if (inboxOpen()) closeInbox(); return A.newSession(); } },
-  { id: "session.change", title: "Change Session...", group: "Session", mac: ["cmd+k"], other: ["ctrl+shift+k"], palette: true, page: true, keywords: "switch", run: () => overlay.set({ kind: "switcher" }) },
-  { id: "session.next", title: "Next Session", group: "Session", other: ["ctrl+alt+pagedown"], palette: true, enabled: () => sessions().length > 1, run: () => currentSessionId.set(A.adjacentSession(1)) },
-  { id: "session.previous", title: "Previous Session", group: "Session", other: ["ctrl+alt+pageup"], palette: true, enabled: () => sessions().length > 1, run: () => currentSessionId.set(A.adjacentSession(-1)) },
-  { id: "session.rename", title: "Rename Session", group: "Session", palette: true, page: true, enabled: () => !!currentSession(), run: () => openPalette({ kind: "renameSession", session: currentSession()!.id }) },
-  { id: "session.close", title: "Close Session", group: "Session", palette: true, enabled: () => !!currentSession(), run: () => requestCloseSession(currentSession()!.id) },
+  localized("cmd.session.new", { id: "session.new", group: "Session", mac: ["cmd+shift+n"], other: ["ctrl+shift+n"], palette: true, run: () => { if (inboxOpen()) closeInbox(); return A.newSession(); } }),
+  localized("cmd.session.change", { id: "session.change", group: "Session", mac: ["cmd+k"], other: ["ctrl+shift+k"], palette: true, page: true, keywords: "switch 切换", run: () => overlay.set({ kind: "switcher" }) }),
+  localized("cmd.session.next", { id: "session.next", group: "Session", other: ["ctrl+alt+pagedown"], palette: true, enabled: () => sessions().length > 1, run: () => currentSessionId.set(A.adjacentSession(1)) }),
+  localized("cmd.session.previous", { id: "session.previous", group: "Session", other: ["ctrl+alt+pageup"], palette: true, enabled: () => sessions().length > 1, run: () => currentSessionId.set(A.adjacentSession(-1)) }),
+  localized("cmd.session.rename", { id: "session.rename", group: "Session", palette: true, page: true, enabled: () => !!currentSession(), run: () => openPalette({ kind: "renameSession", session: currentSession()!.id }) }),
+  localized("cmd.session.close", { id: "session.close", group: "Session", palette: true, enabled: () => !!currentSession(), run: () => requestCloseSession(currentSession()!.id) }),
   // Tab
-  { id: "tab.omgSSH", title: "Connect via OMG SSH...", group: "Tab", palette: true, page: true,
-    keywords: "omgd remote host", enabled: () => (platform.os === "macos" || platform.os === "linux") && !!currentSession(),
-    run: () => openPalette({ kind: "omgSSH", session: currentSession()!.id }) },
-  { id: "tab.new", title: "New Tab", group: "Tab", mac: ["cmd+t"], other: ["ctrl+shift+t"], palette: true, run: () => { if (inboxOpen()) closeInbox(); return A.newTab(); } },
-  { id: "tab.close", title: "Close Tab", group: "Tab", mac: ["cmd+alt+w"], other: ["ctrl+alt+shift+w"], palette: true, enabled: () => !!currentTab(), run: () => requestCloseTab(currentTab()!.id) },
-  { id: "tab.newWithShell", title: "New Tab with Shell...", group: "Tab", palette: true, page: true, keywords: "powershell pwsh nushell nu cmd wsl linux profile", enabled: () => shellChoices().length > 0, run: () => openPalette({ kind: "newTabShell" }) },
-  { id: "tab.closeOthers", title: "Close Other Tabs", group: "Tab", palette: true, enabled: () => (currentSession()?.tabs.length ?? 0) > 1, run: () => closeOtherTabs() },
-  { id: "tab.rename", title: "Rename Tab", group: "Tab", palette: true, page: true, enabled: () => !!currentTab(), run: () => openPalette({ kind: "renameTab", tab: currentTab()!.id }) },
-  { id: "tab.next", title: "Show Next Tab", group: "Tab", mac: ["cmd+shift+]", "ctrl+tab"], other: ["ctrl+tab", "ctrl+shift+]"], palette: true, run: () => A.adjacentTab(1) },
-  { id: "tab.previous", title: "Show Previous Tab", group: "Tab", mac: ["cmd+shift+[", "ctrl+shift+tab"], other: ["ctrl+shift+tab", "ctrl+shift+["], palette: true, run: () => A.adjacentTab(-1) },
-  { id: "tab.moveBackward", title: "Move Tab Backward", group: "Tab", mac: ["ctrl+shift+pageup"], other: ["ctrl+shift+pageup"], palette: true, run: () => A.moveCurrentTab(-1) },
-  { id: "tab.moveForward", title: "Move Tab Forward", group: "Tab", mac: ["ctrl+shift+pagedown"], other: ["ctrl+shift+pagedown"], palette: true, run: () => A.moveCurrentTab(1) },
-  { id: "tab.toSession", title: "Move Tab to Session...", group: "Tab", palette: true, page: true, enabled: () => !!currentTab() && sessions().length > 1 && canMoveToSession(), run: () => openPalette({ kind: "moveToSession", tab: currentTab()!.id }) },
-  { id: "tab.toPreviousSession", title: "Move Tab to Previous Session", group: "Tab", palette: true, enabled: () => !!currentTab() && sessions().length > 1 && canMoveToSession(), run: () => A.moveCurrentTabToAdjacentSession(-1) },
-  { id: "tab.toNextSession", title: "Move Tab to Next Session", group: "Tab", palette: true, enabled: () => !!currentTab() && sessions().length > 1 && canMoveToSession(), run: () => A.moveCurrentTabToAdjacentSession(1) },
-  { id: "tab.mute", title: "Mute Tab", group: "Tab", palette: true, enabled: () => !!currentTab(), run: () => A.muteTab(currentTab()!.id, !currentTab()!.muted) },
-  ...Array.from({ length: 9 }, (_, i): Command => ({
-    id: `tab.goTo${i + 1}`,
-    title: i === 8 ? "Go to Last Tab" : `Go to Tab ${i + 1}`,
-    group: "Tab",
-    mac: [`cmd+${i + 1}`],
-    other: [`ctrl+alt+${i + 1}`],
-    palette: false,
-    run: () => void goToGroupTab(i === 8 ? -1 : i),
-  })),
+  localized("cmd.tab.omgSSH", { id: "tab.omgSSH", group: "Tab", palette: true, page: true,
+    keywords: "omgd remote host 远程 连接", enabled: () => (platform.os === "macos" || platform.os === "linux") && !!currentSession(),
+    run: () => openPalette({ kind: "omgSSH", session: currentSession()!.id }) }),
+  localized("cmd.tab.new", { id: "tab.new", group: "Tab", mac: ["cmd+t"], other: ["ctrl+shift+t"], palette: true, run: () => { if (inboxOpen()) closeInbox(); return A.newTab(); } }),
+  localized("cmd.tab.close", { id: "tab.close", group: "Tab", mac: ["cmd+alt+w"], other: ["ctrl+alt+shift+w"], palette: true, enabled: () => !!currentTab(), run: () => requestCloseTab(currentTab()!.id) }),
+  localized("cmd.tab.newWithShell", { id: "tab.newWithShell", group: "Tab", palette: true, page: true, keywords: "powershell pwsh nushell nu cmd wsl linux profile", enabled: () => shellChoices().length > 0, run: () => openPalette({ kind: "newTabShell" }) }),
+  localized("cmd.tab.closeOthers", { id: "tab.closeOthers", group: "Tab", palette: true, enabled: () => (currentSession()?.tabs.length ?? 0) > 1, run: () => closeOtherTabs() }),
+  localized("cmd.tab.rename", { id: "tab.rename", group: "Tab", palette: true, page: true, enabled: () => !!currentTab(), run: () => openPalette({ kind: "renameTab", tab: currentTab()!.id }) }),
+  localized("cmd.tab.next", { id: "tab.next", group: "Tab", mac: ["cmd+shift+]", "ctrl+tab"], other: ["ctrl+tab", "ctrl+shift+]"], palette: true, run: () => A.adjacentTab(1) }),
+  localized("cmd.tab.previous", { id: "tab.previous", group: "Tab", mac: ["cmd+shift+[", "ctrl+shift+tab"], other: ["ctrl+shift+tab", "ctrl+shift+["], palette: true, run: () => A.adjacentTab(-1) }),
+  localized("cmd.tab.moveBackward", { id: "tab.moveBackward", group: "Tab", mac: ["ctrl+shift+pageup"], other: ["ctrl+shift+pageup"], palette: true, run: () => A.moveCurrentTab(-1) }),
+  localized("cmd.tab.moveForward", { id: "tab.moveForward", group: "Tab", mac: ["ctrl+shift+pagedown"], other: ["ctrl+shift+pagedown"], palette: true, run: () => A.moveCurrentTab(1) }),
+  localized("cmd.tab.toSession", { id: "tab.toSession", group: "Tab", palette: true, page: true, enabled: () => !!currentTab() && sessions().length > 1 && canMoveToSession(), run: () => openPalette({ kind: "moveToSession", tab: currentTab()!.id }) }),
+  localized("cmd.tab.toPreviousSession", { id: "tab.toPreviousSession", group: "Tab", palette: true, enabled: () => !!currentTab() && sessions().length > 1 && canMoveToSession(), run: () => A.moveCurrentTabToAdjacentSession(-1) }),
+  localized("cmd.tab.toNextSession", { id: "tab.toNextSession", group: "Tab", palette: true, enabled: () => !!currentTab() && sessions().length > 1 && canMoveToSession(), run: () => A.moveCurrentTabToAdjacentSession(1) }),
+  localized("cmd.tab.mute", { id: "tab.mute", group: "Tab", palette: true, enabled: () => !!currentTab(), run: () => A.muteTab(currentTab()!.id, !currentTab()!.muted) }),
+  ...Array.from({ length: 9 }, (_, i): Command =>
+    localized(
+      i === 8 ? "cmd.tab.goToLast" : "cmd.tab.goTo",
+      {
+        id: `tab.goTo${i + 1}`,
+        group: "Tab",
+        mac: [`cmd+${i + 1}`],
+        other: [`ctrl+alt+${i + 1}`],
+        palette: false,
+        run: () => void goToGroupTab(i === 8 ? -1 : i),
+      },
+      i === 8 ? undefined : { n: i + 1 },
+    ),
+  ),
   // Pane
-  { id: "pane.splitLeft", title: "Split Pane Left", group: "Pane", mac: ["cmd+shift+left"], palette: true, enabled: hasPane, keywords: "split left", run: () => A.split(pane()!, "Left") },
-  { id: "pane.splitRight", title: "Split Pane Right", group: "Pane", mac: ["cmd+shift+right", "cmd+d"], other: ["ctrl+shift+d"], palette: true, enabled: hasPane, keywords: "split right", run: () => A.split(pane()!, "Right") },
-  { id: "pane.splitUp", title: "Split Pane Up", group: "Pane", mac: ["cmd+shift+up"], palette: true, enabled: hasPane, keywords: "split up", run: () => A.split(pane()!, "Up") },
-  { id: "pane.splitDown", title: "Split Pane Down", group: "Pane", mac: ["cmd+shift+down", "cmd+shift+d"], other: ["ctrl+shift+e"], palette: true, enabled: hasPane, keywords: "split down", run: () => A.split(pane()!, "Down") },
-  { id: "pane.retrySSH", title: "Retry SSH Connection", group: "Pane", palette: true,
+  localized("cmd.pane.splitLeft", { id: "pane.splitLeft", group: "Pane", mac: ["cmd+shift+left"], palette: true, enabled: hasPane, keywords: "split left", run: () => A.split(pane()!, "Left") }),
+  localized("cmd.pane.splitRight", { id: "pane.splitRight", group: "Pane", mac: ["cmd+shift+right", "cmd+d"], other: ["ctrl+shift+d"], palette: true, enabled: hasPane, keywords: "split right", run: () => A.split(pane()!, "Right") }),
+  localized("cmd.pane.splitUp", { id: "pane.splitUp", group: "Pane", mac: ["cmd+shift+up"], palette: true, enabled: hasPane, keywords: "split up", run: () => A.split(pane()!, "Up") }),
+  localized("cmd.pane.splitDown", { id: "pane.splitDown", group: "Pane", mac: ["cmd+shift+down", "cmd+shift+d"], other: ["ctrl+shift+e"], palette: true, enabled: hasPane, keywords: "split down", run: () => A.split(pane()!, "Down") }),
+  localized("cmd.pane.retrySSH", { id: "pane.retrySSH", group: "Pane", palette: true,
     enabled: () => ["Attention", "Reconnecting"].includes(paneInfo(pane())?.context.state ?? ""),
-    keywords: "remote reconnect omgd", run: () => A.retrySsh(pane()!) },
-  { id: "pane.splitLocal", title: "Split with Local Shell", group: "Pane", palette: true,
+    keywords: "remote reconnect omgd", run: () => A.retrySsh(pane()!) }),
+  localized("cmd.pane.splitLocal", { id: "pane.splitLocal", group: "Pane", palette: true,
     enabled: () => hasPane() && !floating() && paneInfo(pane())?.context.location !== "Local",
-    keywords: "ssh remote local pane", run: () => A.splitLocal(pane()!) },
-  { id: "pane.splitBestFit", title: "Split Pane Best Fit", group: "Pane", mac: ["cmd+enter"], other: ["ctrl+shift+enter"], palette: true, enabled: hasPane, run: () => A.split(pointedPane()!, "Auto") },
-  { id: "pane.focusLeft", title: "Focus Pane Left", group: "Pane", mac: ["cmd+alt+left"], other: ["ctrl+alt+left"], palette: true, enabled: multiPane, run: () => A.focusDirection(pane()!, "Left") },
-  { id: "pane.focusRight", title: "Focus Pane Right", group: "Pane", mac: ["cmd+alt+right"], other: ["ctrl+alt+right"], palette: true, enabled: multiPane, run: () => A.focusDirection(pane()!, "Right") },
-  { id: "pane.focusUp", title: "Focus Pane Up", group: "Pane", mac: ["cmd+alt+up"], other: ["ctrl+alt+up"], palette: true, enabled: multiPane, run: () => A.focusDirection(pane()!, "Up") },
-  { id: "pane.focusDown", title: "Focus Pane Down", group: "Pane", mac: ["cmd+alt+down"], other: ["ctrl+alt+down"], palette: true, enabled: multiPane, run: () => A.focusDirection(pane()!, "Down") },
-  { id: "pane.focusNext", title: "Focus Next Pane", group: "Pane", mac: ["cmd+]"], other: ["ctrl+alt+]"], palette: true, enabled: multiPane, run: () => A.cyclePane(1) },
-  { id: "pane.focusPrevious", title: "Focus Previous Pane", group: "Pane", mac: ["cmd+["], other: ["ctrl+alt+["], palette: true, enabled: multiPane, run: () => A.cyclePane(-1) },
-  { id: "pane.moveLeft", title: "Move Pane Left", group: "Pane", mac: ["cmd+alt+shift+left"], other: ["ctrl+alt+shift+left"], palette: true, enabled: multiPane, run: () => A.swapDirection(pane()!, "Left") },
-  { id: "pane.moveRight", title: "Move Pane Right", group: "Pane", mac: ["cmd+alt+shift+right"], other: ["ctrl+alt+shift+right"], palette: true, enabled: multiPane, run: () => A.swapDirection(pane()!, "Right") },
-  { id: "pane.moveUp", title: "Move Pane Up", group: "Pane", mac: ["cmd+alt+shift+up"], other: ["ctrl+alt+shift+up"], palette: true, enabled: multiPane, run: () => A.swapDirection(pane()!, "Up") },
-  { id: "pane.moveDown", title: "Move Pane Down", group: "Pane", mac: ["cmd+alt+shift+down"], other: ["ctrl+alt+shift+down"], palette: true, enabled: multiPane, run: () => A.swapDirection(pane()!, "Down") },
-  { id: "pane.zoom", title: "Zoom Pane", group: "Pane", mac: ["cmd+shift+enter"], other: ["ctrl+shift+z"], palette: true, enabled: multiPane, run: () => A.zoom(pane()!) },
-  { id: "pane.float", title: "Float Pane", group: "Pane", palette: true, enabled: () => multiPane() && !floating(), run: () => A.floatPane(pane()!) },
-  { id: "pane.dock", title: "Dock Pane", group: "Pane", palette: true, enabled: floating, run: () => dockFront() },
-  { id: "pane.close", title: "Close Pane", group: "Pane", mac: ["cmd+w"], other: ["ctrl+shift+w"], palette: true, enabled: canClose, run: closeFront },
-  { id: "pane.closeOthers", title: "Close Other Panes", group: "Pane", palette: true, enabled: multiPane, run: () => closeOtherPanes() },
-  { id: "pane.shrinkWidth", title: "Shrink Pane Width", group: "Pane", palette: true, enabled: multiPane, run: () => A.resizePane(pane()!, "Right", -0.05) },
-  { id: "pane.growWidth", title: "Grow Pane Width", group: "Pane", palette: true, enabled: multiPane, run: () => A.resizePane(pane()!, "Right", 0.05) },
-  { id: "pane.shrinkHeight", title: "Shrink Pane Height", group: "Pane", palette: true, enabled: multiPane, run: () => A.resizePane(pane()!, "Down", -0.05) },
-  { id: "pane.growHeight", title: "Grow Pane Height", group: "Pane", palette: true, enabled: multiPane, run: () => A.resizePane(pane()!, "Down", 0.05) },
-  ...Array.from({ length: 9 }, (_, i): Command => ({
-    id: `pane.toTab${i + 1}`,
-    title: `Move Pane to Tab ${i + 1}`,
-    group: "Pane",
-    palette: false,
-    enabled: hasPane,
-    run: () => {
-      const tabs = currentSession()?.tabs ?? [];
-      const target = tabs[i];
-      if (target && target.id === currentTab()?.id) return;
-      A.movePaneToTab(pane()!, target ? target.id : null);
-    },
-  })),
-  { id: "pane.balance", title: "Balance Splits", group: "Pane", palette: true, enabled: multiPane, run: () => A.balance(currentTab()!.id) },
-  { id: "pane.toNewTab", title: "Move Pane to New Tab", group: "Pane", palette: true, enabled: multiPane, run: () => A.movePaneToTab(pane()!, null) },
-  { id: "pane.toTab", title: "Move Pane to Tab...", group: "Pane", palette: true, page: true, enabled: () => hasPane() && (currentSession()?.tabs.length ?? 0) > 1, run: () => openPalette({ kind: "moveToTab", pane: pane()! }) },
-  { id: "pane.goToDirectory", title: "Go to Directory...", group: "Pane", mac: ["cmd+shift+g"], other: ["ctrl+shift+g"], palette: true, page: true, enabled: hasTerminal, run: () => openPalette({ kind: "goToDirectory", pane: pane()!, insert: false }) },
-  { id: "pane.insertPath", title: "Insert Path...", group: "Pane", mac: ["ctrl+cmd+i"], other: ["ctrl+shift+i"], palette: true, page: true, enabled: hasTerminal, run: () => openPalette({ kind: "goToDirectory", pane: pane()!, insert: true }) },
-  { id: "pane.viewActivity", title: "View Activity...", group: "Pane", palette: true, run: openActivity },
-  { id: "pane.copyId", title: "Copy Pane ID", group: "Pane", palette: true, enabled: hasPane, run: () => Clipboard.writeText(String(pane())) },
-  { id: "pane.rename", title: "Rename Pane", group: "Pane", palette: true, page: true, enabled: hasPane, run: () => openPalette({ kind: "renamePane", pane: pane()! }) },
-  { id: "pane.copy", title: "Copy from Pane", group: "Edit", mac: ["cmd+c"], other: ["ctrl+shift+c"], palette: true, enabled: hasTerminal, editRole: "copy", run: () => copySelection() },
-  { id: "pane.paste", title: "Paste into Pane", group: "Edit", mac: ["cmd+v"], other: ["ctrl+shift+v", "shift+insert"], windows: ["ctrl+v", "ctrl+shift+v", "shift+insert"], palette: true, enabled: hasTerminal, editRole: "paste", run: () => pasteClipboard() },
-  { id: "pane.selectAll", title: "Select All in Pane", group: "Edit", mac: ["cmd+a"], other: ["ctrl+shift+a"], palette: true, enabled: hasTerminal, editRole: "selectAll", run: () => terminalRef(pane())?.selectAll() },
-  { id: "pane.previousPrompt", title: "Jump to Previous Prompt", group: "Pane", mac: ["cmd+up"], other: ["ctrl+shift+up"], palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollToPrompt(true) },
-  { id: "pane.nextPrompt", title: "Jump to Next Prompt", group: "Pane", mac: ["cmd+down"], other: ["ctrl+shift+down"], palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollToPrompt(false) },
-  { id: "pane.pageUp", title: "Scroll Page Up", group: "Pane", palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollPage(true) },
-  { id: "pane.pageDown", title: "Scroll Page Down", group: "Pane", palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollPage(false) },
-  { id: "pane.scrollTop", title: "Scroll to Top", group: "Pane", mac: ["cmd+home"], other: ["ctrl+shift+home"], palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollToTop() },
-  { id: "pane.scrollBottom", title: "Scroll to Bottom", group: "Pane", mac: ["cmd+end"], other: ["ctrl+shift+end"], palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollToBottom() },
-  { id: "pane.clear", title: "Clear Terminal", group: "Pane", palette: true, enabled: hasTerminal, run: () => A.clearScrollback(pane()!, true) },
-  { id: "pane.reset", title: "Reset Terminal", group: "Pane", palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.sendText("\x1bc") },
+    keywords: "ssh remote local pane", run: () => A.splitLocal(pane()!) }),
+  localized("cmd.pane.splitBestFit", { id: "pane.splitBestFit", group: "Pane", mac: ["cmd+enter"], other: ["ctrl+shift+enter"], palette: true, enabled: hasPane, run: () => A.split(pointedPane()!, "Auto") }),
+  localized("cmd.pane.focusLeft", { id: "pane.focusLeft", group: "Pane", mac: ["cmd+alt+left"], other: ["ctrl+alt+left"], palette: true, enabled: multiPane, run: () => A.focusDirection(pane()!, "Left") }),
+  localized("cmd.pane.focusRight", { id: "pane.focusRight", group: "Pane", mac: ["cmd+alt+right"], other: ["ctrl+alt+right"], palette: true, enabled: multiPane, run: () => A.focusDirection(pane()!, "Right") }),
+  localized("cmd.pane.focusUp", { id: "pane.focusUp", group: "Pane", mac: ["cmd+alt+up"], other: ["ctrl+alt+up"], palette: true, enabled: multiPane, run: () => A.focusDirection(pane()!, "Up") }),
+  localized("cmd.pane.focusDown", { id: "pane.focusDown", group: "Pane", mac: ["cmd+alt+down"], other: ["ctrl+alt+down"], palette: true, enabled: multiPane, run: () => A.focusDirection(pane()!, "Down") }),
+  localized("cmd.pane.focusNext", { id: "pane.focusNext", group: "Pane", mac: ["cmd+]"], other: ["ctrl+alt+]"], palette: true, enabled: multiPane, run: () => A.cyclePane(1) }),
+  localized("cmd.pane.focusPrevious", { id: "pane.focusPrevious", group: "Pane", mac: ["cmd+["], other: ["ctrl+alt+["], palette: true, enabled: multiPane, run: () => A.cyclePane(-1) }),
+  localized("cmd.pane.moveLeft", { id: "pane.moveLeft", group: "Pane", mac: ["cmd+alt+shift+left"], other: ["ctrl+alt+shift+left"], palette: true, enabled: multiPane, run: () => A.swapDirection(pane()!, "Left") }),
+  localized("cmd.pane.moveRight", { id: "pane.moveRight", group: "Pane", mac: ["cmd+alt+shift+right"], other: ["ctrl+alt+shift+right"], palette: true, enabled: multiPane, run: () => A.swapDirection(pane()!, "Right") }),
+  localized("cmd.pane.moveUp", { id: "pane.moveUp", group: "Pane", mac: ["cmd+alt+shift+up"], other: ["ctrl+alt+shift+up"], palette: true, enabled: multiPane, run: () => A.swapDirection(pane()!, "Up") }),
+  localized("cmd.pane.moveDown", { id: "pane.moveDown", group: "Pane", mac: ["cmd+alt+shift+down"], other: ["ctrl+alt+shift+down"], palette: true, enabled: multiPane, run: () => A.swapDirection(pane()!, "Down") }),
+  localized("cmd.pane.zoom", { id: "pane.zoom", group: "Pane", mac: ["cmd+shift+enter"], other: ["ctrl+shift+z"], palette: true, enabled: multiPane, run: () => A.zoom(pane()!) }),
+  localized("cmd.pane.float", { id: "pane.float", group: "Pane", palette: true, enabled: () => multiPane() && !floating(), run: () => A.floatPane(pane()!) }),
+  localized("cmd.pane.dock", { id: "pane.dock", group: "Pane", palette: true, enabled: floating, run: () => dockFront() }),
+  localized("cmd.pane.close", { id: "pane.close", group: "Pane", mac: ["cmd+w"], other: ["ctrl+shift+w"], palette: true, enabled: canClose, run: closeFront }),
+  localized("cmd.pane.closeOthers", { id: "pane.closeOthers", group: "Pane", palette: true, enabled: multiPane, run: () => closeOtherPanes() }),
+  localized("cmd.pane.shrinkWidth", { id: "pane.shrinkWidth", group: "Pane", palette: true, enabled: multiPane, run: () => A.resizePane(pane()!, "Right", -0.05) }),
+  localized("cmd.pane.growWidth", { id: "pane.growWidth", group: "Pane", palette: true, enabled: multiPane, run: () => A.resizePane(pane()!, "Right", 0.05) }),
+  localized("cmd.pane.shrinkHeight", { id: "pane.shrinkHeight", group: "Pane", palette: true, enabled: multiPane, run: () => A.resizePane(pane()!, "Down", -0.05) }),
+  localized("cmd.pane.growHeight", { id: "pane.growHeight", group: "Pane", palette: true, enabled: multiPane, run: () => A.resizePane(pane()!, "Down", 0.05) }),
+  ...Array.from({ length: 9 }, (_, i): Command =>
+    localized(
+      "cmd.pane.toTabN",
+      {
+        id: `pane.toTab${i + 1}`,
+        group: "Pane",
+        palette: false,
+        enabled: hasPane,
+        run: () => {
+          const tabs = currentSession()?.tabs ?? [];
+          const target = tabs[i];
+          if (target && target.id === currentTab()?.id) return;
+          A.movePaneToTab(pane()!, target ? target.id : null);
+        },
+      },
+      { n: i + 1 },
+    ),
+  ),
+  localized("cmd.pane.balance", { id: "pane.balance", group: "Pane", palette: true, enabled: multiPane, run: () => A.balance(currentTab()!.id) }),
+  localized("cmd.pane.toNewTab", { id: "pane.toNewTab", group: "Pane", palette: true, enabled: multiPane, run: () => A.movePaneToTab(pane()!, null) }),
+  localized("cmd.pane.toTab", { id: "pane.toTab", group: "Pane", palette: true, page: true, enabled: () => hasPane() && (currentSession()?.tabs.length ?? 0) > 1, run: () => openPalette({ kind: "moveToTab", pane: pane()! }) }),
+  localized("cmd.pane.goToDirectory", { id: "pane.goToDirectory", group: "Pane", mac: ["cmd+shift+g"], other: ["ctrl+shift+g"], palette: true, page: true, enabled: hasTerminal, run: () => openPalette({ kind: "goToDirectory", pane: pane()!, insert: false }) }),
+  localized("cmd.pane.insertPath", { id: "pane.insertPath", group: "Pane", mac: ["ctrl+cmd+i"], other: ["ctrl+shift+i"], palette: true, page: true, enabled: hasTerminal, run: () => openPalette({ kind: "goToDirectory", pane: pane()!, insert: true }) }),
+  localized("cmd.pane.viewActivity", { id: "pane.viewActivity", group: "Pane", palette: true, run: openActivity }),
+  localized("cmd.pane.copyId", { id: "pane.copyId", group: "Pane", palette: true, enabled: hasPane, run: () => Clipboard.writeText(String(pane())) }),
+  localized("cmd.pane.rename", { id: "pane.rename", group: "Pane", palette: true, page: true, enabled: hasPane, run: () => openPalette({ kind: "renamePane", pane: pane()! }) }),
+  localized("cmd.pane.copy", { id: "pane.copy", group: "Edit", mac: ["cmd+c"], other: ["ctrl+shift+c"], palette: true, enabled: hasTerminal, editRole: "copy", run: () => copySelection() }),
+  localized("cmd.pane.paste", { id: "pane.paste", group: "Edit", mac: ["cmd+v"], other: ["ctrl+shift+v", "shift+insert"], windows: ["ctrl+v", "ctrl+shift+v", "shift+insert"], palette: true, enabled: hasTerminal, editRole: "paste", run: () => pasteClipboard() }),
+  localized("cmd.pane.selectAll", { id: "pane.selectAll", group: "Edit", mac: ["cmd+a"], other: ["ctrl+shift+a"], palette: true, enabled: hasTerminal, editRole: "selectAll", run: () => terminalRef(pane())?.selectAll() }),
+  localized("cmd.pane.previousPrompt", { id: "pane.previousPrompt", group: "Pane", mac: ["cmd+up"], other: ["ctrl+shift+up"], palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollToPrompt(true) }),
+  localized("cmd.pane.nextPrompt", { id: "pane.nextPrompt", group: "Pane", mac: ["cmd+down"], other: ["ctrl+shift+down"], palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollToPrompt(false) }),
+  localized("cmd.pane.pageUp", { id: "pane.pageUp", group: "Pane", palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollPage(true) }),
+  localized("cmd.pane.pageDown", { id: "pane.pageDown", group: "Pane", palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollPage(false) }),
+  localized("cmd.pane.scrollTop", { id: "pane.scrollTop", group: "Pane", mac: ["cmd+home"], other: ["ctrl+shift+home"], palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollToTop() }),
+  localized("cmd.pane.scrollBottom", { id: "pane.scrollBottom", group: "Pane", mac: ["cmd+end"], other: ["ctrl+shift+end"], palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.scrollToBottom() }),
+  localized("cmd.pane.clear", { id: "pane.clear", group: "Pane", palette: true, enabled: hasTerminal, run: () => A.clearScrollback(pane()!, true) }),
+  localized("cmd.pane.reset", { id: "pane.reset", group: "Pane", palette: true, enabled: hasTerminal, run: () => terminalRef(pane())?.sendText("\x1bc") }),
   // Find
-  { id: "find.find", title: "Find...", group: "Find", mac: ["cmd+f"], other: ["ctrl+shift+f"], palette: true, enabled: hasTerminal, run: () => openFind() },
-  { id: "find.next", title: "Find Next", group: "Find", mac: ["cmd+g"], other: ["f3"], palette: true, enabled: () => !!find(), run: () => findStep(false) },
-  { id: "find.previous", title: "Find Previous", group: "Find", mac: ["cmd+shift+g"], other: ["shift+f3"], palette: true, enabled: () => !!find(), run: () => findStep(true) },
+  localized("cmd.find.find", { id: "find.find", group: "Find", mac: ["cmd+f"], other: ["ctrl+shift+f"], palette: true, enabled: hasTerminal, run: () => openFind() }),
+  localized("cmd.find.next", { id: "find.next", group: "Find", mac: ["cmd+g"], other: ["f3"], palette: true, enabled: () => !!find(), run: () => findStep(false) }),
+  localized("cmd.find.previous", { id: "find.previous", group: "Find", mac: ["cmd+shift+g"], other: ["shift+f3"], palette: true, enabled: () => !!find(), run: () => findStep(true) }),
   // View
-  { id: "view.fontBigger", title: "Increase Font Size", group: "View", mac: ["cmd+=", "cmd+shift+="], other: ["ctrl+=", "ctrl+shift+="], palette: true, run: () => fontSize(1) },
-  { id: "view.fontSmaller", title: "Decrease Font Size", group: "View", mac: ["cmd+-"], other: ["ctrl+-"], palette: true, run: () => fontSize(-1) },
-  { id: "view.fontReset", title: "Reset Font Size", group: "View", mac: ["cmd+0"], other: ["ctrl+0"], palette: true, run: () => fontSize(null) },
+  localized("cmd.view.fontBigger", { id: "view.fontBigger", group: "View", mac: ["cmd+=", "cmd+shift+="], other: ["ctrl+=", "ctrl+shift+="], palette: true, run: () => fontSize(1) }),
+  localized("cmd.view.fontSmaller", { id: "view.fontSmaller", group: "View", mac: ["cmd+-"], other: ["ctrl+-"], palette: true, run: () => fontSize(-1) }),
+  localized("cmd.view.fontReset", { id: "view.fontReset", group: "View", mac: ["cmd+0"], other: ["ctrl+0"], palette: true, run: () => fontSize(null) }),
 ];
 
 const coreCommandsAfterExtensions: Command[] = [
-  { id: "view.toggleSidebar", title: "Toggle Sidebar", group: "View", mac: ["cmd+/"], other: ["ctrl+shift+/"], palette: true, run: () => toggleSidebar() },
-  { id: "view.toggleActivity", title: "Toggle Activity", group: "View", mac: ["cmd+."], other: ["ctrl+shift+."], palette: true, run: toggleActivity },
-  { id: "view.toggleToolbarLayout", title: "Toggle Toolbar Layout", group: "View", mac: ["cmd+shift+s"], palette: true, run: () => toggleToolbarLayout() },
-  { id: "view.changeTheme", title: "Change Theme...", group: "View", palette: true, page: true, run: () => openPalette({ kind: "theme" }) },
-  { id: "view.tabIcons", title: "Tab Icon Settings...", group: "View", palette: true, keywords: "agent logos theme omg classic pane layout stacked split", run: () => openSettings("tabs") },
-  { id: "view.toggleInterfaceStyle", title: "Toggle Interface Style", group: "View", palette: true, keywords: "glass classic liquid", run: () => setSetting("interfaceStyle", settings().interfaceStyle === "glass" ? "classic" : "glass") },
-  { id: "view.switchAppearance", title: "Switch Appearance Mode", group: "View", palette: true, run: () => setSetting("colorScheme", settings().colorScheme === "dark" ? "light" : settings().colorScheme === "light" ? "auto" : "dark") },
-  { id: "view.toggleFps", title: "Toggle FPS Monitor", group: "View", palette: true, keywords: "fps performance frame rate", run: () => setSetting("showFps", !settings().showFps) },
+  localized("cmd.view.toggleSidebar", { id: "view.toggleSidebar", group: "View", mac: ["cmd+/"], other: ["ctrl+shift+/"], palette: true, run: () => toggleSidebar() }),
+  localized("cmd.view.toggleActivity", { id: "view.toggleActivity", group: "View", mac: ["cmd+."], other: ["ctrl+shift+."], palette: true, run: toggleActivity }),
+  localized("cmd.view.toggleToolbarLayout", { id: "view.toggleToolbarLayout", group: "View", mac: ["cmd+shift+s"], palette: true, run: () => toggleToolbarLayout() }),
+  localized("cmd.view.changeTheme", { id: "view.changeTheme", group: "View", palette: true, page: true, run: () => openPalette({ kind: "theme" }) }),
+  localized("cmd.view.changeLanguage", { id: "view.changeLanguage", group: "View", palette: true, page: true, keywords: "language locale i18n chinese english zh-CN 语言 中文 英文", run: () => openPalette({ kind: "language" }) }),
+  localized("cmd.view.tabIcons", { id: "view.tabIcons", group: "View", palette: true, keywords: "agent logos theme omg classic pane layout stacked split", run: () => openSettings("tabs") }),
+  localized("cmd.view.toggleInterfaceStyle", { id: "view.toggleInterfaceStyle", group: "View", palette: true, keywords: "glass classic liquid", run: () => setSetting("interfaceStyle", settings().interfaceStyle === "glass" ? "classic" : "glass") }),
+  localized("cmd.view.switchAppearance", { id: "view.switchAppearance", group: "View", palette: true, run: () => setSetting("colorScheme", settings().colorScheme === "dark" ? "light" : settings().colorScheme === "light" ? "auto" : "dark") }),
+  localized("cmd.view.toggleFps", { id: "view.toggleFps", group: "View", palette: true, keywords: "fps performance frame rate", run: () => setSetting("showFps", !settings().showFps) }),
 ];
 
 /** Reactive command table combining core commands with live extension commands. */
@@ -343,7 +375,7 @@ export function versionInfo(): string {
 
 async function copyVersionInfo() {
   await Clipboard.writeText(versionInfo());
-  showToast({ kind: "success", title: "Version info copied" }, 2500);
+  showToast({ kind: "success", title: t("cmd.toast.versionCopied") }, 2500);
 }
 
 async function copyDebugInfo() {
@@ -358,7 +390,7 @@ async function copyDebugInfo() {
   ].join("\n");
   // Names, addresses, ids and paths are left out.
   await Clipboard.writeText(info);
-  showToast({ kind: "success", title: "Debug info copied" }, 2500);
+  showToast({ kind: "success", title: t("cmd.toast.debugCopied") }, 2500);
 }
 
 // Saved shortcuts are aliases for named commands. Moving a panel must
@@ -436,9 +468,9 @@ export function withSuper(keystroke: string, superKey: SuperKey): string | null 
 
 export type Keymap = "default" | "omarchy";
 
-export const KEYMAPS: { id: Keymap; name: string }[] = [
-  { id: "default", name: "Default" },
-  { id: "omarchy", name: "Omarchy" },
+export const KEYMAPS: { id: Keymap; readonly name: string }[] = [
+  { id: "default", get name() { return t("cmd.keymap.default"); } },
+  { id: "omarchy", get name() { return t("cmd.keymap.omarchy"); } },
 ];
 
 /** What Omarchy's Super can be, as this platform names its keys. */

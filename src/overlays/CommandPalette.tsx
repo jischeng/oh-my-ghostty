@@ -18,6 +18,7 @@ import { bindingsOf, openSettings, paletteCommands, type Command } from "../stat
 import { fuzzyFilter } from "../state/fuzzy";
 import { hostKey, readSSHHosts, sshDestinations } from "../state/sshHosts";
 import { setSetting, settings } from "../state/settings";
+import { availableLanguages, languageDisplayName, resolveSystemLocale, setLanguage, t } from "../state/i18n";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { builtInThemes } from "../state/themes";
 import { cancelOverlay, closeOverlay, overlay, terminalRef, type PaletteItem, type PalettePage } from "../state/ui";
@@ -32,15 +33,19 @@ interface Row extends PaletteItem {
   onSelect?: () => void;
 }
 
-const PAGE_TITLE: Record<string, string> = {
-  commands: "Search commands, sessions, and tabs…",
-  theme: "Select Theme…",
-  moveToTab: "Move to tab…",
-  moveToSession: "Move to session…",
-  omgSSH: "SSH alias or user@host",
-  newTabShell: "Open a tab with…",
-  defaultShell: "New panes start…",
-};
+function pageTitle(kind: string): string {
+  switch (kind) {
+    case "commands": return t("palette.searchCommands");
+    case "theme": return t("palette.selectTheme");
+    case "language": return t("language.palettePlaceholder");
+    case "moveToTab": return t("palette.moveToTab");
+    case "moveToSession": return t("palette.moveToSession");
+    case "omgSSH": return t("palette.sshDestination");
+    case "newTabShell": return t("palette.newTabShell");
+    case "defaultShell": return t("palette.defaultShell");
+    default: return "";
+  }
+}
 
 export function CommandPalette() {
   const page = computed((): PalettePage => {
@@ -127,14 +132,14 @@ export function CommandPalette() {
           void A.newRemoteTab(p.session, name);
         };
         const out: Row[] = host ? [{
-          key: "omg-ssh-connect", label: `Connect to ${host}`, detail: "omgd", trailingReturn: true,
+          key: "omg-ssh-connect", label: t("palette.connectTo", { host }), detail: "omgd", trailingReturn: true,
           run: () => connect(host),
         }] : [];
         for (const item of sshDestinations(settings().sshFavorites, settings().sshRecent, aliases(), host)) {
           if (host && hostKey(host) === hostKey(item.host)) continue;
           out.push({
             key: "ssh-host-" + item.host, label: item.host,
-            detail: item.favorite ? "Favorite" : item.recent ? "Recent" : "SSH config",
+            detail: item.favorite ? t("palette.favorite") : item.recent ? t("palette.recent") : t("palette.sshConfig"),
             run: () => connect(item.host),
           });
         }
@@ -143,21 +148,21 @@ export function CommandPalette() {
       case "renameTab": {
         const name = q.trim();
         const out: Row[] = [];
-        if (name) out.push({ key: "rename", label: `Rename to “${name}”`, trailingReturn: true, run: () => A.renameTab(p.tab, name).then(closeOverlay) });
-        out.push({ key: "restore", label: "Restore Default Title", trailingReturn: !name, run: () => A.renameTab(p.tab, null).then(closeOverlay) });
+        if (name) out.push({ key: "rename", label: t("palette.renameTo", { name }), trailingReturn: true, run: () => A.renameTab(p.tab, name).then(closeOverlay) });
+        out.push({ key: "restore", label: t("palette.restoreDefaultTitle"), trailingReturn: !name, run: () => A.renameTab(p.tab, null).then(closeOverlay) });
         return out;
       }
       case "renameSession": {
         const name = q.trim();
         return name
-          ? [{ key: "rename", label: `Rename to “${name}”`, trailingReturn: true, run: () => A.renameSession(p.session, name).then(closeOverlay) }]
+          ? [{ key: "rename", label: t("palette.renameTo", { name }), trailingReturn: true, run: () => A.renameSession(p.session, name).then(closeOverlay) }]
           : [];
       }
       case "renamePane": {
         const name = q.trim();
         const out: Row[] = [];
-        if (name) out.push({ key: "rename", label: `Rename to “${name}”`, trailingReturn: true, run: () => A.renamePane(p.pane, name).then(closeOverlay) });
-        out.push({ key: "restore", label: "Restore Default Title", trailingReturn: !name, run: () => A.renamePane(p.pane, null).then(closeOverlay) });
+        if (name) out.push({ key: "rename", label: t("palette.renameTo", { name }), trailingReturn: true, run: () => A.renamePane(p.pane, name).then(closeOverlay) });
+        out.push({ key: "restore", label: t("palette.restoreDefaultTitle"), trailingReturn: !name, run: () => A.renamePane(p.pane, null).then(closeOverlay) });
         return out;
       }
       case "goToDirectory":
@@ -182,20 +187,47 @@ export function CommandPalette() {
       }
       case "theme":
         return themeRows(q);
+      case "language": {
+        const sysName = languageDisplayName(resolveSystemLocale());
+        const currentPref = settings().language || "auto";
+        const choices = [
+          {
+            id: "auto",
+            label: t("language.systemDefault", { name: sysName }),
+            search: `auto system default 跟随系统 ${sysName}`,
+          },
+          ...availableLanguages().map((lang) => ({
+            id: lang.locale,
+            label: lang.label,
+            search: `${lang.label} ${lang.englishLabel} ${lang.locale}`,
+          })),
+        ];
+        return fuzzyFilter(q, choices, (c) => c.search).map(({ item, match }) => ({
+          key: `lang-${item.id}`,
+          label: item.label,
+          matches: match.indices.filter((i) => i < item.label.length),
+          icon: "globe" as const,
+          check: currentPref === item.id,
+          run: () => {
+            setLanguage(item.id);
+            closeOverlay();
+          },
+        }));
+      }
       case "newTabShell":
         return fuzzyFilter(q, shellChoices(), (c) => c.name).map(({ item, match }) => ({
           key: `shell-${item.id}`,
           label: item.name,
           matches: match.indices,
           icon: "terminal" as const,
-          detail: item.id === settings().shell || (settings().shell === "auto" && item === shellChoices()[0]) ? "Default" : undefined,
+          detail: item.id === settings().shell || (settings().shell === "auto" && item === shellChoices()[0]) ? t("common.default") : undefined,
           run: () => {
             closeOverlay();
             newTabWithShell(item.id);
           },
         }));
       case "defaultShell": {
-        const choices = [{ id: "auto", name: `Automatic (${shellChoices()[0]?.name ?? "PowerShell"})` }, ...shellChoices()];
+        const choices = [{ id: "auto", name: t("settings.terminal.automaticShell", { name: shellChoices()[0]?.name ?? "PowerShell" }) }, ...shellChoices()];
         return fuzzyFilter(q, choices, (c) => c.name).map(({ item, match }) => ({
           key: `default-${item.id}`,
           label: item.name,
@@ -209,10 +241,10 @@ export function CommandPalette() {
       }
       case "moveToTab": {
         const s = currentSession();
-        const tabs = (s?.tabs ?? []).filter((t) => !t.layout || true);
-        const filtered = fuzzyFilter(q, tabs, (t) => tabTitle(t));
+        const tabs = (s?.tabs ?? []).filter((t_) => !t_.layout || true);
+        const filtered = fuzzyFilter(q, tabs, (t_) => tabTitle(t_));
         return [
-          { key: "new", label: "New Tab", icon: "plus" as const, run: () => A.movePaneToTab(p.pane, null).then(closeOverlay) },
+          { key: "new", label: t("palette.newTab"), icon: "plus" as const, run: () => A.movePaneToTab(p.pane, null).then(closeOverlay) },
           ...filtered.map(({ item, match }) => ({
             key: `t${item.id}`,
             label: tabTitle(item),
@@ -261,7 +293,7 @@ export function CommandPalette() {
           label: sessionTitle(item),
           matches: match.indices,
           icon: "stack",
-          detail: "Session",
+          detail: t("palette.session"),
           run: () => {
             closeOverlay();
             import("../nex/client").then((m) => m.currentSessionId.set(item.id));
@@ -298,7 +330,7 @@ export function CommandPalette() {
     const base = (local ? d.path.replace(/\\/g, "/") : d.path).replace(/\/$/, "");
     const here: Row = {
       key: "here",
-      header: "Go to",
+      header: t("palette.goTo"),
       label: baseNameOf(base) || base || "/",
       icon: "folder",
       detail: display(base || "/"),
@@ -332,7 +364,7 @@ export function CommandPalette() {
       matches: match.indices,
       icon: item.appearance === "dark" ? ("moon" as const) : ("sun" as const),
       check: item.id === current.id && previewTheme() == null,
-      detail: item.appearance !== want ? (item.appearance === "dark" ? "Dark" : "Light") : undefined,
+      detail: item.appearance !== want ? (item.appearance === "dark" ? t("settings.interface.schemeDark") : t("settings.interface.schemeLight")) : undefined,
       run: () => {
         previewTheme.set(null);
         setSetting(item.appearance === "dark" ? "darkTheme" : "lightTheme", item.id);
@@ -411,18 +443,18 @@ export function CommandPalette() {
   const placeholder = () => {
     const p = page();
     if (p.kind === "renameTab") {
-      const t = currentSession()?.tabs.find((x) => x.id === p.tab);
-      return t ? tabTitle(t) : "Tab name";
+      const tab = currentSession()?.tabs.find((x) => x.id === p.tab);
+      return tab ? tabTitle(tab) : t("palette.tabName");
     }
     if (p.kind === "builtin") return p.placeholder;
-    if (p.kind === "renameSession") return sessionTitle(sessions().find((s) => s.id === p.session)) || "Session name";
-    if (p.kind === "renamePane") return paneTitle(paneInfo(p.pane)) || "Pane name";
+    if (p.kind === "renameSession") return sessionTitle(sessions().find((s) => s.id === p.session)) || t("palette.sessionName");
+    if (p.kind === "renamePane") return paneTitle(paneInfo(p.pane)) || t("palette.paneName");
     if (p.kind === "goToDirectory") return "~/";
     if (p.kind === "plugin") {
       const pr = pluginPrompt();
       return pr?.placeholder ?? pr?.title ?? "";
     }
-    return PAGE_TITLE[p.kind] ?? "";
+    return pageTitle(p.kind);
   };
 
   // Whether there are no rows, apart from the rows themselves: the list is
@@ -432,8 +464,8 @@ export function CommandPalette() {
   const emptyText = () => {
     const p = page();
     if (p.kind === "builtin" && p.empty) return p.empty(query());
-    if (p.kind === "omgSSH") return "Enter one SSH host with omgd installed";
-    return p.kind === "renameSession" ? "Type a new name" : "No matches";
+    if (p.kind === "omgSSH") return t("palette.enterSshHost");
+    return p.kind === "renameSession" ? t("palette.typeNewName") : t("common.noMatches");
   };
 
   // Up to 15 rows, never past the window: 75 above, the field, the footer
@@ -478,9 +510,9 @@ export function CommandPalette() {
             </View>
             {page().kind === "commands" ? (
               <View class="-mx-1.5 -mb-1.5 mt-1.5 h-[34px] border-t border-panel-separator flex-row items-center justify-end gap-3 px-3">
-                <Text class="text-[11px] text-panel-glyph">Change Keybinding</Text>
+                <Text class="text-[11px] text-panel-glyph">{t("palette.changeKeybinding")}</Text>
                 <Keycap label={shortcutLabel("mod+enter") ?? "⌘↩"} />
-                <Text class="text-[11px] text-panel-glyph">Action</Text>
+                <Text class="text-[11px] text-panel-glyph">{t("palette.action")}</Text>
                 <Keycap label="Return" icon="returnKey" />
               </View>
             ) : null}

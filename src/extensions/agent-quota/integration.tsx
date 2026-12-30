@@ -10,6 +10,7 @@ import { runPaneCommand } from "../../nex/actions";
 import { focusedPaneId, focusedPaneTarget, paneInfo, status } from "../../nex/client";
 import { sshTarget } from "../../nex/types";
 import { openSettings, windowFocused } from "../../state/ui";
+import { t } from "../../state/i18n";
 import { isQuotaSnapshotVisible, makeHostKey } from "./format";
 import {
   createNshStorageAdapter,
@@ -97,24 +98,24 @@ function unavailableState(): {
   text: string;
   action?: { label: string; onPress: () => void; testID?: string };
 } {
-  if (status().state !== "connected") return { icon: "activity", text: "Waiting for the session server…" };
+  if (status().state !== "connected") return { icon: "activity", text: t("ext.quota.waitingServer") };
   const pane = paneInfo(focusedPaneId());
-  if (!pane || pane.exited != null) return { icon: "activity", text: "Select a running terminal." };
+  if (!pane || pane.exited != null) return { icon: "activity", text: t("ext.quota.selectTerminal") };
   const ssh = sshTarget(pane);
-  if (ssh) return { icon: "cloud", text: `Waiting for a verified connection to ${ssh.host}…` };
+  if (ssh) return { icon: "cloud", text: t("ext.quota.waitingHost", { host: ssh.host }) };
   if (pane.context.location === "Unknown") {
     return {
       icon: "cloud",
-      title: "Unmanaged SSH host",
-      text: "Add this host in Remote Hosts to enable Files, Git, and Quota.",
+      title: t("ext.files.unmanagedTitle"),
+      text: t("ext.files.unmanagedDetail"),
       action: {
-        label: "Open Remote Hosts",
+        label: t("workspace.openRemoteHosts"),
         testID: "agent-quota-open-remote-hosts",
         onPress: () => openSettings("remote-hosts"),
       },
     };
   }
-  return { icon: "activity", text: "Waiting for a verified working directory…" };
+  return { icon: "activity", text: t("ext.quota.waitingCwd") };
 }
 
 export function AgentQuotaInspector(props: { antigravityManualQuota?: boolean }) {

@@ -12,6 +12,7 @@ import { layoutPanes, sshTarget, type TabInfo } from "../nex/types";
 import { terminalTheme, appearance } from "../state/appearance";
 import { mix, shaded } from "../state/themes";
 import { bindingsOf, commandsById, openFind } from "../state/commands";
+import { t } from "../state/i18n";
 import { measureTabTargets, setPaneDragHandlers, tabDropKey, tabTargetAt } from "../state/paneDrag";
 import { requestClosePane } from "../state/closing";
 import { BASE_LINE, blinkPeriod, settings } from "../state/settings";
@@ -65,13 +66,13 @@ function terminalMenu(pane: number, hasSelection: boolean, programSelects: boole
   return Menu.popup(
     [
       {
-        label: "Copy",
+        label: t("menu.copy"),
         shortcut: shortcutOf("pane.copy"),
         disabled: !hasSelection && !programSelects,
         onSelect: () => (hasSelection ? commandsById.get("pane.copy")!.run() : terminalRef(pane)?.sendText("\x03")),
       },
-      { label: "Paste", shortcut: shortcutOf("pane.paste"), onSelect: () => commandsById.get("pane.paste")!.run() },
-      { label: "Select All", onSelect: () => terminalRef(pane)?.selectAll() },
+      { label: t("menu.paste"), shortcut: shortcutOf("pane.paste"), onSelect: () => commandsById.get("pane.paste")!.run() },
+      { label: t("menu.selectAll"), onSelect: () => terminalRef(pane)?.selectAll() },
       ...(hasSelection && pane === focusedPaneId() ? [...commandsById.values()]
         .filter(c => c.terminalSelection && (!c.enabled || c.enabled()))
         .map(c => ({ label: c.title, shortcut: shortcutOf(c.id), onSelect: () => {
@@ -79,29 +80,29 @@ function terminalMenu(pane: number, hasSelection: boolean, programSelects: boole
         } })) : []),
       { type: "separator" },
       ...(canRetry ? [
-        { label: "Retry SSH Connection", onSelect: () => {
+        { label: t("workspace.retrySsh"), onSelect: () => {
           if (status().state === "connected" && status().generation === server.generation &&
               paneInfo(pane)?.context.generation === info.context.generation) void A.retrySsh(pane);
         } },
         { type: "separator" as const },
       ] : []),
-      { label: "Split Right", disabled: unavailable, shortcut: shortcutOf("pane.splitRight"), onSelect: () => A.split(pane, "Right") },
-      { label: "Split Left", disabled: unavailable, shortcut: shortcutOf("pane.splitLeft"), onSelect: () => A.split(pane, "Left") },
-      { label: "Split Down", disabled: unavailable, shortcut: shortcutOf("pane.splitDown"), onSelect: () => A.split(pane, "Down") },
-      { label: "Split Up", disabled: unavailable, shortcut: shortcutOf("pane.splitUp"), onSelect: () => A.split(pane, "Up") },
+      { label: t("workspace.paneSplitRight"), disabled: unavailable, shortcut: shortcutOf("pane.splitRight"), onSelect: () => A.split(pane, "Right") },
+      { label: t("workspace.paneSplitLeft"), disabled: unavailable, shortcut: shortcutOf("pane.splitLeft"), onSelect: () => A.split(pane, "Left") },
+      { label: t("workspace.paneSplitDown"), disabled: unavailable, shortcut: shortcutOf("pane.splitDown"), onSelect: () => A.split(pane, "Down") },
+      { label: t("workspace.paneSplitUp"), disabled: unavailable, shortcut: shortcutOf("pane.splitUp"), onSelect: () => A.split(pane, "Up") },
       ...(paneInfo(pane)?.context.location !== "Local"
-        ? [{ label: "Split with Local Shell", onSelect: () => A.splitLocal(pane) }]
+        ? [{ label: t("workspace.splitLocal"), onSelect: () => A.splitLocal(pane) }]
         : []),
-      { label: "Zoom Pane", shortcut: shortcutOf("pane.zoom"), disabled: !multi, onSelect: () => A.zoom(pane) },
+      { label: t("workspace.paneZoom"), shortcut: shortcutOf("pane.zoom"), disabled: !multi, onSelect: () => A.zoom(pane) },
       { type: "separator" },
-      { label: "Find…", shortcut: shortcutOf("find.find"), onSelect: () => openFind() },
-      { label: "Go to Directory…", disabled: unavailable, shortcut: shortcutOf("pane.goToDirectory"), onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: false }) },
-      { label: "Insert Path…", disabled: unavailable, shortcut: shortcutOf("pane.insertPath"), onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: true }) },
-      { label: "Rename Pane…", onSelect: () => openPalette({ kind: "renamePane", pane }) },
+      { label: t("workspace.paneFind"), shortcut: shortcutOf("find.find"), onSelect: () => openFind() },
+      { label: t("workspace.paneGoToDir"), disabled: unavailable, shortcut: shortcutOf("pane.goToDirectory"), onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: false }) },
+      { label: t("workspace.paneInsertPath"), disabled: unavailable, shortcut: shortcutOf("pane.insertPath"), onSelect: () => openPalette({ kind: "goToDirectory", pane, insert: true }) },
+      { label: t("workspace.paneRename"), onSelect: () => openPalette({ kind: "renamePane", pane }) },
       { type: "separator" },
-      { label: "Close Pane", shortcut: shortcutOf("pane.close"), onSelect: () => requestClosePane(pane) },
-      { label: "Clear Terminal", onSelect: () => A.clearScrollback(pane, true) },
-      { label: "Reset Terminal", onSelect: () => terminalRef(pane)?.sendText("\x1bc") },
+      { label: t("workspace.paneClose"), shortcut: shortcutOf("pane.close"), onSelect: () => requestClosePane(pane) },
+      { label: t("workspace.paneClear"), onSelect: () => A.clearScrollback(pane, true) },
+      { label: t("workspace.paneReset"), onSelect: () => terminalRef(pane)?.sendText("\x1bc") },
     ],
     at,
   );
@@ -315,8 +316,8 @@ function PaneCard(props: {
           {headerRoom() >= ACTIONS_WIDTH && (focused() || hovered()) ? (
             // No gap: the 24 pt buttons are 24 pt apart (Rex).
             <View class="flex-row items-center">
-              <IconButton testID="pane-split-right" variant="pane" hintSide="bottom" hintAlign="end" icon="splitRight" label={labelWith("Split Right", "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
-              <IconButton testID="pane-split-down" variant="pane" hintSide="bottom" hintAlign="end" icon="splitDown" label={labelWith("Split Down", "pane.splitDown")} onPress={() => A.split(props.id, "Down")} />
+              <IconButton testID="pane-split-right" variant="pane" hintSide="bottom" hintAlign="end" icon="splitRight" label={labelWith(t("workspace.paneSplitRight"), "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
+              <IconButton testID="pane-split-down" variant="pane" hintSide="bottom" hintAlign="end" icon="splitDown" label={labelWith(t("workspace.paneSplitDown"), "pane.splitDown")} onPress={() => A.split(props.id, "Down")} />
               <IconButton
                 variant="pane"
                 hintSide="bottom"
@@ -324,18 +325,18 @@ function PaneCard(props: {
                 icon={zoomed() ? "unzoom" : "zoom"}
                 size={12.5}
                 active={zoomed()}
-                label={labelWith(zoomed() ? "Unzoom Pane" : "Zoom Pane", "pane.zoom")}
+                label={labelWith(zoomed() ? t("workspace.paneUnzoom") : t("workspace.paneZoom"), "pane.zoom")}
                 disabled={!multi()}
                 onPress={() => A.zoom(props.id)}
               />
               {/* The close glyph should not replace the editor or terminal as
                   the native alert's return-focus target. */}
-              <IconButton testID="pane-close" focusable={false} variant="pane" hintSide="bottom" hintAlign="end" icon="close" label={labelWith("Close Pane", "pane.close")} disabled={!multi()} onPress={() => requestClosePane(props.id)} />
+              <IconButton testID="pane-close" focusable={false} variant="pane" hintSide="bottom" hintAlign="end" icon="close" label={labelWith(t("workspace.paneClose"), "pane.close")} disabled={!multi()} onPress={() => requestClosePane(props.id)} />
             </View>
           ) : null}
           {/* A narrow split can fit a menu but not four pane actions. */}
           {headerRoom() >= 78 && headerRoom() < ACTIONS_WIDTH && (focused() || hovered()) ? (
-            <IconButton variant="pane" icon="dots" label="Pane Actions" testID="pane-actions"
+            <IconButton variant="pane" icon="dots" label={t("workspace.paneActions")} testID="pane-actions"
               onPress={() => terminalMenu(props.id, !!selectedPanes()[props.id], false)} />
           ) : null}
         </View>
@@ -389,7 +390,7 @@ function PaneCard(props: {
         }}
         testID="pane-terminal"
         onHover={(e: { hovered: boolean }) => overTerminal.set(e.hovered)}
-        accessibilityLabel={`Terminal: ${paneTitle(info())}`}
+        accessibilityLabel={t("workspace.terminalLabel", { title: paneTitle(info()) })}
         onPress={() => {
           pressedPane = props.id;
           if (!focused()) A.focusPane(props.id);
@@ -453,7 +454,7 @@ function openLink(url: string) {
     openUrl(url);
     return;
   }
-  showToast({ kind: "info", title: "Open link?", body: url, action: { label: "Open", run: () => openUrl(url) } }, 8000);
+  showToast({ kind: "info", title: t("workspace.openLinkTitle"), body: url, action: { label: t("common.open"), run: () => openUrl(url) } }, 8000);
 }
 
 /** A pane's glass edge (`paneGlassEdge` and its glow) while an animation
@@ -547,8 +548,8 @@ function EmptySession(props: { titleBar?: boolean }) {
     <View testID="empty-session" class="absolute inset-0">
       <View style={{ height: HEADER }} desktop={{ windowDrag: props.titleBar ? true : undefined }} />
       <View class="flex-1 items-center justify-center gap-3" style={{ paddingBottom: HEADER }}>
-        <Text class="text-[13px] text-fg-muted">{hiddenTabs() ? "No tabs in this group" : "No tabs in this session"}</Text>
-        <Button testID="empty-session-new-tab" label="New Tab" onPress={() => void A.newTab()} />
+        <Text class="text-[13px] text-fg-muted">{hiddenTabs() ? t("workspace.noTabsInGroup") : t("workspace.noTabsInSession")}</Text>
+        <Button testID="empty-session-new-tab" label={t("palette.newTab")} onPress={() => void A.newTab()} />
       </View>
     </View>
   );

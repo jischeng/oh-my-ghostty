@@ -11,6 +11,7 @@ import { batch, Scroll, signal, Storage, Text, View, type JSX } from "nsh";
 import { appearance } from "../state/appearance";
 import { commandsById, KEYMAPS, keysOf, openSettings, SUPER_KEYS } from "../state/commands";
 import { setSetting, settings, type AnimationStyle, type ColorScheme, type PaneStyle } from "../state/settings";
+import { t } from "../state/i18n";
 import { builtInThemes } from "../state/themes";
 import { onboardingLeaving } from "../state/ui";
 import {
@@ -62,7 +63,7 @@ function Nav(props: { onBack: () => void; onNext: () => void }) {
   return (
     <View class="flex-row items-center gap-2.5 mt-6">
       <BackButton onPress={props.onBack} />
-      <StepButton label="Continue" arrow onPress={props.onNext} />
+      <StepButton label={t("common.continue")} arrow onPress={props.onNext} />
     </View>
   );
 }
@@ -76,14 +77,14 @@ function Welcome(props: { next: () => void; skip: () => void }) {
         tone="brand"
         size={140}
         large
-        title="Get Started with OMG"
-        subtitle="Take a moment to customize OMG's appearance and learn the keys that drive it."
+        title={t("onboarding.header")}
+        subtitle={t("onboarding.welcomeSubtitle")}
       />
       <View class="mt-6">
-        <StepButton label="Continue" arrow size="lg" onPress={props.next} />
+        <StepButton label={t("common.continue")} arrow size="lg" onPress={props.next} />
       </View>
       <View class="mt-5">
-        <Button variant="link" label="Skip for now" onPress={props.skip} />
+        <Button variant="link" label={t("onboarding.skipForNow")} onPress={props.skip} />
       </View>
     </View>
   );
@@ -94,17 +95,17 @@ function Appearance(props: { back: () => void; next: () => void }) {
   const mode = () => appearance();
   const themeKey = () => (mode() === "dark" ? "darkTheme" : "lightTheme");
   const current = () => s()[themeKey()];
-  const defaultTheme = () => builtInThemes.find((t) => t.id === (mode() === "dark" ? "merino-dark" : "merino-light"))!;
-  const others = () => builtInThemes.filter((t) => t.appearance === mode() && t.id !== defaultTheme().id);
-  const scheme = (c: ColorScheme) => (c === "auto" ? "Auto" : c === "light" ? "Light" : "Dark");
+  const defaultTheme = () => builtInThemes.find((t_) => t_.id === (mode() === "dark" ? "merino-dark" : "merino-light"))!;
+  const others = () => builtInThemes.filter((t_) => t_.appearance === mode() && t_.id !== defaultTheme().id);
+  const scheme = (c: ColorScheme) => (c === "auto" ? t("settings.interface.schemeAuto") : c === "light" ? t("settings.interface.schemeLight") : t("settings.interface.schemeDark"));
 
   return (
     <View class="items-center">
-      <Hero tone="appearance" title="Customize the look and feel of OMG" subtitle="Choose a color scheme, pane style, animation and theme." />
+      <Hero tone="appearance" title={t("onboarding.appearanceTitle")} subtitle={t("onboarding.appearanceSubtitle")} />
       <StepCard width={479} class="mt-5 gap-[18px]">
         <View class="flex-row gap-3">
           <View class="gap-2">
-            <TileCaption text="Color scheme" />
+            <TileCaption text={t("settings.interface.colorScheme")} />
             <View class="flex-row gap-2">
               {(["auto", "light", "dark"] as ColorScheme[]).map((c) => (
                 <Tile width={70} height={62} selected={s().colorScheme === c} label={scheme(c)} onPress={() => setSetting("colorScheme", c)}>
@@ -115,10 +116,10 @@ function Appearance(props: { back: () => void; next: () => void }) {
           </View>
           <CardRule vertical />
           <View class="gap-2">
-            <TileCaption text="Pane style" />
+            <TileCaption text={t("settings.interface.paneStyle")} />
             <View class="flex-row gap-2">
               {(["comfortable", "compact"] as PaneStyle[]).map((p) => (
-                <Tile width={70} height={62} selected={s().paneStyle === p} label={p === "compact" ? "Compact" : "Comfortable"} onPress={() => setSetting("paneStyle", p)}>
+                <Tile width={70} height={62} selected={s().paneStyle === p} label={p === "compact" ? t("settings.interface.compact") : t("settings.interface.comfortable")} onPress={() => setSetting("paneStyle", p)}>
                   <PaneStyleArt style={p} />
                 </Tile>
               ))}
@@ -127,14 +128,14 @@ function Appearance(props: { back: () => void; next: () => void }) {
         </View>
         <CardRule />
         <View class="gap-2">
-          <TileCaption text="Animation" />
+          <TileCaption text={t("settings.interface.animation")} />
           <View class="flex-row gap-2">
             {(["snappy", "natural", "off"] as AnimationStyle[]).map((a) => (
               <Tile
                 width={131}
                 height={62}
                 selected={s().animationStyle === a}
-                label={a === "snappy" ? "Snappy" : a === "natural" ? "Natural" : "Off"}
+                label={a === "snappy" ? t("settings.interface.snappy") : a === "natural" ? t("settings.interface.natural") : t("common.off")}
                 onPress={() => setSetting("animationStyle", a)}
               >
                 <AnimationArt style={a} />
@@ -145,18 +146,18 @@ function Appearance(props: { back: () => void; next: () => void }) {
         <CardRule />
         <View class="flex-row gap-3">
           <View class="gap-2">
-            <TileCaption text="Default theme" />
+            <TileCaption text={t("onboarding.defaultTheme")} />
             <Tile width={112} height={62} selected={current() === defaultTheme().id} label={defaultTheme().name} onPress={() => setSetting(themeKey(), defaultTheme().id)}>
               <ThemeArt theme={defaultTheme()} />
             </Tile>
           </View>
           <CardRule vertical />
           <View class="flex-1 gap-2 overflow-hidden">
-            <TileCaption text="Built-in themes" />
+            <TileCaption text={t("onboarding.builtInThemes")} />
             <WheelScroll testID="onboarding-themes" contentClass="gap-2">
-              {others().map((t) => (
-                <Tile width={112} height={62} selected={current() === t.id} label={t.name} onPress={() => setSetting(themeKey(), t.id)}>
-                  <ThemeArt theme={t} />
+              {others().map((theme) => (
+                <Tile width={112} height={62} selected={current() === theme.id} label={theme.name} onPress={() => setSetting(themeKey(), theme.id)}>
+                  <ThemeArt theme={theme} />
                 </Tile>
               ))}
             </WheelScroll>
@@ -181,7 +182,7 @@ function KeyRow(props: { id: string; label: string; first?: boolean; inset?: num
       {props.first ? null : <View class="h-px bg-separator" style={{ marginLeft: props.inset ?? 0, marginRight: props.inset ?? 0 }} />}
       <View class="flex-row items-center gap-3 min-h-[40px]" style={{ paddingLeft: props.inset ?? 0, paddingRight: props.inset ?? 0 }}>
         <Text class="flex-1 text-[13px] font-medium text-foreground">{props.label}</Text>
-        {keys().length ? <KeyCombo keystroke={keys()[0]} /> : <Text class="text-[12px] text-fg-tertiary">Not assigned</Text>}
+        {keys().length ? <KeyCombo keystroke={keys()[0]} /> : <Text class="text-[12px] text-fg-tertiary">{t("common.notAssigned")}</Text>}
       </View>
     </View>
   );
@@ -205,16 +206,16 @@ function Keyboard(props: { back: () => void; next: () => void }) {
   const omarchy = () => settings().keymap === "omarchy";
   return (
     <View class="items-center">
-      <Hero tone="keyboard" title="Drive OMG from the keyboard" subtitle="Choose a keymap. The shortcuts below follow it." />
+      <Hero tone="keyboard" title={t("onboarding.keyboardTitle")} subtitle={t("onboarding.keyboardSubtitle")} />
       <StepCard width={520} class="mt-5 gap-4">
         <View>
           <Row
             first
-            label="Keymap"
+            label={t("settings.shortcuts.keymap")}
             control={
               <Segmented
                 testID="onboarding-keymap"
-                label="Keymap"
+                label={t("settings.shortcuts.keymap")}
                 value={settings().keymap}
                 options={KEYMAPS.map((k) => ({ value: k.id, label: k.name }))}
                 onChange={(v) => setSetting("keymap", v)}
@@ -223,50 +224,50 @@ function Keyboard(props: { back: () => void; next: () => void }) {
           />
           {omarchy() ? (
             <Row
-              label="Super key"
-              control={<Segmented testID="onboarding-super-key" label="Super key" value={settings().superKey} options={SUPER_KEYS} onChange={(v) => setSetting("superKey", v)} />}
+              label={t("settings.shortcuts.superKey")}
+              control={<Segmented testID="onboarding-super-key" label={t("settings.shortcuts.superKey")} value={settings().superKey} options={SUPER_KEYS} onChange={(v) => setSetting("superKey", v)} />}
             />
           ) : null}
         </View>
         <CardRule />
         <View class="flex-row gap-5">
           <KeyColumn
-            title="Sessions & tabs"
+            title={t("onboarding.sessionsAndTabs")}
             icon="stack"
             rows={[
-              { id: "session.new", label: "New session" },
-              { id: "session.change", label: "Switch session" },
-              { id: "tab.new", label: "New tab" },
-              { id: "tab.next", label: "Next tab" },
+              { id: "session.new", label: t("onboarding.newSession") },
+              { id: "session.change", label: t("onboarding.switchSession") },
+              { id: "tab.new", label: t("onboarding.newTab") },
+              { id: "tab.next", label: t("onboarding.nextTab") },
             ]}
           />
           <CardRule vertical />
           <KeyColumn
-            title="Panes"
+            title={t("onboarding.panes")}
             icon="splitRight"
             rows={[
               // Omarchy has one split, where there is room, not one a side.
               ...(omarchy()
                 ? [
-                    { id: "pane.splitBestFit", label: "Split pane" },
-                    { id: "pane.close", label: "Close pane" },
+                    { id: "pane.splitBestFit", label: t("onboarding.splitPane") },
+                    { id: "pane.close", label: t("onboarding.closePane") },
                   ]
                 : [
-                    { id: "pane.splitRight", label: "Split right" },
-                    { id: "pane.splitDown", label: "Split down" },
+                    { id: "pane.splitRight", label: t("onboarding.splitRight") },
+                    { id: "pane.splitDown", label: t("onboarding.splitDown") },
                   ]),
-              { id: "pane.focusNext", label: "Next pane" },
-              { id: "pane.zoom", label: "Zoom pane" },
+              { id: "pane.focusNext", label: t("onboarding.nextPane") },
+              { id: "pane.zoom", label: t("onboarding.zoomPane") },
             ]}
           />
         </View>
         <CardRule />
         <View class="items-center gap-2">
           <View class="flex-row items-center gap-2">
-            <Text class="text-[12px] text-fg-muted">Everything else is in the Command Palette</Text>
+            <Text class="text-[12px] text-fg-muted">{t("onboarding.everythingInPalette")}</Text>
             <KeyCombo keystroke={keysOf(commandsById.get("app.commandPalette")!)[0] ?? "mod+shift+p"} />
           </View>
-          <Button variant="secondary" label="Customize Shortcuts…" icon="keyboard" onPress={() => openSettings("shortcuts")} />
+          <Button variant="secondary" label={t("onboarding.customizeShortcuts")} icon="keyboard" onPress={() => openSettings("shortcuts")} />
         </View>
       </StepCard>
       <Nav onBack={props.back} onNext={props.next} />
@@ -277,17 +278,17 @@ function Keyboard(props: { back: () => void; next: () => void }) {
 function Finish(props: { back: () => void; done: () => void }) {
   return (
     <View class="items-center">
-      <Hero tone="brand" size={100} complete title="You're all set" subtitle="A few keys worth knowing, from your keymap." />
+      <Hero tone="brand" size={100} complete title={t("onboarding.finishTitle")} subtitle={t("onboarding.finishSubtitle")} />
       <StepCard width={400} class="mt-5 py-0 px-0">
-        <KeyRow first inset={14} id="app.commandPalette" label="Command palette" />
-        <KeyRow inset={14} id="session.change" label="Switch session" />
-        <KeyRow inset={14} id="pane.splitBestFit" label="Split pane" />
+        <KeyRow first inset={14} id="app.commandPalette" label={t("onboarding.commandPalette")} />
+        <KeyRow inset={14} id="session.change" label={t("onboarding.switchSession")} />
+        <KeyRow inset={14} id="pane.splitBestFit" label={t("onboarding.splitPane")} />
       </StepCard>
       <View class="mt-6">
-        <StepButton label="Start Using OMG" size="lg" onPress={props.done} />
+        <StepButton label={t("onboarding.startUsing")} size="lg" onPress={props.done} />
       </View>
       <View class="mt-5">
-        <Button variant="link" icon="arrowLeft" label="Return to Shortcuts" onPress={props.back} />
+        <Button variant="link" icon="arrowLeft" label={t("onboarding.returnToShortcuts")} onPress={props.back} />
       </View>
     </View>
   );
@@ -374,7 +375,7 @@ function OnboardingPage() {
     >
       <View class="flex-row items-center gap-1.5 h-8 px-2.5">
         <Icon name="sparkles" size={13} tone="pane-icon-hover" />
-        <Text class="text-[13px] font-semibold text-foreground">Get Started with OMG</Text>
+        <Text class="text-[13px] font-semibold text-foreground">{t("onboarding.header")}</Text>
       </View>
       <Scroll class="flex-1" contentClass="grow items-center justify-center px-4 py-6">
         {body}

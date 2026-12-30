@@ -3,6 +3,7 @@ import { Nex } from "nex-native";
 import { focusedPaneTarget, status } from "../nex/client";
 import type { PaneTarget } from "../nex/target";
 import { settingsOpen } from "../state/ui";
+import { t } from "../state/i18n";
 import { Button, Card, Row, Section, TextField } from "../ui";
 
 type Forward = { id: number; local: number; remote: number; connections: number; failures: number };
@@ -33,9 +34,9 @@ export function ForwardSection() {
   const local = linkedSignal(fields);
   const entry = computed(() => ({ local: parsePort(local(), true), remote: parsePort(remote()) }));
   const problem = () => {
-    if (remote().trim() && entry().remote === null) return "Remote port must be 1–65535.";
-    if (entry().local === null) return "Use 1024–65535 or leave the local port empty.";
-    if (rows().some(r => r.remote === entry().remote)) return "This remote port is already forwarded.";
+    if (remote().trim() && entry().remote === null) return t("settings.remote.errRemotePort");
+    if (entry().local === null) return t("settings.remote.errLocalPort");
+    if (rows().some(r => r.remote === entry().remote)) return t("settings.remote.errAlreadyForwarded");
     return "";
   };
   const rows = linkedSignal<Forward[]>(() => { target(); return []; });
@@ -62,12 +63,12 @@ export function ForwardSection() {
         pane: owner.pane, generation: owner.generation, action,
       } }) as { PortForwards?: Forward[] };
       if (!current()) return;
-      if (!Array.isArray(result.PortForwards)) throw new Error("No port list returned.");
+      if (!Array.isArray(result.PortForwards)) throw new Error(t("settings.remote.errNoPortList"));
       rows.set(result.PortForwards);
       if (action !== "List" && "Open" in action) { remote.set(""); local.set(""); }
     } catch (e) {
       if (!current()) return;
-      error.set(e instanceof Error ? e.message : "Could not confirm port forwarding. Refresh to check.");
+      error.set(e instanceof Error ? e.message : t("settings.remote.errConfirmForward"));
     } finally {
       if (current()) busy.set(false);
     }
@@ -95,35 +96,35 @@ export function ForwardSection() {
   return (
     <If when={target()}>
       {(owner) => (
-        <Section title="Port Forwarding"
+        <Section title={t("settings.remote.portForwarding")}
           subtitle={host()}
-          trailing={supported() ? <Button size="sm" testID="ports-refresh" label="Refresh" disabled={busy()}
+          trailing={supported() ? <Button size="sm" testID="ports-refresh" label={t("common.refresh")} disabled={busy()}
             onPress={() => void request(owner(), "List")} /> : undefined}
           footnote={supported()
-            ? "Only this computer can connect. Each connection uses SSH to reach the remote host’s loopback. Disconnecting or closing the pane stops forwarding."
-            : "Restart the session server to manage forwarded ports."}>
+            ? t("settings.remote.portsFootnote")
+            : t("settings.remote.portsUnsupported")}>
           {supported() ? (
             <>
               <Card>
-                <Row first label="Remote port" control={<TextField testID="ports-remote" label="Remote port" width={96}
+                <Row first label={t("settings.remote.remotePort")} control={<TextField testID="ports-remote" label={t("settings.remote.remotePort")} width={96}
                   value={remote()} placeholder="3000" onChange={remote.set} onSubmit={open} />} />
-                <Row label="Local port" control={
+                <Row label={t("settings.remote.localPort")} control={
                   <View class="flex-row items-center gap-2">
-                    <TextField testID="ports-local" label="Local port" width={96} value={local()} placeholder="Automatic"
+                    <TextField testID="ports-local" label={t("settings.remote.localPort")} width={96} value={local()} placeholder={t("common.automatic")}
                       onChange={local.set} onSubmit={open} />
-                    <Button testID="ports-open" label="Forward" variant="primary"
+                    <Button testID="ports-open" label={t("settings.remote.forward")} variant="primary"
                       disabled={busy() || !!problem() || entry().remote === null} onPress={open} />
                   </View>
                 } />
                 {rows().map(item => (
                   <Row testID={"ports-row-" + item.remote}
                     label={"127.0.0.1:" + item.local + " → " + item.remote}
-                    description={"Listening · " + item.connections + " active" + (item.failures ? " · " + item.failures + " failed" : "")}
+                    description={t("settings.remote.listeningActive", { count: item.connections }) + (item.failures ? t("settings.remote.listeningFailed", { count: item.failures }) : "")}
                     control={
                       <View class="flex-row items-center gap-2">
-                        <Button testID={"ports-copy-" + item.remote} size="sm" label={copied() === item.id ? "Copied" : "Copy"}
+                        <Button testID={"ports-copy-" + item.remote} size="sm" label={copied() === item.id ? t("common.copied") : t("common.copy")}
                           onPress={() => void copy(owner(), item)} />
-                        <Button testID={"ports-stop-" + item.remote} size="sm" label="Stop" variant="destructive"
+                        <Button testID={"ports-stop-" + item.remote} size="sm" label={t("common.stop")} variant="destructive"
                           disabled={busy()} onPress={() => void request(owner(), { Close: { id: item.id } })} />
                       </View>
                     } />

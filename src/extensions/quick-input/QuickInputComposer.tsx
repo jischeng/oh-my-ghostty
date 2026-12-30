@@ -26,6 +26,7 @@ import {
   type ColorToken,
   type IconName,
 } from "../../ui";
+import { t } from "../../state/i18n";
 import type {
   DeliveryGuardState,
   GuardReason,
@@ -45,7 +46,7 @@ function formatTargetLabel(pane: PaneSnapshot | null): {
   icon: IconName;
   text: string;
 } {
-  if (!pane) return { icon: "warning", text: "No pane" };
+  if (!pane) return { icon: "warning", text: t("ext.quickInput.noPane") };
   if (typeof pane.location === "object") {
     return {
       icon: "server",
@@ -78,7 +79,7 @@ function guardDisplay(guard: DeliveryGuardState): {
       tone: "destructive",
       bgClass: "bg-destructive-bg",
       textClass: "text-destructive",
-      message: "Password input active in terminal — sending paused",
+      message: t("ext.quickInput.passwordLocked"),
     };
   }
   if (guard.isDisconnected) {
@@ -96,7 +97,7 @@ function guardDisplay(guard: DeliveryGuardState): {
       tone: "link",
       bgClass: "bg-button-tinted",
       textClass: "text-link",
-      message: "Check the target before confirming the queue.",
+      message: t("ext.quickInput.confirmQueueHint"),
     };
   }
   const reason = guard.primaryReason;
@@ -458,19 +459,19 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
 
   const targetMeta = computed(() => formatTargetLabel(props.controller.activePane()));
   const sendKey = () => props.controller.config().submitMode === "enter" ? "Enter" : shortcutLabel("mod+enter");
-  const sendLabel = () => isEditing() ? "Save" : "Send";
+  const sendLabel = () => isEditing() ? t("common.save") : t("ext.quickInput.send");
   const queueHint = () => {
     const key = shortcutLabel(props.controller.config().enqueueShortcut);
-    const label = isEditing() ? "Save & Move to End" : "Queue";
+    const label = isEditing() ? t("ext.quickInput.saveMoveToEnd") : t("ext.quickInput.queue");
     return key ? `${label} (${key})` : label;
   };
 
   const placeholderText = computed(() => {
     const cfg = props.controller.config();
-    if (isEditing()) return "Edit queued message…";
-    if (cfg.submitMode === "enter") return "Write a prompt… (Shift+Enter for a new line)";
-    if (layoutMode() === "narrow") return `Write a prompt… (${sendKey()} to send)`;
-    return "Write a prompt…";
+    if (isEditing()) return t("ext.quickInput.placeholderEdit");
+    if (cfg.submitMode === "enter") return t("ext.quickInput.placeholderEnter");
+    if (layoutMode() === "narrow") return t("ext.quickInput.placeholderNarrow", { key: sendKey() ?? "" });
+    return t("ext.quickInput.placeholder");
   });
 
   return (
@@ -541,13 +542,13 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
         >
           <Icon name="pencil" size={11} tone="link" />
           <Text class="flex-1 line-clamp-1 text-[11px] font-medium text-link">
-            Editing queued message
+            {t("ext.quickInput.editingQueued")}
           </Text>
           <Button
             testID="quick-input-cancel-edit"
             variant="link"
             size="sm"
-            label="Cancel"
+            label={t("common.cancel")}
             onPress={() => {
               commitIme();
               props.controller.cancelEditQueueItem();
@@ -700,7 +701,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
             size={13}
             active={props.controller.pinned()}
             pressed={props.controller.pinned()}
-            label={props.controller.pinned() ? "Unpin Quick Input" : "Pin Quick Input"}
+            label={props.controller.pinned() ? t("ext.quickInput.unpin") : t("ext.quickInput.pin")}
             onPress={() => props.controller.togglePin()}
           />
 
@@ -712,8 +713,8 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
             active={props.controller.historyOpen()}
             pressed={props.controller.historyOpen()}
             disabled={isEditing()}
-            label="Quick Input History"
-            tooltip="Quick Input History (Ctrl+R)"
+            label={t("ext.quickInput.history")}
+            tooltip={t("ext.quickInput.historyTooltip")}
             onPress={() => props.controller.toggleHistory()}
           />
 
@@ -723,7 +724,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
               variant="pane"
               icon="resetKey"
               size={12}
-              label="Reset Auto Height"
+              label={t("ext.quickInput.resetHeight")}
               onPress={resetAutoHeight}
             />
           ) : null}
@@ -737,7 +738,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
               variant="quiet"
               size="inline"
               icon="layers"
-              label={isEditing() ? "Move to End" : "Queue"}
+              label={isEditing() ? t("ext.quickInput.moveToEnd") : t("ext.quickInput.queue")}
               hintAlign="end" tooltip={queueHint()}
               disabled={!canSecondaryAction()}
               onPress={handleSecondarySubmit}
@@ -749,7 +750,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
               icon="layers"
               size={13}
               disabled={!canSecondaryAction()}
-              label={isEditing() ? "Save & Move to End" : "Enqueue"}
+              label={isEditing() ? t("ext.quickInput.saveMoveToEnd") : t("ext.quickInput.enqueue")}
               hintAlign="end" tooltip={queueHint()}
               onPress={handleSecondarySubmit}
             />
@@ -785,7 +786,7 @@ export function QuickInputComposer(props: QuickInputComposerProps) {
             variant="pane"
             icon="close"
             size={13}
-            label="Close Quick Input"
+            label={t("ext.quickInput.close")}
             hintAlign="end"
             onPress={() => {
               commitIme();

@@ -1,5 +1,6 @@
 import { cleanup, computed, List, Text, View, type InputRef } from "nsh";
 import { Button, Icon, IconButton, PanelSearch, Pressable } from "../../ui";
+import { t } from "../../state/i18n";
 import { filterHistory } from "./model";
 import { idle, type Session } from "./session";
 
@@ -26,13 +27,13 @@ export function History(props: { chat: Session; query: string; change: (value: s
   return (
     <View class="flex-1 gap-2.5 py-3" testID="agent-history">
       <View class="flex-row items-center gap-2">
-        <Text class="flex-1 text-[13px] font-semibold text-foreground">Sessions in this folder</Text>
-        <IconButton icon="close" label="Back to conversation" testID="agent-history-back" onPress={() => chat.closeHistory()} />
+        <Text class="flex-1 text-[13px] font-semibold text-foreground">{t("ext.agentSessions.sessionsInFolder")}</Text>
+        <IconButton icon="close" label={t("common.back")} testID="agent-history-back" onPress={() => chat.closeHistory()} />
       </View>
       <PanelSearch
         testID="agent-history-search"
         ref={r => { search = r; }}
-        placeholder="Search by title, ID or date"
+        placeholder={t("ext.agentSessions.searchHistory")}
         value={props.query}
         autoFocus={props.focused}
         onChange={props.change}
@@ -44,7 +45,7 @@ export function History(props: { chat: Session; query: string; change: (value: s
             </Text>
             <IconButton
               testID="agent-history-clear"
-              label="Clear search"
+              label={t("find.clearSearch")}
               icon="close"
               variant="plain"
               onPress={() => props.change("")}
@@ -55,8 +56,8 @@ export function History(props: { chat: Session; query: string; change: (value: s
       {!items().length ? (
         <Text testID="agent-history-empty" class="text-[12px] text-fg-secondary py-2">
           {hasQuery()
-            ? (chat.state().cursor ? "No matches in the loaded sessions." : "No matching session.")
-            : "No sessions in this folder."}
+            ? (chat.state().cursor ? t("ext.agentSessions.noLoadedMatches") : t("ext.agentSessions.noMatchingSession"))
+            : t("ext.agentSessions.noSessionsInFolder")}
         </Text>
       ) : null}
       <List class="flex-1" each={items()} keyExtractor={item => item.id} estimatedItemSize={42}>
@@ -79,7 +80,7 @@ export function History(props: { chat: Session; query: string; change: (value: s
       {chat.state().cursor ? (
         <Button
           testID="agent-history-more"
-          label="Load more"
+          label={t("ext.agentSessions.loadMore")}
           variant="quiet"
           disabled={chat.state().phase === "listing"}
           onPress={() => void more()}

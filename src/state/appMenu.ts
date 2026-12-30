@@ -12,6 +12,7 @@ import { commands, commandsById, editsField, keyId, keysOf, runCommand } from ".
 import { activityOpen, usesSidebarInbox } from "./inbox";
 import { mainWindow, recordingShortcut } from "./ui";
 import { setSetting, settings, type ColorScheme, type InterfaceStyle } from "./settings";
+import { t } from "./i18n";
 import { sidebarOpen } from "../workspace/Sidebar";
 
 type Item = MenuItem | null | undefined | false;
@@ -73,24 +74,24 @@ export function appMenuItems(): Item[] {
 
   return [
     {
-      label: "OMG",
+      label: t("menu.app"),
       submenu: [
-        { role: "about", label: "About OMG" },
+        { role: "about", label: t("menu.about") },
         cmd("app.checkForUpdates"),
         cmd("app.installUpdate"),
         sep,
         cmd("app.settings"),
         cmd("app.defaultShell"),
         sep,
-        { role: "hide", label: "Hide OMG" },
+        { role: "hide", label: t("menu.hide") },
         { role: "hideOthers" },
         { role: "showAll" },
         sep,
-        { role: "quit", label: "Quit OMG" },
+        { role: "quit", label: t("menu.quit") },
       ],
     },
     {
-      label: "File",
+      label: t("menu.file"),
       submenu: [
         cmd("session.new"),
         cmd("tab.new"),
@@ -109,18 +110,18 @@ export function appMenuItems(): Item[] {
       ],
     },
     {
-      label: "Edit",
+      label: t("menu.edit"),
       submenu: [
         { role: "undo" },
         { role: "redo" },
         sep,
         { role: "cut" },
-        cmd("pane.copy", { label: "Copy" }),
-        cmd("pane.paste", { label: "Paste" }),
-        cmd("pane.selectAll", { label: "Select All" }),
+        cmd("pane.copy", { label: t("menu.copy") }),
+        cmd("pane.paste", { label: t("menu.paste") }),
+        cmd("pane.selectAll", { label: t("menu.selectAll") }),
         sep,
         {
-          label: "Find",
+          label: t("menu.find"),
           submenu: [cmd("find.find"), cmd("find.next"), cmd("find.previous")],
         },
         sep,
@@ -129,20 +130,20 @@ export function appMenuItems(): Item[] {
       ],
     },
     {
-      label: "View",
+      label: t("menu.view"),
       submenu: [
         cmd("app.commandPalette"),
         sep,
         ...builtinCommands.filter(c => c.available?.() && c.group === "View").map(c =>
-          cmd(c.id, c.id === "view.toggleInspector" ? { label: visiblePanel() ? "Hide Right Sidebar" : "Show Right Sidebar" }
-            : c.id === "view.toggleGit" ? { label: visiblePanel()?.id === "git" ? "Hide Git Inspector" : "Show Git Inspector" } : {})),
+          cmd(c.id, c.id === "view.toggleInspector" ? { label: visiblePanel() ? t("menu.hideRightSidebar") : t("menu.showRightSidebar") }
+            : c.id === "view.toggleGit" ? { label: visiblePanel()?.id === "git" ? t("menu.hideGitInspector") : t("menu.showGitInspector") } : {})),
 
-        cmd("view.toggleSidebar", { label: sidebarOpen() ? "Hide Sidebar" : "Show Sidebar" }),
-        cmd("view.toggleToolbarLayout", { label: sidebarOpen() ? "Move Tabs Above Panes" : "Move Tabs to Sidebar" }),
+        cmd("view.toggleSidebar", { label: sidebarOpen() ? t("menu.hideSidebar") : t("menu.showSidebar") }),
+        cmd("view.toggleToolbarLayout", { label: sidebarOpen() ? t("menu.moveTabsAbove") : t("menu.moveTabsSidebar") }),
         cmd("view.toggleActivity", {
           label: usesSidebarInbox()
-            ? (activityOpen() ? "Hide Inbox" : "Show Inbox")
-            : (activityOpen() ? "Hide Activity" : "Show Activity"),
+            ? (activityOpen() ? t("menu.hideInbox") : t("menu.showInbox"))
+            : (activityOpen() ? t("menu.hideActivity") : t("menu.showActivity")),
         }),
         sep,
         cmd("view.fontBigger"),
@@ -150,31 +151,32 @@ export function appMenuItems(): Item[] {
         cmd("view.fontReset"),
         sep,
         {
-          label: "Appearance",
+          label: t("menu.appearance"),
           submenu: (
             [
-              ["auto", "System"],
-              ["light", "Light"],
-              ["dark", "Dark"],
+              ["auto", t("menu.appearanceSystem")],
+              ["light", t("menu.appearanceLight")],
+              ["dark", t("menu.appearanceDark")],
             ] as [ColorScheme, string][]
           ).map(([v, l]) => choice(v, s.colorScheme, l, (x) => setSetting("colorScheme", x))),
         },
         {
-          label: "Interface Style",
+          label: t("menu.interfaceStyle"),
           submenu: (
             [
-              ["glass", "Glass"],
-              ["classic", "Classic"],
+              ["glass", t("menu.styleGlass")],
+              ["classic", t("menu.styleClassic")],
             ] as [InterfaceStyle, string][]
           ).map(([v, l]) => choice(v, s.interfaceStyle, l, (x) => setSetting("interfaceStyle", x))),
         },
         cmd("view.changeTheme"),
+        cmd("view.changeLanguage"),
         sep,
-        cmd("window.toggleFullScreen", { label: fullScreen ? "Exit Full Screen" : "Enter Full Screen" }),
+        cmd("window.toggleFullScreen", { label: fullScreen ? t("menu.exitFullScreen") : t("menu.enterFullScreen") }),
       ],
     },
     {
-      label: "Session",
+      label: t("menu.session"),
       submenu: [
         cmd("session.change"),
         cmd("session.next"),
@@ -184,12 +186,12 @@ export function appMenuItems(): Item[] {
       ],
     },
     {
-      label: "Tab",
+      label: t("menu.tab"),
       submenu: [
         cmd("tab.next"),
         cmd("tab.previous"),
         {
-          label: "Go to Tab",
+          label: t("menu.goToTab"),
           submenu: Array.from({ length: 9 }, (_, i) => cmd(`tab.goTo${i + 1}`)),
         },
         sep,
@@ -204,12 +206,12 @@ export function appMenuItems(): Item[] {
       ],
     },
     {
-      label: "Pane",
+      label: t("menu.pane"),
       submenu: [
         ...builtinCommands.filter(c => c.available?.() && c.group === "Pane").map(c => cmd(c.id)),
         cmd("pane.zoom", { checked: tab?.zoomed != null }),
         {
-          label: "Focus",
+          label: t("menu.focus"),
           submenu: [
             cmd("pane.focusNext"),
             cmd("pane.focusPrevious"),
@@ -221,7 +223,7 @@ export function appMenuItems(): Item[] {
           ],
         },
         {
-          label: "Move",
+          label: t("menu.move"),
           submenu: [
             cmd("pane.moveLeft"),
             cmd("pane.moveRight"),
@@ -234,7 +236,7 @@ export function appMenuItems(): Item[] {
           ],
         },
         {
-          label: "Resize",
+          label: t("menu.resize"),
           submenu: [
             cmd("pane.growWidth"),
             cmd("pane.shrinkWidth"),
@@ -249,7 +251,7 @@ export function appMenuItems(): Item[] {
         cmd("pane.previousPrompt"),
         cmd("pane.nextPrompt"),
         {
-          label: "Scroll",
+          label: t("menu.scroll"),
           submenu: [cmd("pane.pageUp"), cmd("pane.pageDown"), sep, cmd("pane.scrollTop"), cmd("pane.scrollBottom")],
         },
         sep,
@@ -264,26 +266,26 @@ export function appMenuItems(): Item[] {
       ],
     },
     {
-      label: "Window",
+      label: t("menu.window"),
       submenu: [
         { role: "minimize" },
         { role: "zoom" },
         sep,
-        cmd("app.dismissNotice", { label: "Dismiss Notices" }),
+        cmd("app.dismissNotice", { label: t("menu.dismissNotices") }),
         sep,
         // Cmd+W closes the pane, as in other terminals; the window closes
         // with Cmd+Shift+W.
-        { label: "Close Window", shortcut: keys.size ? "cmd+shift+w" : undefined, onSelect: () => Menu.perform("close") },
+        { label: t("menu.closeWindow"), shortcut: keys.size ? "cmd+shift+w" : undefined, onSelect: () => Menu.perform("close") },
       ],
     },
     {
-      label: "Help",
+      label: t("menu.help"),
       submenu: [
-        cmd("app.changeShortcut", { label: "Keyboard Shortcuts" }),
-        cmd("app.onboarding", { label: "Open Onboarding Session" }),
+        cmd("app.changeShortcut", { label: t("menu.keyboardShortcuts") }),
+        cmd("app.onboarding", { label: t("menu.openOnboarding") }),
         sep,
-        { label: "OMG on GitHub", onSelect: () => openUrl("https://github.com/jischeng/oh-my-ghostty") },
-        { label: "Report an Issue...", onSelect: () => openUrl("https://github.com/jischeng/oh-my-ghostty/issues/new") },
+        { label: t("menu.onGitHub"), onSelect: () => openUrl("https://github.com/jischeng/oh-my-ghostty") },
+        { label: t("menu.reportIssue"), onSelect: () => openUrl("https://github.com/jischeng/oh-my-ghostty/issues/new") },
         sep,
         cmd("app.copyVersion"),
         cmd("app.copyDebug"),

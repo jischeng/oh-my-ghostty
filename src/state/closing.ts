@@ -8,6 +8,7 @@ import { sameLocation } from "../nex/target";
 import { sshTarget, tabPanes, type Model, type PaneInfo, type Status } from "../nex/types";
 import { isShell, sessionTitle } from "../workspace/titles";
 import { settings } from "./settings";
+import { t } from "./i18n";
 import { confirmClose } from "./ui";
 
 type Target = { pane: number } | { tab: number } | { session: number };
@@ -64,8 +65,8 @@ function busy(p: PaneInfo): boolean {
 
 export function programName(p: PaneInfo): string {
   const ssh = sshTarget(p);
-  if (ssh) return `SSH session on ${ssh.host}`;
-  return p.name || p.title || p.program || "the program";
+  if (ssh) return t("notices.sshSessionOn", { host: ssh.host });
+  return p.name || p.title || p.program || t("notices.theProgram");
 }
 
 function ask(target: Target, title: string, confirm: string, run: () => void) {
@@ -86,25 +87,25 @@ function ask(target: Target, title: string, confirm: string, run: () => void) {
   }
   const valid = () => current(model(), status()) && panes.every((p, i) => paneView(p.id) === views[i]);
   const running = panes.filter(p => p.exited == null);
-  const what = running.length === 1 ? programName(running[0]) : `${running.length} programs`;
+  const what = running.length === 1 ? programName(running[0]) : t("notices.nPrograms", { count: running.length });
   const offline = running.some(p => sshTarget(p) && p.context.state !== "Ready");
-  const body = !running.length ? "The program has already ended." :
-    offline ? `Close ${what}? Remote programs may keep running while disconnected.` :
-    `${what} will end.${"pane" in target && panes.length === 1 ? " Programs in other panes keep running." : ""}`;
-  const extra = other > 0 ? " This includes " + (other === 1 ? "one tab" : other + " tabs") + " in other groups." : "";
-  const agent = active.length ? " This will also end " + active.map(v => v!.name).join(", ") + "." : "";
+  const body = !running.length ? t("notices.programAlreadyEnded") :
+    offline ? t("notices.closeOfflineBody", { what }) :
+    `${t("notices.willEndBody", { what })}${"pane" in target && panes.length === 1 ? t("notices.otherPanesKeepRunning") : ""}`;
+  const extra = other > 0 ? (other === 1 ? t("notices.otherGroupOneTab") : t("notices.otherGroupManyTabs", { count: other })) : "";
+  const agent = active.length ? t("notices.alsoEndAgents", { names: active.map(v => v!.name).join(", ") }) : "";
   confirmClose.set({ title, body: body + extra + agent, confirm, valid, run: () => { if (valid()) run(); } });
 }
 
 export function requestClosePane(pane: number) {
-  ask({ pane }, "Close this pane?", "Close Pane", () => A.closePane(pane));
+  ask({ pane }, t("notices.closePaneTitle"), t("notices.closePaneConfirm"), () => A.closePane(pane));
 }
 
 export function requestCloseTab(tab: number) {
-  ask({ tab }, "Close this tab?", "Close Tab", () => A.closeTab(tab));
+  ask({ tab }, t("notices.closeTabTitle"), t("notices.closeTabConfirm"), () => A.closeTab(tab));
 }
 
 export function requestCloseSession(session: number) {
   const s = model().sessions.find(s => s.id === session);
-  if (s) ask({ session }, `Close the session “${sessionTitle(s)}”?`, "Close Session", () => A.closeSession(session));
+  if (s) ask({ session }, t("notices.closeSessionTitle", { name: sessionTitle(s) }), t("notices.closeSessionConfirm"), () => A.closeSession(session));
 }

@@ -8,9 +8,13 @@ import {
   middleTruncate, Pressable, ProgressBar, rowFill, StatusDot,
 } from "../../ui";
 import { InspectorPillSwitch, InspectorSectionHeader } from "../../ui/inspector";
+import { t } from "../../state/i18n";
 import { activityLabels, entries, stillHere, type Entry, type GroupBy } from "./model";
 
-const choices = [{ value: "project", label: "Project" }, { value: "host", label: "Host" }] as const;
+const choices = [
+  { value: "project", get label() { return t("ext.agentStatus.project"); } },
+  { value: "host", get label() { return t("ext.agentStatus.host"); } },
+] as const;
 
 /** Persist group selection across Inspector tab switches. */
 const savedGroup = signal<GroupBy>("project");
@@ -35,13 +39,13 @@ export function AgentStatus() {
     <View class="flex-1 min-h-0" testID="agent-status-inspector">
       <InspectorSectionHeader
         testID="agent-status-header"
-        title="Agents"
+        title={t("ext.agentStatus.label")}
         count={rows().length}
         countID="agent-status-count"
         trailing={
           <InspectorPillSwitch
             testID="agent-status-group"
-            label="Group by"
+            label={t("ext.agentStatus.groupBy")}
             value={savedGroup()}
             options={choices}
             onChange={(value) => savedGroup.set(value)}
@@ -91,10 +95,10 @@ export function AgentStatus() {
         <InspectorNote
           testID="agent-status-empty"
           icon="sparkles"
-          title={status().state === "connected" ? "No active agents" : undefined}
+          title={status().state === "connected" ? t("ext.agentStatus.emptyTitle") : undefined}
           text={status().state === "connected"
-            ? "Panes reporting progress or waiting for input appear here."
-            : "Waiting for the session server…"}
+            ? t("ext.agentStatus.emptyText")
+            : t("ext.quota.waitingServer")}
         />
       )}
     </View>

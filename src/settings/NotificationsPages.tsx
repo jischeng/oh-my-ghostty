@@ -2,15 +2,16 @@
 
 import { View } from "nsh";
 import { setSetting, setStatusSetting, settings, type Sound, type StatusKind, type ToastPosition } from "../state/settings";
+import { t } from "../state/i18n";
 import { playSound, SOUND_OPTIONS } from "../state/sounds";
 import { Card, DisclosureRow, Icon, IconButton, PopupSelect, Row, Section, Slider, Stepper, Switch, type IconName } from "../ui";
 import { goTo } from "./SettingsWindow";
 
-const STATUS: Record<StatusKind, { title: string; icon: IconName; tone: "status-working" | "status-blocked" | "status-error" | "status-done"; about: string }> = {
-  working: { title: "Working", icon: "dots", tone: "status-working", about: "Shown when a program is busy or reports progress." },
-  blocked: { title: "Blocked", icon: "hand", tone: "status-blocked", about: "Shown when a program needs you to respond." },
-  error: { title: "Error", icon: "warning", tone: "status-error", about: "Shown when a program reports that something went wrong." },
-  done: { title: "Done", icon: "doneCircle", tone: "status-done", about: "Shown when a program finishes a task." },
+const STATUS: Record<StatusKind, { readonly title: string; icon: IconName; tone: "status-working" | "status-blocked" | "status-error" | "status-done"; readonly about: string }> = {
+  working: { get title() { return t("settings.nav.statusWorking"); }, icon: "dots", tone: "status-working", get about() { return t("settings.notifications.statusWorkingDesc"); } },
+  blocked: { get title() { return t("settings.nav.statusBlocked"); }, icon: "hand", tone: "status-blocked", get about() { return t("settings.notifications.statusBlockedDesc"); } },
+  error: { get title() { return t("settings.nav.statusError"); }, icon: "warning", tone: "status-error", get about() { return t("settings.notifications.statusErrorDesc"); } },
+  done: { get title() { return t("settings.nav.statusDone"); }, icon: "doneCircle", tone: "status-done", get about() { return t("settings.notifications.statusDoneDesc"); } },
 };
 
 function StatusIcon(props: { kind: StatusKind }) {
@@ -27,7 +28,7 @@ function SoundPicker(props: { label: string; value: Sound; onChange: (v: Sound) 
   return (
     <View class="flex-row items-center gap-1.5">
       <PopupSelect label={props.label} value={props.value} options={SOUND_OPTIONS} disabled={props.disabled} onChange={props.onChange} testID={props.testID} />
-      <IconButton icon="play" label={`Play ${props.label.toLowerCase()}`} disabled={props.disabled} onPress={() => playSound(props.value, true)} />
+      <IconButton icon="play" label={t("settings.notifications.playSound", { label: props.label.toLowerCase() })} disabled={props.disabled} onPress={() => playSound(props.value, true)} />
     </View>
   );
 }
@@ -39,7 +40,7 @@ function PositionPicker() {
     ["bottomLeft", "bottomCenter", "bottomRight"],
   ];
   return (
-    <View class="w-[112px] h-16 rounded-[10px] border border-preview-border bg-preview-well justify-between p-1.5" role="radiogroup" accessibilityLabel="Notification position">
+    <View class="w-[112px] h-16 rounded-[10px] border border-preview-border bg-preview-well justify-between p-1.5" role="radiogroup" accessibilityLabel={t("settings.notifications.position")}>
       {spots.map((row) => (
         <View class="flex-row justify-between">
           {row.map((p) => (
@@ -61,58 +62,66 @@ function PositionPicker() {
 
 function summary(kind: StatusKind): string {
   const s = settings().status[kind];
-  if (!s.enabled) return "Off";
-  return [s.showInTabs && "Tabs", s.systemNotification && "Notifications", s.playSound && settings().playSounds && "Sound"].filter(Boolean).join(", ") || "On";
+  if (!s.enabled) return t("common.off");
+  return [s.showInTabs && t("settings.notifications.summaryTabs"), s.systemNotification && t("settings.notifications.summaryNotifications"), s.playSound && settings().playSounds && t("settings.notifications.summarySound")].filter(Boolean).join(", ") || t("common.on");
+}
+
+function positionLabel(p: ToastPosition): string {
+  switch (p) {
+    case "topLeft": return t("settings.notifications.posTopLeft");
+    case "topCenter": return t("settings.notifications.posTopCenter");
+    case "topRight": return t("settings.notifications.posTopRight");
+    case "bottomLeft": return t("settings.notifications.posBottomLeft");
+    case "bottomCenter": return t("settings.notifications.posBottomCenter");
+    case "bottomRight": return t("settings.notifications.posBottomRight");
+  }
 }
 
 export function NotificationsPage() {
   const s = settings;
-  const where = () => {
-    const p = s().toastPosition;
-    return `Displayed ${p.replace(/([A-Z])/g, " $1").toLowerCase()}`;
-  };
+  const where = () => t("settings.notifications.displayedAt", { where: positionLabel(s().toastPosition) });
   return (
     <View testID="page-notifications">
-      <Section title="In-App Notifications">
+      <Section title={t("settings.notifications.inApp")}>
         <Card>
-          <Row first label="Notification position" description={where()} control={<PositionPicker />} />
+          <Row first label={t("settings.notifications.position")} description={where()} control={<PositionPicker />} />
         </Card>
       </Section>
-      <Section title="Sounds">
+      <Section title={t("settings.notifications.sounds")}>
         <Card>
-          <Row first label="Play sounds" control={<Switch label="Play sounds" checked={s().playSounds} onChange={(v) => setSetting("playSounds", v)} />} />
+          <Row first label={t("settings.notifications.playSounds")} control={<Switch label={t("settings.notifications.playSounds")} checked={s().playSounds} onChange={(v) => setSetting("playSounds", v)} />} />
           <Row
-            label="Volume"
+            label={t("settings.notifications.volume")}
             disabled={!s().playSounds}
-            control={<Slider label="Volume" testID="sound-volume" min={0} max={1} step={0.05} width={160} value={s().soundVolume} onChange={(v) => setSetting("soundVolume", v)} />}
+            control={<Slider label={t("settings.notifications.volume")} testID="sound-volume" min={0} max={1} step={0.05} width={160} value={s().soundVolume} onChange={(v) => setSetting("soundVolume", v)} />}
           />
         </Card>
       </Section>
-      <Section title="Commands" subtitle="When a long command finishes in a pane you are not looking at">
+      <Section title={t("settings.notifications.commands")} subtitle={t("settings.notifications.commandsSubtitle")}>
         <Card>
           <Row
             first
-            label="Notify when a command finishes"
-            description="Needs a shell that marks commands (OSC 133), such as fish."
-            control={<Switch label="Notify when a command finishes" checked={s().commandNotifications} onChange={(v) => setSetting("commandNotifications", v)} testID="command-notifications" />}
+            label={t("settings.notifications.notifyCommand")}
+            description={t("settings.notifications.notifyCommandDesc")}
+            control={<Switch label={t("settings.notifications.notifyCommand")} checked={s().commandNotifications} onChange={(v) => setSetting("commandNotifications", v)} testID="command-notifications" />}
           />
           <Row
-            label="Only if it ran at least"
+            label={t("settings.notifications.minDuration")}
             disabled={!s().commandNotifications}
-            control={<Stepper label="Minimum duration" unit="s" min={1} max={3600} width={72} value={s().commandMinSeconds} onChange={(v) => setSetting("commandMinSeconds", v)} />}
+            control={<Stepper label={t("settings.notifications.minDurationLabel")} unit="s" min={1} max={3600} width={72} value={s().commandMinSeconds} onChange={(v) => setSetting("commandMinSeconds", v)} />}
           />
           <Row
-            label="Sound"
-            description="A failed command plays Error."
+            label={t("settings.notifications.sound")}
+            description={t("settings.notifications.commandSoundDesc")}
             disabled={!s().commandNotifications || !s().playSounds}
-            control={<SoundPicker label="Command sound" value={s().commandSound} disabled={!s().commandNotifications || !s().playSounds} onChange={(v) => setSetting("commandSound", v)} testID="command-sound" />}
+            control={<SoundPicker label={t("settings.notifications.commandSoundLabel")} value={s().commandSound} disabled={!s().commandNotifications || !s().playSounds} onChange={(v) => setSetting("commandSound", v)} testID="command-sound" />}
           />
         </Card>
       </Section>
-      <Section title="Program Activity" subtitle="How status from processes and agents is handled">
+      <Section title={t("settings.notifications.programActivity")} subtitle={t("settings.notifications.programActivitySubtitle")}>
         <Card class="mb-2.5">
-          <Row first label="Show activity in the sidebar" control={<Switch label="Show activity in the sidebar" checked={s().activityInTabs} onChange={(v) => setSetting("activityInTabs", v)} />} />
-          <Row label="Show system notifications" control={<Switch label="Show system notifications" checked={s().systemNotifications} onChange={(v) => setSetting("systemNotifications", v)} />} />
+          <Row first label={t("settings.notifications.showInSidebar")} control={<Switch label={t("settings.notifications.showInSidebar")} checked={s().activityInTabs} onChange={(v) => setSetting("activityInTabs", v)} />} />
+          <Row label={t("settings.notifications.showSystemNotifications")} control={<Switch label={t("settings.notifications.showSystemNotifications")} checked={s().systemNotifications} onChange={(v) => setSetting("systemNotifications", v)} />} />
         </Card>
         <Card class="mb-2.5">
           {(Object.keys(STATUS) as StatusKind[]).map((k, i) => (
@@ -125,16 +134,16 @@ export function NotificationsPage() {
           ))}
         </Card>
         <Card>
-          <Row first label="Include bells in activity" control={<Switch label="Include bells in activity" checked={s().includeIdle} onChange={(v) => setSetting("includeIdle", v)} />} />
+          <Row first label={t("settings.notifications.includeBells")} control={<Switch label={t("settings.notifications.includeBells")} checked={s().includeIdle} onChange={(v) => setSetting("includeIdle", v)} />} />
         </Card>
       </Section>
-      <Section title="System Notifications">
+      <Section title={t("settings.notifications.systemNotifications")}>
         <Card>
           <Row
             first
-            label="Terminal notifications"
-            description="Programs can send notifications with OSC 9 or OSC 777."
-            control={<Switch label="Terminal notifications" checked={s().terminalNotifications} onChange={(v) => setSetting("terminalNotifications", v)} />}
+            label={t("settings.notifications.terminalNotifications")}
+            description={t("settings.notifications.terminalNotificationsDesc")}
+            control={<Switch label={t("settings.notifications.terminalNotifications")} checked={s().terminalNotifications} onChange={(v) => setSetting("terminalNotifications", v)} />}
           />
         </Card>
       </Section>
@@ -151,27 +160,27 @@ export function StatusPage(props: { kind: StatusKind }) {
           <Row
             first
             icon={<StatusIcon kind={props.kind} />}
-            label="Enable status"
+            label={t("settings.notifications.enableStatus")}
             description={STATUS[props.kind].about}
-            control={<Switch label="Enable status" checked={st().enabled} onChange={(v) => setStatusSetting(props.kind, "enabled", v)} />}
+            control={<Switch label={t("settings.notifications.enableStatus")} checked={st().enabled} onChange={(v) => setStatusSetting(props.kind, "enabled", v)} />}
           />
         </Card>
         <Card>
-          <Row first disabled={!st().enabled} label="Show activity in the sidebar" control={<Switch label="Show activity in the sidebar" disabled={!st().enabled} checked={st().showInTabs} onChange={(v) => setStatusSetting(props.kind, "showInTabs", v)} />} />
+          <Row first disabled={!st().enabled} label={t("settings.notifications.showInSidebar")} control={<Switch label={t("settings.notifications.showInSidebar")} disabled={!st().enabled} checked={st().showInTabs} onChange={(v) => setStatusSetting(props.kind, "showInTabs", v)} />} />
           <Row
             disabled={!st().enabled}
-            label="Show system notifications"
-            control={<Switch label="Show system notifications" disabled={!st().enabled} checked={st().systemNotification} onChange={(v) => setStatusSetting(props.kind, "systemNotification", v)} />}
+            label={t("settings.notifications.showSystemNotifications")}
+            control={<Switch label={t("settings.notifications.showSystemNotifications")} disabled={!st().enabled} checked={st().systemNotification} onChange={(v) => setStatusSetting(props.kind, "systemNotification", v)} />}
           />
           <Row
             disabled={!st().enabled || !settings().playSounds}
-            label="Play sound"
-            control={<Switch label="Play sound" disabled={!st().enabled || !settings().playSounds} checked={st().playSound} onChange={(v) => setStatusSetting(props.kind, "playSound", v)} />}
+            label={t("settings.notifications.playSoundRow")}
+            control={<Switch label={t("settings.notifications.playSoundRow")} disabled={!st().enabled || !settings().playSounds} checked={st().playSound} onChange={(v) => setStatusSetting(props.kind, "playSound", v)} />}
           />
           <Row
             disabled={!st().enabled || !st().playSound || !settings().playSounds}
-            label="Sound"
-            control={<SoundPicker label="Sound" value={st().sound} disabled={!st().enabled || !st().playSound || !settings().playSounds} onChange={(v) => setStatusSetting(props.kind, "sound", v)} />}
+            label={t("settings.notifications.sound")}
+            control={<SoundPicker label={t("settings.notifications.sound")} value={st().sound} disabled={!st().enabled || !st().playSound || !settings().playSounds} onChange={(v) => setStatusSetting(props.kind, "sound", v)} />}
           />
         </Card>
       </Section>

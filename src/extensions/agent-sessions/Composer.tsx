@@ -2,6 +2,7 @@ import { cleanup, computed, effect, signal, Text, View, type InputRef } from "ns
 import { Button as BaseButton, Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { appearance } from "../../state/appearance";
+import { t } from "../../state/i18n";
 import { settings } from "../../state/settings";
 import { Button, color, colorTransition, Icon, IconButton, Keycap, Pressable, shadow, StatusDot, translucent } from "../../ui";
 import { agentFor } from "./catalog";
@@ -92,8 +93,8 @@ function WorkingRow(props: { chat: Session }) {
     return formatElapsed(Math.max(0, Math.max(now(), started) - started));
   };
   const label = () => {
-    if (props.chat.state().phase === "stopping") return "Stopping…";
-    return props.chat.activityMessage() || "Working…";
+    if (props.chat.state().phase === "stopping") return t("ext.agentSessions.stopping");
+    return props.chat.activityMessage() || t("ext.agentSessions.working");
   };
 
   return (
@@ -116,7 +117,7 @@ function WorkingRow(props: { chat: Session }) {
         class="flex-row items-center gap-1.5 h-6 px-2 rounded-full hover:bg-tab-hover active:bg-toolbar-pressed shrink-0"
       >
         <Keycap label="Esc" />
-        <Text class="text-[11px] font-medium text-fg-secondary">Stop</Text>
+        <Text class="text-[11px] font-medium text-fg-secondary">{t("common.stop")}</Text>
       </Pressable>
     </View>
   );
@@ -290,7 +291,7 @@ export function Composer(props: ComposerProps) {
             lineHeight: 21,
             caretColor: color("link"),
           }}
-          placeholder={isGenerating() ? "Draft a follow-up…" : "Ask " + agentFor(chat.provider()).label + "…"}
+          placeholder={isGenerating() ? t("ext.agentSessions.draftFollowUp") : t("ext.agentSessions.askPlaceholder", { name: agentFor(chat.provider()).label })}
           value={chat.draft()}
           onChange={e => chat.draft.set(e.value)}
           onCompositionChange={e => props.onCompositionChange(e.composing)}
@@ -377,7 +378,7 @@ export function Composer(props: ComposerProps) {
           {/* Pre-connect button before session starts (when not in review mode) */}
           {!config().length && props.canChoose && props.adapter && !props.firstConnect ? (
             <Button
-              label="Connect"
+              label={t("ext.agentSessions.connect")}
               size="sm"
               variant="quiet"
               icon="plug"
@@ -389,7 +390,7 @@ export function Composer(props: ComposerProps) {
           {/* Quiet folder + git branch meta (NO quota) */}
           <View class="flex-1 min-w-0 flex-row items-center gap-2 pl-1">
             {chat.draft().length > 128000 ? (
-              <Text class="text-[11px] text-status-error line-clamp-1">Message too long</Text>
+              <Text class="text-[11px] text-status-error line-clamp-1">{t("ext.agentSessions.messageTooLong")}</Text>
             ) : !props.compact ? (
               <View testID="agent-composer-meta" class="flex-row items-center gap-2 min-w-0">
                 <View class="flex-row items-center gap-1 min-w-0 shrink">
@@ -423,10 +424,10 @@ export function Composer(props: ComposerProps) {
               <Icon name="stop" size={11} tone="destructive" />
             </BaseButton>
           ) : props.needsCommand ? (
-            <Button label="Set command" size="sm" variant="tinted" onPress={props.onSettings} />
+            <Button label={t("ext.agentSessions.setCommand")} size="sm" variant="tinted" onPress={props.onSettings} />
           ) : props.firstConnect ? (
             <Button
-              label="Connect"
+              label={t("ext.agentSessions.connect")}
               icon="plug"
               size="md"
               variant="primary"

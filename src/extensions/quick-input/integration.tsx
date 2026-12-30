@@ -4,6 +4,7 @@ import { inPaneView } from "../pane";
 import { markSeen, submitPaneInput } from "../../nex/actions";
 import { bottomPanelFocused, editorOpen, find, onOverlayCancel, overlay, panesCovered, settingsOpen, terminalRef, windowFocused, dialogsOpen, terminalFocused } from "../../state/ui";
 import { settings, setSetting } from "../../state/settings";
+import { t } from "../../state/i18n";
 import { Card, Row, Section, Switch } from "../../ui";
 import { createQuickInputController } from "./controller";
 import { createNexQuickInputHost } from "./hostAdapter";
@@ -90,13 +91,13 @@ export function renderQuickInput() {
 export function QuickInputSettings() {
   return (
     <View testID="page-quick-input">
-      <Section title="Composer" footnote="Drafts and queues stay with their pane. Search history in this pane by default.">
+      <Section title={t("ext.quickInput.composerSection")} footnote={t("ext.quickInput.composerFootnote")}>
         <Card>
-          <Row first label="Send with Enter" description="Use Shift+Enter for a new line."
-            control={<Switch testID="quick-input-enter" label="Send with Enter" checked={settings().quickInputEnterSends}
+          <Row first label={t("ext.quickInput.enterSends")} description={t("ext.quickInput.enterSendsDesc")}
+            control={<Switch testID="quick-input-enter" label={t("ext.quickInput.enterSends")} checked={settings().quickInputEnterSends}
               onChange={v => setSetting("quickInputEnterSends", v)} />} />
-          <Row label="Send the next queued message" description="Only when a verified local agent finishes in the focused pane. SSH queues are manual."
-            control={<Switch testID="quick-input-auto" label="Send the next queued message" checked={settings().quickInputAutoSend}
+          <Row label={t("ext.quickInput.autoSend")} description={t("ext.quickInput.autoSendDesc")}
+            control={<Switch testID="quick-input-auto" label={t("ext.quickInput.autoSend")} checked={settings().quickInputAutoSend}
               onChange={v => setSetting("quickInputAutoSend", v)} />} />
         </Card>
       </Section>

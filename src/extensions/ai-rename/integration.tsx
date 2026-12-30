@@ -1,9 +1,10 @@
-import { computed, localeSettings, platform, signal, untracked } from "nsh";
+import { computed, platform, signal, untracked } from "nsh";
 import { Nex } from "nex-native";
 import { renamePane, renameTab } from "../../nex/actions";
 import { currentTab, focusedPaneId, model, paneInfo, status } from "../../nex/client";
 import { resolveTarget } from "../../nex/target";
 import type { PaneInfo } from "../../nex/types";
+import { resolvedLocale } from "../../state/i18n";
 import { showToast } from "../../state/toasts";
 import { tabTitle, titleProvider } from "../../workspace/titles";
 import {
@@ -38,7 +39,7 @@ function createRuntime() {
       },
     },
     titleStore,
-    locale: () => localeSettings().languages[0],
+    locale: () => resolvedLocale(),
   });
 
   function title(pane: PaneInfo): string | null {
@@ -104,7 +105,7 @@ function regenerate(runtime: Runtime) {
 // the destination and a cancellable one-shot operation, never the key.
 export const commitDraftModel = computed(() => {
   const runtime = ready();
-  return runtime ? createCommitModel(runtime.ext.configStore, () => runtime === ready(), localeSettings().languages[0]) : null;
+  return runtime ? createCommitModel(runtime.ext.configStore, () => runtime === ready(), resolvedLocale()) : null;
 });
 
 export const aiRename = {

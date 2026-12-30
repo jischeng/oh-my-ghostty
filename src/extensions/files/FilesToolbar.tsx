@@ -4,6 +4,7 @@ import {
   colorTransition, Icon, IconButton, InspectorRefresh, Pressable, rowFill, SearchField, tooltip,
 } from "../../ui";
 import { InspectorSectionHeader } from "../../ui/inspector";
+import { t } from "../../state/i18n";
 import { sanitizeDisplayName } from "./paths";
 import type { FilesState, PathBreadcrumb } from "./types";
 
@@ -79,7 +80,7 @@ export function FilesToolbar(props: FilesToolbarProps) {
   const isRemote = () => props.state.targetStatus.isRemote;
   const hostLabel = () => props.state.targetStatus.hostLabel;
   const headerTitle = () =>
-    props.state.rootName ? sanitizeDisplayName(props.state.rootName) : "Files";
+    props.state.rootName ? sanitizeDisplayName(props.state.rootName) : t("ext.files.label");
   const path = () => sanitizeDisplayName(props.state.rootPath ?? "");
   const shortcut = () => platform.os === "macos" ? "⌘F" : "Ctrl+F";
   const dirtyCount = () => props.state.git ? Object.keys(props.state.git.files).length : 0;
@@ -100,25 +101,25 @@ export function FilesToolbar(props: FilesToolbarProps) {
   const openMoreMenu = () => {
     void Menu.popup([
       {
-        label: props.state.showHidden ? "Hide Hidden Files" : "Show Hidden Files",
+        label: props.state.showHidden ? t("ext.files.hideHidden") : t("ext.files.showHidden"),
         checked: props.state.showHidden,
         disabled: !hasTarget(),
         onSelect: props.onToggleHidden,
       },
       {
-        label: "Collapse All Folders",
+        label: t("ext.files.collapseAll"),
         disabled: !hasTarget() || props.state.expandedPaths.length === 0,
         onSelect: props.onCollapseAll,
       },
       { type: "separator" },
       {
-        label: "Parent Directory (..)",
+        label: t("ext.files.parentDir"),
         disabled: !hasTarget() || !props.state.canNavigateUp,
         onSelect: props.onParent,
       },
       ...(props.state.isNavigatedAway
         ? [{
-            label: "Return to Pane Directory",
+            label: t("ext.files.returnToCwd"),
             onSelect: props.onReturnToCwd,
           }]
         : []),
@@ -151,7 +152,7 @@ export function FilesToolbar(props: FilesToolbarProps) {
             title={headerTitle()}
             titleID="files-root-name"
             titleHint={rootTooltip()}
-            host={isRemote() ? hostLabel() || "Remote" : undefined}
+            host={isRemote() ? hostLabel() || t("common.remote") : undefined}
             hostID="files-host-badge"
             unavailable={!hasTarget()}
             below={navigation()}
@@ -163,7 +164,7 @@ export function FilesToolbar(props: FilesToolbarProps) {
                     variant="pane"
                     icon={props.state.showHidden ? "eye" : "eyeOff"}
                     size={13}
-                    label={props.state.showHidden ? "Hide Hidden Files" : "Show Hidden Files"}
+                    label={props.state.showHidden ? t("ext.files.hideHidden") : t("ext.files.showHidden")}
                     active={props.state.showHidden}
                     pressed={props.state.showHidden}
                     disabled={!hasTarget()}
@@ -177,8 +178,8 @@ export function FilesToolbar(props: FilesToolbarProps) {
                   variant="pane"
                   icon="search"
                   size={13}
-                  label="Filter Files"
-                  tooltip={`Filter Files (/ or ${shortcut()})`}
+                  label={t("ext.files.filterFiles")}
+                  tooltip={`${t("ext.files.filterFiles")} (/ or ${shortcut()})`}
                   hintAlign="end"
                   hintSide="bottom"
                   focusable={false}
@@ -190,8 +191,8 @@ export function FilesToolbar(props: FilesToolbarProps) {
                   variant="pane"
                   icon="dots"
                   size={13}
-                  label="More File Actions"
-                  tooltip={!showInlineHidden() && props.state.showHidden ? "More Actions (Hidden files visible)" : "More Actions"}
+                  label={t("ext.files.moreActions")}
+                  tooltip={!showInlineHidden() && props.state.showHidden ? t("ext.files.moreActionsHidden") : t("ext.files.moreActions")}
                   active={!showInlineHidden() && props.state.showHidden}
                   hintAlign="end"
                   hintSide="bottom"
@@ -201,7 +202,7 @@ export function FilesToolbar(props: FilesToolbarProps) {
                 <InspectorRefresh
                   testID="files-refresh-slot"
                   buttonTestID="files-action-refresh"
-                  label="Refresh Files"
+                  label={t("ext.files.refresh")}
                   isRefreshing={props.state.refreshing || props.state.rootLoading}
                   disabled={!hasTarget() || props.state.rootLoading}
                   onPress={props.onRefresh}
@@ -212,7 +213,7 @@ export function FilesToolbar(props: FilesToolbarProps) {
                     variant="pane"
                     icon="close"
                     size={13}
-                    label="Close Files Inspector"
+                    label={t("ext.files.close")}
                     hintSide="bottom"
                     hintAlign="end"
                     onPress={props.onClose}
@@ -225,7 +226,7 @@ export function FilesToolbar(props: FilesToolbarProps) {
       >
         <InspectorSectionHeader
           testID="files-search-bar"
-          host={isRemote() ? hostLabel() || "Remote" : undefined}
+          host={isRemote() ? hostLabel() || t("common.remote") : undefined}
           hostID="files-host-badge"
           below={navigation()}
           leading={
@@ -235,15 +236,15 @@ export function FilesToolbar(props: FilesToolbarProps) {
                 inputRef={props.searchInputRef}
                 testID="files-search-input"
                 autoFocus
-                label="Filter files by name"
-                placeholder="Filter files…"
+                label={t("ext.files.filterFiles")}
+                placeholder={t("ext.files.filterPlaceholder")}
                 value={props.state.searchQuery}
                 onChange={props.onSearchChange}
                 onSubmit={props.onSearchSubmit}
                 onFocus={props.onSearchFocus}
                 onBlur={props.onSearchBlur}
                 clearTestID="files-search-clear"
-                clearLabel="Clear filter"
+                clearLabel={t("ext.files.clearFilter")}
                 onClear={props.onSearchClear}
                 dismissTestID="files-search-close"
                 onDismiss={props.onSearchClose}
@@ -275,12 +276,12 @@ export function FilesSearchNavigation(props: {
       <Text testID="files-search-count" class="text-[11px] text-fg-secondary font-medium line-clamp-1"
         style={{ fontVariant: ["tabular-nums"] }}>{matchLabel()}</Text>
       <Text class="flex-1 text-[11px] text-fg-secondary line-clamp-1">{count() === 1 ? "match" : "matches"}</Text>
-      <IconButton testID="files-search-prev" icon="chevronUp" label="Previous match" variant="tab" hintAlign="end"
+      <IconButton testID="files-search-prev" icon="chevronUp" label={t("find.previousMatch")} variant="tab" hintAlign="end"
         focusable={false} disabled={count() < 2} onPress={props.onSearchPrev} />
-      <IconButton testID="files-search-next" icon="chevronDown" label="Next match" variant="tab" hintAlign="end"
+      <IconButton testID="files-search-next" icon="chevronDown" label={t("find.nextMatch")} variant="tab" hintAlign="end"
         focusable={false} disabled={count() < 2} onPress={props.onSearchNext} />
       <IconButton testID="files-search-locate" icon={props.state.shallowLocate?.loading ? "spinner" : "locate"}
-        label="Search subfolders (depth ≤ 2)" variant="tab" hintAlign="end" focusable={false}
+        label={t("ext.files.searchSubfolders")} variant="tab" hintAlign="end" focusable={false}
         pressed={!!props.state.shallowLocate} disabled={props.state.shallowLocate?.loading} onPress={props.onLocateShallow} />
     </View>
   );

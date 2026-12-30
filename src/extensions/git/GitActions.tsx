@@ -1,5 +1,6 @@
 import { cleanup, computed, signal, Text, View } from "nsh";
 import { Button, PopupSelect, TextArea } from "../../ui";
+import { t } from "../../state/i18n";
 import type { GitSource, GitState } from "./model";
 import type { Write } from "./actions";
 import { commitDraftModel } from "../ai-rename/integration";
@@ -74,7 +75,7 @@ function CommitActions(props: Props) {
           draft.set({ ...start, pending: false, error: result.error });
         }
       } catch {
-        if (active() === start) draft.set({ ...start, pending: false, error: "Could not read the last commit." });
+        if (active() === start) draft.set({ ...start, pending: false, error: t("ext.git.couldNotReadCommit") });
       }
     }
   }
@@ -96,18 +97,18 @@ function CommitActions(props: Props) {
               {active()!.kind === "amend" ? "Replace " + props.state.repo!.oid.slice(0, 8) + " · " : "Commit · "}
               {count() + " staged · " + props.source.host + " / " + props.state.repo!.branch}
             </Text>
-            {active()!.kind === "amend" ? <Text class="text-[11px] text-status-blocked">Amend rewrites the last commit.</Text> : null}
+            {active()!.kind === "amend" ? <Text class="text-[11px] text-status-blocked">{t("ext.git.amendWarning")}</Text> : null}
             {fullReview() ? null : active()!.error || active()!.pending
-              ? <Text class="text-[12px] text-fg-secondary">{active()!.error ?? "Reading commit…"}</Text>
-              : <TextArea testID="git-message" label="Commit message" placeholder="Commit message" height={64} mono={false}
+              ? <Text class="text-[12px] text-fg-secondary">{active()!.error ?? t("ext.git.readingCommit")}</Text>
+              : <TextArea testID="git-message" label={t("ext.git.commitMessage")} placeholder={t("ext.git.commitMessage")} height={64} mono={false}
                   value={text()} onChange={(value) => text.set(value)} />}
             {review() && commitDraftModel() ? (
               <CommitDraft source={review()!} model={commitDraftModel()!} full={fullReview()} onOpen={reviewing.set}
                 apply={(subject) => { if (review()?.current()) text.set(subject); }} />
             ) : null}
             {fullReview() ? null : <View class="flex-row justify-end gap-2">
-              <Button testID="git-cancel" label="Cancel" variant="quiet" onPress={() => { draft.set(null); props.editing(false); }} />
-              <Button testID="git-confirm" label={active()!.kind === "amend" ? "Amend" : "Commit"}
+              <Button testID="git-cancel" label={t("common.cancel")} variant="quiet" onPress={() => { draft.set(null); props.editing(false); }} />
+              <Button testID="git-confirm" label={active()!.kind === "amend" ? t("ext.git.amend") : t("ext.git.commit")}
                 variant={active()!.kind === "amend" ? "destructive" : "primary"}
                 disabled={!!active()!.error || !text().trim() || !!active()!.pending} onPress={submit} />
             </View>}
@@ -115,12 +116,12 @@ function CommitActions(props: Props) {
         ) : (
           <View class="flex-row items-center justify-end gap-2">
             {!count() ? (
-              <Text class="flex-1 text-[11px] text-fg-muted line-clamp-1">Stage files to commit</Text>
+              <Text class="flex-1 text-[11px] text-fg-muted line-clamp-1">{t("ext.git.stageToCommit")}</Text>
             ) : null}
             {props.state.repo!.oid !== "(initial)" ? (
-              <Button testID="git-amend" label="Amend…" size="sm" variant="quiet" onPress={() => void begin("amend")} />
+              <Button testID="git-amend" label={t("ext.git.amendEllipsis")} size="sm" variant="quiet" onPress={() => void begin("amend")} />
             ) : null}
-            <Button testID="git-commit" label={"Commit (" + count() + ")…"} size="sm" variant={count() ? "primary" : "quiet"}
+            <Button testID="git-commit" label={t("ext.git.commitCount", { count: count() })} size="sm" variant={count() ? "primary" : "quiet"}
               disabled={!count()} onPress={() => void begin("commit")} />
           </View>
         )}
@@ -142,22 +143,22 @@ function FileActions(props: Props) {
       {ranges().length ? (
         <View class="flex-row items-center justify-between gap-1">
           <View class="flex-1 overflow-hidden">
-            <PopupSelect testID="git-hunk-choice" label="Hunk range" value={String(selected())}
+            <PopupSelect testID="git-hunk-choice" label={t("ext.git.hunkRange")} value={String(selected())}
               options={ranges().map((range, i) => ({ value: String(i), label: range }))}
               onChange={(i) => choice.set({ state: props.state, index: Number(i) })} />
           </View>
-          <Button testID="git-stage-hunk" label="Stage hunk" size="sm"
+          <Button testID="git-stage-hunk" label={t("ext.git.stageHunk")} size="sm"
             onPress={() => props.write(props.state, { kind: "hunk", hunk: selected() })} />
         </View>
       ) : null}
-      <Button testID="git-stage-file" label={staged() ? "Unstage file" : "Stage file"} variant="tinted"
+      <Button testID="git-stage-file" label={staged() ? t("ext.git.unstageFile") : t("ext.git.stageFile")} variant="tinted"
         onPress={() => props.write(props.state, { kind: staged() ? "unstage" : "stage" })} />
     </View>
   );
 }
 
 export function GitActions(props: Props) {
-  const reason = () => props.state.loading === "write" ? "Applying Git change…" : props.state.notice ?? props.state.readOnly;
+  const reason = () => props.state.loading === "write" ? t("ext.git.applyingChange") : props.state.notice ?? props.state.readOnly;
   return (
     <>
       {reason() ? (

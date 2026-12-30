@@ -9,6 +9,7 @@
 
 import { View, type Point } from "nsh";
 import { PanelFrame, PanelRow, PanelSeparator, type IconName } from "../../ui";
+import { t } from "../../state/i18n";
 import type { FileEntry } from "./types";
 
 export type FileContextActionId =
@@ -41,13 +42,13 @@ export function buildContextMenuItems(
   const primary: FileContextMenuItem = entry.isDirectory
     ? {
         id: "toggle",
-        label: isExpanded ? "Collapse" : "Expand",
+        label: isExpanded ? t("ext.files.collapse") : t("ext.files.expand"),
         icon: isExpanded ? "chevronDown" : "chevronRight",
         testID: "files-menu-toggle",
       }
     : {
         id: "open",
-        label: "Open File",
+        label: t("ext.files.openFile"),
         icon: "externalLink",
         testID: "files-menu-open",
       };
@@ -56,26 +57,26 @@ export function buildContextMenuItems(
     primary,
     {
       id: "copyPath",
-      label: "Copy Path",
+      label: t("ext.files.copyPath"),
       icon: "copy",
       testID: "files-menu-copy-path",
       separatorBefore: true,
     },
     {
       id: "copyRelativePath",
-      label: "Copy Relative Path",
+      label: t("ext.files.copyRelativePath"),
       icon: "copyPlus",
       testID: "files-menu-copy-relative",
     },
     {
       id: "copyName",
-      label: "Copy Name",
+      label: t("ext.files.copyName"),
       icon: "file",
       testID: "files-menu-copy-name",
     },
     {
       id: "insertPath",
-      label: "Insert Path into Terminal",
+      label: t("ext.files.insertPath"),
       icon: "terminal",
       testID: "files-menu-insert-path",
       separatorBefore: true,

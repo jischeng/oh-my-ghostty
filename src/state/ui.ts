@@ -37,6 +37,7 @@ export type PalettePage =
   | { kind: "renamePane"; pane: number }
   | { kind: "goToDirectory"; pane: number; insert: boolean }
   | { kind: "theme" }
+  | { kind: "language" }
   | { kind: "moveToTab"; pane: number }
   | { kind: "moveToSession"; tab: number }
   | { kind: "omgSSH"; session: number }

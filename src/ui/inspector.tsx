@@ -4,6 +4,7 @@ import { cleanup, computed, context, effect, keymap, reduceMotion, Scroll, signa
 import { Button as BaseButton, Tab, Tabs, type Align, type Placement } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { appearance } from "../state/appearance";
+import { t } from "../state/i18n";
 import { Button, IconButton, PreserveInputFocus } from "./button";
 import { translucent } from "./glass";
 import { Icon, type IconTone } from "./icon";
@@ -174,7 +175,7 @@ export function InspectorHeader<T extends string>(props: {
           hintSide="bottom"
           hintAlign="end"
           icon="close"
-          label="Close Inspector"
+          label={t("workspace.closeInspector")}
           onPress={props.onClose}
         />
       ) : null}
@@ -244,10 +245,10 @@ function PanelTabs<T extends string>(props: {
   function menu(i: number) {
     if (!props.onMove) return;
     void Menu.popup([
-      { label: "Move Left", disabled: i === 0, onSelect: () => move(i, i - 1) },
-      { label: "Move Right", disabled: i === props.options.length - 1, onSelect: () => move(i, i + 1) },
+      { label: t("workspace.moveLeft"), disabled: i === 0, onSelect: () => move(i, i - 1) },
+      { label: t("workspace.moveRight"), disabled: i === props.options.length - 1, onSelect: () => move(i, i + 1) },
       { type: "separator" },
-      { label: "Reset Panel Order", disabled: !props.onReset, onSelect: () => props.onReset?.() },
+      { label: t("workspace.resetPanelOrder"), disabled: !props.onReset, onSelect: () => props.onReset?.() },
     ]);
   }
   const dropLineX = (w: ReturnType<typeof computeCapsuleWindow>) => {
@@ -287,7 +288,7 @@ function PanelTabs<T extends string>(props: {
         }}
         renderTrack={(children, trackStyle) => (
           <Tabs
-            accessibilityLabel="Inspector"
+            accessibilityLabel={t("workspace.inspectorLabel")}
             orientation="horizontal"
             class="absolute top-0 bottom-0 flex-row items-center"
             style={trackStyle()}

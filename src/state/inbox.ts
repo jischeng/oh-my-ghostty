@@ -26,6 +26,7 @@ import { markPaneViewSeen, paneView, paneViewActivityMessage } from "../extensio
 import { state as tabGroupsState } from "../extensions/tab-groups/controller";
 import { groupIcon, initialGroups, type Group, type Groups, type TabGroupIconName } from "../extensions/tab-groups/model";
 import { fuzzyFilter } from "./fuzzy";
+import { t } from "./i18n";
 import { settings, type Settings, type StatusKind } from "./settings";
 import { setSidebarVisible, sidebarOpen, sidebarRoom } from "./sidebar";
 import { hostKey, managedHostDisplayName, managedSSHHosts, type ManagedSSHHost } from "./sshHosts";
@@ -195,11 +196,11 @@ export interface InboxStoreOptions {
   persistDebounceMs?: number;
 }
 
-const SECTION_TITLES: Record<InboxBucket, string> = {
-  attention: "Needs Attention",
-  working: "Working",
-  done: "Done",
-  idle: "Idle",
+const SECTION_TITLES: Record<InboxBucket, () => string> = {
+  attention: () => t("inbox.needsAttention"),
+  working: () => t("activity.working"),
+  done: () => t("activity.done"),
+  idle: () => t("activity.idle"),
 };
 
 const SECTION_ORDER: readonly InboxBucket[] = ["attention", "working", "done", "idle"];
@@ -2045,7 +2046,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             id,
             kind: "status",
             bucket: id,
-            title: SECTION_TITLES[id],
+            title: SECTION_TITLES[id](),
             items: buckets[id],
           });
         }

@@ -10,6 +10,7 @@ import { activityOrder, showActivityPane } from "../nex/activity";
 import { model, sessions, tabOfPane } from "../nex/client";
 import type { Activity, PaneInfo } from "../nex/types";
 import { fuzzyFilter } from "../state/fuzzy";
+import { t } from "../state/i18n";
 import { settings } from "../state/settings";
 import { cancelOverlay, closeOverlay, ownWindowControls } from "../state/ui";
 import { ACTIVITY_TONE, color, Icon, PanelFrame, PanelHeader, PanelItem, PanelResults, PanelSearch, ProgramTile, size } from "../ui";
@@ -50,6 +51,16 @@ function effectiveMessage(p: PaneInfo): string {
     return viewMsg || termMsg;
   }
   return termMsg || viewMsg;
+}
+
+function activityLabel(a: Activity): string {
+  switch (a) {
+    case "Working": return t("activity.working");
+    case "Blocked": return t("activity.blocked");
+    case "Error": return t("activity.error");
+    case "Done": return t("activity.done");
+    case "Idle": return t("activity.bells");
+  }
 }
 
 export function ActivityPopover() {
@@ -128,21 +139,21 @@ export function ActivityPopover() {
       <View class="absolute" style={position()}>
         <PanelFrame width={POPOVER_WIDTH} testID="activity-popover">
           <View onPress={() => {}}>
-            <PanelSearch testID="activity-filter" placeholder="Filter activity" icon="filter" value={filter()}
+            <PanelSearch testID="activity-filter" placeholder={t("activity.filterPlaceholder")} icon="filter" value={filter()}
               onChange={value => { filter.set(value); cursor.set(null); }} />
             <View class="mt-1.5">
               <PanelResults testID="activity-list" edge={position().top ?? position().bottom!} query={filter()}>
                 {groups().length === 0 ? (
                   <View class="justify-center px-3" style={{ height: size.activityRow }}>
                     <Text class="text-[13px] text-fg-secondary">
-                      {filter().trim() ? "No matching activity" : "No programs are working or waiting."}
+                      {filter().trim() ? t("activity.noMatching") : t("activity.empty")}
                     </Text>
                   </View>
                 ) : (
                   <Each of={groups()} key={g => g.activity}>
                     {g => (
                       <View class="mb-1">
-                        <PanelHeader title={g().activity === "Idle" ? "Bells" : g().activity} />
+                        <PanelHeader title={activityLabel(g().activity)} />
                         <Each of={g().panes} key={p => p.id}>
                           {p => <ActivityRow pane={p()} selected={selected()?.id === p().id} onPress={() => show(p())} />}
                         </Each>
@@ -169,7 +180,7 @@ function ActivityRow(props: { pane: PaneInfo; selected: boolean; onPress: () => 
   const sub = () => (props.selected ? "text-shortcut-selected" : "text-fg-secondary");
   return (
     <PanelItem testID={`activity-pane-${props.pane.id}`} role="button" height={size.activityRow}
-      label={`${title()}, ${act() === "Idle" ? "Bell" : act()}, ${session()}`}
+      label={`${title()}, ${act() === "Idle" ? t("activity.bell") : activityLabel(act())}, ${session()}`}
       hint={[title(), session(), msg()].filter(Boolean).join("\n")}
       selected={props.selected} onPress={props.onPress}>
       <ProgramTile pane={props.pane} size={22} />

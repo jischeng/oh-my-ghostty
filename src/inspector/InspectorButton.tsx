@@ -1,6 +1,7 @@
 import { context } from "nsh";
 import { preferredPanel, toggleRightSidebar, visiblePanel } from "../extensions/builtins";
 import { bindingsOf, commandsById } from "../state/commands";
+import { t } from "../state/i18n";
 import { bottomPanelFocused } from "../state/ui";
 import { IconButton, shortcutLabel } from "../ui";
 import { InspectorIconButton } from "../ui/inspector";
@@ -13,7 +14,7 @@ export const WorkspaceButtonsInset = context<() => number>(() => 0);
 export function InspectorButton(props: { toolbar?: boolean; replacesClose?: boolean }) {
   const label = () => {
     const key = shortcutLabel(bindingsOf(commandsById.get("view.toggleInspector")!)[0]);
-    const action = visiblePanel() ? "Hide Right Sidebar" : "Show Right Sidebar";
+    const action = visiblePanel() ? t("menu.hideRightSidebar") : t("menu.showRightSidebar");
     return key ? `${action} (${key})` : action;
   };
   return (

@@ -17,6 +17,7 @@ import { mainWindow, openSettings } from "../state/ui";
 import { renderFilesInspector } from "../inspector/files";
 import { renderGitInspector } from "../inspector/git";
 import { inspectorOpen, setInspectorVisible, toggleInspector } from "../inspector/state";
+import { t, tEn } from "../state/i18n";
 import { quickInput, QuickInputSettings, renderQuickInput, startQuickInput } from "./quick-input/integration";
 import { AgentStatus } from "./agent-status/AgentStatus";
 import { AgentQuotaInspector, canRefreshAgentQuota, refreshAgentQuota } from "./agent-quota/integration";
@@ -36,27 +37,29 @@ export type BuiltIn = ExtensionDescriptor;
 const bundledBuiltins: BuiltIn[] = [
   agentSessions,
   {
-    id: "git", title: "Git Inspector", setting: "gitInspectorEnabled",
-    description: "View changes, diffs and recent commits beside the focused terminal.",
-    inspector: { label: "Git", icon: "gitBranch", command: "view.toggleGit", render: renderGitInspector },
+    id: "git", get title() { return t("ext.git.title"); }, setting: "gitInspectorEnabled",
+    get description() { return t("ext.git.description"); },
+    keywords: "git inspector diff history status changes",
+    inspector: { get label() { return t("ext.git.label"); }, icon: "gitBranch", command: "view.toggleGit", render: renderGitInspector },
     commands: [
-      { id: "view.toggleGit", title: "Toggle Git Inspector", group: "View", mac: ["cmd+alt+g"], other: ["ctrl+alt+g"],
-        palette: true, keywords: "diff history status changes", run: () => toggleInspector("git") },
+      { id: "view.toggleGit", get title() { return t("ext.git.toggle"); }, group: "View", mac: ["cmd+alt+g"], other: ["ctrl+alt+g"],
+        palette: true, keywords: "toggle git inspector diff history status changes", run: () => toggleInspector("git") },
     ],
   },
   {
-    id: "files", title: "Files Inspector", setting: "filesInspectorEnabled",
-    description: "Browse the focused terminal’s directory and preview files on its host.",
-    inspector: { label: "Files", icon: "folder", command: "view.toggleFiles", render: renderFilesInspector },
+    id: "files", get title() { return t("ext.files.title"); }, setting: "filesInspectorEnabled",
+    get description() { return t("ext.files.description"); },
+    keywords: "files inspector directory browse tree explorer preview",
+    inspector: { get label() { return t("ext.files.label"); }, icon: "folder", command: "view.toggleFiles", render: renderFilesInspector },
     commands: [
-      { id: "view.toggleFiles", title: "Toggle Files Inspector", group: "View", mac: ["cmd+alt+f"], other: ["ctrl+alt+f"],
-        palette: true, keywords: "files directory browse tree explorer preview", run: () => toggleInspector("files") },
+      { id: "view.toggleFiles", get title() { return t("ext.files.toggle"); }, group: "View", mac: ["cmd+alt+f"], other: ["ctrl+alt+f"],
+        palette: true, keywords: "toggle files inspector directory browse tree explorer preview", run: () => toggleInspector("files") },
     ],
   },
   {
-    id: "quick-input", title: "Quick Input", setting: "quickInputEnabled",
-    description: "Keep multiline drafts, queues and history per pane.",
-    keywords: "composer draft queue history enter send",
+    id: "quick-input", get title() { return t("ext.quickInput.title"); }, setting: "quickInputEnabled",
+    get description() { return t("ext.quickInput.description"); },
+    keywords: "quick input composer draft queue history enter send",
     activate: startQuickInput, dispose: quickInput.dispose, preferences: QuickInputSettings,
     bottom: {
       icon: "keyboard", command: "quickInput.toggle", visible: quickInput.visible,
@@ -71,34 +74,34 @@ const bundledBuiltins: BuiltIn[] = [
     })),
   },
   {
-    id: "agent-quota", title: "Agent Quota", setting: "agentQuotaEnabled",
-    description: "Check subscription limits on the focused host in Inspector.",
-    keywords: "usage limits subscription codex claude antigravity refresh",
+    id: "agent-quota", get title() { return t("ext.quota.title"); }, setting: "agentQuotaEnabled",
+    get description() { return t("ext.quota.description"); },
+    keywords: "agent quota usage limits subscription codex claude antigravity refresh",
     inspector: {
-      label: "Quota", icon: "activity", command: "view.toggleQuota",
+      get label() { return t("ext.quota.label"); }, icon: "activity", command: "view.toggleQuota",
       render: () => <AgentQuotaInspector />,
     },
     commands: [
-      { id: "view.toggleQuota", title: "Toggle Agent Quota", group: "View", mac: ["cmd+alt+u"], other: ["ctrl+alt+u"],
-        palette: true, keywords: "inspector usage limits subscription codex claude", run: () => toggleInspector("agent-quota") },
-      { id: "quota.refresh", title: "Refresh Agent Quota", group: "View", palette: true,
-        enabled: canRefreshAgentQuota, run: refreshAgentQuota },
+      { id: "view.toggleQuota", get title() { return t("ext.quota.toggle"); }, group: "View", mac: ["cmd+alt+u"], other: ["ctrl+alt+u"],
+        palette: true, keywords: "toggle agent quota inspector usage limits subscription codex claude", run: () => toggleInspector("agent-quota") },
+      { id: "quota.refresh", get title() { return t("ext.quota.refresh"); }, group: "View", palette: true,
+        keywords: "refresh agent quota", enabled: canRefreshAgentQuota, run: refreshAgentQuota },
     ],
   },
   {
-    id: "classic-agent-icons", title: "OMG Classic Icons", setting: "classicAgentIconsEnabled",
-    description: "Add the agent logos from OMG 0.x to tab icon settings.",
+    id: "classic-agent-icons", get title() { return t("ext.agentIcons.title"); }, setting: "classicAgentIconsEnabled",
+    get description() { return t("ext.agentIcons.description"); },
     icon: "comfortable",
-    keywords: "agent logos icon theme omg 0.x tab icons",
+    keywords: "omg classic icons agent logos icon theme omg 0.x tab icons",
     agentIcons: [classicAgentIcons],
     preferences: ClassicIconSettings,
     commands: [],
   },
   {
-    id: "ai-rename", title: "AI Rename", setting: "aiRenameEnabled",
-    description: "Show agent task titles. Manual names always take priority.",
+    id: "ai-rename", get title() { return t("ext.aiRename.title"); }, setting: "aiRenameEnabled",
+    get description() { return t("ext.aiRename.description"); },
     icon: "pencil",
-    keywords: "titles auto naming llm provider regenerate",
+    keywords: "ai rename titles auto naming llm provider regenerate",
     activate() {
       aiRename.enable();
       cleanup(aiRename.disable);
@@ -106,23 +109,24 @@ const bundledBuiltins: BuiltIn[] = [
     dispose: aiRename.dispose,
     preferences: AiRenameSettings,
     commands: [
-      { id: "aiRename.settings", title: "AI Rename Settings...", group: "View", palette: true,
-        keywords: "agent titles", run: () => openSettings("ai-rename") },
-      { id: "aiRename.regenerate", title: "Regenerate AI Title", group: "Pane", palette: true,
-        keywords: "ai rename", enabled: aiRename.canRegenerate, run: aiRename.regenerate },
-      { id: "aiRename.restore", title: "Restore Auto-Naming", group: "Pane", palette: true,
-        keywords: "ai rename title", enabled: aiRename.canRestore, run: aiRename.restore },
+      { id: "aiRename.settings", get title() { return t("ext.aiRename.settings"); }, group: "View", palette: true,
+        keywords: "ai rename settings agent titles", run: () => openSettings("ai-rename") },
+      { id: "aiRename.regenerate", get title() { return t("ext.aiRename.regenerate"); }, group: "Pane", palette: true,
+        keywords: "regenerate ai title rename", enabled: aiRename.canRegenerate, run: aiRename.regenerate },
+      { id: "aiRename.restore", get title() { return t("ext.aiRename.restore"); }, group: "Pane", palette: true,
+        keywords: "restore auto naming ai rename title", enabled: aiRename.canRestore, run: aiRename.restore },
     ],
   },
   tabGroups,
   // Existing inspector numbers stay stable when this optional panel is enabled.
   {
-    id: "agent-status", title: "Agent Status", setting: "agentStatusEnabled",
-    description: "Group reported activity and progress by project directory or host.",
-    inspector: { label: "Agents", icon: "layers", command: "view.toggleAgentStatus", render: () => <AgentStatus /> },
+    id: "agent-status", get title() { return t("ext.agentStatus.title"); }, setting: "agentStatusEnabled",
+    get description() { return t("ext.agentStatus.description"); },
+    keywords: "agent status progress waiting project host",
+    inspector: { get label() { return t("ext.agentStatus.label"); }, icon: "layers", command: "view.toggleAgentStatus", render: () => <AgentStatus /> },
     commands: [
-      { id: "view.toggleAgentStatus", title: "Toggle Agent Status", group: "View", palette: true,
-        keywords: "agents work progress waiting project host", run: () => toggleInspector("agent-status") },
+      { id: "view.toggleAgentStatus", get title() { return t("ext.agentStatus.toggle"); }, group: "View", palette: true,
+        keywords: "toggle agent status agents work progress waiting project host", run: () => toggleInspector("agent-status") },
     ],
   },
 ];
@@ -190,8 +194,9 @@ function mainWindowActive() {
 }
 
 export const toggleInspectorCommand: Command = {
-  id: "view.toggleInspector", title: "Toggle Right Sidebar", group: "View",
-  mac: ["cmd+shift+b"], other: ["ctrl+shift+b"], palette: true, keywords: "inspector panels",
+  id: "view.toggleInspector", get title() { return t("cmd.view.toggleInspector"); }, group: "View",
+  mac: ["cmd+shift+b"], other: ["ctrl+shift+b"], palette: true,
+  keywords: `${tEn("cmd.view.toggleInspector")} inspector panels`,
   available: () => panels().length > 0,
   enabled: () => panels().length > 0 && mainWindowActive(),
   run: toggleRightSidebar,

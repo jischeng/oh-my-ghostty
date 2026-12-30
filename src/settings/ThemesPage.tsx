@@ -11,6 +11,7 @@ import { Menu } from "nsh/desktop";
 import { appearance, omarchyTheme } from "../state/appearance";
 import { addImportedTheme, deleteCustomTheme, duplicateTheme, editTheme, newTheme, savedThemes } from "../state/customThemes";
 import { setSetting, settings } from "../state/settings";
+import { t } from "../state/i18n";
 import { builtInThemes, type TerminalTheme } from "../state/themes";
 import { parseThemesFromFile, ThemeImportError } from "../state/themeImport";
 import { showToast } from "../state/toasts";
@@ -19,27 +20,27 @@ import { ThemeEditor } from "./ThemeEditor";
 
 const DEFAULT_ID = { light: "merino-light", dark: "merino-dark" } as const;
 
-async function confirmDelete(t: TerminalTheme) {
+async function confirmDelete(t_: TerminalTheme) {
   const { action } = await AlertDialog.show({
-    title: `Delete “${t.name}”?`,
-    description: "This theme will be removed. This can't be undone.",
+    title: t("settings.themes.deleteTitle", { name: t_.name }),
+    description: t("settings.themes.deleteDesc"),
     actions: [
-      { id: "cancel", label: "Cancel", role: "cancel" },
-      { id: "delete", label: "Delete", role: "destructive" },
+      { id: "cancel", label: t("common.cancel"), role: "cancel" },
+      { id: "delete", label: t("common.delete"), role: "destructive" },
     ],
   });
-  if (action === "delete") deleteCustomTheme(t.id);
+  if (action === "delete") deleteCustomTheme(t_.id);
 }
 
-function tileMenu(t: TerminalTheme, at: { x: number; y: number }) {
+function tileMenu(t_: TerminalTheme, at: { x: number; y: number }) {
   return Menu.popup(
-    t.builtIn
-      ? [{ label: "Duplicate…", onSelect: () => duplicateTheme(t) }]
+    t_.builtIn
+      ? [{ label: t("settings.themes.duplicate"), onSelect: () => duplicateTheme(t_) }]
       : [
-          { label: "Edit…", onSelect: () => editTheme(t.id) },
-          { label: "Duplicate…", onSelect: () => duplicateTheme(t) },
+          { label: t("settings.themes.edit"), onSelect: () => editTheme(t_.id) },
+          { label: t("settings.themes.duplicate"), onSelect: () => duplicateTheme(t_) },
           { type: "separator" },
-          { label: "Delete…", onSelect: () => void confirmDelete(t) },
+          { label: t("settings.themes.deleteEllipsis"), onSelect: () => void confirmDelete(t_) },
         ],
     at,
   );
@@ -87,19 +88,19 @@ function ThemeRow(props: { mode: "light" | "dark" }) {
     <WheelScroll class="pt-2.5 pb-2" contentClass="gap-2.5" testID={`theme-row-${props.mode}`}>
       {omarchyTheme() ? (
         <>
-          <TileGroup caption="System" themes={[omarchyTheme()!]} mode={props.mode} />
+          <TileGroup caption={t("settings.themes.system")} themes={[omarchyTheme()!]} mode={props.mode} />
           <CardRule vertical />
         </>
       ) : null}
-      <TileGroup caption="Default" themes={defaults()} mode={props.mode} />
+      <TileGroup caption={t("settings.themes.default")} themes={defaults()} mode={props.mode} />
       <CardRule vertical />
       {custom().length > 0 ? (
         <>
-          <TileGroup caption="Custom" themes={custom()} mode={props.mode} />
+          <TileGroup caption={t("settings.themes.custom")} themes={custom()} mode={props.mode} />
           <CardRule vertical />
         </>
       ) : null}
-      <TileGroup caption="Built-in" themes={builtIns()} mode={props.mode} />
+      <TileGroup caption={t("settings.themes.builtIn")} themes={builtIns()} mode={props.mode} />
     </WheelScroll>
   );
 }
@@ -110,8 +111,8 @@ function NewButton(props: { mode: "light" | "dark" }) {
       testID={`theme-new-${props.mode}`}
       variant="link"
       icon="circlePlus"
-      label="New"
-      tooltip={props.mode === "dark" ? "New Dark Theme" : "New Light Theme"}
+      label={t("settings.themes.new")}
+      tooltip={props.mode === "dark" ? t("settings.themes.newDark") : t("settings.themes.newLight")}
       onPress={() => newTheme(props.mode)}
     />
   );
@@ -123,28 +124,28 @@ export async function importThemes() {
   try {
     files = await Picker.pickFiles({ multiple: true, limit: 20, maxSize: 5 * 1024 * 1024 });
   } catch {
-    showToast({ kind: "error", title: "Couldn't open the file picker" });
+    showToast({ kind: "error", title: t("settings.themes.pickerError") });
     return;
   }
   for (const f of files) {
     if (f.status !== "read" || !f.file) {
-      showToast({ kind: "error", title: `Couldn't import “${f.name}”`, body: "The file is too large to be a theme." });
+      showToast({ kind: "error", title: t("settings.themes.importFailedTitle", { name: f.name }), body: t("settings.themes.tooLarge") });
       continue;
     }
     try {
       const parsed = parseThemesFromFile(f.name, await f.file.text());
       const added = parsed.map((theme) => addImportedTheme(theme));
       if (added.length === 1) {
-        const t = added[0];
-        showToast({ kind: "success", title: `Imported “${t.name}”`, body: `Added to ${t.appearance === "dark" ? "Dark" : "Light"} Mode themes.` });
+        const theme = added[0];
+        showToast({ kind: "success", title: t("settings.themes.importedOne", { name: theme.name }), body: theme.appearance === "dark" ? t("settings.themes.addedToDark") : t("settings.themes.addedToLight") });
       } else {
-        showToast({ kind: "success", title: `Imported ${added.length} themes`, body: `Loaded from “${f.name}”.` });
+        showToast({ kind: "success", title: t("settings.themes.importedMany", { count: added.length }), body: t("settings.themes.loadedFrom", { name: f.name }) });
       }
     } catch (e) {
       showToast({
         kind: "error",
-        title: `Couldn't import “${f.name}”`,
-        body: e instanceof ThemeImportError ? e.message : "The file is not a Rex, Ghostty or iTerm theme.",
+        title: t("settings.themes.importFailedTitle", { name: f.name }),
+        body: e instanceof ThemeImportError ? e.message : t("settings.themes.notATheme"),
       });
     }
   }
@@ -154,24 +155,24 @@ export function ThemesPage() {
   return (
     <View testID="page-themes">
       <Section>
-        <SectionHeader title="Light Mode" suffix={appearance() === "light" ? "— Active" : undefined} trailing={<NewButton mode="light" />} />
+        <SectionHeader title={t("settings.themes.lightMode")} suffix={appearance() === "light" ? t("settings.themes.activeSuffix") : undefined} trailing={<NewButton mode="light" />} />
         <Card>
           <ThemeRow mode="light" />
         </Card>
       </Section>
       <Section>
-        <SectionHeader title="Dark Mode" suffix={appearance() === "dark" ? "— Active" : undefined} trailing={<NewButton mode="dark" />} />
+        <SectionHeader title={t("settings.themes.darkMode")} suffix={appearance() === "dark" ? t("settings.themes.activeSuffix") : undefined} trailing={<NewButton mode="dark" />} />
         <Card>
           <ThemeRow mode="dark" />
         </Card>
       </Section>
-      <Section title="Import Theme">
+      <Section title={t("settings.themes.importSection")}>
         <Card>
           <Row
             first
-            label="Import a Rex, Ghostty or iTerm theme file"
-            description="Supports Rex themes.json (with --super-* tokens), Ghostty, and iTerm2 files."
-            control={<Button testID="theme-import" label="Import" onPress={() => void importThemes()} />}
+            label={t("settings.themes.importLabel")}
+            description={t("settings.themes.importDesc")}
+            control={<Button testID="theme-import" label={t("settings.themes.importButton")} onPress={() => void importThemes()} />}
           />
         </Card>
       </Section>

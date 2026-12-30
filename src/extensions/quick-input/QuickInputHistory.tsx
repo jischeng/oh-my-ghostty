@@ -29,6 +29,7 @@ import {
   rowFill,
   Pressable,
 } from "../../ui";
+import { t } from "../../state/i18n";
 import type {
   HistoryDeliveryStatus,
   HistorySearchMatch,
@@ -36,10 +37,10 @@ import type {
   QuickInputHistoryScope,
 } from "./types";
 
-const SCOPE_LABELS: Record<QuickInputHistoryScope, string> = {
-  pane: "Pane",
-  tab: "Tab",
-  global: "Global",
+const SCOPE_LABELS: Record<QuickInputHistoryScope, () => string> = {
+  pane: () => t("ext.quickInput.scopePane"),
+  tab: () => t("ext.quickInput.scopeTab"),
+  global: () => t("ext.quickInput.scopeGlobal"),
 };
 
 function formatPreview(text: string): { display: string; indexMap: Map<number, number> } {
@@ -131,12 +132,12 @@ function HistorySurface(props: QuickInputHistoryProps) {
   cleanup(() => { mounted = false; });
   const clearAll = async () => {
     const { action } = await AlertDialog.show({
-      title: "Clear all Quick Input history?",
-      description: "This removes history from every pane, including entries hidden by the current filter. Drafts and queued messages stay in place.",
+      title: t("ext.quickInput.clearHistoryTitle"),
+      description: t("ext.quickInput.clearHistoryDesc"),
       closeOnEscape: true,
       actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "clear", label: "Clear All", role: "destructive" },
+        { id: "cancel", label: t("common.cancel"), role: "cancel" },
+        { id: "clear", label: t("common.clearAll"), role: "destructive" },
       ],
     });
     if (!mounted) return;
@@ -202,7 +203,7 @@ function HistorySurface(props: QuickInputHistoryProps) {
               padding: 0,
               caretColor: color("link"),
             }}
-            placeholder="Search history…"
+            placeholder={t("ext.quickInput.searchHistory")}
             value={props.query}
             autoFocus
             onFocus={() => focused.set(true)}
@@ -260,7 +261,7 @@ function HistorySurface(props: QuickInputHistoryProps) {
               when a refresh lands between pointer down and release. */}
           <If
             when={props.results.length > 0}
-            else={<EmptyRow text={props.query.trim() ? "No matching history" : "No history yet"} />}
+            else={<EmptyRow text={props.query.trim() ? t("ext.quickInput.noMatchingHistory") : t("ext.quickInput.noHistoryYet")} />}
           >
             <Each of={props.results} key={(m) => m.entry.id}>
               {(m, index) => {
@@ -358,15 +359,15 @@ function HistorySurface(props: QuickInputHistoryProps) {
         <View class="h-8 px-1 flex-row items-center gap-1 border-t border-panel-separator">
           <View class="flex-row gap-0.5">
             {(["append", "replace"] as const).map(choice => {
-              const label = choice === "append" ? "Append" : "Replace";
+              const label = () => choice === "append" ? t("ext.quickInput.append") : t("ext.quickInput.replace");
               const selected = () => props.insertionMode === choice;
               return (
                 <Pressable
                   testID={`quick-input-history-mode-${choice}`}
-                  label={`${label} mode`} selected={selected()} onPress={() => mode(choice)}
+                  label={label()} selected={selected()} onPress={() => mode(choice)}
                   class={`h-6 px-1.5 rounded-(--radius-field) items-center justify-center ${selected() ? "bg-toolbar-pressed" : "hover:bg-panel-hover"}`}
                 >
-                  <Text class={`text-[11px] font-medium ${selected() ? "text-foreground" : "text-fg-secondary"}`}>{label}</Text>
+                  <Text class={`text-[11px] font-medium ${selected() ? "text-foreground" : "text-fg-secondary"}`}>{label()}</Text>
                 </Pressable>
               );
             })}
@@ -374,13 +375,13 @@ function HistorySurface(props: QuickInputHistoryProps) {
           <View class="w-px h-3 bg-separator" />
           <Pressable
             testID="quick-input-history-scope"
-            label={`History scope: ${SCOPE_LABELS[props.scope]}`}
-            tooltip="Change history scope"
+            label={SCOPE_LABELS[props.scope]()}
+            tooltip={SCOPE_LABELS[props.scope]()}
             onPress={() => { props.controller.cycleHistoryScope(); searchRef?.focus(); }}
             class="h-6 px-1 rounded-(--radius-field) flex-row items-center gap-1 hover:bg-panel-hover"
           >
             <Text class="text-[11px] text-fg-secondary" style={{ fontVariant: ["tabular-nums"] }}>
-              {`${SCOPE_LABELS[props.scope]} (${props.results.length})`}
+              {`${SCOPE_LABELS[props.scope]()} (${props.results.length})`}
             </Text>
           </Pressable>
 
@@ -412,7 +413,7 @@ function HistorySurface(props: QuickInputHistoryProps) {
               testID="quick-input-history-clear"
               variant="link"
               size="sm"
-              label="Clear All…"
+              label={t("common.clearAllEllipsis")}
               tooltip="Clear history from every pane" hintAlign="end"
               onPress={() => void clearAll()}
             />

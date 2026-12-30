@@ -93,6 +93,9 @@ export interface StatusSettings {
 }
 
 export interface Settings {
+  // General
+  /** Display language: `"auto"` (follow system) or a built-in locale tag (`"en"`, `"zh-CN"`). */
+  language: string;
   // Interface ▸ Appearance
   colorScheme: ColorScheme;
   interfaceStyle: InterfaceStyle;
@@ -269,6 +272,7 @@ export const DEFAULT_FONT_SIZE = platform.os === "macos" ? 13 : 14;
 export const BASE_LINE = 1.25;
 
 export const defaultSettings: Settings = {
+  language: "auto",
   colorScheme: "auto",
   // Liquid Glass where the system draws it (macOS); Classic elsewhere.
   interfaceStyle: platform.os === "macos" ? "glass" : "classic",
@@ -570,6 +574,9 @@ export async function loadSettings(): Promise<void> {
         stored.agentCustomAgents = [
           { id: "custom", name: "Custom", command: stored.agentCustomCommand.trim(), args: [], env: {} },
         ];
+      }
+      if (typeof stored.language !== "string" || !stored.language.trim()) {
+        delete stored.language;
       }
       if (stored.agentMcpServers !== undefined) {
         stored.agentMcpServers = sanitizeMcpServers(stored.agentMcpServers);

@@ -19,6 +19,7 @@ import {
 import type { BuiltIn } from "../builtins";
 import { currentTab } from "../../nex/client";
 import { fuzzyFilter } from "../../state/fuzzy";
+import { t } from "../../state/i18n";
 import { settings } from "../../state/settings";
 import { SidebarHeaderRoom, sidebarWidth } from "../../state/sidebar";
 import { closeOverlay, confirmClose, dialogsOpen, openPalette, type PaletteItem } from "../../state/ui";
@@ -129,14 +130,14 @@ function nameGroup(options: { rename?: number; tab?: number } = {}) {
   }
   openPalette({
     kind: "builtin", owner,
-    placeholder: id != null ? "Rename tab group…" : "New tab group name…",
-    empty: q => !q.trim() ? "Type a group name" : validName([], q) ? "That name is already in use" : "Use a single line",
+    placeholder: id != null ? t("ext.tabGroups.renameGroupEllipsis") : t("ext.tabGroups.groupNamePlaceholder"),
+    empty: q => !q.trim() ? t("ext.tabGroups.typeGroupName") : validName([], q) ? t("ext.tabGroups.nameInUse") : t("ext.tabGroups.singleLine"),
     rows: q => {
       const name = q.trim();
       if (!validName(state().groups, name, id)) return [];
       return [{
         key: "group-save", trailingReturn: true,
-        label: id != null ? `Rename to “${name}”` : options.tab != null ? `Move tab to “${name}”` : `Create “${name}”`,
+        label: id != null ? t("palette.renameTo", { name }) : options.tab != null ? `${t("ext.tabGroups.moveToGroup")} “${name}”` : `${t("common.create")} “${name}”`,
         run() {
           closeOverlay();
           if (id != null) rename(id, name);
@@ -154,10 +155,10 @@ function askRemove(targetId?: number) {
   closeAnchored();
   closeOverlay();
   confirmClose.set({
-    title: `Remove tab group “${name}”?`,
-    body: `Its tabs will move to “${state().groups[0].name}”. All programs will keep running.`,
+    title: t("ext.tabGroups.removeTitle", { name }),
+    body: t("ext.tabGroups.removeBody", { fallback: state().groups[0].name }),
     valid: () => running() && state().groups.some(g => g.id === id && g.name === name),
-    confirm: "Remove Group", run: () => remove(id),
+    confirm: t("ext.tabGroups.removeConfirm"), run: () => remove(id),
   });
 }
 
@@ -168,7 +169,7 @@ function pickGroup(tab?: number) {
   }
   openPalette({
     kind: "builtin", owner,
-    placeholder: tab == null ? "Switch tab group…" : "Move tab to group…",
+    placeholder: tab == null ? t("ext.tabGroups.switchPlaceholder") : t("ext.tabGroups.movePlaceholder"),
     rows(q) {
       const { groups, active, membership } = state();
       const counts = new Map<number, number>();
@@ -189,7 +190,7 @@ function pickGroup(tab?: number) {
       const name = q.trim();
       if (!name || validName(groups, name)) {
         rows.push({
-          key: "group-new", label: name ? `New Tab Group “${name}”` : "New Tab Group",
+          key: "group-new", label: name ? `${t("ext.tabGroups.newGroup")} “${name}”` : t("ext.tabGroups.newGroup"),
           icon: "folderPlus",
           run() {
             closeOverlay();
@@ -198,8 +199,8 @@ function pickGroup(tab?: number) {
         });
       }
       if (!name && tab == null) {
-        rows.push({ key: "group-rename", label: "Rename Tab Group…", icon: "pencil", chevron: true, run: () => nameGroup({ rename: active }) });
-        if (active !== 0) rows.push({ key: "group-remove", label: "Remove Tab Group…", icon: "trash", run: () => askRemove(active) });
+        rows.push({ key: "group-rename", label: t("ext.tabGroups.renameGroupEllipsis"), icon: "pencil", chevron: true, run: () => nameGroup({ rename: active }) });
+        if (active !== 0) rows.push({ key: "group-remove", label: t("ext.tabGroups.removeGroupEllipsis"), icon: "trash", run: () => askRemove(active) });
       }
       return rows;
     },
@@ -209,10 +210,10 @@ function pickGroup(tab?: number) {
 function moveMenu(tab: number): MenuItem {
   const { groups, membership } = state();
   return {
-    label: "Move to Tab Group",
+    label: t("ext.tabGroups.moveToGroup"),
     submenu: [
       ...groups.filter(g => g.id !== membership[tab]).map(g => ({ label: g.name, onSelect: () => moveTo(tab, g.id) })),
-      { label: "New Tab Group", onSelect: () => create(undefined, tab) },
+      { label: t("ext.tabGroups.newGroup"), onSelect: () => create(undefined, tab) },
     ],
   };
 }
@@ -382,7 +383,7 @@ function GroupPopoverContent() {
         kind: "action",
         key: "new",
         testID: "tab-group-new",
-        label: "New Tab Group",
+        label: t("ext.tabGroups.newGroup"),
         icon: "folderPlus",
         run() {
           closeAnchored();
@@ -393,7 +394,7 @@ function GroupPopoverContent() {
         kind: "action",
         key: "rename",
         testID: "tab-group-rename",
-        label: `Rename “${target.name}”…`,
+        label: t("ext.tabGroups.renameTarget", { name: target.name }),
         icon: "pencil",
         run() {
           popoverFromList.set(true);
@@ -407,7 +408,7 @@ function GroupPopoverContent() {
         kind: "action",
         key: "remove",
         testID: "tab-group-remove",
-        label: `Remove “${target.name}”…`,
+        label: t("ext.tabGroups.removeTarget", { name: target.name }),
         icon: "trash",
         destructive: true,
         run: () => askRemove(target.id),
@@ -433,7 +434,7 @@ function GroupPopoverContent() {
     const raw = draft();
     if (!raw.trim()) return "";
     if (inlineValid()) return "";
-    return validName([], raw) ? "That name is already in use" : "Use a single line";
+    return validName([], raw) ? t("ext.tabGroups.nameInUse") : t("ext.tabGroups.singleLine");
   });
 
   let activating = false;
@@ -505,7 +506,7 @@ function GroupPopoverContent() {
             <View class="mb-1.5">
               <PanelSearch
                 testID="tab-group-search"
-                placeholder="Filter tab groups…"
+                placeholder={t("ext.tabGroups.filterPlaceholder")}
                 value={query()}
                 onChange={(v) => {
                   query.set(v);
@@ -516,7 +517,7 @@ function GroupPopoverContent() {
             </View>
           ) : null}
           {groupRows().length === 0 ? (
-            <EmptyRow text="No matching groups" />
+            <EmptyRow text={t("ext.tabGroups.noMatchingGroups")} />
           ) : (
             <Scroll style={{ maxHeight: 196 }}>
               <View>
@@ -534,7 +535,7 @@ function GroupPopoverContent() {
           {/* Direct visual Icon Picker grid for the targeted Tab Group */}
           <View testID="tab-group-icon-picker" class="px-1.5 py-1 gap-1">
             <Text class="text-[11px] font-medium text-fg-muted px-0.5">
-              {`Icon · ${targetGroup().name}`}
+              {t("ext.tabGroups.iconFor", { name: targetGroup().name })}
             </Text>
             {[iconRow1, iconRow2].map((row) => (
               <View class="flex-row items-center justify-between">
@@ -599,7 +600,7 @@ function GroupPopoverContent() {
               />
             ) : null}
             <Text class="text-[12px] font-semibold text-foreground px-1">
-              {popoverMode() === "rename" ? "Rename Tab Group" : "New Tab Group"}
+              {popoverMode() === "rename" ? t("ext.tabGroups.renameGroup") : t("ext.tabGroups.newGroup")}
             </Text>
           </View>
           <View
@@ -610,10 +611,10 @@ function GroupPopoverContent() {
           >
             <Input
               testID="tab-group-inline-input"
-              accessibilityLabel={popoverMode() === "rename" ? "Tab group name" : "New tab group name"}
+              accessibilityLabel={popoverMode() === "rename" ? t("ext.tabGroups.renameGroup") : t("ext.tabGroups.newGroup")}
               class="flex-1 min-w-0 text-[13px] text-foreground placeholder:text-panel-placeholder"
               style={{ backgroundColor: "transparent", borderWidth: 0, padding: 0 }}
-              placeholder={popoverMode() === "rename" ? targetGroup().name : "Group name…"}
+              placeholder={popoverMode() === "rename" ? targetGroup().name : t("ext.tabGroups.groupNamePlaceholder")}
               value={draft()}
               autoFocus
               selectTextOnFocus={popoverMode() === "rename"}
@@ -630,12 +631,12 @@ function GroupPopoverContent() {
             </Text>
           ) : null}
           <View class="flex-row items-center justify-end gap-1.5 pt-0.5">
-            <Button size="sm" variant="quiet" label="Cancel" onPress={cancelInline} />
+            <Button size="sm" variant="quiet" label={t("common.cancel")} onPress={cancelInline} />
             <Button
               testID="tab-group-save"
               size="sm"
               variant="primary"
-              label={popoverMode() === "rename" ? "Rename" : "Create"}
+              label={popoverMode() === "rename" ? t("common.rename") : t("common.create")}
               disabled={!inlineValid()}
               onPress={submitInline}
             />
@@ -800,8 +801,8 @@ export function GroupFooterControl(props: { hint: (id: string) => string }) {
 export { TabGroupsSettings };
 
 export const tabGroups: BuiltIn = {
-  id: owner, title: "Tab Groups", setting: "tabGroupsEnabled",
-  description: "Switch between sets of tabs without stopping their programs.",
+  id: owner, get title() { return t("ext.tabGroups.title"); }, setting: "tabGroupsEnabled",
+  get description() { return t("ext.tabGroups.description"); },
   icon: "layers",
   keywords: "workspace tab groups capsule icons shortcuts 分组 标签组 工作区",
   preferences: TabGroupsSettings,
@@ -811,27 +812,27 @@ export const tabGroups: BuiltIn = {
   },
   tabMenu: moveMenu,
   commands: [
-    { id: "group.prev", title: "Previous Tab Group", group: "Tab", palette: true,
+    { id: "group.prev", get title() { return t("ext.tabGroups.prevGroup"); }, group: "Tab", palette: true,
       keywords: "workspace previous left prev cycle tab group 上一个 分组 工作区",
       mac: [...TAB_GROUP_SHORTCUT_BY_ID["group.prev"].mac],
       other: [...TAB_GROUP_SHORTCUT_BY_ID["group.prev"].other],
       enabled: () => running() && state().groups.length > 1, run: () => stepGroup(-1) },
-    { id: "group.next", title: "Next Tab Group", group: "Tab", palette: true,
+    { id: "group.next", get title() { return t("ext.tabGroups.nextGroup"); }, group: "Tab", palette: true,
       keywords: "workspace next right cycle tab group 下一个 分组 工作区",
       mac: [...TAB_GROUP_SHORTCUT_BY_ID["group.next"].mac],
       other: [...TAB_GROUP_SHORTCUT_BY_ID["group.next"].other],
       enabled: () => running() && state().groups.length > 1, run: () => stepGroup(1) },
-    { id: "tabGroups.switch", title: "Switch Tab Group...", group: "Tab", page: true, keywords: "folder workspace 分组 标签组",
+    { id: "tabGroups.switch", get title() { return t("ext.tabGroups.switchGroup"); }, group: "Tab", page: true, keywords: "switch tab group folder workspace 分组 标签组",
       mac: [...TAB_GROUP_SHORTCUT_BY_ID["tabGroups.switch"].mac],
       other: [...TAB_GROUP_SHORTCUT_BY_ID["tabGroups.switch"].other],
       enabled: running, run: () => pickGroup() },
-    { id: "tabGroups.last", title: "Switch to Last Tab Group", group: "Tab", keywords: "previous toggle",
+    { id: "tabGroups.last", get title() { return t("ext.tabGroups.lastGroup"); }, group: "Tab", keywords: "switch to last tab group previous toggle",
       mac: [...TAB_GROUP_SHORTCUT_BY_ID["tabGroups.last"].mac],
       other: [...TAB_GROUP_SHORTCUT_BY_ID["tabGroups.last"].other],
       enabled: () => running() && !!previousGroup(), run: switchBack },
-    { id: "tabGroups.new", title: "New Tab Group", group: "Tab", keywords: "group workspace 新建分组", enabled: running, run: createTabGroup },
-    { id: "tabGroups.move", title: "Move Tab to Group...", group: "Tab", page: true, enabled: () => running() && !!currentTab(), run: () => pickGroup(currentTab()!.id) },
-    { id: "tabGroups.rename", title: "Rename Tab Group...", group: "Tab", page: true, enabled: running, run: () => nameGroup({ rename: activeGroup().id }) },
-    { id: "tabGroups.remove", title: "Remove Tab Group...", group: "Tab", enabled: () => running() && activeGroup().id !== 0, run: () => askRemove() },
+    { id: "tabGroups.new", get title() { return t("ext.tabGroups.newGroup"); }, group: "Tab", keywords: "new tab group workspace 新建分组", enabled: running, run: createTabGroup },
+    { id: "tabGroups.move", get title() { return t("ext.tabGroups.moveTabToGroup"); }, group: "Tab", page: true, keywords: "move tab to group", enabled: () => running() && !!currentTab(), run: () => pickGroup(currentTab()!.id) },
+    { id: "tabGroups.rename", get title() { return t("ext.tabGroups.renameGroupEllipsis"); }, group: "Tab", page: true, keywords: "rename tab group", enabled: running, run: () => nameGroup({ rename: activeGroup().id }) },
+    { id: "tabGroups.remove", get title() { return t("ext.tabGroups.removeGroupEllipsis"); }, group: "Tab", keywords: "remove tab group", enabled: () => running() && activeGroup().id !== 0, run: () => askRemove() },
   ],
 };

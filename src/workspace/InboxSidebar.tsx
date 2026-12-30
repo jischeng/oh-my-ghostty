@@ -26,6 +26,7 @@ import {
 import { paneView } from "../extensions/pane";
 import type { TabGroupIconName } from "../extensions/tab-groups/model";
 import { appearance } from "../state/appearance";
+import { t } from "../state/i18n";
 import { sidebarSide, sidebarWidth } from "../state/sidebar";
 import {
   defaultInboxStore,
@@ -81,9 +82,9 @@ export interface InboxSidebarProps {
 }
 
 const GROUP_OPTIONS = [
-  { value: "status", label: "Status", accessibilityLabel: "Group by Status" },
-  { value: "group", label: "Group", accessibilityLabel: "Group by Group" },
-  { value: "host", label: "Host", accessibilityLabel: "Group by Host" },
+  { value: "status", get label() { return t("inbox.groupStatus"); }, get accessibilityLabel() { return t("inbox.groupByStatus"); } },
+  { value: "group", get label() { return t("inbox.groupGroup"); }, get accessibilityLabel() { return t("inbox.groupByGroup"); } },
+  { value: "host", get label() { return t("inbox.groupHost"); }, get accessibilityLabel() { return t("inbox.groupByHost"); } },
 ] as const;
 
 const GROUP_GLYPHS: Readonly<Record<TabGroupIconName, string>> = {
@@ -130,12 +131,12 @@ function statusDotTone(item: InboxItem): ColorToken | null {
 
 function stateLabel(item: InboxItem): string {
   switch (item.state) {
-    case "Blocked": return "Needs Attention";
-    case "Error": return "Error";
-    case "Bell": return "Notification";
-    case "Working": return item.progress != null ? `Working · ${item.progress}%` : "Working";
-    case "Done": return item.unread ? "Done · Unread" : "Done";
-    case "Idle": return "Idle";
+    case "Blocked": return t("inbox.needsAttention");
+    case "Error": return t("activity.error");
+    case "Bell": return t("inbox.notification");
+    case "Working": return item.progress != null ? t("inbox.workingProgress", { progress: item.progress }) : t("activity.working");
+    case "Done": return item.unread ? t("inbox.doneUnread") : t("activity.done");
+    case "Idle": return t("activity.idle");
   }
 }
 
@@ -159,8 +160,8 @@ function rowTooltipText(item: InboxItem): string {
     : item.pane.cwd
       ? shortPath(item.pane.cwd)
       : "";
-  const splitNote = item.paneCount > 1 ? `${item.paneCount} panes in tab` : "";
-  const groupNote = item.groupName ? `Group: ${item.groupName}` : "";
+  const splitNote = item.paneCount > 1 ? t("inbox.panesInTab", { count: item.paneCount }) : "";
+  const groupNote = item.groupName ? t("inbox.groupNote", { name: item.groupName }) : "";
   const lines = [
     rowTitle(item),
     stateLabel(item),
@@ -188,7 +189,7 @@ function InboxHeaderBar(props: {
   const groupWidth = signal(136);
   const sortWidth = signal(73);
   const narrow = () => props.width < groupWidth() + sortWidth() + 2 * 10 + 12;
-  const field = () => props.sortBy === "updated" ? "Updated" : "Created";
+  const field = () => props.sortBy === "updated" ? t("inbox.sortUpdated") : t("inbox.sortCreated");
   return (
     <View class="h-8 px-2.5 flex-row items-center justify-between shrink-0">
       <View class="shrink min-w-0" onLayout={e => {
@@ -197,12 +198,12 @@ function InboxHeaderBar(props: {
         <InspectorPillSwitch
           testID="inbox-group-switch"
           optionID="inbox-group"
-          label="Group inbox by"
+          label={t("inbox.groupBy")}
           options={GROUP_OPTIONS}
           value={props.groupBy}
           onChange={props.onGroupBy}
           collapsed={narrow()}
-          menuPrefix="By "
+          menuPrefix={t("inbox.byPrefix")}
           compact
           focusable={false}
         />
@@ -212,14 +213,14 @@ function InboxHeaderBar(props: {
           testID="inbox-sort-toggle"
           labelID="inbox-sort-label"
           focusable={false}
-          label={`Sort by ${field()}`}
+          label={t("inbox.sortBy", { field: field() })}
           title={field()}
-          hint="Sort or filter inbox (/)"
+          hint={t("inbox.sortHint")}
           items={() => [
-            { label: "Sort by Updated", checked: props.sortBy === "updated", onSelect: () => props.onSortBy("updated") },
-            { label: "Sort by Created", checked: props.sortBy === "created", onSelect: () => props.onSortBy("created") },
+            { label: t("inbox.sortByUpdated"), checked: props.sortBy === "updated", onSelect: () => props.onSortBy("updated") },
+            { label: t("inbox.sortByCreated"), checked: props.sortBy === "created", onSelect: () => props.onSortBy("created") },
             { type: "separator" },
-            { label: "Filter…", onSelect: props.onOpenFilter },
+            { label: t("inbox.filterMenu"), onSelect: props.onOpenFilter },
           ]}
         />
       </View>
@@ -361,8 +362,8 @@ function InboxRow(props: {
             size={12}
             focusable={false}
             hintAlign={sidebarSide() === "right" ? "end" : "start"}
-            label={`Dismiss ${rowTitle(props.item)}`}
-            tooltip="Clear status"
+            label={t("inbox.dismissItem", { title: rowTitle(props.item) })}
+            tooltip={t("inbox.clearStatus")}
             onPress={() => props.onDismiss(props.item)}
           />
         ) : (
@@ -696,7 +697,7 @@ export function InboxSidebar(props: InboxSidebarProps) {
       testID={props.testID ?? "inbox-sidebar"}
       ref={(r) => { rootRef = r; }}
       focusable
-      accessibilityLabel="Inbox"
+      accessibilityLabel={t("inbox.title")}
       class="flex-1 min-h-0 min-w-0"
       onLayout={(e) => {
         if (e.bounds.size.width > 0) panelWidth.set(e.bounds.size.width);
@@ -733,7 +734,7 @@ export function InboxSidebar(props: InboxSidebarProps) {
             <SearchField
               testID="inbox-filter"
               variant="toolbar"
-              placeholder="Filter inbox"
+              placeholder={t("inbox.filterPlaceholder")}
               value={store.filter()}
               inputRef={(r) => { filterInputRef = r; }}
               onChange={(value) => {
@@ -789,12 +790,12 @@ export function InboxSidebar(props: InboxSidebarProps) {
                         <View
                           testID="inbox-clear-done"
                           role="button"
-                          accessibilityLabel="Clear Done"
+                          accessibilityLabel={t("inbox.clearDone")}
                           class={`px-1.5 py-0.5 rounded-[4px] ${glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover"}`}
                           style={colorTransition()}
                           onPress={clearDone}
                         >
-                          <Text class="text-[11px] font-medium text-sidebar-label">Clear</Text>
+                          <Text class="text-[11px] font-medium text-sidebar-label">{t("common.clear")}</Text>
                         </View>
                       ) : s().id === "attention" ? (
                         <Count tone="sidebar-label" testID="inbox-attention-count" value={s().items.length} />
@@ -824,12 +825,12 @@ export function InboxSidebar(props: InboxSidebarProps) {
           >
             <View testID="inbox-empty" class="px-4 pt-12 pb-6 items-center gap-1.5">
               <Text testID="inbox-empty-title" class="text-[13px] font-medium text-fg-secondary text-center">
-                {hasFilterQuery() ? "No matching inbox items" : "No open tabs"}
+                {hasFilterQuery() ? t("inbox.noMatching") : t("inbox.empty")}
               </Text>
               <Text testID="inbox-empty-subtitle" class="text-[11.5px] text-sidebar-label text-center">
                 {hasFilterQuery()
-                  ? "Try a different search term or press Esc to clear."
-                  : "Open tabs across your sessions, groups, and hosts appear here."}
+                  ? t("inbox.noMatchingSubtitle")
+                  : t("inbox.emptySubtitle")}
               </Text>
             </View>
           </If>

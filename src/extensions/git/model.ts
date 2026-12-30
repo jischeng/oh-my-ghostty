@@ -5,6 +5,8 @@ export interface GitSource {
   host: string;
   remote: boolean;
   cwd: string;
+  /** Stable target-bound cache key (`serverGen:pane:gen:location:cwd`). */
+  cacheKey?: string;
   run: Run;
   operate?: Operate;
 }
@@ -22,14 +24,26 @@ export interface GitState {
   patch?: PatchLine[];
   loading?: "status" | "history" | "patch" | "write";
   error?: string;
+  notGitRepo?: boolean;
 }
 
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
+const isNotGitRepoError = (text: string) => /not a git repository|outside a git repository/i.test(text);
+
+export type InitialGitState = Pick<GitState, "repo" | "history" | "readOnly" | "error" | "notGitRepo">;
 
 /** One request chain per visible inspector. Terminals, repositories and individual
  * file selections can change while an SSH command is in flight. */
-export function gitModel(source: GitSource, publish: (value: GitState) => void) {
-  let state: GitState = {};
+export function gitModel(source: GitSource, publish: (value: GitState) => void, initial?: InitialGitState) {
+  let state: GitState = initial
+    ? {
+        repo: initial.repo,
+        history: initial.history,
+        readOnly: initial.readOnly,
+        error: initial.error,
+        notGitRepo: initial.notGitRepo,
+      }
+    : {};
   let revision = 0;
   let closed = false;
   let wantsHistory = false;
@@ -66,9 +80,9 @@ export function gitModel(source: GitSource, publish: (value: GitState) => void) 
     }
   }
 
-  async function history() {
+  async function history(force = false) {
     wantsHistory = true;
-    if (!state.repo || closed || state.history || state.loading) return;
+    if (!state.repo || closed || (!force && state.history) || state.loading) return;
     const repo = state.repo;
     const id = ++revision;
     update({ ...state, loading: "history", error: undefined });
@@ -84,24 +98,70 @@ export function gitModel(source: GitSource, publish: (value: GitState) => void) 
     if (closed || state.loading === "write") return;
     const id = ++revision;
     wantsHistory = showHistory;
-    update({ ...state, loading: "status", error: undefined });
+    // Keep warm repo/history/non-repo state visible during background revalidation
+    // so tab switches and refreshes never blank the panel.
+    update({ ...state, loading: "status", error: state.notGitRepo ? state.error : undefined });
     try {
       let repo: CheckedRepository | undefined;
       let readOnly: string | undefined;
       if (source.operate) {
         try {
-          repo = snapshot(await source.operate({ kind: "snapshot" }));
+          const res = await source.operate({ kind: "snapshot" });
+          if (id !== revision) return;
+          if (res.error && isNotGitRepoError(res.error)) {
+            update({ error: "This folder is outside a Git repository.", notGitRepo: true });
+            return;
+          }
+          repo = snapshot(res);
         } catch (e) {
-          readOnly = "Read only · " + message(e);
+          const msg = message(e);
+          if (isNotGitRepoError(msg)) {
+            if (id === revision) update({ error: "This folder is outside a Git repository.", notGitRepo: true });
+            return;
+          }
+          readOnly = "Read only · " + msg;
         }
       }
       if (id !== revision) return;
       repo ??= await queries(id).status();
       if (id !== revision) return;
-      update({ repo, readOnly });
-      if (wantsHistory) await history();
+      const keepHistory = state.history && (state.repo?.oid === repo.oid || wantsHistory) ? state.history : undefined;
+      update({ repo, history: keepHistory, readOnly });
+      if (wantsHistory) await history(true);
     } catch (e) {
-      if (id === revision) update({ error: message(e) });
+      const msg = message(e);
+      if (id === revision) update({ error: msg, notGitRepo: isNotGitRepoError(msg) });
+    }
+  }
+
+  async function quickToggleStage(item: Change) {
+    if (closed || state.loading || state.error || !state.repo?.guard || !source.operate || !reviewable(item)) return;
+    const repo = state.repo;
+    const guard = repo.guard!;
+    const kind = item.area === "staged" ? "unstage" : "stage";
+    const id = ++revision;
+    update({ ...state, loading: "write", notice: undefined });
+    try {
+      const rev = await source.operate({ kind: "review", guard, path: item.path, area: item.area });
+      if (closed || id !== revision) return;
+      if (rev.error || !rev.proof) {
+        update({ ...state, loading: undefined, notice: rev.error || "Refresh Git to stage this file." });
+        return;
+      }
+      const result = await source.operate({
+        kind, guard, proof: rev.proof, area: item.area, path: item.path,
+      }).catch(() => ({ unknown: true, error: undefined, applied: false }));
+      if (closed || id !== revision) return;
+      if (!result.applied) {
+        update({ error: result.error || unknownResult });
+        return;
+      }
+      // Keep current repo list on screen until refresh completes cleanly.
+      state = { ...state, loading: undefined };
+      await refresh(wantsHistory);
+    } catch (e) {
+      if (closed || id !== revision) return;
+      update({ ...state, loading: undefined, notice: message(e) });
     }
   }
 
@@ -127,7 +187,7 @@ export function gitModel(source: GitSource, publish: (value: GitState) => void) 
   }
 
   return {
-    refresh, history, select, write,
+    refresh, history, select, write, quickToggleStage,
     changes() {
       wantsHistory = false;
       if (!state.repo || state.loading === "status" || state.loading === "write") return;

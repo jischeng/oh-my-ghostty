@@ -14,8 +14,10 @@ const source = computed<(GitSource & { target: PaneTarget }) | null>(() => {
   const target = focusedPaneTarget();
   if (!target) return null;
   const host = target.location === "Local" ? "Local" : target.location.Ssh.host;
+  const locKey = target.location === "Local" ? "local" : `ssh:${target.location.Ssh.host}:${target.location.Ssh.session}`;
+  const cacheKey = `${target.serverGeneration}:${target.pane}:${target.generation}:${locKey}:${target.cwd}`;
   return {
-    target, cwd: target.cwd, host, remote: target.location !== "Local",
+    target, cwd: target.cwd, host, remote: target.location !== "Local", cacheKey,
     run: (argv: string[]) => runPaneCommand(target, argv),
     operate: gitOperations(target),
   };

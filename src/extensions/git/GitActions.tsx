@@ -84,42 +84,48 @@ function CommitActions(props: Props) {
     // A background refresh is acceptable only for exactly the same guard.
     props.write(props.state, { kind: d.kind, message: text() });
   }
+  const hasChanges = () => props.state.repo!.changes.length > 0;
   return (
-    <View class={props.compact
-      ? "flex-1 min-h-0 gap-2 px-3 py-2"
-      : "gap-2 px-3 py-2 border-t border-separator"} testID="git-commit-actions">
-      {active() ? (
-        <>
-          <Text class="text-[12px] font-semibold text-foreground line-clamp-2">
-            {active()!.kind === "amend" ? "Replace " + props.state.repo!.oid.slice(0, 8) + " · " : "Commit · "}
-            {count() + " staged · " + props.source.host + " / " + props.state.repo!.branch}
-          </Text>
-          {active()!.kind === "amend" ? <Text class="text-[11px] text-status-blocked">Amend rewrites the last commit.</Text> : null}
-          {fullReview() ? null : active()!.error || active()!.pending
-            ? <Text class="text-[12px] text-fg-secondary">{active()!.error ?? "Reading commit…"}</Text>
-            : <TextArea testID="git-message" label="Commit message" placeholder="Commit message" height={64} mono={false}
-                value={text()} onChange={(value) => text.set(value)} />}
-          {review() && commitDraftModel() ? (
-            <CommitDraft source={review()!} model={commitDraftModel()!} full={fullReview()} onOpen={reviewing.set}
-              apply={(subject) => { if (review()?.current()) text.set(subject); }} />
-          ) : null}
-          {fullReview() ? null : <View class="flex-row justify-end gap-2">
-            <Button testID="git-cancel" label="Cancel" onPress={() => { draft.set(null); props.editing(false); }} />
-            <Button testID="git-confirm" label={active()!.kind === "amend" ? "Amend" : "Commit"}
-              variant={active()!.kind === "amend" ? "destructive" : "primary"}
-              disabled={!!active()!.error || !text().trim() || !!active()!.pending} onPress={submit} />
-          </View>}
-        </>
-      ) : (
-        <View class="flex-row items-center justify-end gap-2">
-          {props.state.repo!.oid !== "(initial)" ? (
-            <Button testID="git-amend" label="Amend…" size="sm" onPress={() => void begin("amend")} />
-          ) : null}
-          <Button testID="git-commit" label={"Commit (" + count() + ")…"} size="sm" variant="primary"
-            disabled={!count()} onPress={() => void begin("commit")} />
-        </View>
-      )}
-    </View>
+    <If when={active() || hasChanges()}>
+      <View class={props.compact
+        ? "flex-1 min-h-0 gap-2 px-3 py-2"
+        : "gap-2 px-3 py-2 border-t border-separator"} testID="git-commit-actions">
+        {active() ? (
+          <>
+            <Text class="text-[12px] font-semibold text-foreground line-clamp-2">
+              {active()!.kind === "amend" ? "Replace " + props.state.repo!.oid.slice(0, 8) + " · " : "Commit · "}
+              {count() + " staged · " + props.source.host + " / " + props.state.repo!.branch}
+            </Text>
+            {active()!.kind === "amend" ? <Text class="text-[11px] text-status-blocked">Amend rewrites the last commit.</Text> : null}
+            {fullReview() ? null : active()!.error || active()!.pending
+              ? <Text class="text-[12px] text-fg-secondary">{active()!.error ?? "Reading commit…"}</Text>
+              : <TextArea testID="git-message" label="Commit message" placeholder="Commit message" height={64} mono={false}
+                  value={text()} onChange={(value) => text.set(value)} />}
+            {review() && commitDraftModel() ? (
+              <CommitDraft source={review()!} model={commitDraftModel()!} full={fullReview()} onOpen={reviewing.set}
+                apply={(subject) => { if (review()?.current()) text.set(subject); }} />
+            ) : null}
+            {fullReview() ? null : <View class="flex-row justify-end gap-2">
+              <Button testID="git-cancel" label="Cancel" variant="quiet" onPress={() => { draft.set(null); props.editing(false); }} />
+              <Button testID="git-confirm" label={active()!.kind === "amend" ? "Amend" : "Commit"}
+                variant={active()!.kind === "amend" ? "destructive" : "primary"}
+                disabled={!!active()!.error || !text().trim() || !!active()!.pending} onPress={submit} />
+            </View>}
+          </>
+        ) : (
+          <View class="flex-row items-center justify-end gap-2">
+            {!count() ? (
+              <Text class="flex-1 text-[11px] text-fg-muted line-clamp-1">Stage files to commit</Text>
+            ) : null}
+            {props.state.repo!.oid !== "(initial)" ? (
+              <Button testID="git-amend" label="Amend…" size="sm" variant="quiet" onPress={() => void begin("amend")} />
+            ) : null}
+            <Button testID="git-commit" label={"Commit (" + count() + ")…"} size="sm" variant={count() ? "primary" : "quiet"}
+              disabled={!count()} onPress={() => void begin("commit")} />
+          </View>
+        )}
+      </View>
+    </If>
   );
 }
 

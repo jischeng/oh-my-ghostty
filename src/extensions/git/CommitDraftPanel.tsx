@@ -74,7 +74,7 @@ export function CommitDraft(props: {
     <View class={props.full ? "flex-1 min-h-0 gap-1" : "gap-1"} testID="commit-draft">
       <If when={step()} else={
         <View class="flex-row">
-          <Button size="sm" testID="commit-draft-preview" label="Preview AI draft…" onPress={() => void review()} />
+          <Button size="sm" variant="quiet" testID="commit-draft-preview" label="Preview AI draft…" onPress={() => void review()} />
         </View>
       }>
         {(state) => (
@@ -90,7 +90,7 @@ export function CommitDraft(props: {
             ) : null}
             <Text testID="commit-draft-status" class="text-[11px] text-fg-secondary">{message(state())}</Text>
             <View class="flex-row justify-end gap-2">
-              <Button size="sm" testID="commit-draft-cancel" label="Dismiss" onPress={cancel} />
+              <Button size="sm" variant="quiet" testID="commit-draft-cancel" label="Dismiss" onPress={cancel} />
               {state().kind === "review" ? (
                 <Button size="sm" testID="commit-draft-send" label="Send excerpt" variant="tinted" onPress={() => void send()} />
               ) : null}

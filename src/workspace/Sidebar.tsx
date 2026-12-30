@@ -6,6 +6,7 @@ import { registerTabTarget, tabDropKey } from "../state/paneDrag";
 import { TitleBar } from "nsh/base";
 import { Menu, titleBar, type MenuItem } from "nsh/desktop";
 import * as A from "../nex/actions";
+import { newAgentMenuItems } from "../extensions/agent-sessions/integration";
 import { bottomPanels, enabled, panePanels, sidebarFooters, tabMenuItems } from "../extensions/builtins";
 import { extensionById } from "../extensions/registry";
 import { createTabGroup, GroupFooterControl, tabGroupsRunning } from "../extensions/tab-groups/integration";
@@ -425,6 +426,10 @@ export function SessionSidebar() {
     const ext = extensionById("tab-groups");
     return !!ext && enabled(ext);
   };
+  const agentsEnabled = () => {
+    const ext = extensionById("agent-sessions");
+    return !!ext && enabled(ext);
+  };
   const newTab = () => {
     if (inboxOpen()) closeInbox();
     void A.newTab();
@@ -441,12 +446,18 @@ export function SessionSidebar() {
         shortcut: bindingsOf(commandsById.get("tab.new")!)[0],
         onSelect: newTab,
       },
-      {
-        label: "New Session",
-        shortcut: bindingsOf(commandsById.get("session.new")!)[0],
-        onSelect: newSession,
-      },
     ];
+    if (agentsEnabled()) {
+      items.push(...newAgentMenuItems(() => {
+        if (inboxOpen()) closeInbox();
+      }));
+      items.push({ type: "separator" });
+    }
+    items.push({
+      label: "New Session",
+      shortcut: bindingsOf(commandsById.get("session.new")!)[0],
+      onSelect: newSession,
+    });
     if (tabGroupsEnabled() && tabGroupsRunning()) {
       const groupNewCmd = commandsById.get("tabGroups.new");
       items.push({
@@ -581,7 +592,15 @@ export function SessionSidebar() {
               hintAlign={right() ? "end" : "start"}
               testID="toolbar-new-tab"
               icon="plus"
-              label={tabGroupsEnabled() ? "New Tab, Session, or Tab Group" : "New Tab or Session"}
+              label={
+                agentsEnabled()
+                  ? tabGroupsEnabled()
+                    ? "New Tab, Agent, Session, or Tab Group"
+                    : "New Tab, Agent, or Session"
+                  : tabGroupsEnabled()
+                    ? "New Tab, Session, or Tab Group"
+                    : "New Tab or Session"
+              }
               pressed={createMenuOpen()}
               onPress={createMenu}
             />

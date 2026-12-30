@@ -13,6 +13,8 @@ export const caption = (s: string, length = 80) => {
 };
 
 export type Id = string | number;
+export interface AgentInfo { name: string; title?: string; version: string }
+export interface ContextUsage { used: number; size: number }
 export interface Choice { value: string; label: string; description?: string }
 export interface Config extends Choice {
   id: string;
@@ -43,6 +45,8 @@ export interface Tool {
   input: string;
   output: string;
   edits: Edit[];
+  startedAt?: number;
+  endedAt?: number;
 }
 export interface Permission {
   id: Id;
@@ -50,14 +54,49 @@ export interface Permission {
   options: { id: string; name: string; kind: string }[];
 }
 export interface Step { status: string; content: string }
-export type Row = { id: number } & (
+export type Row = { id: number; startedAt?: number; endedAt?: number } & (
   | { kind: "user" | "reply" | "thought" | "notice"; text: string; messageId?: string }
   | { kind: "tool"; tool: Tool }
   | { kind: "plan"; steps: Step[] }
 );
 
 export const isMode = (c: Config) => c.category === "mode" || c.id === "mode";
+export const isModel = (c: Config) => c.category === "model" || c.id === "model";
+export const isEffort = (c: Config) =>
+  c.category === "thought_level"
+  || c.id === "thought_level"
+  || c.id === "reasoning_effort"
+  || c.id === "effort"
+  || c.id === "thinking_level";
+export const modeConfig = (config: readonly Config[]) => config.find(isMode);
+export const modelConfig = (config: readonly Config[]) => config.find(isModel);
+export const effortConfig = (config: readonly Config[]) => config.find(isEffort);
+export const extraConfig = (config: readonly Config[]) =>
+  config.filter(c => !isMode(c) && !isModel(c) && !isEffort(c));
 export const selected = (c: Config) => c.options.find(o => o.value === c.value);
+
+/** Compact elapsed time for "Worked for Xs" / "Thought for Xs". */
+export function formatElapsed(ms: number): string {
+  const clamped = Math.max(0, ms);
+  const sec = Math.floor(clamped / 1000);
+  if (sec < 1) return "<1s";
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  const rem = sec % 60;
+  if (m < 60) return rem > 0 ? `${m}m ${rem}s` : `${m}m`;
+  const h = Math.floor(m / 60);
+  const remM = m % 60;
+  return remM > 0 ? `${h}h ${remM}m` : `${h}h`;
+}
+
+/** Elapsed duration in ms for a row (thought/tool/reply), or null when untimed. */
+export function rowDurationMs(row: Row, now?: number): number | null {
+  const start = row.kind === "tool" ? row.tool.startedAt ?? row.startedAt : row.startedAt;
+  if (start == null) return null;
+  const end = row.kind === "tool" ? row.tool.endedAt ?? row.endedAt ?? now : row.endedAt ?? now;
+  if (end == null) return null;
+  return Math.max(0, end - start);
+}
 
 export function readConfig(payload: ObjectValue): Config[] {
   const choices: Config[] = [];
@@ -92,23 +131,30 @@ function textContent(x: unknown) {
   return block.type ? "[" + string(block.type) + "]" : "";
 }
 
-export function readTool(update: ObjectValue, previous?: Tool): Tool {
+const TERMINAL_TOOL_STATUSES = new Set(["completed", "failed", "cancelled"]);
+
+export function readTool(update: ObjectValue, previous?: Tool, now?: number): Tool {
   const parts = objects(update.content);
   const edits = parts.filter(p => p.type === "diff" && typeof p.newText === "string").map(p => ({
     path: string(p.path), before: string(p.oldText), after: string(p.newText),
   }));
   const output = parts.filter(p => p.type === "content").map(p => textContent(p.content)).filter(Boolean).join("\n");
+  const status = string(update.status) || previous?.status || "pending";
+  const startedAt = previous?.startedAt ?? now;
+  const endedAt = previous?.endedAt ?? (TERMINAL_TOOL_STATUSES.has(status) ? now : undefined);
   return {
     id: string(update.toolCallId),
     title: string(update.title) || previous?.title || string(update.name) || "Tool",
     kind: string(update.kind) || previous?.kind || "other",
-    status: string(update.status) || previous?.status || "pending",
+    status,
     paths: Array.isArray(update.locations)
       ? objects(update.locations).map(o => string(o.path) + (typeof o.line === "number" ? ":" + o.line : ""))
       : previous?.paths ?? [],
     input: update.rawInput == null ? previous?.input ?? "" : printable(update.rawInput),
     output: output || printable(update.rawOutput) || (update.content == null ? previous?.output ?? "" : ""),
     edits: update.content == null ? previous?.edits ?? [] : edits,
+    ...(startedAt != null ? { startedAt } : {}),
+    ...(endedAt != null ? { endedAt } : {}),
   };
 }
 
@@ -137,11 +183,30 @@ export function permission(id: Id, params: ObjectValue, rows: Row[]): Permission
   return { id, tool, options };
 }
 
-export function pushText(rows: Row[], kind: "user" | "notice", text: string): Row[] {
-  return [...rows, { id: (rows.at(-1)?.id ?? 0) + 1, kind, text }];
+export function pushText(rows: Row[], kind: "user" | "notice", text: string, now?: number): Row[] {
+  return [...rows, { id: (rows.at(-1)?.id ?? 0) + 1, kind, text, ...(now != null ? { startedAt: now } : {}) }];
 }
 
-export function timeline(rows: Row[], update: ObjectValue, replay: boolean): Row[] {
+/** Closes any open trailing thought/reply timestamp when a turn settles. */
+export function finalizeTurnRows(rows: Row[], now: number): Row[] {
+  const last = rows.at(-1);
+  if (!last || (last.kind !== "thought" && last.kind !== "reply") || last.startedAt == null || last.endedAt != null) {
+    return rows;
+  }
+  return [...rows.slice(0, -1), { ...last, endedAt: now }];
+}
+
+function closePriorThought(rows: Row[], now?: number): Row[] {
+  if (now == null) return rows;
+  const last = rows.at(-1);
+  if (last?.kind === "thought" && last.startedAt != null && last.endedAt == null) {
+    return [...rows.slice(0, -1), { ...last, endedAt: now }];
+  }
+  return rows;
+}
+
+export function timeline(rows: Row[], update: ObjectValue, replay: boolean, now?: number): Row[] {
+  const stamp = replay ? undefined : now;
   const last = rows.at(-1);
   const id = (last?.id ?? 0) + 1;
   switch (update.sessionUpdate) {
@@ -154,24 +219,36 @@ export function timeline(rows: Row[], update: ObjectValue, replay: boolean): Row
       const text = textContent(update.content);
       if (!text) return rows;
       const messageId = string(update.messageId);
-      if (last?.kind === kind && (last.messageId ?? "") === messageId) return [...rows.slice(0, -1), { ...last, text: last.text + text }];
-      return [...rows, { id, kind, text, messageId }];
+      if (last?.kind === kind && (last.messageId ?? "") === messageId) {
+        return [...rows.slice(0, -1), { ...last, text: last.text + text, ...(stamp != null && kind === "thought" ? { endedAt: stamp } : {}) }];
+      }
+      const base = closePriorThought(rows, stamp);
+      return [...base, { id, kind, text, messageId, ...(stamp != null ? { startedAt: stamp } : {}) }];
     }
     case "tool_call":
     case "tool_call_update": {
       if (!string(update.toolCallId)) return rows;
       const at = currentTool(rows, update.toolCallId);
       const prior = rows[at];
-      if (prior?.kind !== "tool") return [...rows, { id, kind: "tool", tool: readTool(update) }];
+      if (prior?.kind !== "tool") {
+        const base = closePriorThought(rows, stamp);
+        const tool = readTool(update, undefined, stamp);
+        return [...base, { id, kind: "tool", tool, ...(tool.startedAt != null ? { startedAt: tool.startedAt } : {}), ...(tool.endedAt != null ? { endedAt: tool.endedAt } : {}) }];
+      }
       const next = rows.slice();
-      next[at] = { ...prior, tool: readTool(update, prior.tool) };
+      const tool = readTool(update, prior.tool, stamp);
+      next[at] = { ...prior, tool, ...(tool.startedAt != null ? { startedAt: tool.startedAt } : {}), ...(tool.endedAt != null ? { endedAt: tool.endedAt } : {}) };
       return next;
     }
     case "plan": {
       const steps = objects(update.entries).map(e => ({ status: string(e.status), content: string(e.content) }));
       const at = rows.findLastIndex(r => r.kind === "plan" || r.kind === "user");
       const prior = rows[at];
-      if (prior?.kind !== "plan") return steps.length ? [...rows, { id, kind: "plan", steps }] : rows;
+      if (prior?.kind !== "plan") {
+        if (!steps.length) return rows;
+        const base = closePriorThought(rows, stamp);
+        return [...base, { id, kind: "plan", steps, ...(stamp != null ? { startedAt: stamp } : {}) }];
+      }
       if (!steps.length) return rows.filter(r => r !== prior);
       const next = rows.slice();
       next[at] = { ...prior, steps };
@@ -181,9 +258,14 @@ export function timeline(rows: Row[], update: ObjectValue, replay: boolean): Row
   }
 }
 
-export function interrupt(rows: Row[]): Row[] {
+export function interrupt(rows: Row[], now?: number): Row[] {
   return rows.map(r => r.kind === "tool" && ["pending", "in_progress"].includes(r.tool.status)
-    ? { ...r, tool: { ...r.tool, status: "cancelled" } } : r);
+    ? {
+        ...r,
+        ...(now != null && r.endedAt == null ? { endedAt: now } : {}),
+        tool: { ...r.tool, status: "cancelled", ...(now != null && r.tool.endedAt == null ? { endedAt: now } : {}) },
+      }
+    : r);
 }
 
 // Fold only consecutive, successful inspections. Edits, failures and active

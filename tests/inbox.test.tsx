@@ -1704,3 +1704,94 @@ test("InboxSidebar holds row order while pointer hovers the list and settles onc
     app.dispose();
   }
 }, 45000);
+
+test("Inbox tracks ACP paneView lifecycle (Working -> Blocked -> Done -> markSeen -> Error -> dismiss) without persisting secret messages", async () => {
+  let clock = 1_700_000_000_000;
+  const focused = signal<number | null>(2);
+  const model = signal<Model>({
+    version: 1,
+    sessions: [makeSession(1, "omg", [makeTab(10, [1]), makeTab(11, [2])])],
+    panes: [
+      makePane(1, { program: "zsh", title: "zsh", activity: "Idle", at_prompt: true }),
+      makePane(2, { program: "zsh", title: "zsh", activity: "Idle", at_prompt: true }),
+    ],
+  });
+  const viewAct = signal<Record<number, "Idle" | "Working" | "Blocked" | "Done" | "Error">>({});
+  const viewTitle = signal<Record<number, string>>({});
+  const viewMsg = signal<Record<number, string>>({});
+  const seenCalls: number[] = [];
+  const storage = makeMemoryStorage();
+
+  const store = createInboxStore({
+    model,
+    focusedPaneId: focused,
+    paneViewActivity: (id) => viewAct()[id],
+    paneViewTitle: (id) => viewTitle()[id],
+    paneViewMessage: (id) => viewMsg()[id],
+    onMarkSeen: (id) => {
+      seenCalls.push(id);
+      viewAct.update((m) => ({ ...m, [id]: "Idle" }));
+    },
+    now: () => clock,
+    storage,
+  });
+
+  // 1. ACP Working on background pane 1 (even while underlying PTY is at zsh shell)
+  viewAct.set({ 1: "Working" });
+  viewTitle.set({ 1: "Review retry policy" });
+  viewMsg.set({ 1: "Reading src/retry.ts" });
+  store.sync();
+  expect(store.sections().find((s) => s.bucket === "working")?.items[0]).toMatchObject({
+    paneId: 1,
+    state: "Working",
+    title: "Review retry policy",
+    message: "Reading src/retry.ts",
+  });
+
+  // 2. ACP Blocked (permission needed)
+  clock += 5_000;
+  viewAct.set({ 1: "Blocked" });
+  viewMsg.set({ 1: "Update retry limit" });
+  store.sync();
+  expect(store.attentionCount()).toBe(1);
+  expect(store.sections().find((s) => s.bucket === "attention")?.items[0]).toMatchObject({
+    paneId: 1,
+    state: "Blocked",
+    message: "Update retry limit",
+  });
+
+  // 3. ACP Done -> lands in Done with unread=true; markRead triggers onMarkSeen -> view returns to Idle while Inbox keeps Done history
+  clock += 10_000;
+  viewAct.set({ 1: "Done" });
+  viewMsg.set({ 1: "Worked for 15s" });
+  store.sync();
+  expect(store.doneCount()).toBe(1);
+  expect(store.unreadCount()).toBe(1);
+
+  store.markRead(1);
+  expect(seenCalls).toEqual([1]);
+  expect(viewAct()[1]).toBe("Idle");
+  store.sync();
+  expect(store.doneCount()).toBe(1);
+  expect(store.unreadCount()).toBe(0);
+  expect(store.sections().find((s) => s.bucket === "done")?.items[0]?.title).toBe("Review retry policy");
+
+  // 4. Repeated ACP Done with a new message produces a distinct signature and marks unread again
+  clock += 15_000;
+  viewAct.set({ 1: "Done" });
+  viewMsg.set({ 1: "SECRET_FOLLOWUP_42" });
+  store.sync();
+  expect(store.unreadCount()).toBe(1);
+  // Ephemeral ACP message must never be persisted to disk in plaintext
+  expect(storage.data[INBOX_STORAGE_KEY] ?? "").not.toContain("SECRET_FOLLOWUP_42");
+
+  // 5. ACP Error -> dismissing from Inbox also calls onMarkSeen so Dock/Sidebar error dot clears
+  clock += 10_000;
+  viewAct.set({ 1: "Error" });
+  viewMsg.set({ 1: "Rate limit exceeded" });
+  store.sync();
+  expect(store.attentionCount()).toBe(1);
+  store.dismiss(1);
+  expect(seenCalls).toEqual([1, 1]);
+  expect(viewAct()[1]).toBe("Idle");
+});

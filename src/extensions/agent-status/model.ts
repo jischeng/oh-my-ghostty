@@ -1,10 +1,17 @@
 import { activityOrder } from "../../nex/activity";
-import { tabPanes, type Model, type PaneInfo, type Status } from "../../nex/types";
+import { tabPanes, type Activity as PaneActivity, type Model, type PaneInfo, type Status } from "../../nex/types";
+import { paneView } from "../pane";
 
 export type GroupBy = "project" | "host";
 type Connection = Pick<Status, "state" | "generation">;
 type Activity = typeof activityOrder[number];
 export const activityLabels = { Blocked: "Waiting", Error: "Error", Working: "Working", Done: "Done" };
+
+export interface PaneViewStatus {
+  activity: PaneActivity;
+  title?: string | null;
+  message?: string | null;
+}
 
 export interface Entry {
   pane: number;
@@ -32,9 +39,25 @@ function ready(p: PaneInfo) {
   return p.exited == null && p.context?.state === "Ready" && p.context.location !== "Unknown" && !!p.context.generation;
 }
 
+function defaultViewStatus(id: number): PaneViewStatus | null {
+  const v = paneView(id);
+  if (!v) return null;
+  const activity = v.activity();
+  return {
+    activity,
+    title: v.title(),
+    message: v.activityMessage?.() ?? "",
+  };
+}
+
 /** Project means the exact reported working directory on a particular host.
  * Do not inspect the repository, terminal text or process tree. */
-export function entries(model: Model, status: Connection, by: GroupBy): Entry[] {
+export function entries(
+  model: Model,
+  status: Connection,
+  by: GroupBy,
+  viewStatus: (paneId: number) => PaneViewStatus | null | undefined = defaultViewStatus,
+): Entry[] {
   if (status.state !== "connected") return [];
   const panes = new Map(model.panes.map((p) => [p.id, p]));
   const groups = new Map<string, Entry[]>();
@@ -42,20 +65,29 @@ export function entries(model: Model, status: Connection, by: GroupBy): Entry[] 
     for (const id of tabPanes(tab)) {
       const p = panes.get(id);
       if (!p || !ready(p)) continue;
+      const vs = viewStatus(id);
+      const viewAct: Activity | null = vs?.activity && vs.activity !== "Idle" ? vs.activity : null;
+      const termAct: Activity | null = p.activity !== "Idle" ? p.activity : null;
       const progress = p.progress != null && Number.isFinite(p.progress) ? Math.max(0, Math.min(100, Math.round(p.progress))) : null;
-      if (p.activity === "Idle" && progress == null) continue;
-      const activity = p.activity === "Idle" ? "Working" : p.activity;
+      if (!termAct && !viewAct && progress == null) continue;
+      const viewWins = !!viewAct && (!termAct || activityOrder.indexOf(viewAct) <= activityOrder.indexOf(termAct));
+      const activity: Activity = viewWins ? viewAct! : (termAct ?? "Working");
       const loc = p.context.location;
       const remote = typeof loc === "object" ? loc.Ssh : null;
       const host = remote ? "SSH · " + display(remote.host) : "Local";
       const project = display(p.cwd) || "No directory";
       const key = JSON.stringify([remote?.host ?? null, by === "project" ? p.cwd : null]);
       const group = groups.get(key) ?? [];
+      const title = viewWins
+        ? (display(p.name) || display(vs?.title) || display(p.program_status?.title) || display(p.program_status?.app) || display(p.program) || "Pane " + id)
+        : (display(p.name) || display(p.program_status?.title) || display(p.program_status?.app) || display(p.program) || "Pane " + id);
+      const message = viewWins
+        ? (display(vs?.message) || display(p.activity_message))
+        : display(p.activity_message);
       group.push({
         pane: id, tab: tab.id, session: session.id, generation: p.context.generation, server: status.generation,
         location: JSON.stringify(loc), host, project, activity,
-        title: display(p.name) || display(p.program_status?.title) || display(p.program_status?.app) || display(p.program) || "Pane " + id,
-        message: display(p.activity_message), progress, sessionName: display(session.name), heading: "",
+        title, message, progress, sessionName: display(session.name), heading: "",
       });
       groups.set(key, group);
     }

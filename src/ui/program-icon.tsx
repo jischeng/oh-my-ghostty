@@ -11,7 +11,7 @@
 
 import { Image, View } from "nsh";
 import { Icon as NshIcon } from "nsh-icon";
-import { visibleView } from "../extensions/pane";
+import { paneView } from "../extensions/pane";
 import { paneInfo } from "../nex/client";
 import { layoutPanes, type PaneInfo, type TabInfo } from "../nex/types";
 import { agentNames, type AgentIconTheme, type AgentKind } from "../state/agentIcons";
@@ -83,10 +83,15 @@ const SVG_EDITOR_MONO = svgUri(
     `</svg>`,
 );
 
-/** Resolves a pane's visible program kind, accounting for in-pane views
- * such as ACP Agent Sessions. */
+function activePaneView(id: number) {
+  const v = paneView(id);
+  return v && (v.visible() || v.active() || v.activity() !== "Idle") ? v : undefined;
+}
+
+/** Resolves a pane's effective program kind, accounting for in-pane views
+ * such as ACP Agent Sessions (even when hidden while active or non-Idle). */
 export function paneProgramKind(pane?: ProgramPane): ProgramKind {
-  return (pane?.id != null ? visibleView(pane.id)?.program() : undefined) ?? identifyProgram(pane);
+  return (pane?.id != null ? activePaneView(pane.id)?.program() : undefined) ?? identifyProgram(pane);
 }
 
 /** Orders the panes of a tab for the icon stack: focused pane first (front),
@@ -270,7 +275,7 @@ export function ProgramTile(props: {
   const h = () => props.height ?? props.size ?? 22;
   const depth = () => props.depth ?? 0;
   const colored = () => props.colored ?? true;
-  const kind = () => props.kind ?? identifyProgram(props.pane);
+  const kind = () => props.kind ?? paneProgramKind(props.pane);
   const dark = () => appearance() === "dark";
   const r = () => props.radius ?? Math.max(4, Math.round(Math.min(w(), h()) * 0.34));
   const glyphSize = () => Math.max(9, Math.round(Math.min(w(), h()) * 0.74));
@@ -442,7 +447,7 @@ export function TabIconStack(props: {
           >
             <ProgramTile
               pane={pane}
-              kind={pane?.id != null ? visibleView(pane.id)?.program() : undefined}
+              kind={pane?.id != null ? activePaneView(pane.id)?.program() : undefined}
               width={g.width}
               height={g.height}
               radius={g.radius}

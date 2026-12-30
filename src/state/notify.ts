@@ -6,12 +6,22 @@
 
 import { Clipboard, Notifications } from "nsh";
 import { currentTab, focusedPaneId, onPaneEvent, paneInfo, tabOfPane } from "../nex/client";
-import { sshTarget, type PaneEvent } from "../nex/types";
+import { sshTarget, type Activity, type PaneEvent } from "../nex/types";
 import { settings, type StatusKind } from "./settings";
 import { playSound, willPlay } from "./sounds";
-import { showToast } from "./toasts";
+import { showToast, type Toast } from "./toasts";
 import { windowFocused } from "./ui";
 import { paneTitle } from "../workspace/titles";
+
+export interface NotifyActivityOptions {
+  /** Override toast title (defaults to `${paneTitle}: ${kind}`). */
+  title?: string;
+  /** Optional toast action button (e.g. "Show" to reveal a hidden in-pane view). */
+  action?: Toast["action"];
+  /** Pass `shown()` for in-pane views: when false (view hidden on current tab),
+   * notices still fire because the user cannot see the view. */
+  visible?: boolean;
+}
 
 function inView(pane: number): boolean {
   const where = tabOfPane(pane);
@@ -33,6 +43,42 @@ async function system(title: string, body: string, silent = false) {
   }
 }
 
+/** Unified activity notification path for both terminal OSC 7501 reports and
+ * native in-pane views (such as ACP Agents). Respects `settings().status`,
+ * tab muting, focus/visibility, toasts, configured sounds, and OS notices. */
+export function notifyPaneActivity(
+  paneId: number,
+  activity: Activity,
+  message?: string | null,
+  options?: NotifyActivityOptions,
+): void {
+  if (activity === "Idle") return;
+  const where = tabOfPane(paneId);
+  const muted = !!where?.tab.muted;
+  const s = settings();
+  const kind = activity.toLowerCase() as StatusKind;
+  const conf = s.status[kind];
+  if (!conf || !conf.enabled || muted) return;
+  const visible = (options?.visible ?? true) && inView(paneId);
+  const title = paneTitle(paneInfo(paneId));
+  const toastTitle = options?.title ?? `${title}: ${kind}`;
+  const cleanMsg = message?.trim() || undefined;
+  if (kind !== "working" && !visible) {
+    showToast({
+      kind: kind as any,
+      title: toastTitle,
+      body: cleanMsg ?? where?.session.name,
+      pane: paneId,
+      action: options?.action,
+    }, 6000);
+  }
+  const chime = conf.playSound && kind !== "working" && !visible && willPlay();
+  if (s.systemNotifications && conf.systemNotification && !visible) {
+    system(`${title} — ${kind}`, cleanMsg ?? "", chime);
+  }
+  if (chime) playSound(conf.sound);
+}
+
 export function startNotifications(showPane: (pane: number) => void) {
   onPaneEvent((e: PaneEvent) => {
     const where = tabOfPane(e.pane);
@@ -40,19 +86,9 @@ export function startNotifications(showPane: (pane: number) => void) {
     const title = paneTitle(paneInfo(e.pane));
     const s = settings();
     switch (e.type) {
-      case "activity": {
-        const kind = e.activity.toLowerCase() as StatusKind;
-        const conf = s.status[kind];
-        if (!conf || !conf.enabled || muted) return;
-        const visible = inView(e.pane);
-        if (kind !== "working" && !visible) {
-          showToast({ kind: kind as any, title: `${title}: ${kind}`, body: e.message ?? where?.session.name, pane: e.pane }, 6000);
-        }
-        const chime = conf.playSound && kind !== "working" && !visible && willPlay();
-        if (s.systemNotifications && conf.systemNotification && !visible) system(`${title} — ${kind}`, e.message ?? "", chime);
-        if (chime) playSound(conf.sound);
+      case "activity":
+        notifyPaneActivity(e.pane, e.activity as Activity, e.message);
         return;
-      }
       case "notify": {
         if (!s.terminalNotifications || muted) return;
         const visible = inView(e.pane);

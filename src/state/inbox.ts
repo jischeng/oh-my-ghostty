@@ -22,7 +22,7 @@ import { batch, cleanup, computed, effect, signal, Storage, untracked, type Acce
 import { focusPane, markSeen, selectTab } from "../nex/actions";
 import { currentSessionId, focusedPaneId, model, modelReceived, onPaneEvent, status, tabOfPane, tabView } from "../nex/client";
 import { sshTarget, tabPanes, type Activity, type Model, type PaneEvent, type PaneInfo, type SessionInfo, type Status, type TabInfo } from "../nex/types";
-import { paneView, visibleView } from "../extensions/pane";
+import { markPaneViewSeen, paneView, paneViewActivityMessage } from "../extensions/pane";
 import { state as tabGroupsState } from "../extensions/tab-groups/controller";
 import { groupIcon, initialGroups, type Group, type Groups, type TabGroupIconName } from "../extensions/tab-groups/model";
 import { fuzzyFilter } from "./fuzzy";
@@ -180,6 +180,7 @@ export interface InboxStoreOptions {
   onPaneEvent?: (listener: (event: PaneEvent) => void) => () => void;
   paneViewActivity?: (paneId: number) => Activity | null | undefined;
   paneViewTitle?: (paneId: number) => string | null | undefined;
+  paneViewMessage?: (paneId: number) => string | null | undefined;
   titleProvider?: () => ((pane: PaneInfo) => string | null) | null;
   onMarkSeen?: (paneId: number) => void;
   onJumpToPane?: (paneId: number, where: { session: SessionInfo; tab: TabInfo }) => void;
@@ -528,10 +529,16 @@ function hashSignature(input: string): string {
   return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
 }
 
-function makeReportSignature(state: InboxEffectiveState, pane: PaneInfo): string {
+function activePaneView(id: number) {
+  const v = paneView(id);
+  return v && (v.visible() || v.active() || v.activity() !== "Idle") ? v : undefined;
+}
+
+function makeReportSignature(state: InboxEffectiveState, pane: PaneInfo, viewMessage?: string | null): string {
   const raw = [
     state,
     cleanText(pane.activity_message),
+    cleanText(viewMessage),
     cleanText(pane.program_status?.title),
     pane.bell ? "1" : "0",
     pane.context?.state === "Attention" ? "auth" : "",
@@ -781,7 +788,8 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
   const getTabGroups = options.tabGroups ?? (() => initialGroups());
   const getManagedHosts = options.managedHosts ?? (() => [] as readonly ManagedSSHHost[]);
   const getViewActivity = options.paneViewActivity ?? ((id: number) => paneView(id)?.activity());
-  const getViewTitle = options.paneViewTitle ?? ((id: number) => visibleView(id)?.title());
+  const getViewTitle = options.paneViewTitle ?? ((id: number) => activePaneView(id)?.title());
+  const getViewMessage = options.paneViewMessage ?? ((id: number) => paneViewActivityMessage(id));
   const getTitleProvider = options.titleProvider ?? (() => titleProvider());
 
   const openSig = signal(false);
@@ -1032,13 +1040,15 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
       const loc = liveLocations.get(paneId)!;
       const prev = nextMap.get(paneId);
       const firstSight = !knownPaneIds.has(paneId);
+      const viewAct = getViewActivity(paneId);
       const live = effectivePaneState(pane, {
         includeIdle: cfg.includeIdle,
-        nativeActivity: getViewActivity(paneId),
+        nativeActivity: viewAct,
         statusEnabled,
       });
       const focused = focusedTabId !== null && focusedTabId === loc.tab.id;
-      const sig = makeReportSignature(live, pane);
+      const viewMessage = cleanText(getViewMessage(paneId));
+      const sig = makeReportSignature(live, pane, viewMessage);
       const viewTitle = getViewTitle(paneId);
       const providedTitle = provider?.(pane) ?? null;
       const reuseSnapshot =
@@ -1050,7 +1060,9 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         preferSnapshotOnShell: live === "Idle" || live === "Done",
         serverState: st.state,
       });
-      const liveMessage = cleanText(pane.activity_message);
+      const liveMessage = viewAct && viewAct !== "Idle"
+        ? (viewMessage || cleanText(pane.activity_message))
+        : (cleanText(pane.activity_message) || viewMessage);
       const programHint = cleanText(pane.program_status?.app) || cleanText(pane.program) || prev?.programHint || null;
 
       // On first discovery of an already-active pane, estimate when it became active
@@ -1255,7 +1267,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             programHint,
           });
           recordsChanged = true;
-        } else if (!prev.dismissed && prev.titleSnapshot !== bestTitle && !isAtShell(pane)) {
+        } else if (!prev.dismissed && prev.titleSnapshot !== bestTitle && (!isAtShell(pane) || !!cleanText(viewTitle))) {
           nextMap.set(paneId, {
             ...prev,
             titleSnapshot: bestTitle,
@@ -1429,7 +1441,8 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
 
     for (const id of paneIds) {
       const pane = panesById.get(id);
-      if (pane && (pane.bell || pane.activity === "Done")) {
+      const viewAct = getViewActivity(id);
+      if ((pane && (pane.bell || pane.activity === "Done")) || viewAct === "Done" || viewAct === "Error") {
         options.onMarkSeen?.(id);
       }
       const prev = prevMap.get(id);
@@ -1438,7 +1451,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
       const isIdleAttention =
         prev.bucket === "attention" &&
         prev.state === "Bell" &&
-        (!pane || (pane.activity === "Idle" && !pane.bell));
+        (!pane || (pane.activity === "Idle" && (!viewAct || viewAct === "Idle") && !pane.bell));
 
       if (!prev.unread && !isIdleAttention) continue;
 
@@ -1469,11 +1482,18 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
   }
 
   function dismissPaneIds(paneIds: readonly number[]): void {
+    const m = untracked(options.model);
+    const panesById = new Map<number, PaneInfo>(m.panes.map((p) => [p.id, p]));
     const prevMap = untracked(recordsSig);
     const nextMap = new Map(prevMap);
     const ts = now();
     let changed = false;
     for (const id of paneIds) {
+      const pane = panesById.get(id);
+      const viewAct = getViewActivity(id);
+      if ((pane && (pane.bell || pane.activity === "Done")) || viewAct === "Done" || viewAct === "Error") {
+        options.onMarkSeen?.(id);
+      }
       const prev = prevMap.get(id);
       if (!prev || prev.dismissed) continue;
       nextMap.set(id, {
@@ -1608,11 +1628,12 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
       options.focusedPaneId();
       isWindowFocused();
       getTitleProvider();
-      // Also subscribe to in-pane view activity changes for tracked panes.
+      // Also subscribe to in-pane view activity, title, and message changes for tracked panes.
       const m = options.model();
       for (const p of m.panes) {
         getViewActivity(p.id);
         getViewTitle(p.id);
+        getViewMessage(p.id);
       }
       untracked(sync);
     });
@@ -1847,10 +1868,15 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
               : record.lastActivityAt;
         const createdAt = meta ? meta.createdAt : Math.min(fallbackCreated, updatedAt);
 
+        const viewAct = getViewActivity(pane.id);
+        const viewMsg = cleanText(getViewMessage(pane.id));
+        const liveMsg = viewAct && viewAct !== "Idle"
+          ? (viewMsg || cleanText(pane.activity_message))
+          : (cleanText(pane.activity_message) || viewMsg);
         const message =
           record.bucket === "done"
             ? record.messageSnapshot
-            : cleanText(pane.activity_message) || record.messageSnapshot;
+            : liveMsg || record.messageSnapshot;
 
         let progress: number | null = null;
         if (record.bucket === "working") {
@@ -1873,7 +1899,10 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
           record.bucket === "done" ||
           (record.bucket === "attention" &&
             record.state === "Bell" &&
-            candidates.every((c) => c.record.bucket === "done" || (c.record.state === "Bell" && c.pane.activity === "Idle")));
+            candidates.every((c) =>
+              c.record.bucket === "done" ||
+              (c.record.state === "Bell" && c.pane.activity === "Idle" && (getViewActivity(c.pane.id) ?? "Idle") === "Idle"),
+            ));
 
         allItems.push({
           paneId: pane.id,
@@ -2312,9 +2341,13 @@ export const defaultInboxStore: InboxStore = createInboxStore({
   managedHosts: () => managedSSHHosts(),
   onPaneEvent,
   paneViewActivity: (id) => paneView(id)?.activity(),
-  paneViewTitle: (id) => visibleView(id)?.title(),
+  paneViewTitle: (id) => activePaneView(id)?.title(),
+  paneViewMessage: (id) => paneViewActivityMessage(id),
   titleProvider: () => titleProvider(),
-  onMarkSeen: (id) => void markSeen(id),
+  onMarkSeen: (id) => {
+    void markSeen(id);
+    markPaneViewSeen(id);
+  },
   onJumpToPane: (id, where) => jumpAcrossWorkspace(id, where),
   storage: Storage,
 });

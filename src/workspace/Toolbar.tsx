@@ -8,10 +8,12 @@
 import { cleanup, computed, effect, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { registerTabTarget, tabDropKey } from "../state/paneDrag";
 import { TitleBar } from "nsh/base";
-import { Menu } from "nsh/desktop";
+import { Menu, type MenuItem } from "nsh/desktop";
 import * as A from "../nex/actions";
+import { newAgentMenuItems } from "../extensions/agent-sessions/integration";
 import { InspectorButton } from "../inspector/InspectorButton";
-import { tabMenuItems } from "../extensions/builtins";
+import { enabled, tabMenuItems } from "../extensions/builtins";
+import { extensionById } from "../extensions/registry";
 import { ExtensionButtons } from "../inspector/Inspector";
 import { currentSession, currentTab, paneInfo, sessions } from "../nex/client";
 import type { TabInfo } from "../nex/types";
@@ -258,6 +260,10 @@ export function Toolbar(props: { position?: "above" | "below" }) {
   const barHeight = signal(0);
   const side = () => below() ? "top" : "bottom";
   const hidden = () => settings().toolbarBehavior === "hidden";
+  const agentsEnabled = () => {
+    const ext = extensionById("agent-sessions");
+    return !!ext && enabled(ext);
+  };
   return (
     <TitleBar class={`h-[46px] ${hidden() ? "hidden" : ""}`}>
       <View class="flex-1 h-full flex-row items-center gap-2.5" style={{ paddingLeft: below() ? 10 : 8, paddingRight: ownWindowControls && !below() ? 0 : 8 }}>
@@ -320,9 +326,8 @@ export function Toolbar(props: { position?: "above" | "below" }) {
             />
           </View>
           <IconButton variant="toolbar" hintSide={side()} hintAlign="end" testID="toolbar-palette" icon="command" label={hint("app.commandPalette")} pressed={overlay()?.kind === "palette"} onPress={() => openPalette()} />
-          <View class="flex-row items-center" onContextMenu={shellChoices().length > 0 ? () => shellMenu() : undefined}>
-            {/* Windows: the ⌄ beside + opens a tab with another shell, as
-                Windows Terminal's. */}
+          <View class="flex-row items-center" onContextMenu={agentsEnabled() || shellChoices().length > 0 ? () => newTabMenu(agentsEnabled()) : undefined}>
+            {/* The ⌄ beside + opens a tab with an ACP Agent or another shell. */}
             <IconButton
               variant="toolbar"
               hintSide={side()} hintAlign="end"
@@ -331,8 +336,15 @@ export function Toolbar(props: { position?: "above" | "below" }) {
               label={hint("tab.new")}
               onPress={() => A.newTab()}
             />
-            {shellChoices().length > 1 ? (
-              <IconButton variant="menu" hintSide={side()} hintAlign="end" testID="toolbar-new-tab-shell" icon="chevronDown" label="New Tab with Shell" onPress={() => shellMenu()} />
+            {agentsEnabled() || shellChoices().length > 1 ? (
+              <IconButton
+                variant="menu"
+                hintSide={side()} hintAlign="end"
+                testID="toolbar-new-tab-shell"
+                icon="chevronDown"
+                label={agentsEnabled() ? "New Agent or Shell Tab" : "New Tab with Shell"}
+                onPress={() => newTabMenu(agentsEnabled())}
+              />
             ) : null}
           </View>
           {!below() && !hidden() ? <InspectorButton toolbar /> : null}
@@ -344,25 +356,41 @@ export function Toolbar(props: { position?: "above" | "below" }) {
   );
 }
 
-/** The shells a new tab can start, the default first-marked, then the
- * default shell's own choice. */
-function shellMenu() {
-  const current = settings().shell;
-  const isDefault = (id: string) => current === id || (current === "auto" && shellChoices()[0]?.id === id);
-  void Menu.popup([
-    ...shellChoices().map((c) => ({
-      label: isDefault(c.id) ? `${c.name} (Default)` : c.name,
-      onSelect: () => newTabWithShell(c.id),
-    })),
-    { type: "separator" as const },
-    {
-      label: "Default Shell",
-      submenu: [
-        { label: `Automatic (${shellChoices()[0]?.name ?? "PowerShell"})`, checked: current === "auto", onSelect: () => setSetting("shell", "auto") },
-        ...shellChoices().map((c) => ({ label: c.name, checked: current === c.id, onSelect: () => setSetting("shell", c.id) })),
-      ],
-    },
-  ]);
+/** Creation menu for the toolbar `+` / `⌄` control: ACP Agents (when
+ * enabled) plus the available shells and Default Shell selector. */
+function newTabMenu(includeAgents: boolean) {
+  const items: MenuItem[] = [];
+  if (includeAgents) {
+    items.push(
+      {
+        label: "New Tab",
+        shortcut: bindingsOf(commandsById.get("tab.new")!)[0],
+        onSelect: () => void A.newTab(),
+      },
+      ...newAgentMenuItems(),
+    );
+  }
+  const shells = shellChoices();
+  if (shells.length > 0) {
+    if (items.length > 0) items.push({ type: "separator" });
+    const current = settings().shell;
+    const isDefault = (id: string) => current === id || (current === "auto" && shells[0]?.id === id);
+    items.push(
+      ...shells.map((c) => ({
+        label: isDefault(c.id) ? `${c.name} (Default)` : c.name,
+        onSelect: () => newTabWithShell(c.id),
+      })),
+      { type: "separator" },
+      {
+        label: "Default Shell",
+        submenu: [
+          { label: `Automatic (${shells[0]?.name ?? "PowerShell"})`, checked: current === "auto", onSelect: () => setSetting("shell", "auto") },
+          ...shells.map((c) => ({ label: c.name, checked: current === c.id, onSelect: () => setSetting("shell", c.id) })),
+        ],
+      },
+    );
+  }
+  if (items.length > 0) void Menu.popup(items);
 }
 
 export { paneInfo, layoutPanes };

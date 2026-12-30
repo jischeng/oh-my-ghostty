@@ -7,7 +7,7 @@ use nsh_core::{JsonValue, prelude::*};
 use serde::Deserialize;
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     env,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
@@ -19,7 +19,24 @@ use tokio::sync::mpsc::{Receiver, Sender, channel};
 
 const LINE_LIMIT: usize = 2 * 1024 * 1024;
 const MAX_AGENTS: usize = 8;
+const MAX_ENV_VARS: usize = 64;
+const MAX_ENV_KEY: usize = 128;
+const MAX_ENV_VALUE: usize = 8192;
+const MAX_PROBE_COMMANDS: usize = 64;
 const STALE: &str = "The local pane or working directory changed. Open a new session.";
+
+const BLOCKED_ENV_KEYS: &[&str] = &[
+    "PATH",
+    "PWD",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_FRAMEWORK_PATH",
+    "DYLD_FALLBACK_LIBRARY_PATH",
+    "REX_BLOCK",
+    "REX_SERVER",
+];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,18 +102,48 @@ pub struct Acp;
 #[module]
 impl Acp {
     /// Returns an opaque connection key. No subprocess runs until user action.
-    pub async fn open(target: JsonValue, command: String) -> Result<String, String> {
+    pub async fn open(
+        target: JsonValue,
+        command: String,
+        env: Option<JsonValue>,
+    ) -> Result<String, String> {
         let target: Target = serde_json::from_value(target).map_err(|_| STALE)?;
         if !target.current() {
             return Err(STALE.into());
         }
+        let extra_env = sanitize_env(env)?;
         if CONNECTIONS.with_borrow(|all| all.len() >= MAX_AGENTS) {
             return Err("Close another agent session first (limit 8).".into());
         }
         let key = NEXT.with(|n| n.replace(n.get() + 1)).to_string();
-        let conn = launch(target, command)?;
+        let conn = launch(target, command, extra_env)?;
         CONNECTIONS.with_borrow_mut(|all| all.insert(key.clone(), conn));
         Ok(key)
+    }
+
+    /// Resolves each command's executable against the ACP search PATH without executing it.
+    pub async fn probe(commands: Vec<String>) -> Result<JsonValue, String> {
+        blocking(move || {
+            let dirs = search_dirs();
+            let mut out = serde_json::Map::new();
+            for cmd in commands.into_iter().take(MAX_PROBE_COMMANDS) {
+                if cmd.len() > 1024 || cmd.contains(['\0', '\r', '\n']) {
+                    out.insert(cmd, JsonValue::Null);
+                    continue;
+                }
+                let argv = nex_core::shells::split_command_line(&cmd);
+                let resolved = argv
+                    .first()
+                    .filter(|exe| !exe.is_empty() && !exe.starts_with('-'))
+                    .and_then(|exe| resolve_executable(exe, &dirs, true).ok())
+                    .map(|p| JsonValue::String(p.to_string_lossy().into_owned()))
+                    .unwrap_or(JsonValue::Null);
+                out.insert(cmd, resolved);
+            }
+            JsonValue::Object(out)
+        })
+        .await
+        .map_err(|e| e.to_string())
     }
 
     /// A bounded batch, sleeping until the first complete JSON line arrives.
@@ -159,7 +206,52 @@ impl Acp {
     }
 }
 
-fn launch(target: Target, command: String) -> Result<Connection, String> {
+fn sanitize_env(env: Option<JsonValue>) -> Result<Vec<(String, String)>, String> {
+    let Some(value) = env else {
+        return Ok(Vec::new());
+    };
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let map = value
+        .as_object()
+        .ok_or_else(|| "Custom agent environment must be a key-value map.".to_string())?;
+    if map.len() > MAX_ENV_VARS {
+        return Err("Too many custom agent environment variables (limit 64).".into());
+    }
+    let mut out = Vec::with_capacity(map.len());
+    for (k, v) in map {
+        let key = k.trim();
+        let valid_key = !key.is_empty()
+            && key.len() <= MAX_ENV_KEY
+            && key.bytes().enumerate().all(|(i, b)| {
+                b == b'_' || b.is_ascii_alphabetic() || (i > 0 && b.is_ascii_digit())
+            });
+        if !valid_key {
+            return Err(format!("Invalid environment variable name: {k}"));
+        }
+        if BLOCKED_ENV_KEYS
+            .iter()
+            .any(|blocked| blocked.eq_ignore_ascii_case(key))
+        {
+            return Err(format!("Environment variable {key} cannot be overridden."));
+        }
+        let val = v
+            .as_str()
+            .ok_or_else(|| format!("Environment variable {key} must be a string."))?;
+        if val.len() > MAX_ENV_VALUE || val.contains('\0') {
+            return Err(format!("Invalid value for environment variable {key}."));
+        }
+        out.push((key.to_owned(), val.to_owned()));
+    }
+    Ok(out)
+}
+
+fn launch(
+    target: Target,
+    command: String,
+    extra_env: Vec<(String, String)>,
+) -> Result<Connection, String> {
     let argv = nex_core::shells::split_command_line(&command);
     if command.len() > 8192
         || command.contains(['\0', '\r', '\n'])
@@ -167,7 +259,7 @@ fn launch(target: Target, command: String) -> Result<Connection, String> {
             .first()
             .is_none_or(|exe| exe.is_empty() || exe.starts_with('-'))
     {
-        return Err("Set a valid ACP command in Agent Sessions settings.".into());
+        return Err("Set a valid ACP command in Agents settings.".into());
     }
     let (input, writes) = mpsc::sync_channel::<String>(32);
     let (stop, stopped) = mpsc::channel();
@@ -180,7 +272,7 @@ fn launch(target: Target, command: String) -> Result<Connection, String> {
             if stopped.try_recv().is_ok() {
                 return;
             }
-            let mut child = match start(&argv, &cwd) {
+            let mut child = match start(&argv, &cwd, &extra_env) {
                 Ok(c) => c,
                 Err(e) => {
                     let _ = tx.blocking_send(Err(e));
@@ -245,31 +337,57 @@ fn read_frames(stdout: impl Read, send: Sender<Output>) {
     }
 }
 
-// Finder launches have a short PATH. Never search relative directories or
-// resolve the executable against the workspace the agent is about to inspect.
-fn start(argv: &[String], cwd: &str) -> Result<Child, String> {
-    let mut dirs: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
-        .filter(|p| p.is_absolute())
-        .collect();
+fn search_dirs() -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut dirs = Vec::new();
+    let mut push = |p: PathBuf| {
+        if p.is_absolute() && seen.insert(p.clone()) {
+            dirs.push(p);
+        }
+    };
+    for p in env::split_paths(&env::var_os("PATH").unwrap_or_default()) {
+        push(p);
+    }
     #[cfg(unix)]
     {
         if let Some(home) = env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|d| d.is_absolute())
         {
-            dirs.extend([
-                home.join(".local/bin"),
-                home.join(".bun/bin"),
-                home.join(".opencode/bin"),
-            ]);
+            push(home.join(".local/bin"));
+            push(home.join(".bun/bin"));
+            push(home.join(".opencode/bin"));
+            push(home.join(".cargo/bin"));
         }
-        dirs.extend([
-            PathBuf::from("/opt/homebrew/bin"),
-            PathBuf::from("/usr/local/bin"),
-        ]);
+        push(PathBuf::from("/opt/homebrew/bin"));
+        push(PathBuf::from("/usr/local/bin"));
     }
-    let file = Path::new(&argv[0]);
+    dirs
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .map(|m| m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn resolve_executable(program: &str, dirs: &[PathBuf], verify_abs: bool) -> Result<PathBuf, String> {
+    let file = Path::new(program);
     let exe = if file.is_absolute() {
+        if verify_abs && !is_executable_file(file) {
+            return Err("Adapter not found. Install it or set its absolute path in Agents settings.".into());
+        }
         file.to_owned()
     } else if file.components().count() == 1 && file.file_name().is_some() {
         let path = dirs
@@ -282,10 +400,8 @@ fn start(argv: &[String], cwd: &str) -> Result<Child, String> {
                     p
                 }
             })
-            .find(|p| p.is_file());
-        path.ok_or(
-            "Adapter not found. Install it or set its absolute path in Agent Sessions settings.",
-        )?
+            .find(|p| is_executable_file(p));
+        path.ok_or("Adapter not found. Install it or set its absolute path in Agents settings.")?
     } else {
         return Err("Use a command name or an absolute executable path.".into());
     };
@@ -296,6 +412,14 @@ fn start(argv: &[String], cwd: &str) -> Result<Child, String> {
     {
         return Err("Use the ACP executable directly, not a Windows shell script.".into());
     }
+    Ok(exe)
+}
+
+// Finder launches have a short PATH. Never search relative directories or
+// resolve the executable against the workspace the agent is about to inspect.
+fn start(argv: &[String], cwd: &str, extra_env: &[(String, String)]) -> Result<Child, String> {
+    let dirs = search_dirs();
+    let exe = resolve_executable(&argv[0], &dirs, false)?;
     let mut cmd = Command::new(exe);
     cmd.args(&argv[1..])
         .current_dir(cwd)
@@ -306,6 +430,9 @@ fn start(argv: &[String], cwd: &str) -> Result<Child, String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -367,18 +494,46 @@ mod tests {
     #[test]
     fn a_workspace_cannot_supply_a_relative_executable() {
         assert!(
-            start(&["./agent".into()], ".")
+            start(&["./agent".into()], ".", &[])
                 .unwrap_err()
                 .contains("absolute")
         );
         assert!(
-            start(&["../agent".into()], ".")
+            start(&["../agent".into()], ".", &[])
                 .unwrap_err()
                 .contains("absolute")
         );
         for bad in ["", "-arg", "a\nb", "a\0b"] {
-            assert!(launch(local(), bad.to_owned()).is_err());
+            assert!(launch(local(), bad.to_owned(), Vec::new()).is_err());
         }
+    }
+
+    #[test]
+    fn custom_env_blocks_loader_and_invalid_keys() {
+        assert!(sanitize_env(None).unwrap().is_empty());
+        assert!(sanitize_env(Some(JsonValue::Null)).unwrap().is_empty());
+        assert!(sanitize_env(Some(serde_json::json!({"MY_TOKEN": "ok"}))).is_ok());
+        for blocked in ["PATH", "PWD", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "REX_SERVER", "path"] {
+            assert!(
+                sanitize_env(Some(serde_json::json!({ blocked: "x" }))).is_err(),
+                "{blocked} should be rejected"
+            );
+        }
+        assert!(sanitize_env(Some(serde_json::json!({"1BAD": "x"}))).is_err());
+        assert!(sanitize_env(Some(serde_json::json!({"A=B": "x"}))).is_err());
+        assert!(sanitize_env(Some(serde_json::json!({"OK": 123}))).is_err());
+    }
+
+    #[test]
+    fn resolve_executable_rejects_relative_and_missing_absolute() {
+        let dirs = search_dirs();
+        assert!(resolve_executable("./local", &dirs, true).is_err());
+        assert!(resolve_executable("/nonexistent-acp-bin-9999", &dirs, true).is_err());
+        #[cfg(unix)]
+        assert_eq!(
+            resolve_executable("/bin/cat", &dirs, true).unwrap(),
+            PathBuf::from("/bin/cat")
+        );
     }
 
     #[test]
@@ -399,7 +554,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn ansi_and_shell_metacharacters_stay_in_the_pipe() {
-        let mut conn = launch(local(), "/bin/cat".into()).unwrap();
+        let mut conn = launch(local(), "/bin/cat".into(), Vec::new()).unwrap();
         let mut rx = conn.output.take().unwrap();
         let line = r#"{"prompt":"$(echo HI) | cat >file ; \u001b[31m 终端"}"#;
         conn.input.send(line.into()).unwrap();

@@ -5,6 +5,7 @@
 // A filter narrows the list.
 
 import { cleanup, computed, effect, keymap, platform, signal, Text, untracked, View, windowSize } from "nsh";
+import { paneRawActivity, paneView, paneViewActivityMessage } from "../extensions/pane";
 import { activityOrder, showActivityPane } from "../nex/activity";
 import { model, sessions, tabOfPane } from "../nex/client";
 import type { Activity, PaneInfo } from "../nex/types";
@@ -36,6 +37,20 @@ function fallbackAnchor(): { left?: number; right?: number; top?: number; bottom
 
 // The popover also includes idle panes with a bell when enabled.
 const ORDER: Activity[] = [...activityOrder, "Idle"];
+
+function effectiveActivity(p: PaneInfo): Activity {
+  return paneRawActivity(p.id, p.activity);
+}
+
+function effectiveMessage(p: PaneInfo): string {
+  const viewAct = paneView(p.id)?.activity() ?? "Idle";
+  const viewMsg = paneViewActivityMessage(p.id).trim();
+  const termMsg = p.activity_message?.trim() ?? "";
+  if (viewAct !== "Idle" && (p.activity === "Idle" || activityOrder.indexOf(viewAct) <= activityOrder.indexOf(p.activity))) {
+    return viewMsg || termMsg;
+  }
+  return termMsg || viewMsg;
+}
 
 export function ActivityPopover() {
   const filter = signal("");
@@ -74,9 +89,9 @@ export function ActivityPopover() {
   });
 
   const groups = computed(() => {
-    const panes = model().panes.filter((p) => p.activity !== "Idle" || (settings().includeIdle && p.bell));
-    const visible = fuzzyFilter(filter(), panes, (p) => `${paneTitle(p)} ${p.activity_message ?? ""} ${sessionTitle(tabOfPane(p.id)?.session)}`).map((x) => x.item);
-    return ORDER.map((a) => ({ activity: a, panes: visible.filter((p) => p.activity === a) })).filter((g) => g.panes.length > 0);
+    const panes = model().panes.filter((p) => effectiveActivity(p) !== "Idle" || (settings().includeIdle && p.bell));
+    const visible = fuzzyFilter(filter(), panes, (p) => `${paneTitle(p)} ${effectiveMessage(p)} ${sessionTitle(tabOfPane(p.id)?.session)}`).map((x) => x.item);
+    return ORDER.map((a) => ({ activity: a, panes: visible.filter((p) => effectiveActivity(p) === a) })).filter((g) => g.panes.length > 0);
   });
   const flat = computed(() => groups().flatMap((g) => g.panes));
 
@@ -147,13 +162,15 @@ export function ActivityPopover() {
 function ActivityRow(props: { pane: PaneInfo; selected: boolean; onPress: () => void }) {
   const session = computed(() => sessionTitle(tabOfPane(props.pane.id)?.session));
   const title = computed(() => paneTitle(props.pane));
-  const showSession = () => sessions().length > 1 && !!props.pane.activity_message && session() && session() !== title();
-  const tone = () => ACTIVITY_TONE[props.pane.activity];
+  const act = computed(() => effectiveActivity(props.pane));
+  const msg = computed(() => effectiveMessage(props.pane));
+  const showSession = () => sessions().length > 1 && !!msg() && session() && session() !== title();
+  const tone = () => ACTIVITY_TONE[act()];
   const sub = () => (props.selected ? "text-shortcut-selected" : "text-fg-secondary");
   return (
     <PanelItem testID={`activity-pane-${props.pane.id}`} role="button" height={size.activityRow}
-      label={`${title()}, ${props.pane.activity === "Idle" ? "Bell" : props.pane.activity}, ${session()}`}
-      hint={[title(), session(), props.pane.activity_message].filter(Boolean).join("\n")}
+      label={`${title()}, ${act() === "Idle" ? "Bell" : act()}, ${session()}`}
+      hint={[title(), session(), msg()].filter(Boolean).join("\n")}
       selected={props.selected} onPress={props.onPress}>
       <ProgramTile pane={props.pane} size={22} />
       <View class="flex-1 min-w-0 gap-0.5">
@@ -165,10 +182,10 @@ function ActivityRow(props: { pane: PaneInfo; selected: boolean; onPress: () => 
             </Text>
           ) : null}
         </View>
-        <Text class={`line-clamp-1 text-[11px] ${sub()}`}>{props.pane.activity_message || session()}</Text>
+        <Text class={`line-clamp-1 text-[11px] ${sub()}`}>{msg() || session()}</Text>
       </View>
       <View class="items-end gap-1 shrink-0">
-        {props.pane.activity === "Idle" ? <Icon name="bell" size={12} tone={props.selected ? "selection-row-foreground" : "fg-secondary"} /> : props.pane.activity === "Working" ? (
+        {act() === "Idle" ? <Icon name="bell" size={12} tone={props.selected ? "selection-row-foreground" : "fg-secondary"} /> : act() === "Working" ? (
           <View class="flex-row gap-[3px]">
             {[0, 1, 2].map((i) => (
               <View

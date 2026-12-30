@@ -16,7 +16,8 @@ import {
   type ToolbarLayout,
   type Visibility,
 } from "../state/settings";
-import { Caption, Card, DisclosureRow, InterfaceStyleArt, PopupSelect, Row, SchemeArt, Section, Segmented, Stepper, Switch, TabIcon, Tile, Value } from "../ui";
+import { Caption, Card, color, DisclosureRow, glassOn, InterfaceStyleArt, PopupSelect, Row, SchemeArt, Section, Segmented, selectedGlass, Stepper, Switch, TabIcon, Tile, Value } from "../ui";
+import { selectedEdge, selectedFill } from "../workspace/tabMove";
 import { goTo } from "./SettingsWindow";
 
 const VISIBILITY = [
@@ -182,7 +183,14 @@ export function TabsPage() {
       <Section title="Tab icons">
         <Card class="py-2">
           <View class="h-[52px] rounded-[8px] border border-preview-border bg-preview-well flex-row items-center gap-2 px-2 my-1">
-            <View class="h-[30px] flex-1 rounded-full bg-tab border border-tab-border flex-row items-center gap-2 pl-1.5">
+            <View
+              class="h-[30px] flex-1 rounded-full border flex-row items-center gap-2 pl-1.5"
+              style={
+                glassOn()
+                  ? { ...selectedGlass(), backgroundColor: selectedFill(), borderColor: selectedEdge() }
+                  : { backgroundColor: color("tab"), borderColor: color("tab-border") }
+              }
+            >
               <TabIcon active preview={{
                 layout: { Split: { axis: "Horizontal", children: [[1/3, { Pane: 0 }], [1/3, { Pane: 1 }], [1/3, { Pane: 2 }]] } },
                 panes: [
@@ -200,8 +208,8 @@ export function TabsPage() {
                   [0.5, { Split: { axis: "Horizontal", children: [[0.5, { Pane: 2 }], [0.5, { Pane: 3 }]] } }],
                 ] } },
                 panes: [
-                  { name: null, title: "Claude", program: "claude" },
-                  { name: null, title: "Cursor", program: "cursor-agent", activity: "Working" },
+                  { name: null, title: "zsh", program: "zsh" },
+                  { name: null, title: "zsh", program: "zsh", activity: "Working" },
                   { name: null, title: "zsh", program: "zsh" },
                   { name: null, title: "Pi", program: "pi", activity: "Done" },
                 ],

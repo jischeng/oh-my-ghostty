@@ -103,34 +103,36 @@ export function ForwardSection() {
             ? "Only this computer can connect. Each connection uses SSH to reach the remote host’s loopback. Disconnecting or closing the pane stops forwarding."
             : "Restart the session server to manage forwarded ports."}>
           {supported() ? (
-            <Card>
-              <Row first label="Remote port" control={<TextField testID="ports-remote" label="Remote port" width={96}
-                value={remote()} placeholder="3000" onChange={remote.set} onSubmit={open} />} />
-              <Row label="Local port" control={
-                <View class="flex-row items-center gap-2">
-                  <TextField testID="ports-local" label="Local port" width={96} value={local()} placeholder="Automatic"
-                    onChange={local.set} onSubmit={open} />
-                  <Button testID="ports-open" label="Forward" variant="primary"
-                    disabled={busy() || !!problem() || entry().remote === null} onPress={open} />
-                </View>
-              } />
+            <>
+              <Card>
+                <Row first label="Remote port" control={<TextField testID="ports-remote" label="Remote port" width={96}
+                  value={remote()} placeholder="3000" onChange={remote.set} onSubmit={open} />} />
+                <Row label="Local port" control={
+                  <View class="flex-row items-center gap-2">
+                    <TextField testID="ports-local" label="Local port" width={96} value={local()} placeholder="Automatic"
+                      onChange={local.set} onSubmit={open} />
+                    <Button testID="ports-open" label="Forward" variant="primary"
+                      disabled={busy() || !!problem() || entry().remote === null} onPress={open} />
+                  </View>
+                } />
+                {rows().map(item => (
+                  <Row testID={"ports-row-" + item.remote}
+                    label={"127.0.0.1:" + item.local + " → " + item.remote}
+                    description={"Listening · " + item.connections + " active" + (item.failures ? " · " + item.failures + " failed" : "")}
+                    control={
+                      <View class="flex-row items-center gap-2">
+                        <Button testID={"ports-copy-" + item.remote} size="sm" label={copied() === item.id ? "Copied" : "Copy"}
+                          onPress={() => void copy(owner(), item)} />
+                        <Button testID={"ports-stop-" + item.remote} size="sm" label="Stop" variant="destructive"
+                          disabled={busy()} onPress={() => void request(owner(), { Close: { id: item.id } })} />
+                      </View>
+                    } />
+                ))}
+              </Card>
               {problem() || error() ? (
-                <Text class="pb-2 text-[11px] text-status-error" testID="ports-error">{problem() || error()}</Text>
+                <Text class="px-2.5 text-[12px] text-status-error" testID="ports-error">{problem() || error()}</Text>
               ) : null}
-              {rows().map(item => (
-                <Row testID={"ports-row-" + item.remote}
-                  label={"127.0.0.1:" + item.local + " → " + item.remote}
-                  description={"Listening · " + item.connections + " active" + (item.failures ? " · " + item.failures + " failed" : "")}
-                  control={
-                    <View class="flex-row items-center gap-2">
-                      <Button testID={"ports-copy-" + item.remote} size="sm" label={copied() === item.id ? "Copied" : "Copy"}
-                        onPress={() => void copy(owner(), item)} />
-                      <Button testID={"ports-stop-" + item.remote} size="sm" label="Stop" variant="destructive"
-                        disabled={busy()} onPress={() => void request(owner(), { Close: { id: item.id } })} />
-                    </View>
-                  } />
-              ))}
-            </Card>
+            </>
           ) : null}
         </Section>
       )}

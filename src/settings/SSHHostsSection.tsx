@@ -5,7 +5,7 @@ import type { PaneTarget } from "../nex/target";
 import { setSetting, settings } from "../state/settings";
 import { hostKey, isSSHDestination, readSSHHosts, sshDestinations, toggleSSHFavorite, type HostCatalog } from "../state/sshHosts";
 import { settingsOpen } from "../state/ui";
-import { Button, Card, IconButton, Row, Section, TextField } from "../ui";
+import { Button, Card, IconButton, Row, SearchField, Section } from "../ui";
 
 const discovery = {
   missing: "No SSH config found. Enter a host or user@host.",
@@ -86,34 +86,53 @@ export function SSHHostsSection() {
       <Button testID={"ssh-connect-" + host} label="Connect" disabled={!available() || connecting()} onPress={() => void connect(host)} />
     </View>
   );
+  const visibleRows = computed(() => rows().slice(0, limit()));
+  const firstIsManual = () => manual();
+  const hasEmptyRow = () => (query() && !manual() && !rows().length) || (!query() && !rows().length && !!catalog());
+
   return (
-    <Section title="OMG SSH" subtitle={catalog() ? discovery[catalog()!.status] : "Reading SSH config…"}
-      trailing={<IconButton icon="refresh" label="Reload SSH hosts" testID="ssh-refresh" onPress={() => void refresh()} />}
-      footnote="Favorites and recent connections are saved in OMG. OpenSSH config is read-only. Connect only to hosts you trust.">
-      <Card>
-        <View class="py-2">
-          <TextField testID="ssh-search" label="SSH host" placeholder="Filter aliases or enter user@host" value={search()}
-            onChange={(v) => { search.set(v); limit.set(8); error.set(""); }} />
-        </View>
-        {manual() ? <Row label={query()} description="New destination" control={controls(query(), false)} /> : null}
-        {rows().slice(0, limit()).map((r) => (
-          <Row testID={"ssh-row-" + r.host} label={r.host}
-            description={r.favorite ? "Favorite" : r.recent ? "Recent" : "SSH config"} control={controls(r.host, r.favorite)} />
-        ))}
-        {query() && !manual() && !rows().length ? <Row testID="ssh-invalid" label="Enter one alias or user@host without options." /> : null}
-        {!query() && !rows().length && catalog() ? <Row testID="ssh-empty" label="No SSH hosts yet" /> : null}
-        {rows().length > limit() ? <Button label="Show more" variant="link" onPress={() => limit.update((v) => v + 20)} /> : null}
-        {settings().sshRecent.length ? <Row label="Recent connections"
-          control={<Button testID="ssh-clear" label="Clear recent" variant="link" onPress={() => setSetting("sshRecent", [])} />} /> : null}
-      </Card>
-      {!available() || error() ? <Text testID="ssh-error" class="px-2.5 text-[12px] text-status-error">
-        {error() || "Select a session on a compatible server to connect."}
-      </Text> : null}
-      <Card>
-        <Row first label="App omgd" description={catalog()?.revision ?? (catalog() ? "Revision unavailable" : "Checking…")} />
-        {catalog()?.revision && focusedPaneTarget() && focusedPaneTarget()!.location !== "Local"
-          ? <RuntimeCheck target={focusedPaneTarget()!} revision={catalog()!.revision!} /> : null}
-      </Card>
-    </Section>
+    <>
+      <Section title="OMG SSH" subtitle={catalog() ? discovery[catalog()!.status] : "Reading SSH config…"}
+        trailing={<IconButton icon="refresh" label="Reload SSH hosts" testID="ssh-refresh" onPress={() => void refresh()} />}
+        footnote="Favorites and recent connections are saved in OMG. OpenSSH config is read-only. Connect only to hosts you trust.">
+        <SearchField
+          testID="ssh-search"
+          label="SSH host"
+          placeholder="Filter aliases or enter user@host"
+          value={search()}
+          onChange={(v) => { search.set(v); limit.set(8); error.set(""); }}
+          onClear={() => { search.set(""); limit.set(8); error.set(""); }}
+        />
+        <Card>
+          {firstIsManual() ? <Row first label={query()} description="New destination" control={controls(query(), false)} /> : null}
+          {visibleRows().map((r, i) => (
+            <Row first={!firstIsManual() && i === 0} testID={"ssh-row-" + r.host} label={r.host}
+              description={r.favorite ? "Favorite" : r.recent ? "Recent" : "SSH config"} control={controls(r.host, r.favorite)} />
+          ))}
+          {query() && !manual() && !rows().length ? <Row first testID="ssh-invalid" label="Enter one alias or user@host without options." /> : null}
+          {!query() && !rows().length && catalog() ? <Row first testID="ssh-empty" label="No SSH hosts yet" /> : null}
+          {rows().length > limit() ? (
+            <View>
+              <View class="h-px bg-separator" />
+              <View class="py-2 items-center">
+                <Button label="Show more" variant="link" onPress={() => limit.update((v) => v + 20)} />
+              </View>
+            </View>
+          ) : null}
+          {settings().sshRecent.length ? <Row first={!firstIsManual() && !visibleRows().length && !hasEmptyRow()} label="Recent connections"
+            control={<Button testID="ssh-clear" label="Clear recent" variant="link" onPress={() => setSetting("sshRecent", [])} />} /> : null}
+        </Card>
+        {!available() || error() ? <Text testID="ssh-error" class="px-2.5 text-[12px] text-status-error">
+          {error() || "Select a session on a compatible server to connect."}
+        </Text> : null}
+      </Section>
+      <Section title="Session Runtime">
+        <Card>
+          <Row first label="App omgd" description={catalog()?.revision ?? (catalog() ? "Revision unavailable" : "Checking…")} />
+          {catalog()?.revision && focusedPaneTarget() && focusedPaneTarget()!.location !== "Local"
+            ? <RuntimeCheck target={focusedPaneTarget()!} revision={catalog()!.revision!} /> : null}
+        </Card>
+      </Section>
+    </>
   );
 }

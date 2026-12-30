@@ -7,7 +7,7 @@ import { cleanup, computed, effect, platform, Scroll, signal, Text, untracked, V
 import { TitleBar } from "nsh/base";
 import { Window, type WindowRef } from "nsh/desktop";
 import { ownWindowControls, settingsOpen, settingsPage } from "../state/ui";
-import { AppIcon, color, glassBackdrop, glassOn, sidebarBevel, glassSurface, IconButton, NavPill, SearchField, secondaryWindowMaterial, WindowControls, type IconName } from "../ui";
+import { AppIcon, color, colorTransition, glassBackdrop, glassOn, sidebarBevel, glassSurface, IconButton, NavPill, SearchField, secondaryWindowMaterial, WindowControls, type IconName } from "../ui";
 import { InterfacePage, PanesPage, TabsPage } from "./InterfacePages";
 import { ThemesPage } from "./ThemesPage";
 import { AdvancedFontPage, TerminalPage } from "./TerminalPage";
@@ -100,10 +100,10 @@ function SidebarRow(props: { page: PageDef }) {
       role="tab"
       accessibilityLabel={props.page.title}
       accessibilityState={{ selected: selected() }}
-      class={`h-8 flex-row items-center gap-2 px-1.5 rounded-[10px] ${
+      class={`h-8 flex-row items-center gap-2 px-1.5 rounded-[8px] ${
         selected() ? "bg-sidebar-accent" : glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover"
       }`}
-      style={selected() ? { borderWidth: 1, borderColor: color("border") } : { borderWidth: 1, borderColor: "transparent" }}
+      style={colorTransition()}
       onPress={() => goTo(props.page.id)}
     >
       <AppIcon icon={props.page.icon} tone={props.page.tone} />

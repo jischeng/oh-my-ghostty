@@ -74,18 +74,27 @@ export function PluginsPage() {
     <View testID="page-plugins">
       <Section title="Built-in">
         <Card>
-          {builtins.map((ext, i) => (
-            <Row first={i === 0} label={ext.title} description={ext.description} control={
-              <View class="flex-row items-center gap-2">
-                {ext.preferences && enabled(ext) ? (
-                  <IconButton testID={`${ext.id}-settings`} icon="gear" label={`${ext.title} Settings`}
-                    onPress={() => goTo(ext.id)} />
-                ) : null}
-                <Switch testID={`${ext.id}-enabled`} label={ext.title} checked={enabled(ext)}
-                  onChange={on => toggleBuiltIn(ext, on)} />
-              </View>
-            } />
-          ))}
+          {builtins.map((ext, i) => {
+            const hasPrefs = () => !!ext.preferences && enabled(ext);
+            return (
+              <Row
+                first={i === 0}
+                testID={hasPrefs() ? `${ext.id}-settings` : undefined}
+                label={ext.title}
+                description={ext.description}
+                onPress={hasPrefs() ? () => goTo(ext.id) : undefined}
+                control={
+                  <View class="flex-row items-center gap-2.5">
+                    <Switch testID={`${ext.id}-enabled`} label={ext.title} checked={enabled(ext)}
+                      onChange={on => toggleBuiltIn(ext, on)} />
+                    <View class="w-3 items-center">
+                      {hasPrefs() ? <Icon name="chevronRight" size={10} tone="fg-placeholder" /> : null}
+                    </View>
+                  </View>
+                }
+              />
+            );
+          })}
         </Card>
       </Section>
       <Section title="Coding Agents" footnote="Claude Code and Codex also get session hooks. Rex settings stay in place.">

@@ -1251,8 +1251,20 @@ fn css_family(list: &str) -> String {
         let wide = text_metrics(&font, "MMMMMMMMMM").width.0;
         narrow > 0.0 && (narrow - wide).abs() < 0.5
     };
-    let fallback = if cfg!(windows) { "Consolas" } else if cfg!(target_os = "macos") { "Menlo" } else { "monospace" };
-    let chosen = family_list(list, monospaced, fallback);
+    let alias = |f: &str| -> Option<&'static str> {
+        #[cfg(target_os = "macos")]
+        if f.eq_ignore_ascii_case("SF Mono") {
+            // macOS hides SF Mono behind `.SF NS Mono` (resolved via
+            // `NSFont.monospacedSystemFont`, which NSH maps from `monospace`),
+            // so asking CoreText for "SF Mono" by name fails unless Xcode's
+            // copy was installed manually.
+            return Some("monospace");
+        }
+        let _ = f;
+        None
+    };
+    let fallback = if cfg!(windows) { "Consolas" } else if cfg!(target_os = "macos") { "monospace" } else { "monospace" };
+    let chosen = family_list_with_alias(list, monospaced, alias, fallback);
     CHOSEN.with_borrow_mut(|m| m.insert(list.to_owned(), chosen.clone()));
     chosen
 }
@@ -1268,15 +1280,44 @@ fn quote_family(f: &str) -> String {
 /// ones before the chosen family stay too: a proportional fallback font
 /// (PingFang SC) comes before the defaults in the list and is wanted for
 /// the glyphs the chosen family lacks; a missing one is passed over.
-fn family_list(list: &str, mut monospaced: impl FnMut(&str) -> bool, fallback: &str) -> String {
+#[cfg_attr(not(test), allow(dead_code))]
+fn family_list(list: &str, monospaced: impl FnMut(&str) -> bool, fallback: &str) -> String {
+    family_list_with_alias(list, monospaced, |_| None, fallback)
+}
+
+fn family_list_with_alias(
+    list: &str,
+    mut monospaced: impl FnMut(&str) -> bool,
+    alias: impl Fn(&str) -> Option<&'static str>,
+    fallback: &str,
+) -> String {
     const GENERIC: [&str; 5] = ["monospace", "ui-monospace", "system-ui", "sans-serif", "serif"];
     let named: Vec<&str> = list
         .split(',')
         .map(|f| f.trim().trim_matches('"').trim_matches('\'').trim())
         .filter(|f| !f.is_empty() && !GENERIC.iter().any(|g| f.eq_ignore_ascii_case(g)))
         .collect();
-    let first = named.iter().copied().find(|f| monospaced(f)).unwrap_or(fallback);
+    let mut resolved_from: Option<&str> = None;
+    let first = named
+        .iter()
+        .copied()
+        .find_map(|f| {
+            if monospaced(f) {
+                Some(f)
+            } else if let Some(mapped) = alias(f)
+                && monospaced(mapped)
+            {
+                resolved_from = Some(f);
+                Some(mapped)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(fallback);
     let mut seen = vec![first.to_lowercase()];
+    if let Some(orig) = resolved_from {
+        seen.push(orig.to_lowercase());
+    }
     let mut out = vec![quote_family(first)];
     for f in named {
         if !seen.contains(&f.to_lowercase()) {
@@ -1285,6 +1326,72 @@ fn family_list(list: &str, mut monospaced: impl FnMut(&str) -> bool, fallback: &
         }
     }
     out.join(", ")
+}
+
+/// Family list used when drawing Nerd Font / PUA icons.
+///
+/// On macOS, `monospace` resolves to `.AppleSystemUIFontMonospaced` (SF Mono),
+/// which reserves BMP PUA (`U+E000..=U+F8FF`) and causes CoreText to substitute
+/// `.LastResort` instead of following the cascade list into `Symbols Nerd Font
+/// Mono`. Dropping a leading `monospace` lets CoreText cascade directly into
+/// user fallbacks and the bundled Nerd Font symbols while preserving user-chosen
+/// patched Nerd Fonts when they lead.
+fn nerd_icon_family(css_family: &str) -> String {
+    let parts: Vec<&str> = css_family.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    let leading_generic = parts
+        .first()
+        .is_some_and(|f| f.eq_ignore_ascii_case("monospace") || f.eq_ignore_ascii_case("ui-monospace"));
+    if leading_generic && parts.len() > 1 {
+        parts[1..].join(", ")
+    } else {
+        css_family.to_owned()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct NerdIconSizing {
+    size_1: f32,
+    baseline_1: f32,
+    size_2: f32,
+    baseline_2: f32,
+    center_2: f32,
+}
+
+fn snap_half(v: f32) -> f32 {
+    (v * 2.0).round() / 2.0
+}
+
+/// Uniform, aspect-preserving sizing and vertical centering for Nerd Font PUA
+/// icons. Square-em symbol fonts such as `Symbols Nerd Font Mono` have an
+/// advance ~1.6x wider than a monospace cell; scaling uniformly by point size
+/// keeps icons crisp and undistorted while allowing icons followed by a blank
+/// cell to breathe across `[col, col + 2)` without bleeding left into `col - 1`.
+fn nerd_icon_sizing(
+    size: f32,
+    cell_w: f32,
+    line_h: f32,
+    baseline: f32,
+    probe_w: f32,
+    probe_asc: f32,
+    probe_desc: f32,
+) -> NerdIconSizing {
+    let probe_h = (probe_asc + probe_desc).max(1.0);
+    if probe_w <= cell_w * 1.05 {
+        return NerdIconSizing { size_1: size, baseline_1: baseline, size_2: size, baseline_2: baseline, center_2: 0.5 };
+    }
+    let scale_1 = (cell_w / probe_w).min((line_h * 0.85) / probe_h).clamp(0.45, 1.0);
+    let size_1 = snap_half((size * scale_1).clamp(4.0, size));
+    let r1 = size_1 / size;
+    let baseline_1 = snap_half((line_h - probe_h * r1) / 2.0 + probe_asc * r1);
+
+    let scale_2 = ((cell_w * 1.40) / probe_w).min((line_h * 0.72) / probe_h).clamp(scale_1, 1.0);
+    let size_2 = snap_half((size * scale_2).clamp(size_1, size));
+    let r2 = size_2 / size;
+    let baseline_2 = snap_half((line_h - probe_h * r2) / 2.0 + probe_asc * r2);
+    let scaled_w2 = probe_w * r2;
+    let center_2 = ((scaled_w2 / (2.0 * cell_w)) + 0.02).clamp(0.5, 0.95);
+
+    NerdIconSizing { size_1, baseline_1, size_2, baseline_2, center_2 }
 }
 
 /// A cell's width in points: the font's advance plus the character
@@ -1326,6 +1433,11 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
         let line_h = (size * props.line_height.get().clamp(0.8, 3.0) as f32).round().max(1.0);
         let (ascent, descent) = (tm.ascent.0, tm.descent.0);
         let baseline = ((line_h - (ascent + descent)) / 2.0 + ascent).round();
+        let icon_family = nerd_icon_family(&family);
+        let icon_probe_font = format!("{size}px {icon_family}");
+        // U+F43A (nf-oct-clock) is a 1:1 square icon present in Nerd Fonts.
+        let icon_tm = text_metrics(&icon_probe_font, "\u{F43A}");
+        let icon = nerd_icon_sizing(size, cell_w, line_h, baseline, icon_tm.width.0, icon_tm.ascent.0, icon_tm.descent.0);
         Metrics {
             // Bold is semibold (600): a monospace's 700 fills its counters at
             // terminal sizes, more so with the grayscale antialiasing a
@@ -1339,6 +1451,11 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
             line_h,
             baseline,
             font_size: size,
+            nerd_font_1: format!("{}px {icon_family}", icon.size_1),
+            nerd_baseline_1: icon.baseline_1,
+            nerd_font_2: format!("{}px {icon_family}", icon.size_2),
+            nerd_baseline_2: icon.baseline_2,
+            nerd_center_2: icon.center_2,
         }
     });
     let pad = computed(move || (props.padding_x.get().max(0.0) as f32, props.padding_y.get().max(0.0) as f32));
@@ -1742,12 +1859,18 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
                         return Painter::new();
                     }
                     let m = m.get();
+                    let is_nerd = ch.chars().count() == 1 && ch.chars().next().is_some_and(crate::paint::is_nerd_font_symbol);
+                    let (font, y) = if is_nerd && !m.nerd_font_1.is_empty() {
+                        (&m.nerd_font_1[..], m.nerd_baseline_1)
+                    } else {
+                        (m.font_for(bold, false), m.baseline)
+                    };
                     Painter::new()
-                        .font(m.font_for(bold, false))
+                        .font(font)
                         .text_baseline(CanvasTextBaseline::Alphabetic)
                         .text_align(CanvasTextAlign::Center)
                         .fill_color(draw::hsla(theme.get().cursor_text, 1.0))
-                        .fill_text(&ch, px(width() / 2.0), px(m.baseline))
+                        .fill_text(&ch, px(width() / 2.0), px(y))
                 })
                 .absolute()
                 .inset_0()
@@ -2098,6 +2221,46 @@ mod tests {
         // Nothing monospaced: the platform's family leads.
         assert_eq!(family_list("Helvetica, PingFang SC, sans-serif", mono, "Menlo"), r#"Menlo, Helvetica, "PingFang SC""#);
         assert_eq!(family_list("", mono, "monospace"), "monospace");
+    }
+
+    #[test]
+    fn sf_mono_aliases_to_system_monospace_and_nerd_icons_bypass_system_pua_trap() {
+        let mono = |f: &str| ["monospace", "Menlo", "Meslo LG S"].contains(&f);
+        let alias = |f: &str| f.eq_ignore_ascii_case("SF Mono").then_some("monospace");
+        let resolved = family_list_with_alias(
+            "SF Mono, Meslo LG S, SF Mono, Menlo, Symbols Nerd Font Mono",
+            mono,
+            alias,
+            "monospace",
+        );
+        assert_eq!(resolved, r#"monospace, "Meslo LG S", Menlo, "Symbols Nerd Font Mono""#);
+        // Leading `monospace` is stripped for Nerd Font icons so macOS's
+        // `.AppleSystemUIFontMonospaced` never intercepts BMP PUA into `.LastResort`.
+        assert_eq!(nerd_icon_family(&resolved), r#""Meslo LG S", Menlo, "Symbols Nerd Font Mono""#);
+        // User-selected patched Nerd Font keeps leading for icons too.
+        let custom = r#""MesloLGS Nerd Font", "Meslo LG S", Menlo, "Symbols Nerd Font Mono""#;
+        assert_eq!(nerd_icon_family(custom), custom);
+    }
+
+    #[test]
+    fn nerd_icon_sizing_scales_square_symbol_fonts_uniformly_and_preserves_patched_fonts() {
+        use nsh_core::canvas::CanvasFont;
+        // Symbols Nerd Font Mono at 13pt: 13x13 square em in an 8x16 cell.
+        let s = nerd_icon_sizing(13.0, 8.0, 16.0, 13.0, 13.0, 10.4, 2.6);
+        assert_eq!(s.size_1, 8.0);
+        assert_eq!(s.size_2, 11.0);
+        assert!(s.center_2 >= 0.65 && s.center_2 <= 0.78, "unexpected center_2: {}", s.center_2);
+        assert!(s.baseline_2 < 13.0 && s.baseline_2 > 10.0, "unexpected baseline_2: {}", s.baseline_2);
+        assert!(CanvasFont::parse(&format!("{}px \"Symbols Nerd Font Mono\"", s.size_1)).is_some());
+        assert!(CanvasFont::parse(&format!("{}px \"Symbols Nerd Font Mono\"", s.size_2)).is_some());
+
+        // Patched Nerd Font Mono already fits within 1 cell (7.83 <= 8.0 * 1.05): keep native metrics.
+        let patched = nerd_icon_sizing(13.0, 8.0, 16.0, 13.0, 7.83, 12.7, 3.7);
+        assert_eq!(patched.size_1, 13.0);
+        assert_eq!(patched.size_2, 13.0);
+        assert_eq!(patched.baseline_1, 13.0);
+        assert_eq!(patched.baseline_2, 13.0);
+        assert_eq!(patched.center_2, 0.5);
     }
 
     /// A drag past a word's last letter, far along a row of cells that are

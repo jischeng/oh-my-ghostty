@@ -172,6 +172,8 @@ mod tests {
             cells,
             text: text.into(),
             centred,
+            nerd_icon: false,
+            expand_right: false,
             fg: (0, 0, 0).into(),
             bold: false,
             italic: false,

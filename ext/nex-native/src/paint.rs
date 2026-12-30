@@ -165,6 +165,13 @@ pub struct TextRun {
     pub italic: bool,
     /// Drawn alone, centred on its cells.
     pub centred: bool,
+    /// A Private Use Area / Nerd Font icon glyph drawn with uniform aspect-
+    /// preserving sizing and vertical centering.
+    pub nerd_icon: bool,
+    /// Whether a 1-cell Nerd Font icon is immediately followed by a blank cell
+    /// with the same background so it may expand cleanly into the trailing
+    /// space without overflowing into `col - 1`.
+    pub expand_right: bool,
     pub alpha: f32,
 }
 
@@ -245,6 +252,13 @@ pub fn is_box(c: char) -> bool {
 /// (``).
 pub fn is_powerline(c: char) -> bool {
     matches!(c as u32, 0xE0B0..=0xE0B7 | 0xE0B8 | 0xE0BA | 0xE0BC | 0xE0BE)
+}
+
+/// Private Use Area glyphs used by Nerd Fonts (Material Design, Font Awesome,
+/// Devicons, Octicons, Codicons, etc.), excluding the Powerline separators
+/// drawn as vector geometry by [`is_box`].
+pub fn is_nerd_font_symbol(c: char) -> bool {
+    !is_powerline(c) && matches!(c as u32, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD)
 }
 
 fn blend(a: Rgb, b: Rgb, t: f32) -> Rgb {
@@ -343,6 +357,9 @@ struct StyleCache {
     /// The background of a text cell in this style (outer `None`: not
     /// read yet). Cells without text carry a background of their own.
     bg: Option<Option<Rgb>>,
+    /// Immediately preceding 1-cell Nerd Font icon `(col, bg)`, eligible to
+    /// expand into `col + 1` when that cell is blank with matching background.
+    pending_nerd_icon: Option<(u16, Option<Rgb>)>,
 }
 
 impl Renderer {
@@ -453,6 +470,7 @@ impl Renderer {
 const GRAPHEME_BUF: usize = 8;
 
 fn paint_cell(paint: &mut RowPaint, cell: &CellIteration<'_>, x: u16, ctx: &RowCtx<'_>, cache: &mut StyleCache) {
+    let pending_icon = cache.pending_nerd_icon.take();
     let theme = ctx.theme;
     let raw = cell.raw_cell().ok();
     let wide = raw.and_then(|r| r.wide().ok()).unwrap_or(CellWide::Narrow);
@@ -556,6 +574,7 @@ fn paint_cell(paint: &mut RowPaint, cell: &CellIteration<'_>, x: u16, ctx: &RowC
         _ if link => Some(UnderlineKind::Dashed),
         _ => None,
     };
+    let decorated = kind.is_some() || strike || overline;
     if let Some(k) = kind {
         push_decoration(&mut paint.decorations, Decoration { col: x, cells, color: fg, underline: Some(k), overline: false });
     }
@@ -565,6 +584,19 @@ fn paint_cell(paint: &mut RowPaint, cell: &CellIteration<'_>, x: u16, ctx: &RowC
     if overline {
         push_decoration(&mut paint.decorations, Decoration { col: x, cells, color: fg, underline: None, overline: true });
     }
+
+    let expand_prev_icon = |paint: &mut RowPaint| {
+        if !decorated
+            && let Some((icon_col, icon_bg)) = pending_icon
+            && icon_col + 1 == x
+            && icon_bg == bg_opt
+            && let Some(r) = paint.texts.last_mut()
+            && r.nerd_icon
+            && r.col == icon_col
+        {
+            r.expand_right = true;
+        }
+    };
 
     let mut buf = ['\0'; GRAPHEME_BUF];
     // One codepoint: read it from the raw cell; a cluster: ask for it.
@@ -581,6 +613,7 @@ fn paint_cell(paint: &mut RowPaint, cell: &CellIteration<'_>, x: u16, ctx: &RowC
         None => cell.graphemes_len().unwrap_or(0),
     };
     if len == 0 {
+        expand_prev_icon(paint);
         return;
     }
     let heap;
@@ -595,8 +628,12 @@ fn paint_cell(paint: &mut RowPaint, cell: &CellIteration<'_>, x: u16, ctx: &RowC
         heap = cell.graphemes().unwrap_or_default();
         &heap
     };
-    let Some(&c) = graphemes.first() else { return };
+    let Some(&c) = graphemes.first() else {
+        expand_prev_icon(paint);
+        return;
+    };
     if c == ' ' || c == '\0' || alpha == 0.0 {
+        expand_prev_icon(paint);
         if c == ' '
             && let Some(r) = paint.texts.last_mut()
             && !r.centred
@@ -622,11 +659,37 @@ fn paint_cell(paint: &mut RowPaint, cell: &CellIteration<'_>, x: u16, ctx: &RowC
             _ => {
                 let mut text = String::with_capacity(16);
                 text.push(c);
-                paint.texts.push(TextRun { col: x, cells: 1, text, fg, bold, italic, centred: false, alpha })
+                paint.texts.push(TextRun {
+                    col: x,
+                    cells: 1,
+                    text,
+                    fg,
+                    bold,
+                    italic,
+                    centred: false,
+                    nerd_icon: false,
+                    expand_right: false,
+                    alpha,
+                })
             }
         }
     } else {
-        paint.texts.push(TextRun { col: x, cells, text: graphemes.iter().collect(), fg, bold, italic, centred: true, alpha });
+        let nerd_icon = graphemes.len() == 1 && cells == 1 && is_nerd_font_symbol(c);
+        if nerd_icon {
+            cache.pending_nerd_icon = Some((x, bg_opt));
+        }
+        paint.texts.push(TextRun {
+            col: x,
+            cells,
+            text: graphemes.iter().collect(),
+            fg,
+            bold,
+            italic,
+            centred: true,
+            nerd_icon,
+            expand_right: false,
+            alpha,
+        });
     }
 }
 
@@ -740,6 +803,24 @@ mod tests {
         let run = &f.changed[0].1.texts[0];
         let allowed: Vec<Rgb> = theme.palette.ansi.iter().map(|&c| Rgb::from(c)).chain(std::iter::once(theme.fg())).collect();
         assert!(allowed.contains(&run.fg), "expected a theme palette colour, got {:?}", run.fg);
+    }
+
+    #[test]
+    fn nerd_font_icons_expand_only_into_matching_trailing_blank_cell() {
+        let mut e = Emulator::new(30, 2, 10);
+        // Starship pill: ``, Apple `󰀵`, space, user (same red bg -> expands).
+        // Tight `[󰀵]` (followed by `]` -> stays 1 cell).
+        // Cross-bg `\x1b[41m󰀵\x1b[44m ` (different bg -> stays 1 cell).
+        e.feed("\x1b[31m\u{E0B6}\x1b[30;41m\u{F0035} u\x1b[0m [\u{F0035}] \x1b[41m\u{F0035}\x1b[44m \x1b[0m".as_bytes());
+        let f = frame(&e);
+        let icons: Vec<(u16, bool, bool)> = f.changed[0]
+            .1
+            .texts
+            .iter()
+            .filter(|r| r.text == "\u{F0035}")
+            .map(|r| (r.col, r.nerd_icon, r.expand_right))
+            .collect();
+        assert_eq!(icons, vec![(1, true, true), (6, true, false), (9, true, false)]);
     }
 
     #[test]
@@ -983,6 +1064,11 @@ mod bench {
             line_h: 18.0,
             baseline: 14.0,
             font_size: 14.0,
+            nerd_font_1: String::new(),
+            nerd_baseline_1: 14.0,
+            nerd_font_2: String::new(),
+            nerd_baseline_2: 14.0,
+            nerd_center_2: 0.5,
         };
         let mut draw_before = Duration::MAX;
         let mut draw_after = Duration::MAX;
@@ -1198,10 +1284,32 @@ mod reference {
                     r.text.push(c);
                     r.cells += 1;
                 }
-                _ => paint.texts.push(TextRun { col: x, cells: 1, text: c.to_string(), fg, bold, italic, centred: false, alpha }),
+                _ => paint.texts.push(TextRun {
+                    col: x,
+                    cells: 1,
+                    text: c.to_string(),
+                    fg,
+                    bold,
+                    italic,
+                    centred: false,
+                    nerd_icon: false,
+                    expand_right: false,
+                    alpha,
+                }),
             }
         } else {
-            paint.texts.push(TextRun { col: x, cells, text: graphemes.iter().collect(), fg, bold, italic, centred: true, alpha });
+            paint.texts.push(TextRun {
+                col: x,
+                cells,
+                text: graphemes.iter().collect(),
+                fg,
+                bold,
+                italic,
+                centred: true,
+                nerd_icon: graphemes.len() == 1 && cells == 1 && is_nerd_font_symbol(c),
+                expand_right: false,
+                alpha,
+            });
         }
     }
 

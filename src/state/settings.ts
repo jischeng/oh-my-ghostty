@@ -252,7 +252,7 @@ export const defaultSettings: Settings = {
   closeConfirm: "ifRunning",
   lightTheme: "merino-light",
   darkTheme: "merino-dark",
-  fontFamily: "",
+  fontFamily: platform.os === "macos" ? "SF Mono" : "",
   fontStyle: "regular",
   fontSize: DEFAULT_FONT_SIZE,
   lineHeight: 0,
@@ -342,7 +342,7 @@ export const defaultSettings: Settings = {
   autoDownloadUpdates: true,
   autoInstallUpdates: true,
   lastUpdateCheck: null,
-  revision: 9,
+  revision: 10,
 };
 
 const KEY = "nex.settings.v1";
@@ -413,6 +413,11 @@ export async function loadSettings(): Promise<void> {
       // was on by default, saved with every other setting: a saved value is
       // no one's choice, and turning it on in Nex now is.
       if ((stored.revision ?? 1) < 9) delete stored.agentIntegration;
+      // Before revision 10 macOS defaulted to an empty fontFamily (Meslo LG S);
+      // untouched defaults migrate to macOS system SF Mono (matching Rex).
+      if ((stored.revision ?? 1) < 10 && platform.os === "macos" && stored.fontFamily === "") {
+        delete stored.fontFamily;
+      }
       if (!inspectorModifiers.includes(stored.inspectorModifier) ||
           (platform.os !== "macos" && stored.inspectorModifier === "cmd+alt")) {
         delete stored.inspectorModifier;
@@ -422,7 +427,7 @@ export async function loadSettings(): Promise<void> {
         stored.tabIconLayout = "stacked";
       }
       if (stored.tabIconLayout !== "stacked" && stored.tabIconLayout !== "panes") delete stored.tabIconLayout;
-      stored.revision = 9;
+      stored.revision = 10;
       settings.set(merge(defaultSettings, stored));
     }
   } catch {

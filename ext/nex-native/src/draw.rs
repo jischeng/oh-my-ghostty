@@ -29,6 +29,16 @@ pub struct Metrics {
     /// The baseline, from the row's top.
     pub baseline: f32,
     pub font_size: f32,
+    /// Uniformly scaled font for 1-cell Nerd Font / PUA icons (empty falls back to `font_for`).
+    pub nerd_font_1: String,
+    /// Vertically centred baseline for `nerd_font_1`, from the row's top.
+    pub nerd_baseline_1: f32,
+    /// Uniformly scaled font for 2-cell-expanded Nerd Font icons (followed by a blank cell).
+    pub nerd_font_2: String,
+    /// Vertically centred baseline for `nerd_font_2`, from the row's top.
+    pub nerd_baseline_2: f32,
+    /// Horizontal centre offset (in cells from `r.col`) for an expanded icon.
+    pub nerd_center_2: f32,
 }
 
 impl Metrics {
@@ -131,11 +141,32 @@ pub fn draw(paint: &RowPaint, m: &Metrics) -> Painter {
         pen.fill(color(*c, 1.0));
         pen.rect(x0, 0.0, x1 - x0, lh);
     }
+    let thin = (m.font_size / 12.0).max(1.0).round();
+    // Powerline separators are segment background caps/arrows (e.g. Starship's
+    // `` right beside `󰀵`): draw them before text so they never slice off an
+    // adjacent icon or italic overhang.
+    for b in &paint.boxes {
+        if crate::paint::is_powerline(b.c) {
+            let c = color(b.color, 1.0);
+            draw_box(&mut pen, b.c, b.col as f32 * cw, cw, lh, c, thin);
+        }
+    }
     pen.with(|p| p.text_baseline(CanvasTextBaseline::Alphabetic));
     let mut current_font = "";
     let mut current_align = None;
     for r in &paint.texts {
-        let font = m.font_for(r.bold, r.italic);
+        let (font, y, x) = if r.nerd_icon {
+            if r.expand_right && !m.nerd_font_2.is_empty() {
+                (&m.nerd_font_2[..], m.nerd_baseline_2, r.col as f32 * cw + m.nerd_center_2 * cw)
+            } else if !m.nerd_font_1.is_empty() {
+                (&m.nerd_font_1[..], m.nerd_baseline_1, r.col as f32 * cw + r.cells as f32 * cw / 2.0)
+            } else {
+                (m.font_for(r.bold, r.italic), m.baseline, r.col as f32 * cw + r.cells as f32 * cw / 2.0)
+            }
+        } else {
+            let x = if r.centred { r.col as f32 * cw + r.cells as f32 * cw / 2.0 } else { r.col as f32 * cw };
+            (m.font_for(r.bold, r.italic), m.baseline, x)
+        };
         if font != current_font {
             pen.font(font);
             current_font = font;
@@ -146,7 +177,6 @@ pub fn draw(paint: &RowPaint, m: &Metrics) -> Painter {
             current_align = Some(align);
         }
         pen.fill(color(r.fg, r.alpha));
-        let x = if r.centred { r.col as f32 * cw + r.cells as f32 * cw / 2.0 } else { r.col as f32 * cw };
         // With character spacing, or cells rounded to whole device pixels,
         // the grid is wider or narrower than the font's own advance, so a
         // run drawn whole would drift off its cells: each character goes to
@@ -155,14 +185,13 @@ pub fn draw(paint: &RowPaint, m: &Metrics) -> Painter {
             if let Some(clusters) = cell_clusters(&r.text, r.cells) {
                 for (i, c) in clusters.iter().enumerate() {
                     let cx = (r.col as usize + i) as f32 * cw;
-                    pen.with(|p| p.fill_text(c, px(cx), px(m.baseline)));
+                    pen.with(|p| p.fill_text(c, px(cx), px(y)));
                 }
                 continue;
             }
         }
-        pen.with(|p| p.fill_text(&r.text, px(x), px(m.baseline)));
+        pen.with(|p| p.fill_text(&r.text, px(x), px(y)));
     }
-    let thin = (m.font_size / 12.0).max(1.0).round();
     for d in &paint.decorations {
         let x = d.col as f32 * cw;
         let w = d.cells as f32 * cw;
@@ -219,8 +248,10 @@ pub fn draw(paint: &RowPaint, m: &Metrics) -> Painter {
         }
     }
     for b in &paint.boxes {
-        let c = color(b.color, 1.0);
-        draw_box(&mut pen, b.c, b.col as f32 * cw, cw, lh, c, thin);
+        if !crate::paint::is_powerline(b.c) {
+            let c = color(b.color, 1.0);
+            draw_box(&mut pen, b.c, b.col as f32 * cw, cw, lh, c, thin);
+        }
     }
     pen.p
 }
@@ -531,6 +562,11 @@ mod tests {
             line_h: 18.0,
             baseline: 14.0,
             font_size: 14.0,
+            nerd_font_1: String::new(),
+            nerd_baseline_1: 14.0,
+            nerd_font_2: String::new(),
+            nerd_baseline_2: 14.0,
+            nerd_center_2: 0.5,
         }
     }
 
@@ -546,6 +582,8 @@ mod tests {
             bold,
             italic,
             centred,
+            nerd_icon: false,
+            expand_right: false,
             alpha,
         };
         let mut paint = RowPaint {
@@ -595,7 +633,18 @@ mod tests {
         let paint = RowPaint {
             cols: 20,
             bgs: Vec::new(),
-            texts: vec![TextRun { col: 2, cells: 3, text: "ae\u{301}b".into(), fg, bold: false, italic: false, centred: false, alpha: 1.0 }],
+            texts: vec![TextRun {
+                col: 2,
+                cells: 3,
+                text: "ae\u{301}b".into(),
+                fg,
+                bold: false,
+                italic: false,
+                centred: false,
+                nerd_icon: false,
+                expand_right: false,
+                alpha: 1.0,
+            }],
             decorations: Vec::new(),
             boxes: Vec::new(),
         };
@@ -617,5 +666,72 @@ mod tests {
         assert_eq!(texts(&wide), vec![("a".to_string(), 18.0), ("e\u{301}".to_string(), 27.0), ("b".to_string(), 36.0)]);
         // A run whose characters do not match its cells stays whole.
         assert_eq!(cell_clusters("abc", 2), None);
+    }
+
+    #[test]
+    fn powerline_caps_draw_before_adjacent_nerd_font_icons_and_icons_use_scaled_fonts() {
+        use nsh_core::canvas::Num;
+        let pink = Rgb { r: 243, g: 139, b: 168 };
+        let crust = Rgb { r: 17, g: 17, b: 27 };
+        let paint = RowPaint {
+            cols: 20,
+            bgs: vec![(1, 5, pink)],
+            texts: vec![
+                TextRun {
+                    col: 1,
+                    cells: 1,
+                    text: "\u{F0035}".into(),
+                    fg: crust,
+                    bold: false,
+                    italic: false,
+                    centred: true,
+                    nerd_icon: true,
+                    expand_right: true,
+                    alpha: 1.0,
+                },
+                TextRun {
+                    col: 7,
+                    cells: 1,
+                    text: "\u{F0035}".into(),
+                    fg: crust,
+                    bold: false,
+                    italic: false,
+                    centred: true,
+                    nerd_icon: true,
+                    expand_right: false,
+                    alpha: 1.0,
+                },
+            ],
+            decorations: Vec::new(),
+            boxes: vec![BoxGlyph { col: 0, c: '\u{E0B6}', color: pink }],
+        };
+        let m = Metrics {
+            cell_w: 8.0,
+            advance: 8.0,
+            line_h: 16.0,
+            baseline: 13.0,
+            font_size: 13.0,
+            nerd_font_1: "8px \"Symbols Nerd Font Mono\"".into(),
+            nerd_baseline_1: 10.5,
+            nerd_font_2: "11px \"Symbols Nerd Font Mono\"".into(),
+            nerd_baseline_2: 11.5,
+            nerd_center_2: 0.7,
+            ..metrics()
+        };
+        let ops = draw(&paint, &m).finish().ops;
+        let powerline_idx = ops.iter().position(|op| matches!(op, CanvasOp::Fill(..))).expect("powerline fill");
+        let first_text_idx = ops.iter().position(|op| matches!(op, CanvasOp::FillText { .. })).expect("icon text");
+        assert!(powerline_idx < first_text_idx, "powerline cap must paint before icon text");
+
+        let mut last_font_size = 0.0f32;
+        let mut icon_draws = Vec::new();
+        for op in ops {
+            match op {
+                CanvasOp::Font(f) => last_font_size = f.size.0,
+                CanvasOp::FillText { x: Num::Const(x), y: Num::Const(y), .. } => icon_draws.push((last_font_size, x, y)),
+                _ => {}
+            }
+        }
+        assert_eq!(icon_draws, vec![(11.0, 8.0 + 0.7 * 8.0, 11.5), (8.0, 7.0 * 8.0 + 4.0, 10.5)]);
     }
 }

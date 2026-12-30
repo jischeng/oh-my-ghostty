@@ -92,6 +92,10 @@ mod macos {
             }
             CFRelease(array);
         }
+        // macOS exposes its system monospaced face (`.SF NS Mono`) through
+        // `NSFont.monospacedSystemFont(ofSize:weight:)` rather than as a
+        // public family name; surface it as "SF Mono" for the font picker.
+        out.push("SF Mono".to_owned());
         out
     }
 
@@ -137,6 +141,11 @@ mod macos {
             }
             CFRelease(collection);
         }
+        // CoreText omits macOS's built-in `.SF NS Mono` from available font
+        // collections; expose it as "SF Mono" (resolved via `monospace` /
+        // `NSFont.monospacedSystemFont`) and let `tidy` deduplicate if Xcode's
+        // SF Mono is also installed.
+        out.push("SF Mono".to_owned());
         out
     }
 }
@@ -308,6 +317,7 @@ JetBrains Mono,JetBrains Mono NL:spacing=100
     fn macos_enumerates_monospaced_families() {
         let mono = installed_monospaced_families();
         assert!(mono.iter().any(|f| f == "Menlo"), "expected Menlo in {mono:?}");
+        assert!(mono.iter().any(|f| f == "SF Mono"), "expected SF Mono in {mono:?}");
         assert!(!mono.iter().any(|f| f == "Helvetica"), "Helvetica is not monospaced: {mono:?}");
     }
 }

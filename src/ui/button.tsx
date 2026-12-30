@@ -178,30 +178,44 @@ export function IconButton(props: {
   );
 }
 
-/** A compact menu trigger. Keep the glyphs fixed and let only the name
- * truncate. The full name and shortcut remain available on hover. */
+/** A compact hugging menu trigger. Keeps the chevron immediately beside the
+ * label and lets only the name truncate when the sidebar narrows. */
 export function PickerButton(props: {
   icon: IconName;
   value: string;
   label: string;
   hint: string;
   align: "start" | "end";
+  expanded?: boolean;
   testID?: string;
-  onPress: () => void;
+  onPress?: () => void;
 }) {
   return (
-    <BaseButton testID={props.testID} accessibilityLabel={props.label} onPress={props.onPress}
+    <BaseButton
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      selected={props.expanded}
+      onPress={props.onPress}
       tooltip={
-        <Tooltip placement="bottom" align={props.align} class="bg-panel border border-panel-border rounded-[8px] px-2 py-1">
-          <Text class="text-[12px] font-medium text-foreground max-w-[320px]">{props.value}</Text>
-          <Text class="text-[11px] text-fg-secondary">{props.hint}</Text>
-        </Tooltip>
+        props.expanded
+          ? undefined
+          : (
+            <Tooltip placement="bottom" align={props.align} class="bg-panel border border-panel-border rounded-[8px] px-2 py-1">
+              <Text class="text-[12px] font-medium text-foreground max-w-[320px]">{props.value}</Text>
+              <Text class="text-[11px] text-fg-secondary">{props.hint}</Text>
+            </Tooltip>
+          )
       }
-      class={liveFills("flex-1 h-[28px] flex-row items-center pl-2 pr-1 gap-1 rounded-[8px] hover:bg-tab-hover active:bg-toolbar-pressed")}
-      style={colorTransition()}>
-      <Icon name={props.icon} size={14} tone="toolbar-icon" />
-      <Text class="flex-1 line-clamp-1 text-[13px] font-semibold text-foreground">{props.value}</Text>
-      <Icon name="chevronDown" size={12} tone="toolbar-icon" />
+      class={liveFills(
+        `h-[28px] max-w-full min-w-0 shrink flex-row items-center pl-1 pr-1.5 gap-1 rounded-[7px] hover:bg-tab-hover active:bg-toolbar-pressed ${
+          props.expanded ? "bg-toolbar-pressed" : ""
+        }`,
+      )}
+      style={colorTransition()}
+    >
+      <Icon name={props.icon} size={14} tone={props.expanded ? "foreground" : "toolbar-icon"} />
+      <Text class="shrink line-clamp-1 text-[13px] font-semibold text-foreground ml-0.5">{props.value}</Text>
+      <Icon name="chevronDown" size={11} tone={props.expanded ? "foreground" : "toolbar-icon"} />
     </BaseButton>
   );
 }

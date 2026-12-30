@@ -4,7 +4,7 @@
 import { homedir } from "os";
 import { expect, test } from "nsh/test";
 import type { PaneInfo } from "../src/nex/types";
-import { tabPaneTitleParts } from "../src/workspace/titles";
+import { sidebarDetail, tabPaneTitleParts } from "../src/workspace/titles";
 
 function pane(overrides: Partial<PaneInfo> = {}): PaneInfo {
   return {
@@ -51,4 +51,14 @@ test("a program keeps its own title and its folder", () => {
 test("a pane's own name, or a shell with no folder, is shown as before", () => {
   expect(tabPaneTitleParts(pane({ name: "server" }))).toEqual({ main: "server", detail: "" });
   expect(tabPaneTitleParts(pane({ cwd: "" }))).toEqual({ main: "zsh", detail: "" });
+});
+
+test("sidebarDetail shortens parent paths to the immediate folder without mangling non-path status", () => {
+  expect(sidebarDetail("~/code/test/", "oh-my-ghostty-nex")).toBe("test");
+  expect(sidebarDetail("/tmp/work/", "nex")).toBe("work");
+  expect(sidebarDetail("~/", "projects")).toBe("~");
+  expect(sidebarDetail("/", "Users")).toBe("/");
+  expect(sidebarDetail("~/code/test/", "a-very-long-repository-name")).toBe("");
+  expect(sidebarDetail("Reconnecting", "prod-box")).toBe("Reconnecting");
+  expect(sidebarDetail("", "nex")).toBe("");
 });

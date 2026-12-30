@@ -1,16 +1,18 @@
 // One tab presentation for both bars, the lifted tab and Settings.
-// Reading the existing split tree never moves or focuses an actual pane.
+// Every tab keeps a fixed 22 × 22 pt icon column so split panes never shift
+// titles horizontally across the sidebar or tab bar.
 import { computed, Text, View } from "nsh";
 import { Tooltip, type Placement } from "nsh/base";
 import { paneTabActivity, visibleView } from "../extensions/pane";
-import { paneInfo, sessions } from "../nex/client";
+import { paneInfo } from "../nex/client";
 import { layoutPanes, type Activity, type Layout, type TabInfo } from "../nex/types";
+import { appearance } from "../state/appearance";
 import { settings, visibleTabActivity } from "../state/settings";
 import { translucent } from "./glass";
 import { ACTIVITY_TONE } from "./marks";
 import { identifyProgram, type ProgramPane } from "./program";
-import { agentMark, ProgramGlyph, ProgramTile, TabIconStack, tileColored } from "./program-icon";
-import { MAP_HEIGHT, MAP_WIDTH, paneIconSlots, paneMapWidth } from "./tab-icon-layout";
+import { ProgramTile, TabIconStack, tileColored } from "./program-icon";
+import { paneWireframeCells, WIREFRAME_HEIGHT, WIREFRAME_WIDTH } from "./tab-icon-layout";
 import { color, type ColorToken } from "./tokens";
 
 export function paneMarkTone(activity: Activity, focused: boolean, active: boolean): ColorToken {
@@ -30,75 +32,102 @@ interface TabIconProps {
   tabWidth?: number;
 }
 
-function PaneMark(props: { pane?: ProgramPane; focused: boolean; active: boolean; size: number; single?: boolean }) {
-  const kind = computed(() => (props.pane?.id != null ? visibleView(props.pane.id)?.program() : undefined) ?? identifyProgram(props.pane));
-  const activity = () => props.pane?.id != null ? paneTabActivity(props.pane.id, props.pane.activity) : props.pane?.activity ?? "Idle";
-  const tone = computed(() => paneMarkTone(activity(), props.focused, props.active));
-  return (
-    <View testID={`pane-mark-${kind()}`} class="items-center justify-center">
-      {props.single && !agentMark(kind()) ? (
-        <ProgramTile kind={kind()} width={20} height={16} colored={tileColored(0, props.active)} />
-      ) : (
-        <ProgramGlyph kind={kind()} size={props.size} tone={tone()} />
-      )}
-    </View>
-  );
-}
-
-// Only a split/merge or session change can move the title column. Ordinary
-// terminal updates reuse the server model's structurally shared layouts.
-const columnWidth = computed(() => {
-  let width = 22;
-  for (const session of sessions()) {
-    for (const tab of session.tabs) {
-      if (tab.floats?.length) return MAP_WIDTH;
-      width = Math.max(width, paneMapWidth(tab.layout));
-      if (width === MAP_WIDTH) return width;
-    }
-  }
-  return width;
-});
+const ICON_FOOTPRINT = 22;
 
 function PaneMap(props: TabIconProps) {
   const tree = computed(() => props.tab?.layout ?? props.preview!.layout);
   const focused = () => props.tab?.focused ?? 0;
   const lookup = (id: number) => props.preview ? props.preview.panes[id] : paneInfo(id);
   const ids = computed(() => layoutPanes(tree()));
-  const width = computed(() => {
-    if (props.preview) return MAP_WIDTH;
-    const limit = (props.tabWidth ?? Infinity) < 100 ? 24 : MAP_WIDTH;
-    return Math.min(columnWidth(), limit);
-  });
-  const slots = computed(() => paneIconSlots(tree(), width()));
-  // A floating pane has no slot in the split tree. Do not claim its
-  // location belongs to another pane when it takes focus.
   const inTree = () => ids().includes(focused());
-  const summary = () => !slots().length || !inTree();
-  const more = () => ids().length + (props.tab?.floats?.length ?? 0) - 1;
-  const single = () => ids().length === 1 && inTree();
+  const single = () => ids().length === 1 && inTree() && !(props.tab?.floats?.length);
+  const cells = computed(() => paneWireframeCells(tree(), WIREFRAME_WIDTH, WIREFRAME_HEIGHT));
+  const dark = () => appearance() === "dark";
+
+  const cellFill = (id: number, isFocused: boolean) => {
+    const pane = lookup(id);
+    const activity = pane?.id != null ? paneTabActivity(pane.id, pane.activity) : pane?.activity ?? "Idle";
+    const shown = visibleTabActivity(activity);
+    const colored = tileColored(isFocused ? 0 : 1, props.active);
+    if (colored && shown !== "Idle") {
+      return translucent(color(ACTIVITY_TONE[shown]), isFocused ? 0.92 : 0.6);
+    }
+    if (isFocused) {
+      return colored && props.active
+        ? translucent(color("link"), 0.85)
+        : translucent(color("foreground"), dark() ? 0.56 : 0.48);
+    }
+    return translucent(color("foreground"), dark() ? 0.14 : 0.13);
+  };
+
+  const singleKind = computed(() => {
+    const pane = lookup(focused());
+    return (pane?.id != null ? visibleView(pane.id)?.program() : undefined) ?? identifyProgram(pane);
+  });
+
   return (
-    <View testID="tab-icon-map" class="items-center justify-center"
-      style={{ width: width(), height: MAP_HEIGHT, flexShrink: 0, pointerEvents: "none" }}>
-      {summary() ? (
-        <View testID="tab-icon-summary" class="flex-row items-center gap-0.5">
-          <PaneMark pane={lookup(focused())} focused active={props.active} size={width() < MAP_WIDTH ? 10 : 16} />
-          <Text class="text-[10px] font-medium text-fg-secondary">+{more()}</Text>
-        </View>
-      ) : single() ? (
-        <PaneMark pane={lookup(focused())} focused active={props.active} single size={19} />
+    <View
+      testID="tab-icon-map"
+      class="items-center justify-center"
+      style={{ width: ICON_FOOTPRINT, height: ICON_FOOTPRINT, flexShrink: 0, pointerEvents: "none" }}
+    >
+      {single() ? (
+        <ProgramTile
+          pane={lookup(focused())}
+          kind={singleKind()}
+          width={20}
+          height={16}
+          colored={tileColored(0, props.active)}
+        />
       ) : (
-        <Each of={slots()} key={slot => slot.id}>
-          {slot => (
-            <View testID={`tab-pane-icon-${slot().id}`} class="absolute items-center justify-center rounded-[3px]"
-              style={{ left: slot().left, top: slot().top, width: slot().size, height: slot().size }}>
-              {focused() === slot().id ? (
-                <View testID="tab-icon-focus" class="absolute rounded-[3px]"
-                  style={{ left: -1, right: -1, top: -1, bottom: -1, backgroundColor: translucent(color("foreground"), 0.13) }} />
-              ) : null}
-              <PaneMark pane={lookup(slot().id)} active={props.active} focused={focused() === slot().id} size={slot().size} />
-            </View>
-          )}
-        </Each>
+        <View
+          class="overflow-hidden"
+          style={{
+            width: WIREFRAME_WIDTH,
+            height: WIREFRAME_HEIGHT,
+            borderRadius: 5,
+            backgroundColor: color("tab-icon"),
+            borderWidth: dark() ? 1 : 1.25,
+            borderColor: dark() ? "rgba(255,255,255,0.24)" : "rgba(0,0,0,0.16)",
+            boxShadow: dark() ? "0 0 0 0.5px rgba(0,0,0,0.5)" : "0 0 0 0.5px rgba(0,0,0,0.12)",
+          }}
+        >
+          <Each of={cells()} key={cell => cell.id}>
+            {cell => {
+              const isFocused = () => inTree() && focused() === cell().id;
+              return (
+                <View
+                  testID={`tab-pane-icon-${cell().id}`}
+                  class="absolute rounded-[1.5px] overflow-hidden"
+                  style={{
+                    left: cell().left,
+                    top: cell().top,
+                    width: cell().width,
+                    height: cell().height,
+                    backgroundColor: cellFill(cell().id, isFocused()),
+                  }}
+                >
+                  {isFocused() ? <View testID="tab-icon-focus" class="absolute inset-0" /> : null}
+                </View>
+              );
+            }}
+          </Each>
+          {!inTree() ? (
+            <View
+              testID="tab-icon-focus"
+              class="absolute rounded-[2px]"
+              style={{
+                left: 5,
+                right: 5,
+                top: 4,
+                bottom: 4,
+                backgroundColor: cellFill(focused(), true),
+                borderWidth: 1,
+                borderColor: color("tab-icon"),
+              }}
+            />
+          ) : null}
+        </View>
       )}
     </View>
   );

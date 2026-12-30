@@ -59,14 +59,12 @@ export const ACTIVITY_TONE: Record<Activity, ColorToken> = {
   Idle: "fg-muted",
 };
 
-/** A compact count next to a section label. */
-export function Count(props: { value: number; testID?: string }) {
+/** A quiet right-aligned tabular count next to a section label. */
+export function Count(props: { value: number | string; testID?: string }) {
   return (
-    <View testID={props.testID} class="h-[18px] min-w-[18px] px-1 rounded-[5px] bg-toolbar-pressed items-center justify-center">
-      <Text class="text-[11px] font-medium text-fg-secondary" style={{ fontVariant: ["tabular-nums"] }}>
-        {String(props.value)}
-      </Text>
-    </View>
+    <Text testID={props.testID} class="text-[11px] font-medium text-fg-muted" style={{ fontVariant: ["tabular-nums"] }}>
+      {String(props.value)}
+    </Text>
   );
 }
 

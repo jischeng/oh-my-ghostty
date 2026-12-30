@@ -6,6 +6,7 @@ import { expect, test } from "nsh/test";
 import type { PaneInfo, TabInfo } from "../src/nex/types";
 import { setSetting } from "../src/state/settings";
 import { identifyProgram, stackLayerGeometry, tabStackPanes, tileColored } from "../src/ui/program-icon";
+import { paneWireframeCells, WIREFRAME_HEIGHT, WIREFRAME_WIDTH } from "../src/ui/tab-icon-layout";
 import { paneTitleParts } from "../src/workspace/titles";
 
 function fakePane(id: number, overrides: Partial<PaneInfo> = {}): PaneInfo {
@@ -147,4 +148,27 @@ test("stackLayerGeometry fits stacked layers inside a square bounding box with a
   expect(g2[1].top).toBe(0);
   expect(g2[0].top + g2[0].height).toBe(22);
   expect(g2[0].width > g2[0].height).toBe(true);
+});
+
+test("paneWireframeCells keeps every split pane non-overlapping inside a fixed 22x20 mini-window", () => {
+  const leaf = (id: number) => ({ Pane: id });
+  const dense = {
+    Split: {
+      axis: "Vertical" as const,
+      children: [
+        [0.5, { Split: { axis: "Horizontal" as const, children: [[0.25, leaf(1)], [0.25, leaf(2)], [0.25, leaf(3)], [0.25, leaf(4)]] } }],
+        [0.5, { Split: { axis: "Horizontal" as const, children: [[0.34, leaf(5)], [0.33, leaf(6)], [0.33, leaf(7)]] } }],
+      ],
+    },
+  };
+  const cells = paneWireframeCells(dense);
+  expect(cells.map((c) => c.id)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  for (const a of cells) {
+    expect(a.left >= 0 && a.top >= 0 && a.width >= 1.5 && a.height >= 1.5).toBe(true);
+    expect(a.left + a.width <= WIREFRAME_WIDTH && a.top + a.height <= WIREFRAME_HEIGHT).toBe(true);
+    for (const b of cells) {
+      if (a === b) continue;
+      expect(a.left + a.width <= b.left || b.left + b.width <= a.left || a.top + a.height <= b.top || b.top + b.height <= a.top).toBe(true);
+    }
+  }
 });

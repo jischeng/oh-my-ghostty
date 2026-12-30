@@ -9,6 +9,67 @@ export interface IconSlot {
   size: number;
 }
 
+export interface WireframeCell {
+  id: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export const WIREFRAME_WIDTH = 22;
+export const WIREFRAME_HEIGHT = 20;
+
+/** Fixed-footprint wireframe split cells inside a miniature window tile.
+ * Preserves split axis, nesting and order without stretching the tab row
+ * or cramming unreadable micro-glyphs into multi-pane tabs. */
+export function paneWireframeCells(
+  layout: Layout,
+  width = WIREFRAME_WIDTH,
+  height = WIREFRAME_HEIGHT,
+  inset = 2.5,
+  gap = 1,
+): WireframeCell[] {
+  const cells: WireframeCell[] = [];
+  const innerW = Math.max(2, width - inset * 2);
+  const innerH = Math.max(2, height - inset * 2);
+  place(layout, inset, inset, innerW, innerH);
+  return cells;
+
+  function place(tree: Layout, x: number, y: number, w: number, h: number) {
+    if ("Pane" in tree) {
+      cells.push({
+        id: tree.Pane,
+        left: x,
+        top: y,
+        width: Math.max(1.5, w),
+        height: Math.max(1.5, h),
+      });
+      return;
+    }
+    const { axis, children } = tree.Split;
+    if (!children.length) return;
+    const horizontal = axis === "Horizontal";
+    const totalGap = gap * Math.max(0, children.length - 1);
+    const span = (horizontal ? w : h) - totalGap;
+    const sum = children.reduce((acc, [weight]) => acc + (weight > 0 ? weight : 0), 0);
+    const minCell = Math.min(2, span / children.length);
+    const weights = children.map(([weight]) => (sum > 0 ? (weight > 0 ? weight / sum : 0) : 1 / children.length));
+    // Clamp extreme divider ratios so thin splits remain legible cells.
+    const raw = weights.map((share) => Math.max(minCell, span * share));
+    const scale = span / raw.reduce((a, b) => a + b, 0);
+    let offset = 0;
+    children.forEach(([, child], i) => {
+      const length = i === children.length - 1
+        ? Math.max(1.5, (horizontal ? w : h) - offset)
+        : Math.max(1.5, Math.round((raw[i] * scale) * 2) / 2);
+      if (horizontal) place(child, x + offset, y, length, h);
+      else place(child, x, y + offset, w, length);
+      offset += length + gap;
+    });
+  }
+}
+
 interface Grid {
   cols: number;
   rows: number;

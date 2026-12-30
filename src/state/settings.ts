@@ -232,7 +232,7 @@ export const defaultSettings: Settings = {
   animationStyle: "snappy",
   showWindowOnLaunch: true,
   tabsFill: false,
-  tabIconLayout: "panes",
+  tabIconLayout: "stacked",
   tabIconCount: 3,
   agentIconTheme: "omg-classic",
   tabIconColor: "always",

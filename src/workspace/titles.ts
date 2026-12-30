@@ -62,6 +62,21 @@ export function baseName(path: string): string {
   return parts[parts.length - 1] ?? s;
 }
 
+/** Compact parent context for narrow sidebar rows: turns `~/code/test/`
+ * into the immediate parent folder name (`test`) so narrow rows never
+ * degrade into cryptic clipped fragments like `...st/`. Non-path details
+ * (such as SSH connection states) stay intact. */
+export function sidebarDetail(detail: string, main = ""): string {
+  if (!detail) return "";
+  if (!/[/\\]/.test(detail)) return detail;
+  if (main.length >= 22) return "";
+  const trimmed = detail.replace(/[/\\]+$/, "");
+  if (!trimmed) return "/";
+  if (trimmed === "~") return "~";
+  const parts = trimmed.split(/[/\\]/).filter(Boolean);
+  return parts[parts.length - 1] ?? "";
+}
+
 const SHELLS = /^-?(zsh|bash|fish|nu|sh|dash|ksh|tcsh|csh|pwsh|powershell|cmd)$/i;
 
 /** Whether `program` (a pane's foreground process) is a shell. */

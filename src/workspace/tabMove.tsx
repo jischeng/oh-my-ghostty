@@ -1,14 +1,54 @@
 // What the sidebar and the tab bar share for moving tabs: the dragged tab
-// itself, and the menu of sessions.
+// itself, selected-tab glass tokens, trigger-anchor refs and the session menu.
 
-import { View } from "nsh";
+import { View, type ViewRef } from "nsh";
 import * as A from "../nex/actions";
 import { canMoveToSession, sessions } from "../nex/client";
-import type { TabInfo } from "../nex/types";
+import { appearance } from "../state/appearance";
 import { gapOpen, lifted, tabGrab } from "../state/tabDrag";
-import { duration, motion, shadow, TabIcon } from "../ui";
+import { duration, glassOn, motion, shadow, TabIcon } from "../ui";
 import { sessionTitle, tabTitleParts } from "./titles";
 import { TitleLabel } from "./TitleLabel";
+
+/** The selected tab's fill under its glass: slightly lifted off the chrome,
+ * matching Rex's ceramic/glass active pill. */
+export const selectedFill = () => (appearance() === "dark" ? "rgba(255,255,255,0.1)" : "rgba(255,255,255,0.8)");
+
+/** The selected tab's subtle specular hairline edge under glass. */
+export const selectedEdge = () => (appearance() === "dark" ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.1)");
+
+/** Quiet hover wash for inactive tabs (half the strength of an active row). */
+export const subtleHoverFill = () => (appearance() === "dark" ? "rgba(255,255,255,0.045)" : "rgba(0,0,0,0.04)");
+
+type TriggerGetter = () => ViewRef | undefined;
+const activityTriggers = new Set<TriggerGetter>();
+const sessionTriggers = new Set<TriggerGetter>();
+
+export function registerActivityTrigger(get: TriggerGetter): () => void {
+  activityTriggers.add(get);
+  return () => { activityTriggers.delete(get); };
+}
+
+export function registerSessionTrigger(get: TriggerGetter): () => void {
+  sessionTriggers.add(get);
+  return () => { sessionTriggers.delete(get); };
+}
+
+async function measureFirst(set: Set<TriggerGetter>) {
+  const list = [...set].reverse();
+  for (const get of list) {
+    const ref = get();
+    if (!ref) continue;
+    try {
+      const m = await ref.measure();
+      if (m && m.bounds.size.width > 0 && m.bounds.size.height > 0) return m;
+    } catch {}
+  }
+  return null;
+}
+
+export const measureActivityTrigger = () => measureFirst(activityTriggers);
+export const measureSessionTrigger = () => measureFirst(sessionTriggers);
 
 /** The dragged tab, over the window's content: held where it was grabbed,
  * then gliding into its place. It looks as the selected tab does, which it
@@ -26,9 +66,16 @@ export function LiftedTab() {
             ...(lifted()!.gliding ? { transitionProperty: "transform", transitionDuration: duration(motion.popover), transitionTimingFunction: motion.easeOut } : {}),
           }}
         >
+          {/* Solid backing under glass so what the dragged tab passes over does not bleed through. */}
+          <View class="absolute inset-0 rounded-(--radius-row) bg-tab" />
           <View
             class="h-[30px] flex-row items-center pl-1.5 pr-3 rounded-(--radius-row) bg-tab border border-tab-border overflow-hidden"
-            style={{ width: tabGrab().width, gap: tabGrab().gap, boxShadow: shadow.glass }}
+            style={{
+              width: tabGrab().width,
+              gap: tabGrab().gap,
+              ...(glassOn() ? { backgroundColor: selectedFill(), borderColor: selectedEdge() } : {}),
+              boxShadow: shadow.glass,
+            }}
           >
             <TabIcon tab={lifted()!.tab} active tabWidth={tabGrab().width} />
             <TitleLabel class="flex-1" parts={tabTitleParts(lifted()!.tab)} strong />

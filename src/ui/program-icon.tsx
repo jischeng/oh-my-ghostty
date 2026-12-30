@@ -312,13 +312,13 @@ export function ProgramTile(props: {
       return <Image src={v.svgColor} style={{ width: gs, height: gs }} />;
     }
     const svg = mark ?? v.svgMono;
-    const fg = useColor && v.fg ? v.fg : color("fg-secondary");
-    if (svg) return <NshIcon icon={svg} size={gs} class={`text-[${fg}]`} />;
+    const fg = useColor ? (v.fg ?? color("foreground")) : color("fg-secondary");
+    if (svg) return <NshIcon testID={mark ? "agent-logo-" + k : "program-glyph-" + k} icon={svg} size={gs} class={`text-[${fg}]`} />;
     return <Icon name={v.icon ?? "terminal"} size={gs} color={fg} strokeWidth={2.1} />;
   };
 
   return (
-    <View class="items-center justify-center overflow-hidden" style={boxStyle()}>
+    <View testID={depth() === 0 ? `pane-mark-${kind()}` : undefined} class="items-center justify-center overflow-hidden" style={boxStyle()}>
       {glyph()}
     </View>
   );

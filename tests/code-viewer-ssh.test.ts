@@ -6,7 +6,7 @@
 // when `OMG_SSH_E2E=1`, also runs full end-to-end tests over real `Nex` + `omgd`
 // + OpenSSH against `omg-ssh-test` (creating & cleaning `/tmp/code-viewer-test-*`).
 
-import { homedir } from "os";
+import { cloudSshTest } from "./cloud-ssh";
 import { expect, test } from "nsh/test";
 import { Nex } from "nex-native";
 import { exitFixtureShell } from "./ssh-fixture-shell";
@@ -22,14 +22,6 @@ import type { Model, PaneInfo, Status } from "../src/nex/types";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
-
-function isLiveSshEnv(): boolean {
-  const envFlag = typeof process !== "undefined" ? process.env?.OMG_SSH_E2E : undefined;
-  if (envFlag === "0") return false;
-  if (envFlag === "1") return true;
-  const home = homedir().replace(/\\/g, "/");
-  return home.endsWith("/omg-dev/home");
-}
 
 function makeRemotePane(overrides: Partial<PaneInfo> = {}): PaneInfo {
   return {
@@ -174,12 +166,7 @@ async function waitFor<T>(fn: () => T | null | undefined, timeoutMs: number, lab
   throw new Error(`Timed out waiting for ${label} after ${timeoutMs}ms`);
 }
 
-test("real omg-ssh-test E2E: bounded chunked CJK read, special paths, binary/errors, git diff, and stale discard", async () => {
-  if (!isLiveSshEnv()) {
-    // CI / non-Cloud hosts have no isolated `omg-ssh-target` container; deterministic tests above cover protocol safety.
-    return;
-  }
-
+cloudSshTest("real omg-ssh-test E2E: bounded chunked CJK read, special paths, binary/errors, git diff, and stale discard", async () => {
   const modelAccessor = (await Nex.model()) as () => Model | null;
   const statusAccessor = (await Nex.status()) as () => Status | null;
   await Nex.connect();

@@ -7,7 +7,8 @@
 // reconnecting, transport-error, and stale-generation transitions are simulated
 // cleanly via adapter/target state transitions and wrapped command runners.
 
-import { afterAll, beforeAll, describe, expect, test } from "nsh/test";
+import { cloudSshSuite } from "./cloud-ssh";
+import { afterAll, beforeAll, expect, test } from "nsh/test";
 import { exitFixtureShell } from "./ssh-fixture-shell";
 import {
   closeTab,
@@ -88,7 +89,7 @@ async function ensureFocusedRemoteTarget(): Promise<PaneTarget> {
   return target;
 }
 
-describe("Files Inspector real remote SSH (omg-ssh-test) & safety invariants", () => {
+cloudSshSuite("Files Inspector real remote SSH (omg-ssh-test) & safety invariants", () => {
   beforeAll(async () => {
     await startRex();
     await waitFor(() => status().state === "connected", 15_000, "Nex server connected");

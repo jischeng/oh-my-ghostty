@@ -37,6 +37,7 @@ use std::{
 use support::*;
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn safety_input_during_disconnect_never_delivered_or_replayed() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -127,6 +128,7 @@ fn safety_input_during_disconnect_never_delivered_or_replayed() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn safety_closed_pane_input_and_exec_never_misdeliver_to_other_pane() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -253,6 +255,7 @@ fn safety_closed_pane_input_and_exec_never_misdeliver_to_other_pane() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn safety_identical_local_and_remote_paths_never_confused() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -406,6 +409,7 @@ fn safety_identical_local_and_remote_paths_never_confused() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn safety_remote_failure_never_falls_back_to_local() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -554,6 +558,7 @@ fn safety_remote_failure_never_falls_back_to_local() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn safety_generation_transitions_and_late_async_responses() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -978,6 +983,7 @@ fn spam_leak(client: &Connection, pane: u64, leak: &str, label: &str, count: usi
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn safety_input_during_silent_blackhole_before_detection_not_replayed() {
     // High-risk safety race: TCP blackholes silently (pane STILL reports Ready because
     // omgd hasn't detected disconnect yet), user types commands into the dead link,
@@ -1040,6 +1046,7 @@ fn safety_input_during_silent_blackhole_before_detection_not_replayed() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn safety_stale_target_after_nexd_restart_rejected_despite_pane_id_reuse() {
     // Server-side analog of the client's `serverGeneration`: pane IDs restart at the same
     // values in a new nexd, so (pane id) alone must never authorize work; the opaque
@@ -1099,6 +1106,7 @@ fn safety_stale_target_after_nexd_restart_rejected_despite_pane_id_reuse() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn safety_protocol_9_client_against_current_nexd() {
     // Current `nexd` + live SSH interoperability & checked SubmitPaneInput audit:
     // 1. Spawns this crate's own Protocol 11 `nexd` binary against isolated `omg-ssh-test`.

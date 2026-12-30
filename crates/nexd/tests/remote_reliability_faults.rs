@@ -31,6 +31,7 @@ use std::{
 use support::*;
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn fault_brief_disconnect_recovers_pid_cwd_scrollback_and_uuid() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -128,6 +129,7 @@ fn fault_brief_disconnect_recovers_pid_cwd_scrollback_and_uuid() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn fault_longer_disconnect_10s_recovers_full_state() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -225,6 +227,7 @@ fn fault_longer_disconnect_10s_recovers_full_state() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn fault_multi_round_disconnect_reconnect_4_cycles() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -324,6 +327,7 @@ fn fault_multi_round_disconnect_reconnect_4_cycles() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn fault_pane_switch_and_close_during_reconnect() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -438,6 +442,7 @@ fn fault_pane_switch_and_close_during_reconnect() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn fault_remote_pty_killed_externally_closes_cleanly() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -526,6 +531,7 @@ fn fault_remote_pty_killed_externally_closes_cleanly() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn fault_ssh_auth_failure_fails_closed() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -592,6 +598,7 @@ fn fault_ssh_auth_failure_fails_closed() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn fault_host_key_verification_failure_and_retry_recovery() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -728,6 +735,7 @@ fn fault_host_key_verification_failure_and_retry_recovery() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn fault_connection_timeout_tcp_blackhole_before_banner() {
     require_ssh_target();
     // Proxy accepts TCP connection but NEVER sends SSH banner (simulating firewall blackhole).
@@ -812,6 +820,7 @@ fn fault_connection_timeout_tcp_blackhole_before_banner() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn fault_silent_blackhole_mid_session_detection_and_recovery() {
     // Silent mid-session TCP freeze (no FIN/RST). The local proxy kernel keeps ACKing,
     // so only SSH-level keepalives can detect it. omgd passes its own
@@ -899,6 +908,7 @@ fn fault_silent_blackhole_mid_session_detection_and_recovery() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn fault_remote_command_timeout_limits_and_recovery() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -1077,6 +1087,7 @@ fn repro_bug_silent_partition_falsely_ready_window() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn fault_host_key_changed_during_reconnect_characterization() {
     // A *changed* host key (not merely a missing pin) during reconnect.
     // Security invariant (must hold): never Ready, never reaches the impostor host, exec fails closed.

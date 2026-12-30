@@ -268,7 +268,7 @@ cmd_test_rust() {
       run_dev_bash "$wt_root" "
         cargo test --manifest-path crates/nex-core/Cargo.toml$extra
         cargo test --lib --manifest-path ext/nex-native/Cargo.toml$extra
-        cargo test --manifest-path crates/nexd/Cargo.toml$extra
+        cargo test --manifest-path crates/nexd/Cargo.toml --features cloud-ssh-tests$extra
       "
       ;;
     nex-core)
@@ -278,7 +278,7 @@ cmd_test_rust() {
       run_dev_bash "$wt_root" "cargo test --lib --manifest-path ext/nex-native/Cargo.toml$extra"
       ;;
     nexd)
-      run_dev_bash "$wt_root" "cargo test --manifest-path crates/nexd/Cargo.toml$extra"
+      run_dev_bash "$wt_root" "cargo test --manifest-path crates/nexd/Cargo.toml --features cloud-ssh-tests$extra"
       ;;
     omg-ssh)
       run_dev_bash "$wt_root" "

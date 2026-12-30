@@ -52,6 +52,7 @@ fn viewer_dir(pid: u32) -> std::path::PathBuf {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 #[cfg(target_os = "linux")]
 fn recovers_after_kill_and_forgets_closed_panes_without_replaying_local_commands() {
     require_ssh_target();
@@ -240,6 +241,7 @@ fn recovers_after_kill_and_forgets_closed_panes_without_replaying_local_commands
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn expired_uuid_cannot_create_a_replacement_on_enter() {
     require_ssh_target();
     let home = tempfile::tempdir_in("/tmp").unwrap();
@@ -324,6 +326,7 @@ fn expired_uuid_cannot_create_a_replacement_on_enter() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn one_unreachable_host_at_boot_does_not_block_the_other_or_replay_input() {
     require_ssh_target();
     let home = tempfile::tempdir_in("/tmp").unwrap();

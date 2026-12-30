@@ -12,7 +12,8 @@
 //
 // Also passes cleanly under `omg-dev test-headless tests/remote-reliability-gui.test.tsx` (for `omg-dev verify`).
 
-import { expect, open, test } from "nsh/test";
+import { cloudSshTest } from "./cloud-ssh";
+import { expect, open } from "nsh/test";
 
 const WINDOW_W = 1280;
 const WINDOW_H = 760;
@@ -167,7 +168,7 @@ async function captureShot(app: AppHandle, path: string, label: string): Promise
   }
 }
 
-test("remote GUI/UX audit: connected multi-tab/split, disconnect/reconnect, ConfirmClose focus, auth/host-key errors & RetrySsh", async () => {
+cloudSshTest("remote GUI/UX audit: connected multi-tab/split, disconnect/reconnect, ConfirmClose focus, auth/host-key errors & RetrySsh", async () => {
   const app = await open("../App.tsx", {
     platform: "linux",
     width: WINDOW_W,

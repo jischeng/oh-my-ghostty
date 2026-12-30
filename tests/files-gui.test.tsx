@@ -7,6 +7,7 @@
 // where screenshot assertions gracefully no-op while layout/overflow/behavior
 // assertions still run in full.
 
+import { cloudSshTest } from "./cloud-ssh";
 import { expect, open, test, type App, type LayoutTreeNode } from "nsh/test";
 
 // NSH creates .nsh before the first native run. The test sandbox cannot
@@ -77,23 +78,24 @@ async function captureShot(app: App, name: string): Promise<boolean> {
   }
 }
 
-test("GTK4 visual & interactive verification across Dark, Light, Narrow 220px, Large 1200, Real SSH, Context Menu/Search, and Error/Disconnect", async () => {
-  const app = await open("./files-gui.harness.tsx", {
-    width: 900,
-    height: 680,
-    platform: "linux",
-    colorScheme: "dark",
-    storage: {
-      "nex.settings.v1": JSON.stringify({
-        onboarded: true,
-        colorScheme: "dark",
-        interfaceStyle: "classic",
-        animationStyle: "off",
-        revision: 9,
-      }),
-    },
-  });
+const openFiles = () => open("./files-gui.harness.tsx", {
+  width: 900,
+  height: 680,
+  platform: "linux",
+  colorScheme: "dark",
+  storage: {
+    "nex.settings.v1": JSON.stringify({
+      onboarded: true,
+      colorScheme: "dark",
+      interfaceStyle: "classic",
+      animationStyle: "off",
+      revision: 9,
+    }),
+  },
+});
 
+test("GTK4 visual & interactive verification across Dark, Light, Narrow 220px, Large 1200, Context Menu/Search, and Error/Disconnect", async () => {
+  const app = await openFiles();
   try {
     await app.waitFor("id:files-inspector", { timeout: 15_000 });
     await app.waitFor("id:files-tree-list", { timeout: 10_000 });
@@ -141,37 +143,8 @@ test("GTK4 visual & interactive verification across Dark, Light, Narrow 220px, L
     assertNoHorizontalOverflow(app);
     await captureShot(app, "04-large-1200-scrolled.png");
 
-    // 5. Real remote directory from `omg-ssh-test` via Protocol 9 Nex + omgd:
-    //    verify SSH host badge (`omg-ssh-test`) + real remote files (`repos` -> `demo-repo` -> `note.txt` M).
-    await app.press("id:gui-btn-real-ssh");
-    await app.waitFor("text:ssh:ready", { timeout: 25_000 });
-    await app.waitFor("id:files-host-badge", { timeout: 10_000 });
-    expect(app.texts("id:files-host-badge").join(" ")).toContain("omg-ssh-test");
-    await app.waitFor("label:Folder repos", { timeout: 10_000 });
-    await app.press("label:Folder repos");
-    await app.waitFor("label:Folder demo-repo", { timeout: 8_000 });
-    await app.press("label:Folder demo-repo");
-    await app.waitFor("label:File note.txt", { timeout: 8_000 });
-    await app.waitFor("label:File README.md", { timeout: 8_000 });
-    assertNoHorizontalOverflow(app);
-    await app.wait(250);
-    await captureShot(app, "05-real-remote-ssh.png");
-    const treeY = app.layout("id:files-tree-container")!.y;
-    await app.press("id:files-action-search");
-    await app.waitFor("id:files-search-input");
-    for (const key of "note") await app.keyboard.press(key);
-    await app.waitFor("id:files-search-count");
-    expect(app.texts("id:files-host-badge").join("")).toContain("omg-ssh-test");
-    expect(app.layout("id:files-tree-container")!.y).toBe(treeY);
-    await app.wait(240);
-    await captureShot(app, "05a-remote-search.png");
-    await app.keyboard.press("escape");
-    await app.waitFor("id:files-action-search");
-    await app.waitFor("label:File README.md");
-
     // 6. Context menu open & search/filter active (on Showcase tree):
     await app.press("id:gui-btn-showcase");
-    await app.waitFor("text:ssh:closed", { timeout: 8000 });
     await app.waitFor("label:File README.md", { timeout: 8_000 });
     await app.press("label:Folder src");
     await app.waitFor("label:File App.tsx", { timeout: 5_000 });
@@ -215,3 +188,39 @@ test("GTK4 visual & interactive verification across Dark, Light, Narrow 220px, L
     app.dispose();
   }
 }, 120_000);
+
+cloudSshTest("Files Inspector browses and filters the isolated SSH repository", async () => {
+  const app = await openFiles();
+  try {
+    await app.waitFor("id:files-inspector", { timeout: 15_000 });
+    // Keep the real host badge, files and search checks separate from the portable UI.
+    await app.press("id:gui-btn-real-ssh");
+    await app.waitFor("text:ssh:ready", { timeout: 25_000 });
+    await app.waitFor("id:files-host-badge", { timeout: 10_000 });
+    expect(app.texts("id:files-host-badge").join(" ")).toContain("omg-ssh-test");
+    await app.waitFor("label:Folder repos", { timeout: 10_000 });
+    await app.press("label:Folder repos");
+    await app.waitFor("label:Folder demo-repo", { timeout: 8_000 });
+    await app.press("label:Folder demo-repo");
+    await app.waitFor("label:File note.txt", { timeout: 8_000 });
+    await app.waitFor("label:File README.md", { timeout: 8_000 });
+    assertNoHorizontalOverflow(app);
+    await app.wait(250);
+    await captureShot(app, "05-real-remote-ssh.png");
+    const treeY = app.layout("id:files-tree-container")!.y;
+    await app.press("id:files-action-search");
+    await app.waitFor("id:files-search-input");
+    for (const key of "note") await app.keyboard.press(key);
+    await app.waitFor("id:files-search-count");
+    expect(app.texts("id:files-host-badge").join("")).toContain("omg-ssh-test");
+    expect(app.layout("id:files-tree-container")!.y).toBe(treeY);
+    await app.wait(240);
+    await captureShot(app, "05a-remote-search.png");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:files-action-search");
+    await app.waitFor("label:File README.md");
+    await app.press("id:gui-btn-showcase");
+    await app.waitFor("text:ssh:closed", { timeout: 8000 });
+    await app.waitFor("label:Folder src", { timeout: 8_000 });
+  } finally { app.dispose(); }
+}, 60000);

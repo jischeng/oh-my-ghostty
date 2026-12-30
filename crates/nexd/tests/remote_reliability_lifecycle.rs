@@ -26,6 +26,7 @@ use std::{
 use support::*;
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn lifecycle_multi_remote_tabs_independent_sessions() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -140,6 +141,7 @@ fn lifecycle_multi_remote_tabs_independent_sessions() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn lifecycle_remote_split_inherits_host_cwd_and_mixed_local_panes() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -266,6 +268,7 @@ fn lifecycle_remote_split_inherits_host_cwd_and_mixed_local_panes() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn lifecycle_client_disconnect_and_reconnect_to_running_nexd() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -378,6 +381,7 @@ fn lifecycle_client_disconnect_and_reconnect_to_running_nexd() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn lifecycle_nexd_restart_recovers_screen_shell_and_directory() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -477,6 +481,7 @@ fn lifecycle_nexd_restart_recovers_screen_shell_and_directory() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn lifecycle_close_pane_releases_local_viewer_and_remote_pty() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -540,6 +545,7 @@ fn lifecycle_close_pane_releases_local_viewer_and_remote_pty() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn lifecycle_tab_and_session_close_do_not_affect_other_remote_shells() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);
@@ -591,6 +597,7 @@ fn lifecycle_tab_and_session_close_do_not_affect_other_remote_shells() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn lifecycle_restart_reuses_existing_uuid() {
     require_ssh_target();
     let proxy = FaultProxy::start(MODE_PASS);

@@ -5,6 +5,10 @@ edition = "2024"
 publish = false
 description = "The Rex NSH server: keeps sessions and their programs running while clients come and go."
 
+[features]
+# Only selects tests that use the provisioned omgd and SSH fault proxy.
+cloud-ssh-tests = []
+
 [dependencies]
 nex-core = { path = "../nex-core" }
 serde_json = "1"

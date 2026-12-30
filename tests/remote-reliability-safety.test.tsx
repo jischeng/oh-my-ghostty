@@ -13,6 +13,7 @@
 //   omg-dev test-headless tests/remote-reliability-safety.test.tsx
 //   omg-dev exec bash -lc 'c=$(mktemp -d); h=$(mktemp -d); OMG_ASSERT_FIXED=1 XDG_CONFIG_HOME="$c" NEX_HOME="$h" NEX_NO_DAEMON=1 nsh test tests/remote-reliability-safety.test.tsx; s=$?; rm -rf "$c" "$h"; exit $s'
 
+import { cloudSshTest } from "./cloud-ssh";
 import { describe, expect, open, test } from "nsh/test";
 import { executeTarget, resolveTarget, type PaneTarget } from "../src/nex/target";
 import { share } from "../src/nex/share";
@@ -242,7 +243,7 @@ describe("Input Safety During Disconnect, Reconnect & Target Close", () => {
     expect(submitted).toHaveLength(1);
   });
 
-  test(
+  cloudSshTest(
     "switching pane/tab, running Retry SSH, SplitLocal, and closing/reopening window during real Reconnecting state stays safe",
     async () => {
       const app = await open("../App.tsx", {
@@ -323,7 +324,7 @@ describe("Input Safety During Disconnect, Reconnect & Target Close", () => {
 });
 
 describe("Identical Local & Remote Paths Isolation (Real omg-ssh-test + Unit)", () => {
-  test(
+  cloudSshTest(
     "identical local and remote directory paths never confuse terminal, splits, or Git Inspector",
     async () => {
       const tag = uniqueTag("same");

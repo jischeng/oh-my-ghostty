@@ -87,6 +87,7 @@ fn only(reply: Reply) -> ForwardInfo {
     items[0].clone()
 }
 #[test]
+#[cfg_attr(not(feature = "cloud-ssh-tests"), ignore = "requires omg-dev isolated-ssh")]
 fn loopback_only_checked_routes_close_on_owner_exit_disconnect_and_pane_close() {
     require_ssh_target();
     let (_echo, remote) = echo_server();

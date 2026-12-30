@@ -201,6 +201,19 @@ The last two commands launch the real App under GTK4 + Xvfb and write PNGs to th
   - `/tmp/omg-same-path-test` (`remote-branch`, for local-vs-remote same-path identity conflict tests)
 - **Fault injection:** run `omg-dev ssh-cut 5` from the Cloud host while an `omgd` remote session is active to test real TCP partition & reconnect recovery.
 
+### Portable CI and real SSH coverage
+
+GitHub-hosted runners have no private SSH target, test key or staged runtime.
+Plain `cargo test` builds the Unix cases and reports those requiring the live
+target as ignored. The NSH suites use [cloud-ssh.ts](../tests/cloud-ssh.ts)
+to mark only cases that need the isolated host as skipped. The protocol,
+mocked failure, local filesystem and local UI cases run on ordinary CI.
+
+Run `omg-dev isolated-ssh verify` before handoff. The wrapper enables the
+`cloud-ssh-tests` feature for nexd and the container HOME selects live NSH
+cases. A missing target in Cloud still fails the integration tests.
+No production SSH credentials are needed on either set of runners.
+
 ### Independent SSH capacity for parallel worktrees
 
 Use a private host when other worktrees are consuming the shared `omgd`

@@ -10,6 +10,7 @@
 //   omg-dev test-headless tests/remote-reliability-lifecycle.test.tsx
 //   omg-dev exec bash -lc 'c=$(mktemp -d); h=$(mktemp -d); OMG_ASSERT_FIXED=1 XDG_CONFIG_HOME="$c" NEX_HOME="$h" NEX_NO_DAEMON=1 nsh test tests/remote-reliability-lifecycle.test.tsx; s=$?; rm -rf "$c" "$h"; exit $s'
 
+import { cloudSshTest } from "./cloud-ssh";
 import { describe, expect, open, test } from "nsh/test";
 import { resolveTarget, executeTarget, type PaneTarget } from "../src/nex/target";
 import { localDirectory, sshTarget, type PaneInfo } from "../src/nex/types";
@@ -36,7 +37,7 @@ import {
 } from "./remote-reliability-helpers";
 
 describe("Remote Runtime Lifecycle (Real omg-ssh-test + omgd)", () => {
-  test(
+  cloudSshTest(
     "multi-tab remote sessions, inherited split with spaces, mixed local/remote panes, switch, close, window reopen, and client disconnect/reconnect to running server",
     async () => {
       const tag = uniqueTag("life");
@@ -265,7 +266,7 @@ describe("Remote Runtime Lifecycle (Real omg-ssh-test + omgd)", () => {
     40_000,
   );
 
-  test(
+  cloudSshTest(
     "[TS-BUG-4] unreachable SSH host never falls back to local shell, refuses remote split, and loops in Reconnecting without error/Attention escalation",
     async () => {
       // Empirical finding: Connecting to an unresolvable host (`nonexistent-omg-host-audit.invalid`)
@@ -334,7 +335,7 @@ describe("Remote Runtime Lifecycle (Real omg-ssh-test + omgd)", () => {
     60_000,
   );
 
-  test(
+  cloudSshTest(
     "SSH close confirmation names the verified host; cancellation restores the keyboard",
     async () => {
       const app = await open("../App.tsx", {

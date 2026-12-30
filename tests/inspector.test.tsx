@@ -55,3 +55,42 @@ test("the focused panel can move by keyboard without switching, and Escape disca
     expect(app.shows("id:files-inspector")).toBe(true);
   } finally { app.dispose(); }
 });
+
+test("narrow 4-tab macOS right sidebar stays on one 32pt row beside the toggle without wrapping or jumping", async () => {
+  const key = "nex.settings.v1";
+  const app = await open("../App.tsx", {
+    platform: "macos", width: 1120, height: 700,
+    storage: {
+      [key]: JSON.stringify({
+        revision: 9, onboarded: true, askFullDiskAccess: false,
+        keymap: "default", animationStyle: "off",
+        agentStatusEnabled: true, inspectorVisible: true,
+        inspectorTab: "agent-status", inspectorWidth: 268,
+      }),
+    },
+  });
+  try {
+    await app.waitFor("id:inspector-header", { timeout: 20000 });
+    await app.waitFor("id:agent-status-inspector");
+    const headerNarrow = app.layout("id:inspector-header")!;
+    const tabsNarrow = app.layout("id:inspector-tabs")!;
+    const closeNarrow = app.layout("id:agent-status-close")!;
+    const paneHeader = app.layout("id:pane-header")!;
+    // Single 32pt row aligned with pane header and right toggle — never wrapped to row 2.
+    expect(headerNarrow.height).toBe(32);
+    expect(headerNarrow.y).toBe(paneHeader.y);
+    expect(tabsNarrow.y).toBeLessThan(closeNarrow.y + closeNarrow.height);
+    expect(tabsNarrow.x + tabsNarrow.width).toBeLessThanOrEqual(closeNarrow.x);
+    for (const id of ["git", "files", "agent-quota", "agent-status"]) {
+      expect(app.layout(`id:inspector-tabs-${id}`)?.clipped).toBe(false);
+    }
+    // Active tab keeps its label while inactive tabs collapse to compact icons.
+    expect(app.texts("id:inspector-tabs")).toEqual(["Agents"]);
+    // Switching tabs expands the newly active tab cleanly without changing header height.
+    await app.press("id:inspector-tabs-files");
+    await app.waitFor("id:files-inspector");
+    expect(app.texts("id:inspector-tabs")).toEqual(["Files"]);
+    expect(app.layout("id:inspector-header")!.height).toBe(32);
+    expect(app.layout("id:inspector-header")!.y).toBe(headerNarrow.y);
+  } finally { app.dispose(); }
+}, 30000);

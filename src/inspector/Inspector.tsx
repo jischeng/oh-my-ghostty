@@ -1,9 +1,9 @@
-import { cleanup, computed, Scroll, signal, View, type JSX } from "nsh";
+import { cleanup, computed, signal, View, type JSX } from "nsh";
 import { inPaneView } from "../extensions/pane";
 import { panePanels, bottomPanels, builtins, enabled, movePanel, panels, preferredPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
 import { InspectorButton, WorkspaceButtonsInset } from "./InspectorButton";
 import { bottomPanelFocused, editorOpen, find, windowMaximized } from "../state/ui";
-import { IconButton, InspectorGrip, InspectorHeader, PreserveInputFocus, shortcutLabel, size, WindowControls } from "../ui";
+import { color, frosted, glassOn, IconButton, InspectorGrip, InspectorHeader, paneGlassEdge, PreserveInputFocus, shadow, shortcutLabel, sidebarBevel, size, WindowControls } from "../ui";
 import { EditorHost } from "../extensions/editor";
 import { inspectorNumbers } from "../state/commands";
 import { settings, setSetting } from "../state/settings";
@@ -16,6 +16,7 @@ export function ExtensionButtons(props: { hint: (id: string) => string; above?: 
       {panePanels.map(ext => (
         <If when={enabled(ext)}>
           <IconButton variant="toolbar" icon={ext.pane!.icon} testID={ext.id + "-toggle"} label={props.hint(ext.pane!.command)}
+            hintSide={props.above ? "bottom" : "top"} hintAlign={props.right ? "end" : "start"}
             disabled={editorOpen()} pressed={ext.pane!.visible()} onPress={ext.pane!.toggle} />
         </If>
       ))}
@@ -48,7 +49,6 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
   const showButton = () => titleBar() && !!preferredPanel() && settings().onboarded &&
     (props.windowControls || settings().paneHeaderBehavior !== "hidden");
   const top = () => titleBar() ? size.paneHeader + edge() : 0;
-  const bodyHeight = signal(0);
   const room = signal(0);
   const bottomHeight = signal(0);
   // Leave space for the terminal and its title bar. Overlay in narrow windows.
@@ -61,6 +61,31 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
   const maxWidth = () => Math.max(0, room() - (overlay() ? 0 : 320));
   const width = computed(() => Math.min(inspectorWidth(), maxWidth()));
   const compact = computed(() => settings().paneStyle === "compact");
+  const surfaceWidthHint = computed(() => Math.max(0, width() - (compact() || overlay() ? 0 : size.paneInset)));
+  // Mirror the left sidebar's material when docked (transparent over the
+  // window's Liquid Glass ground or clean Classic chrome with zero double-box
+  // borders); float on frosted panel glass when overlaying the terminal.
+  const surfaceClass = computed(() => {
+    if (overlay()) {
+      if (glassOn()) {
+        return `flex-1 overflow-hidden ${compact() ? "border-l border-pane-border" : "rounded-(--radius-pane)"}`;
+      }
+      return `flex-1 overflow-hidden bg-panel border-panel-border ${compact() ? "border-l" : "border rounded-(--radius-pane)"}`;
+    }
+    if (glassOn()) return "flex-1 overflow-hidden";
+    return `flex-1 overflow-hidden bg-chrome ${compact() ? "border-l border-separator" : ""}`;
+  });
+  const surfaceStyle = computed(() => {
+    if (overlay()) {
+      return glassOn()
+        ? {
+            ...frosted(color("panel"), "popover"),
+            boxShadow: compact() ? shadow.glass : `${paneGlassEdge()}, ${shadow.panel}`,
+          }
+        : { boxShadow: shadow.panel };
+    }
+    return compact() ? undefined : { paddingTop: edge() };
+  });
   cleanup(() => endInspectorResize(undefined, true));
   return (
     <View
@@ -91,20 +116,28 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
           }}
         >
           <PreserveInputFocus.Provider value={bottomPanelFocused}>
-            <View testID="inspector-surface"
-              class={`flex-1 overflow-hidden bg-sidebar border-pane-border ${compact() ? "border-l" : "border rounded-(--radius-pane)"}`}>
-              <InspectorHeader inset={docked() ? buttonsWidth() : 0} options={options()} value={settings().inspectorTab}
-                onMove={movePanel} onReset={settings().inspectorOrder.length ? () => setSetting("inspectorOrder", []) : undefined}
-                onChange={id => setSetting("inspectorTab", id)} onClose={() => setInspectorVisible(false)} />
-              {/* Keep the provider mounted while the composer grows. A very
-                  short overlay can scroll its controls below the fixed header. */}
-              <Scroll class="flex-1" onLayout={e => bodyHeight.set(e.bounds.size.height)}>
-                <View style={{ height: Math.max(bodyHeight(), 210) }}>
-                  {builtins.filter(ext => ext.inspector).map(ext => (
-                    <If when={visiblePanel() === ext}>{() => ext.inspector!.render()}</If>
-                  ))}
+            <View testID="inspector-surface" class={surfaceClass()} style={surfaceStyle()}>
+              <InspectorHeader
+                inset={docked() ? buttonsWidth() : 0}
+                widthHint={surfaceWidthHint()}
+                options={options()}
+                value={settings().inspectorTab}
+                onMove={movePanel}
+                onReset={settings().inspectorOrder.length ? () => setSetting("inspectorOrder", []) : undefined}
+                onChange={id => setSetting("inspectorTab", id)}
+                onClose={() => setInspectorVisible(false)}
+              />
+              <View class="flex-1 min-h-0">
+                {builtins.filter(ext => ext.inspector).map(ext => (
+                  <If when={visiblePanel() === ext}>{() => ext.inspector!.render()}</If>
+                ))}
+              </View>
+              {compact() && docked() && glassOn() ? (
+                <View class="absolute top-0 bottom-0 left-0 w-[2px] flex-row" style={{ pointerEvents: "none" }}>
+                  <View class="w-px h-full" style={{ backgroundColor: sidebarBevel().outer }} />
+                  <View class="w-px h-full" style={{ backgroundColor: sidebarBevel().inner }} />
                 </View>
-              </Scroll>
+              ) : null}
             </View>
           </PreserveInputFocus.Provider>
           <View

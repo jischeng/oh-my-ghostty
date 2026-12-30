@@ -1,14 +1,14 @@
 // Shared NSH chrome for built-in Inspector panels. Layout and event routing
 // live in the host. The components here know nothing about sessions or Git.
 import { cleanup, computed, effect, keymap, reduceMotion, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
-import { Tab, Tabs } from "nsh/base";
+import { Button as BaseButton, Tab, Tabs } from "nsh/base";
 import { Menu } from "nsh/desktop";
-import { segmentTrack } from "./controls";
-import { IconButton, Pressable, PreserveInputFocus } from "./button";
-import { Icon } from "./icon";
+import { appearance } from "../state/appearance";
+import { Button, IconButton, PreserveInputFocus } from "./button";
+import { translucent } from "./glass";
+import { Icon, type IconTone } from "./icon";
 import type { IconName } from "./icons";
-import { Count } from "./marks";
-import { colorTransition, duration, motion, shadow, size } from "./tokens";
+import { color, colorTransition, duration, motion, rowFill, shadow, size } from "./tokens";
 import { tooltip } from "./tooltip";
 
 interface InspectorChoice<T> {
@@ -18,8 +18,36 @@ interface InspectorChoice<T> {
   shortcut?: string;
 }
 
+const TAB_GAP = 2;
+const TAB_ICON_ONLY_WIDTH = 28;
+
+/** Intrinsic content width for a single tab displaying its icon and label. */
+function fullTabWidth<T>(o: InspectorChoice<T>): number {
+  const iconSpace = o.icon ? 17 : 0;
+  return Math.max(46, Math.min(92, iconSpace + 14 + Math.ceil(o.label.length * 6.8)));
+}
+
+/** Quiet pressed wash matching `rowFill`, visible on both Glass and Classic. */
+function pressedFill(): string {
+  const dark = appearance() === "dark";
+  return translucent(color("foreground"), dark ? 0.1 : 0.075);
+}
+
+/** Active tab fill matching the Left Sidebar's quiet luminance, never a loud grey pill. */
+function activeTabSurface() {
+  const dark = appearance() === "dark";
+  return {
+    backgroundColor: rowFill(true),
+    boxShadow: dark
+      ? "inset 0 0.5px 0 rgba(255,255,255,0.12)"
+      : "0 0 0 0.5px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04)",
+  };
+}
+
 /** The host supplies the enabled panels in registry order and owns the
- * close action. Even a single plugin keeps the same header height. */
+ * close action. Stays on a single 32pt row aligned with pane headers; only
+ * drops below system window controls when non-macOS caption buttons leave
+ * fewer than 120pt. */
 export function InspectorHeader<T extends string>(props: {
   options: readonly InspectorChoice<T>[];
   value: T;
@@ -29,41 +57,68 @@ export function InspectorHeader<T extends string>(props: {
   onReset?: () => void;
   /** Width reserved for the window toolbar, including its own close toggle. */
   inset?: number;
+  /** Initial width hint so frame 1 never flashes a narrower layout mode. */
+  widthHint?: number;
 }) {
-  const width = signal(0);
+  const measuredWidth = signal<number | null>(null);
+  const width = () => measuredWidth() ?? props.widthHint ?? 348;
   const multiple = computed(() => props.options.length > 1);
   const inset = () => props.inset ?? 0;
-  const stacked = () => inset() > 0 && width() - inset() < 28 + props.options.length * 64;
-  const remaining = () => width() - (stacked() ? 0 : inset());
+  // Never wrap on macOS (inset ~32px for the toggle button alone). Reserve
+  // row-2 fallback solely for Windows/Linux caption controls in tight widths.
+  const stacked = () => inset() > 80 && width() - inset() < 120;
+  const paddingRight = () => (stacked() || !inset() ? 12 : inset() + 4);
+  const available = () => Math.max(0, width() - 8 - (stacked() ? 12 : inset() ? inset() + 4 : 40));
   return (
-    <View testID="inspector-header" class="h-10 flex-row items-center pl-2 pr-3 gap-1 border-b border-separator"
+    <View
+      testID="inspector-header"
+      class="flex-row items-center pl-2 gap-1 border-b border-separator/70"
       style={{
-        height: inset() && !stacked() ? size.paneHeader + 2 : 40,
+        height: size.paneHeader,
         marginTop: stacked() ? size.paneHeader : 0,
-        paddingRight: stacked() || !inset() ? 12 : 4 + inset(),
+        paddingRight: paddingRight(),
       }}
-      onLayout={e => width.set(e.bounds.size.width)}>
+      onLayout={e => {
+        if (e.bounds.size.width > 0) measuredWidth.set(e.bounds.size.width);
+      }}
+    >
       {multiple() ? (
-        <PanelTabs options={props.options} value={props.value}
-          available={remaining() - (inset() ? stacked() ? 20 : 12 : 52)}
-          onChange={props.onChange} onMove={props.onMove} onReset={props.onReset} />
+        <PanelTabs
+          options={props.options}
+          value={props.value}
+          available={available()}
+          onChange={props.onChange}
+          onMove={props.onMove}
+          onReset={props.onReset}
+        />
       ) : (
-        <View class="pl-1 flex-row items-center gap-1.5 shrink">
+        <View class="pl-1 flex-row items-center gap-1.5 shrink min-w-0">
           <Icon name={props.options[0]?.icon ?? "sidebarRight"} size={14} tone="fg-secondary" />
           <Text class="text-[13px] font-semibold text-foreground line-clamp-1 shrink">{props.options[0]?.label}</Text>
         </View>
       )}
       <View class="flex-1" />
       {!inset() ? (
-        <IconButton testID={`${props.value}-close`} variant="pane" hintSide="bottom" hintAlign="end" icon="close"
-          label="Close Inspector" onPress={props.onClose} />
+        <IconButton
+          testID={`${props.value}-close`}
+          variant="pane"
+          hintSide="bottom"
+          hintAlign="end"
+          icon="close"
+          label="Close Inspector"
+          onPress={props.onClose}
+        />
       ) : null}
     </View>
   );
 }
 
-/** The tab list owns no application state. A drag moves neighbouring
- * tabs visually, then commits exactly once on an accepted drop. */
+type TabLayoutMode = "full" | "active-label" | "icons";
+
+/** The tab list owns no application state. Planned single-row degradation:
+ * wide shows icon+label for every tab, narrow keeps icon+label for the active
+ * tab while collapsing inactive tabs to compact 28pt icons, and ultra-narrow
+ * uses icon-only tabs with horizontal scroll — never wrapping to a second row. */
 function PanelTabs<T extends string>(props: {
   options: readonly InspectorChoice<T>[];
   value: T;
@@ -73,7 +128,44 @@ function PanelTabs<T extends string>(props: {
   onReset?: () => void;
 }) {
   const preserve = PreserveInputFocus();
-  const step = computed(() => Math.max(54, Math.min(82, Math.floor((props.available - 4) / props.options.length))));
+  const mode = computed<TabLayoutMode>(() => {
+    const opts = props.options;
+    const n = opts.length;
+    if (n === 0) return "full";
+    const gaps = TAB_GAP * Math.max(0, n - 1);
+    const fullSum = opts.reduce((sum, o) => sum + fullTabWidth(o), 0) + gaps;
+    if (props.available >= fullSum) return "full";
+    const activeOpt = opts.find(o => o.value === props.value) ?? opts[0]!;
+    const activeExpandedSum =
+      fullTabWidth(activeOpt) +
+      opts.reduce((sum, o) => sum + (o.value === activeOpt.value ? 0 : o.icon ? TAB_ICON_ONLY_WIDTH : fullTabWidth(o)), 0) +
+      gaps;
+    if (props.available >= activeExpandedSum) return "active-label";
+    return "icons";
+  });
+
+  const showLabel = (o: InspectorChoice<T>) => {
+    if (!o.icon) return true;
+    const m = mode();
+    if (m === "full") return true;
+    if (m === "active-label") return o.value === props.value;
+    return false;
+  };
+
+  const tabWidths = computed(() =>
+    props.options.map(o => (showLabel(o) ? fullTabWidth(o) : TAB_ICON_ONLY_WIDTH)),
+  );
+  const tabLefts = computed(() => {
+    const ws = tabWidths();
+    const out: number[] = [];
+    let x = 0;
+    for (let i = 0; i < ws.length; i++) {
+      out.push(x);
+      x += ws[i]! + TAB_GAP;
+    }
+    return out;
+  });
+
   const animate = () => !reduceMotion() && duration(motion.popover) > 0;
   const drag = signal<{ from: number; to: number } | null>(null);
   const sourceIndex = (value: unknown) => {
@@ -81,7 +173,13 @@ function PanelTabs<T extends string>(props: {
     return props.options.findIndex(option => option.value === panel);
   };
   function destination(x: number) {
-    return Math.min(props.options.length - 1, Math.max(0, Math.floor((x - 2) / step())));
+    const ws = tabWidths();
+    let acc = 0;
+    for (let i = 0; i < ws.length; i++) {
+      if (x < acc + ws[i]! + TAB_GAP / 2) return i;
+      acc += ws[i]! + TAB_GAP;
+    }
+    return Math.max(0, ws.length - 1);
   }
   function move(from: number, to: number) {
     const source = props.options[from];
@@ -91,8 +189,9 @@ function PanelTabs<T extends string>(props: {
   function offset(i: number) {
     const d = drag();
     if (!d || !animate()) return 0;
-    if (i > d.from && i <= d.to) return -step();
-    if (i < d.from && i >= d.to) return step();
+    const shift = (tabWidths()[d.from] ?? TAB_ICON_ONLY_WIDTH) + TAB_GAP;
+    if (i > d.from && i <= d.to) return -shift;
+    if (i < d.from && i >= d.to) return shift;
     return 0;
   }
   function menu(i: number) {
@@ -107,12 +206,17 @@ function PanelTabs<T extends string>(props: {
   const line = () => {
     const d = drag();
     if (!d || d.from === d.to) return null;
-    return 2 + (d.to + (d.to > d.from ? 1 : 0)) * step();
+    const lefts = tabLefts();
+    const ws = tabWidths();
+    if (d.to > d.from) return (lefts[d.to] ?? 0) + (ws[d.to] ?? 0) + TAB_GAP / 2;
+    return Math.max(1, (lefts[d.to] ?? 0) - TAB_GAP / 2);
   };
+  const trackBg = () => translucent(color("foreground"), appearance() === "dark" ? 0.015 : 0.012);
   return (
     <Scroll horizontal class="shrink min-w-0" scrollbar={false}>
       <View
-        testID="inspector-panel-strip" class="justify-center"
+        testID="inspector-panel-strip"
+        class="justify-center"
         canDrop={v => !!props.onMove && sourceIndex(v) >= 0}
         onDragOver={e => {
           const from = sourceIndex(e.value);
@@ -122,14 +226,21 @@ function PanelTabs<T extends string>(props: {
         onDragLeave={() => drag.set(null)}
         onDrop={e => { drag.set(null); move(sourceIndex(e.value), destination(e.x)); }}
       >
-        {/* The sidebar already supplies the material. Keep the native tab
-            track opaque. Paint selection on the tab itself so a reinserted
-            indicator cannot cover the label after a keyed move. */}
-        <Tabs testID="inspector-tabs" accessibilityLabel="Inspector" orientation="horizontal"
-          class={segmentTrack(false)}>
+        {/* Inline Rex/Xcode-grade tab strip: transparent-feeling track with no
+            outer box border; selection draws quietly on the tab itself so a
+            keyed reorder never covers the label. */}
+        <Tabs
+          testID="inspector-tabs"
+          accessibilityLabel="Inspector"
+          orientation="horizontal"
+          class="flex-row items-center h-6 rounded-[7px]"
+          style={{ gap: TAB_GAP, backgroundColor: trackBg() }}
+        >
           <Each of={props.options} key={o => o.value}>
             {(o, index) => {
               const active = () => o().value === props.value;
+              const labeled = () => showLabel(o());
+              const w = () => tabWidths()[index()] ?? TAB_ICON_ONLY_WIDTH;
               const focused = signal(false);
               let ref: ViewRef | undefined;
               effect(() => {
@@ -144,71 +255,112 @@ function PanelTabs<T extends string>(props: {
               const hint = () => [o().label, o().shortcut].filter(Boolean).join("  ");
               return (
                 <View
-                  testID={`inspector-slot-${o().value}`} desktop={{ windowDrag: false }}
+                  testID={`inspector-slot-${o().value}`}
+                  desktop={{ windowDrag: false }}
                   class={`h-6 justify-center ${animate() ? "data-dragging:opacity-0" : ""}`}
-                  style={{ width: step(), cursor: drag() ? "grabbing" : props.onMove ? "grab" : "pointer",
+                  style={{
+                    width: w(),
+                    cursor: drag() ? "grabbing" : props.onMove ? "grab" : "pointer",
                     transform: `translateX(${offset(index())}px)`,
-                    ...(drag() && animate() ? { transitionProperty: "transform", transitionDuration: duration(motion.popover), transitionTimingFunction: motion.spring } : {}),
+                    ...(drag() && animate()
+                      ? { transitionProperty: "transform", transitionDuration: duration(motion.popover), transitionTimingFunction: motion.spring }
+                      : {}),
                   }}
                   dragValue={props.onMove ? { inspectorPanel: o().value } : undefined}
                   dragPreview={props.onMove && animate() ? (
-                    <View class="h-6 flex-row gap-1 items-center justify-center rounded-full bg-segment-selected"
-                      style={{ width: step(), boxShadow: shadow.glass, transform: `translate(${-step() / 2}px, -14px)` }}>
-                      {o().icon && step() >= 62 ? <Icon name={o().icon!} size={13} /> : null}
-                      <Text class="text-[12px] text-foreground font-medium">{o().label}</Text>
+                    <View
+                      class="h-6 flex-row gap-1 items-center justify-center rounded-[6px]"
+                      style={{
+                        width: w(),
+                        ...activeTabSurface(),
+                        boxShadow: shadow.glass,
+                        transform: `translate(${-w() / 2}px, -14px)`,
+                      }}
+                    >
+                      {o().icon ? <Icon name={o().icon!} size={13} tone="foreground" /> : null}
+                      {labeled() ? <Text class="text-[12px] text-foreground font-medium">{o().label}</Text> : null}
                     </View>
                   ) : undefined}
                   onContextMenu={() => menu(index())}
-                  onFocusIn={() => focused.set(true)} onFocusOut={() => focused.set(false)}
+                  onFocusIn={() => focused.set(true)}
+                  onFocusOut={() => focused.set(false)}
                 >
-                  <Tab testID={`inspector-tabs-${o().value}`} ref={r => { ref = r; }}
-                    accessibilityLabel={o().label} selected={active()}
+                  <Tab
+                    testID={`inspector-tabs-${o().value}`}
+                    ref={r => { ref = r; }}
+                    accessibilityLabel={o().label}
+                    selected={active()}
                     accessibilityDescription={props.onMove ? "Drag or use Control Shift Left or Right to reorder." : undefined}
-                    tooltip={drag() || active() ? undefined : tooltip(hint(), "bottom", "end")}
+                    tooltip={drag() || (active() && labeled()) ? undefined : tooltip(hint(), "bottom", "end")}
                     focusable={preserve() ? false : undefined}
                     onPress={() => { if (!active()) props.onChange(o().value); }}
-                    class={`h-6 flex-row items-center justify-center gap-1 rounded-full focus-visible:outline-2 focus-visible:outline-ring ${
-                      active() ? "bg-segment-selected" : drag() ? "" : "hover:bg-tab-hover"
-                    }`} style={animate() ? colorTransition() : undefined}>
-                    {o().icon && step() >= 62 ? <Icon name={o().icon!} size={13} tone={active() ? "foreground" : "fg-secondary"} /> : null}
-                    <Text class={`font-medium line-clamp-1 ${step() < 70 ? "text-[12px]" : "text-[13px]"} ${active() ? "text-foreground" : "text-fg-secondary"}`}>{o().label}</Text>
+                    class="h-6 flex-row items-center justify-center gap-1 rounded-[6px] focus-visible:outline-2 focus-visible:outline-ring"
+                    style={{
+                      ...(animate() ? colorTransition() : {}),
+                      ...(active() ? activeTabSurface() : {}),
+                    }}
+                    hoverStyle={active() || drag() ? undefined : { backgroundColor: rowFill(false, true) }}
+                    activeStyle={active() || drag() ? undefined : { backgroundColor: pressedFill() }}
+                  >
+                    {o().icon ? <Icon name={o().icon!} size={13} tone={active() ? "foreground" : "fg-secondary"} /> : null}
+                    {labeled() ? (
+                      <Text class={`text-[12px] font-medium line-clamp-1 ${active() ? "text-foreground" : "text-fg-secondary"}`}>
+                        {o().label}
+                      </Text>
+                    ) : null}
                   </Tab>
                 </View>
               );
             }}
           </Each>
         </Tabs>
-        {line() != null ? <View testID="inspector-drop-line" class="absolute w-[2px] h-4 bg-ring rounded-full"
-          style={{ left: line()! - 1, pointerEvents: "none" }} /> : null}
+        {line() != null ? (
+          <View
+            testID="inspector-drop-line"
+            class="absolute w-[2px] h-4 bg-ring rounded-full"
+            style={{ left: line()! - 1, pointerEvents: "none" }}
+          />
+        ) : null}
       </View>
     </Scroll>
   );
 }
 
-/** Secondary views use a baseline, distinct from the panel capsule. */
+/** Secondary views inside a plugin use a quiet baseline underline — distinct
+ * from the top-level tab strip, with optional right-aligned status/count. */
 export function InspectorTabs<T extends string>(props: {
   label: string;
   testID: string;
   options: readonly InspectorChoice<T>[];
   value: T;
   onChange: (value: T) => void;
+  trailing?: JSX.Element;
 }) {
   const preserve = PreserveInputFocus();
   const animate = computed(() => !reduceMotion() && duration(motion.popover) > 0);
-  return (
-    <Scroll horizontal class="shrink min-w-0" scrollbar={false}>
-      <Tabs testID={props.testID} accessibilityLabel={props.label} orientation="horizontal" class="flex-row items-center h-8 gap-3"
-        indicatorClass={animate() ? "bottom-0 h-[2px] rounded-full bg-foreground" : undefined}>
+  const strip = () => (
+    <Scroll horizontal class={props.trailing ? "flex-1 min-w-0" : "shrink min-w-0"} scrollbar={false}>
+      <Tabs
+        testID={props.testID}
+        accessibilityLabel={props.label}
+        orientation="horizontal"
+        class="flex-row items-center h-8 gap-3.5"
+        indicatorClass={animate() ? "bottom-0 h-[2px] rounded-full bg-foreground" : undefined}
+      >
         <Each of={props.options} key={o => o.value}>
           {(o) => {
             const active = () => o().value === props.value;
             return (
-              <Tab testID={`${props.testID}-${o().value}`} accessibilityLabel={o().label}
-                selected={active()} focusable={preserve() ? false : undefined}
+              <Tab
+                testID={`${props.testID}-${o().value}`}
+                accessibilityLabel={o().label}
+                selected={active()}
+                focusable={preserve() ? false : undefined}
                 onPress={() => { if (!active()) props.onChange(o().value); }}
                 class="flex-row items-center justify-center focus-visible:outline-2 focus-visible:outline-ring h-8 gap-1.5"
-                style={colorTransition()}>
-                {o().icon ? <Icon name={o().icon!} size={14} tone={active() ? "foreground" : "fg-secondary"} /> : null}
+                style={colorTransition()}
+              >
+                {o().icon ? <Icon name={o().icon!} size={13} tone={active() ? "foreground" : "fg-secondary"} /> : null}
                 <Text class={`text-[12px] font-medium ${active() ? "text-foreground" : "text-fg-secondary"}`}>{o().label}</Text>
                 {active() && !animate() ? <View class="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-foreground" /> : null}
               </Tab>
@@ -218,6 +370,15 @@ export function InspectorTabs<T extends string>(props: {
       </Tabs>
     </Scroll>
   );
+  if (props.trailing) {
+    return (
+      <View class="flex-1 flex-row items-center gap-2 min-w-0">
+        {strip()}
+        <View class="shrink-0 flex-row items-center">{props.trailing}</View>
+      </View>
+    );
+  }
+  return strip();
 }
 
 /** All panels share this first line and a second line for the current
@@ -227,10 +388,11 @@ export function InspectorContext(props: {
   title: JSX.Element;
   actions?: JSX.Element;
   children?: JSX.Element;
+  border?: boolean;
 }) {
   return (
-    <View testID={props.testID} class="px-3 py-2 gap-1 min-w-0">
-      <View class="flex-row items-center min-w-0 gap-1.5">
+    <View testID={props.testID} class={`px-3 py-2 gap-1 min-w-0 ${props.border ? "border-b border-separator/60" : ""}`}>
+      <View class="min-h-6 flex-row items-center min-w-0 gap-1.5">
         <View class="flex-1 flex-row items-center gap-1.5 min-w-0">{props.title}</View>
         {props.actions}
       </View>
@@ -249,8 +411,12 @@ export function InspectorHostLabel(props: { host: string; remote: boolean; testI
       tooltip={tooltip(props.remote ? `Remote host: ${props.host}` : props.host, "bottom", "end")}
     >
       <Icon name={props.remote ? "server" : "laptop"} size={12} tone={props.unavailable ? "destructive" : "fg-secondary"} />
-      <Text class={`text-[11px] shrink line-clamp-1 ${props.unavailable ? "text-destructive" : "text-fg-secondary"}`}
-        style={{ textOverflow: "ellipsis-middle" }}>{props.host}</Text>
+      <Text
+        class={`text-[11px] shrink line-clamp-1 ${props.unavailable ? "text-destructive" : "text-fg-secondary"}`}
+        style={{ textOverflow: "ellipsis-middle" }}
+      >
+        {props.host}
+      </Text>
     </View>
   );
 }
@@ -273,15 +439,25 @@ export function InspectorRefresh(props: InspectorRefreshProps) {
         <If when={props.isRefreshing} else={
           <IconButton
             testID={props.buttonTestID ?? (props.testID ? `${props.testID}-btn` : undefined)}
-            variant="pane" icon="refresh" hintAlign="end" hintSide="bottom" label={props.label}
-            disabled={props.disabled || !props.onPress} onPress={props.onPress}
+            variant="pane"
+            icon="refresh"
+            hintAlign="end"
+            hintSide="bottom"
+            label={props.label}
+            disabled={props.disabled || !props.onPress}
+            onPress={props.onPress}
           />
         }>
           <View
             testID={props.testID ? `${props.testID}-spinner` : undefined}
-            role="status" accessibilityLabel={`Refreshing: ${props.label}`} accessibilityState={{ busy: true }}
+            role="status"
+            accessibilityLabel={`Refreshing: ${props.label}`}
+            accessibilityState={{ busy: true }}
             style={reduceMotion() || !duration(motion.hover) ? {} : {
-              animationName: "spin", animationDuration: 900, animationTimingFunction: "linear", animationIterationCount: "infinite",
+              animationName: "spin",
+              animationDuration: 900,
+              animationTimingFunction: "linear",
+              animationIterationCount: "infinite",
             }}
           >
             <Icon name="spinner" size={14} tone="fg-secondary" />
@@ -292,12 +468,17 @@ export function InspectorRefresh(props: InspectorRefreshProps) {
   );
 }
 
-export function InspectorHeading(props: { title: string; count?: number; testID?: string; trailing?: JSX.Element }) {
+/** Calm section heading with quiet right-aligned tabular count (no boxy pill). */
+export function InspectorHeading(props: { title: string; count?: number | string; testID?: string; trailing?: JSX.Element }) {
   return (
-    <View testID={props.testID} class="h-8 px-3 flex-row items-center gap-1.5">
-      <Text role="header" class="text-[12px] font-semibold text-fg-secondary line-clamp-1 shrink">{props.title}</Text>
-      {props.count != null ? <Count value={props.count} /> : null}
+    <View testID={props.testID} class="h-7 px-3 flex-row items-center gap-1.5">
+      <Text role="header" class="text-[11px] font-semibold text-fg-secondary line-clamp-1 shrink">{props.title}</Text>
       <View class="flex-1" />
+      {props.count != null ? (
+        <Text class="text-[11px] text-fg-muted shrink-0" style={{ fontVariant: ["tabular-nums"] }}>
+          {String(props.count)}
+        </Text>
+      ) : null}
       {props.trailing}
     </View>
   );
@@ -310,22 +491,63 @@ export function InspectorRow(props: {
   onPress: () => void;
   children?: JSX.Element;
   multiline?: boolean;
+  selected?: boolean;
 }) {
+  const preserve = PreserveInputFocus();
   return (
-    <Pressable
-      testID={props.testID} label={props.label} tooltip={props.tooltip} hintAlign="end" onPress={props.onPress}
-      class={`mx-1 px-2 flex-row gap-2 items-center rounded-(--radius-row) hover:bg-tab-hover active:bg-toolbar-pressed focus-visible:outline-2 focus-visible:outline-ring ${props.multiline ? "py-1.5" : "h-[30px]"}`}
+    <BaseButton
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      tooltip={tooltip(props.tooltip, "top", "end")}
+      selected={props.selected}
+      focusable={preserve() ? false : undefined}
+      onPress={props.onPress}
+      class={`mx-1 px-2 flex-row gap-2 items-center rounded-(--radius-row) focus-visible:outline-2 focus-visible:outline-ring ${props.multiline ? "py-1.5" : "h-[30px]"}`}
+      style={{
+        ...colorTransition(),
+        backgroundColor: props.selected ? rowFill(true) : undefined,
+      }}
+      hoverStyle={props.selected ? undefined : { backgroundColor: rowFill(false, true) }}
+      activeStyle={{ backgroundColor: pressedFill() }}
     >
       {props.children}
-    </Pressable>
+    </BaseButton>
   );
 }
 
-export function InspectorNote(props: { testID?: string; icon: IconName; text: string; error?: boolean }) {
+/** Optically centered empty, loading, or error state with optional title and action. */
+export function InspectorNote(props: {
+  testID?: string;
+  icon: IconName;
+  title?: string;
+  text: string;
+  tone?: IconTone;
+  error?: boolean;
+  action?: { label: string; onPress: () => void; testID?: string };
+}) {
+  const iconTone = (): IconTone => props.tone ?? (props.error ? "status-blocked" : "fg-muted");
   return (
-    <View testID={props.testID} class="flex-1 items-center justify-center gap-2 px-4 py-3">
-      <Icon name={props.error ? "warning" : props.icon} tone={props.error ? "status-blocked" : "fg-secondary"} size={18} />
-      <Text class="text-[12px] text-center text-fg-secondary line-clamp-5">{props.text}</Text>
+    <View testID={props.testID} class="flex-1 items-center justify-center gap-1.5 px-5 pt-3 pb-[12%]">
+      <Icon name={props.error ? "warning" : props.icon} tone={iconTone()} size={18} />
+      {props.title ? (
+        <Text class="text-[13px] font-medium text-center text-foreground line-clamp-2" style={{ maxWidth: 240 }}>
+          {props.title}
+        </Text>
+      ) : null}
+      <Text class="text-[12px] text-center text-fg-secondary line-clamp-5" style={{ maxWidth: 240 }}>
+        {props.text}
+      </Text>
+      {props.action ? (
+        <View class="pt-1">
+          <Button
+            testID={props.action.testID}
+            label={props.action.label}
+            variant="quiet"
+            size="sm"
+            onPress={props.action.onPress}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -333,7 +555,10 @@ export function InspectorNote(props: { testID?: string; icon: IconName; text: st
 /** The hit area is much taller than the feedback, which stays neutral. */
 export function InspectorGrip(props: { testID?: string }) {
   return (
-    <View testID={props.testID} class="w-[2px] h-8 rounded-full bg-fg-secondary opacity-0 group-hover:opacity-60 group-active:opacity-90"
-      style={{ ...colorTransition(), transitionProperty: "opacity", pointerEvents: "none" }} />
+    <View
+      testID={props.testID}
+      class="w-[2px] h-8 rounded-full bg-fg-secondary opacity-0 group-hover:opacity-60 group-active:opacity-90"
+      style={{ ...colorTransition(), transitionProperty: "opacity", pointerEvents: "none" }}
+    />
   );
 }

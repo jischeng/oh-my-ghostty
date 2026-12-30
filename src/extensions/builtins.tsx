@@ -1,17 +1,18 @@
 // Trusted, statically linked extensions. Commands use Nex's command table,
 // preferences use its Settings and the same pane target drives every slot.
-import { cleanup, computed, effect, signal, untracked, type JSX } from "nsh";
-import { inPaneView } from "./pane";
+// All bundled extensions register into the reactive ExtensionRegistry so
+// runtime `.nshpkg` overrides can cleanly supersede and roll back to them.
+import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import { agentSessions } from "./agent-sessions/integration";
 import type { Command } from "../state/commands";
-import { registerAgentIcons, type AgentIconTheme } from "../state/agentIcons";
+import { registerAgentIcons } from "../state/agentIcons";
 import { classicAgentIcons } from "./agent-icons/classic";
 import { ClassicIconSettings } from "./agent-icons/settings";
 import { aiRename, AiRenameSettings } from "./ai-rename/integration";
-import { settings, setSetting, type Settings } from "../state/settings";
-import { focusedWindow, type MenuItem } from "nsh/desktop";
+import { settings, setSetting } from "../state/settings";
+import { focusedWindow } from "nsh/desktop";
 import { tabGroups } from "./tab-groups/integration";
-import { mainWindow, openSettings, editorOpen } from "../state/ui";
+import { mainWindow, openSettings } from "../state/ui";
 import { renderFilesInspector } from "../inspector/files";
 import { renderGitInspector } from "../inspector/git";
 import { inspectorOpen, setInspectorVisible, toggleInspector } from "../inspector/state";
@@ -19,36 +20,20 @@ import { quickInput, QuickInputSettings, renderQuickInput, startQuickInput } fro
 import { AgentStatus } from "./agent-status/AgentStatus";
 import { AgentQuotaInspector, canRefreshAgentQuota, refreshAgentQuota } from "./agent-quota/integration";
 import { Card, Row, Section, Switch } from "../ui";
-import type { IconName } from "../ui";
+import {
+  activeExtensions,
+  extensionById,
+  extensionCommands,
+  isExtensionEnabled,
+  reactiveArray,
+  registerBuiltinExtension,
+  setExtensionEnabled,
+  type ExtensionDescriptor,
+} from "./registry";
 
-type SwitchKey = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings];
+export type BuiltIn = ExtensionDescriptor;
 
-export interface BuiltIn {
-  id: string;
-  title: string;
-  description: string;
-  setting: SwitchKey;
-  // Activation owns NSH effects and cleanup. Visible-only extensions can
-  // simply use their component's mount/unmount lifetime.
-  activate?: () => void;
-  dispose?: () => void;
-  inspector?: { label: string; icon: IconName; command: string; render: () => JSX.Element };
-  pane?: { icon: IconName; command: string; visible: () => boolean; toggle: () => void };
-  bottom?: {
-    icon: IconName;
-    command: string;
-    visible: () => boolean;
-    toggle: () => void;
-    render: () => JSX.Element;
-  };
-  sidebarHeader?: (hint: (id: string) => string) => JSX.Element;
-  tabMenu?: (tab: number) => MenuItem;
-  agentIcons?: readonly AgentIconTheme[];
-  preferences?: () => JSX.Element;
-  commands: Command[];
-}
-
-export const builtins: BuiltIn[] = [
+const bundledBuiltins: BuiltIn[] = [
   agentSessions,
   {
     id: "git", title: "Git Inspector", setting: "gitInspectorEnabled",
@@ -71,6 +56,7 @@ export const builtins: BuiltIn[] = [
   {
     id: "quick-input", title: "Quick Input", setting: "quickInputEnabled",
     description: "Keep multiline drafts, queues and history per pane.",
+    keywords: "composer draft queue history enter send",
     activate: startQuickInput, dispose: quickInput.dispose, preferences: QuickInputSettings,
     bottom: {
       icon: "keyboard", command: "quickInput.toggle", visible: quickInput.visible,
@@ -87,18 +73,21 @@ export const builtins: BuiltIn[] = [
   {
     id: "agent-quota", title: "Agent Quota", setting: "agentQuotaEnabled",
     description: "Check subscription limits on the focused host in Inspector.",
+    keywords: "usage limits subscription codex claude antigravity refresh",
     inspector: {
       label: "Quota", icon: "activity", command: "view.toggleQuota",
       render: () => <AgentQuotaInspector antigravityManualQuota={settings().antigravityManualQuota} />,
     },
     preferences: () => (
-      <Section title="Refresh">
-        <Card>
-          <Row first label="Check Antigravity manually" description="Run the usage command only when you press Refresh."
-            control={<Switch testID="quota-manual" label="Check Antigravity manually" checked={settings().antigravityManualQuota}
-              onChange={on => setSetting("antigravityManualQuota", on)} />} />
-        </Card>
-      </Section>
+      <View testID="page-agent-quota">
+        <Section title="Refresh">
+          <Card>
+            <Row first label="Check Antigravity manually" description="Run the usage command only when you press Refresh."
+              control={<Switch testID="quota-manual" label="Check Antigravity manually" checked={settings().antigravityManualQuota}
+                onChange={on => setSetting("antigravityManualQuota", on)} />} />
+          </Card>
+        </Section>
+      </View>
     ),
     commands: [
       { id: "view.toggleQuota", title: "Toggle Agent Quota", group: "View", mac: ["cmd+alt+u"], other: ["ctrl+alt+u"],
@@ -110,6 +99,8 @@ export const builtins: BuiltIn[] = [
   {
     id: "classic-agent-icons", title: "OMG Classic Icons", setting: "classicAgentIconsEnabled",
     description: "Add the agent logos from OMG 0.x to tab icon settings.",
+    icon: "comfortable",
+    keywords: "agent logos icon theme omg 0.x tab icons",
     agentIcons: [classicAgentIcons],
     preferences: ClassicIconSettings,
     commands: [],
@@ -117,6 +108,8 @@ export const builtins: BuiltIn[] = [
   {
     id: "ai-rename", title: "AI Rename", setting: "aiRenameEnabled",
     description: "Show agent task titles. Manual names always take priority.",
+    icon: "pencil",
+    keywords: "titles auto naming llm provider regenerate",
     activate() {
       aiRename.enable();
       cleanup(aiRename.disable);
@@ -145,17 +138,22 @@ export const builtins: BuiltIn[] = [
   },
 ];
 
-export const enabled = (ext: BuiltIn) => settings()[ext.setting];
-export const sidebarHeaders = builtins.filter(ext => ext.sidebarHeader);
-export const tabMenuItems = (tab: number) => builtins.flatMap(ext => ext.tabMenu && enabled(ext) ? [ext.tabMenu(tab)] : []);
-export const panePanels = builtins.filter(ext => ext.pane);
-export const bottomPanels = builtins.filter(ext => ext.bottom);
+for (const ext of bundledBuiltins) registerBuiltinExtension(ext);
+
+export const builtins: BuiltIn[] = reactiveArray(activeExtensions);
+export const enabled = (ext: BuiltIn) => isExtensionEnabled(ext);
+const sidebarHeadersList = computed(() => activeExtensions().filter(ext => ext.sidebarHeader));
+const panePanelsList = computed(() => activeExtensions().filter(ext => ext.pane));
+const bottomPanelsList = computed(() => activeExtensions().filter(ext => ext.bottom));
+export const sidebarHeaders: BuiltIn[] = reactiveArray(sidebarHeadersList);
+export const tabMenuItems = (tab: number) => activeExtensions().flatMap(ext => ext.tabMenu && enabled(ext) ? [ext.tabMenu(tab)] : []);
+export const panePanels: BuiltIn[] = reactiveArray(panePanelsList);
+export const bottomPanels: BuiltIn[] = reactiveArray(bottomPanelsList);
 // Persist IDs, not positions. Ignore stale IDs, keep disabled entries in
 // place and append newly installed panels in registration order.
-const registeredPanels = builtins.filter(ext => ext.inspector);
 export const orderedPanels = computed(() => {
   const saved = settings().inspectorOrder;
-  const remaining = new Map(registeredPanels.map(ext => [ext.id, ext]));
+  const remaining = new Map(activeExtensions().filter(ext => ext.inspector).map(ext => [ext.id, ext]));
   const ordered: BuiltIn[] = [];
   for (const id of saved) {
     const panel = remaining.get(id);
@@ -191,8 +189,8 @@ export function movePanel(id: string, destination: string) {
 }
 
 export function toggleBuiltIn(ext: BuiltIn, on: boolean) {
-  if (!on && visiblePanel() === ext) setInspectorVisible(false);
-  setSetting(ext.setting, on);
+  if (!on && visiblePanel()?.id === ext.id) setInspectorVisible(false);
+  setExtensionEnabled(ext, on);
 }
 
 function mainWindowActive() {
@@ -200,25 +198,25 @@ function mainWindowActive() {
   return !front || !mainWindow() || front.id === mainWindow()?.id;
 }
 
-export const builtinCommands: Command[] = [{
+export const toggleInspectorCommand: Command = {
   id: "view.toggleInspector", title: "Toggle Right Sidebar", group: "View",
   mac: ["cmd+shift+b"], other: ["ctrl+shift+b"], palette: true, keywords: "inspector panels",
   available: () => panels().length > 0,
   enabled: () => panels().length > 0 && mainWindowActive(),
   run: toggleRightSidebar,
-}, ...builtins.flatMap(ext => ext.commands.map(c => ({
-  ...c,
-  inspectorPanel: ext.inspector?.command === c.id,
-  available: () => enabled(ext),
-  enabled: () => enabled(ext) && !(ext.bottom && inPaneView()) && !((ext.bottom || ext.pane) && editorOpen()) && mainWindowActive() && (!c.enabled || c.enabled()),
-})))];
+};
+
+const builtinCommandsList = computed<Command[]>(() => [toggleInspectorCommand, ...extensionCommands()]);
+export const builtinCommands: Command[] = reactiveArray(builtinCommandsList);
 
 export function startBuiltins(settingsLoaded: Promise<void>) {
   const ready = signal(false);
   void settingsLoaded.then(() => ready.set(true));
-  for (const ext of builtins) {
+  for (const ext of bundledBuiltins) {
     if (!ext.activate && !ext.agentIcons?.length) continue;
-    const active = computed(() => ready() && enabled(ext));
+    // Superseded built-ins deactivate cleanly while a runtime override owns their id,
+    // and reactivate automatically if the runtime extension is disposed.
+    const active = computed(() => ready() && extensionById(ext.id) === ext && enabled(ext));
     // Register resources once. Their availability follows the extension's
     // switch without writing signals from a reactive effect.
     for (const theme of ext.agentIcons ?? []) cleanup(registerAgentIcons(theme, active));

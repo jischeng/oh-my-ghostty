@@ -6,7 +6,8 @@
 import { computed, platform, untracked } from "nsh";
 import { Clipboard, keymap } from "nsh";
 import { inPaneView } from "../extensions/pane";
-import { builtinCommands, panels } from "../extensions/builtins";
+import { panels, toggleInspectorCommand } from "../extensions/builtins";
+import { extensionCommands, reactiveArray, reactiveMap } from "../extensions/registry";
 import { focusedWindow, Window } from "nsh/desktop";
 import * as A from "../nex/actions";
 import { canMoveToSession, currentSession, currentSessionId, currentTab, focusedPaneId, focusedPaneTarget, paneInfo, sessions, tabOfPane } from "../nex/client";
@@ -118,7 +119,7 @@ function fontSize(delta: number | null) {
   setSetting("fontSize", delta == null ? DEFAULT_FONT_SIZE : Math.max(6, Math.min(48, s + delta)));
 }
 
-export const commands: Command[] = [
+const coreCommandsBeforeExtensions: Command[] = [
   // Window
   { id: "window.toggleFullScreen", title: "Toggle Full Screen", group: "Window", mac: ["ctrl+cmd+f"], other: ["f11"], palette: true, run: () => toggleFullScreen() },
   { id: "window.close", title: "Close", group: "Window", mac: ["cmd+w"], other: ["ctrl+shift+w"], palette: false, enabled: canClose, run: closeFront },
@@ -242,7 +243,9 @@ export const commands: Command[] = [
   { id: "view.fontBigger", title: "Increase Font Size", group: "View", mac: ["cmd+=", "cmd+shift+="], other: ["ctrl+=", "ctrl+shift+="], palette: true, run: () => fontSize(1) },
   { id: "view.fontSmaller", title: "Decrease Font Size", group: "View", mac: ["cmd+-"], other: ["ctrl+-"], palette: true, run: () => fontSize(-1) },
   { id: "view.fontReset", title: "Reset Font Size", group: "View", mac: ["cmd+0"], other: ["ctrl+0"], palette: true, run: () => fontSize(null) },
-  ...builtinCommands,
+];
+
+const coreCommandsAfterExtensions: Command[] = [
   { id: "view.toggleSidebar", title: "Toggle Sidebar", group: "View", mac: ["cmd+/"], other: ["ctrl+shift+/"], palette: true, run: () => toggleSidebar() },
   { id: "view.toggleActivity", title: "Toggle Activity", group: "View", mac: ["cmd+."], other: ["ctrl+shift+."], palette: true, run: toggleActivity },
   { id: "view.toggleToolbarLayout", title: "Toggle Toolbar Layout", group: "View", mac: ["cmd+shift+s"], palette: true, run: () => toggleToolbarLayout() },
@@ -252,6 +255,24 @@ export const commands: Command[] = [
   { id: "view.switchAppearance", title: "Switch Appearance Mode", group: "View", palette: true, run: () => setSetting("colorScheme", settings().colorScheme === "dark" ? "light" : settings().colorScheme === "light" ? "auto" : "dark") },
   { id: "view.toggleFps", title: "Toggle FPS Monitor", group: "View", palette: true, keywords: "fps performance frame rate", run: () => setSetting("showFps", !settings().showFps) },
 ];
+
+/** Reactive command table combining core commands with live extension commands. */
+export const allCommands = computed<Command[]>(() => [
+  ...coreCommandsBeforeExtensions,
+  toggleInspectorCommand,
+  ...extensionCommands(),
+  ...coreCommandsAfterExtensions,
+]);
+
+export const allCommandsById = computed<Map<string, Command>>(
+  () => new Map(allCommands().map((c) => [c.id, c])),
+);
+
+export function commandById(id: string): Command | undefined {
+  return allCommandsById().get(id);
+}
+
+export const commands: Command[] = reactiveArray(allCommands);
 
 export { openSettings };
 
@@ -498,7 +519,7 @@ export const inspectorNumbers = computed(() => {
   }));
   if (modifier === "off" || !entries.length) return entries;
   const numbered = new Map(entries.map(entry => [keyId(entry.key), entry]));
-  for (const command of commands) {
+  for (const command of allCommands()) {
     if (command.available && !command.available()) continue;
     for (const key of commandKeys(command, false)) {
       if (!/\+[1-9]$/.test(key)) continue;
@@ -510,7 +531,7 @@ export const inspectorNumbers = computed(() => {
   return entries;
 });
 
-export const commandsById = new Map(commands.map((c) => [c.id, c]));
+export const commandsById: Map<string, Command> = reactiveMap(allCommandsById);
 
 /** Whether a command's key and menu item belong to the focused text field
  * rather than the command: an edit command while no terminal has the
@@ -518,7 +539,7 @@ export const commandsById = new Map(commands.map((c) => [c.id, c]));
 export const editsField = (c: Command) => c.editRole != null && !terminalHasKeyboard();
 
 export function runCommand(id: string) {
-  const c = commandsById.get(id);
+  const c = allCommandsById().get(id);
   if (!c) return;
   if (c.enabled && !c.enabled()) return;
   c.run();
@@ -565,9 +586,11 @@ export const pluginOnlyBinds = computed(() => {
 });
 
 export const paletteCommands = computed(() => {
-  const first = paletteOrder.map((id) => commandsById.get(id)!).filter(Boolean);
-  const rest = commands.filter((c) => c.palette !== false && !paletteOrder.includes(c.id) && c.id !== "app.commandPalette");
-  return [...first, ...rest, ...pluginCommands()].filter((c) => !c.enabled || c.enabled());
+  const byId = allCommandsById();
+  const list = allCommands();
+  const first = paletteOrder.map((id) => byId.get(id)!).filter(Boolean);
+  const rest = list.filter((c) => c.palette !== false && !paletteOrder.includes(c.id) && c.id !== "app.commandPalette");
+  return [...first, ...rest, ...pluginCommands()].filter((c) => (!c.available || c.available()) && (!c.enabled || c.enabled()));
 });
 
 export function label(keystroke: string): string {

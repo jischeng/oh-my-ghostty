@@ -45,9 +45,10 @@ export function Row(props: {
   disabled?: boolean;
 }) {
   return (
-    <View testID={props.testID}>
+    <View>
       {props.first ? null : <View class="h-px bg-separator" />}
       <View
+        testID={props.testID}
         class={`flex-row items-center gap-3 py-2 ${props.onPress ? "active:opacity-80" : ""} ${props.disabled ? "opacity-45" : ""}`}
         style={{ minHeight: props.description ? 46 : 39 }}
         onPress={props.onPress}

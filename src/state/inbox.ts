@@ -1,0 +1,1485 @@
+// Persistent reactive Agent Inbox engine for OMG 1.0.
+//
+// Ports legacy OMG 0.x TabInboxModel / TerminalController+TabInbox semantics
+// onto OMG 1.0's live `nexd` signals (`PaneInfo.activity`, `program_status`,
+// `progress`, `bell`, `context.state`, and `PaneEvent` notifications):
+// - Tracks meaningful lifecycle transitions (`Working`, `Blocked`, `Error`,
+//   `Bell`, `Done`) without letting passive acknowledgments bump recency.
+// - Captures finished turns (`Working -> Done`, `Working -> Idle`, `Done ->
+//   Idle` after `markSeen`, long `commandFinished`) into the `Done` bucket with
+//   completion timestamps and preserved task titles so finished runs stay
+//   reachable in the sidebar (matching Rex's Inbox) until dismissed or closed.
+// - Tracks unread & attention state, auto-marks read on focus (preserving Done
+//   history while clearing badges), holds display order while the pointer
+//   hovers the list, and persists bounded history in `Storage`.
+
+import { batch, cleanup, computed, effect, signal, Storage, untracked, type Accessor } from "nsh";
+import { focusPane, markSeen, selectTab } from "../nex/actions";
+import { currentSessionId, focusedPaneId, model, modelReceived, onPaneEvent, status, tabOfPane, tabView } from "../nex/client";
+import { sshTarget, tabPanes, type Activity, type Model, type PaneEvent, type PaneInfo, type SessionInfo, type Status, type TabInfo } from "../nex/types";
+import { paneView, visibleView } from "../extensions/pane";
+import { fuzzyFilter } from "./fuzzy";
+import { settings, type Settings, type StatusKind } from "./settings";
+import { windowFocused } from "./ui";
+import { baseName, isShell, paneTitle, sessionTitle, titleProvider } from "../workspace/titles";
+
+export const INBOX_STORAGE_KEY = "nex.inbox.v1";
+export const MAX_INBOX_RECORDS = 50;
+export const INBOX_TICK_MS = 30_000;
+const PERSIST_DEBOUNCE_MS = 150;
+
+export type InboxBucket = "attention" | "working" | "done";
+export type InboxEffectiveState = "Blocked" | "Error" | "Bell" | "Working" | "Done" | "Idle";
+export type InboxActiveState = Exclude<InboxEffectiveState, "Idle">;
+
+export interface InboxRecord {
+  paneId: number;
+  bucket: InboxBucket;
+  state: InboxActiveState;
+  lastActivity: InboxEffectiveState;
+  titleSnapshot: string;
+  messageSnapshot: string;
+  programHint: string | null;
+  startedAt: number;
+  lastActivityAt: number;
+  acknowledgedAt: number | null;
+  completedAt: number | null;
+  unread: boolean;
+  dismissed: boolean;
+  reportSignature: string;
+}
+
+export interface InboxItem {
+  paneId: number;
+  tabId: number;
+  sessionId: number;
+  pane: PaneInfo;
+  bucket: InboxBucket;
+  state: InboxActiveState;
+  /** Primary row line: concise task or pane title. */
+  title: string;
+  /** Secondary row line: session name (or `host · session` across hosts). */
+  subtitle: string;
+  /** Activity detail or notification message, if any. */
+  message: string;
+  /** Optional 0..100 progress for Working items (OSC 9;4). */
+  progress: number | null;
+  remote: boolean;
+  remoteHost: string | null;
+  sessionName: string;
+  unread: boolean;
+  active: boolean;
+  muted: boolean;
+  /** Timestamp used for compact relative age (`now`, `8m`, `2h`, `1d`). */
+  timestamp: number;
+  /** OMG 0.x recency: latest of start and meaningful activity transition. */
+  recencyAt: number;
+  /** OMG 0.x Continue anchor: latest of recency and user acknowledgment. */
+  continueAnchorAt: number;
+  /** Whether the row offers a quiet hover dismiss button (`×`). */
+  dismissible: boolean;
+}
+
+export interface InboxSection {
+  id: InboxBucket;
+  title: string;
+  items: InboxItem[];
+}
+
+export interface InboxOrderGroup {
+  id: InboxBucket;
+  paneIds: number[];
+}
+
+interface PersistedInbox {
+  version: 1;
+  serverStartedAt: number | null;
+  records: InboxRecord[];
+}
+
+export interface InboxStorageAdapter {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+}
+
+export interface InboxStoreOptions {
+  model: Accessor<Model>;
+  modelReceived?: Accessor<boolean>;
+  status?: Accessor<Pick<Status, "state" | "generation" | "server">>;
+  focusedPaneId: Accessor<number | null>;
+  windowFocused?: Accessor<boolean>;
+  settings?: Accessor<Pick<Settings, "includeIdle" | "status" | "terminalNotifications" | "commandNotifications" | "commandMinSeconds">>;
+  onPaneEvent?: (listener: (event: PaneEvent) => void) => () => void;
+  paneViewActivity?: (paneId: number) => Activity | null | undefined;
+  paneViewTitle?: (paneId: number) => string | null | undefined;
+  titleProvider?: () => ((pane: PaneInfo) => string | null) | null;
+  onMarkSeen?: (paneId: number) => void;
+  onJumpToPane?: (paneId: number, where: { session: SessionInfo; tab: TabInfo }) => void;
+  storage?: InboxStorageAdapter | null;
+  storageKey?: string;
+  now?: () => number;
+  maxRecords?: number;
+  persistDebounceMs?: number;
+}
+
+const SECTION_TITLES: Record<InboxBucket, string> = {
+  attention: "Needs Attention",
+  working: "Working",
+  done: "Done",
+};
+
+const SECTION_ORDER: readonly InboxBucket[] = ["attention", "working", "done"];
+const ACTIVITY_PRIORITY: readonly Activity[] = ["Blocked", "Error", "Working", "Done", "Idle"];
+
+// ---------------------------------------------------------------------------
+// Pure OMG 0.x Inbox semantics
+// ---------------------------------------------------------------------------
+
+/** Sanitize terminal-supplied display text (control chars & bidi overrides). */
+function cleanText(value: string | null | undefined): string {
+  return (value ?? "").replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim().slice(0, 256);
+}
+
+/** OMG 0.x `TabInboxModel.waitsForUser`: true when the pane awaits the user.
+ * A working agent is not waiting for anyone. */
+export function waitsForUser(state: InboxEffectiveState | null | undefined): boolean {
+  return state === "Blocked" || state === "Error" || state === "Bell" || state === "Done";
+}
+
+/** OMG 0.x `TabInboxModel.continueRank`: urgency ordering within attention/inbox. */
+export function inboxUrgencyRank(state: InboxEffectiveState | null | undefined): number {
+  switch (state) {
+    case "Blocked": return 0;
+    case "Error": return 1;
+    case "Bell": return 2;
+    case "Done": return 3;
+    case "Working": return 4;
+    default: return 5;
+  }
+}
+
+/** Maps an active inbox state to its Rex-style sidebar section bucket. */
+export function bucketForState(state: InboxActiveState): InboxBucket {
+  if (state === "Blocked" || state === "Error" || state === "Bell") return "attention";
+  if (state === "Working") return "working";
+  return "done";
+}
+
+/** OMG 0.x `TabInboxModel.shouldRecordAgentActivityTransition`: entering an
+ * active or attention/completion state stamps recency; passive acknowledgment
+ * back to `Idle` or repeating the same state never bumps recency. */
+export function shouldRecordActivityTransition(
+  from: InboxEffectiveState | null | undefined,
+  to: InboxEffectiveState | null | undefined,
+): boolean {
+  const prev = from ?? "Idle";
+  const next = to ?? "Idle";
+  if (prev === next) return false;
+  return next !== "Idle";
+}
+
+/** OMG 0.x `TabInboxModel.shouldRecordAgentAcknowledgment`: leaving a waiting
+ * state back to `Idle` records user handling without bumping activity recency. */
+export function shouldRecordAcknowledgment(
+  from: InboxEffectiveState | null | undefined,
+  to: InboxEffectiveState | null | undefined,
+): boolean {
+  return waitsForUser(from) && (to === "Idle" || to == null);
+}
+
+/** Compact Rex-style relative age: `now`, `8m`, `2h`, `1d`. */
+export function formatInboxAge(timestampMs: number, nowMs = Date.now()): string {
+  const diff = Math.max(0, nowMs - timestampMs);
+  if (diff < 60_000) return "now";
+  const minutes = Math.floor(diff / 60_000);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
+
+/** OMG 0.x `TabInboxModel.holding`: preserves row positions while the pointer
+ * rests over the list. Surviving rows stay put, removed/dismissed rows leave
+ * immediately, and new rows enter above the next already-displayed sibling in
+ * their fresh section. */
+export function holdInboxOrder(
+  fresh: readonly InboxOrderGroup[],
+  displayed: readonly InboxOrderGroup[],
+): InboxOrderGroup[] {
+  const live = new Set<number>();
+  for (const g of fresh) for (const id of g.paneIds) live.add(id);
+
+  const result: InboxOrderGroup[] = displayed.map((g) => ({
+    id: g.id,
+    paneIds: g.paneIds.filter((id) => live.has(id)),
+  }));
+  const placed = new Set<number>();
+  for (const g of result) for (const id of g.paneIds) placed.add(id);
+
+  for (let pos = 0; pos < fresh.length; pos++) {
+    const group = fresh[pos]!;
+    for (let offset = 0; offset < group.paneIds.length; offset++) {
+      const id = group.paneIds[offset]!;
+      if (placed.has(id)) continue;
+
+      let groupIndex = result.findIndex((g) => g.id === group.id);
+      if (groupIndex === -1) {
+        let insertAt = result.length;
+        for (let nextPos = pos + 1; nextPos < fresh.length; nextPos++) {
+          const found = result.findIndex((g) => g.id === fresh[nextPos]!.id);
+          if (found !== -1) {
+            insertAt = found;
+            break;
+          }
+        }
+        result.splice(insertAt, 0, { id: group.id, paneIds: [] });
+        groupIndex = insertAt;
+      }
+
+      const target = result[groupIndex]!.paneIds;
+      let anchor = target.length;
+      for (let nextOffset = offset + 1; nextOffset < group.paneIds.length; nextOffset++) {
+        const idx = target.indexOf(group.paneIds[nextOffset]!);
+        if (idx !== -1) {
+          anchor = idx;
+          break;
+        }
+      }
+      target.splice(anchor, 0, id);
+      placed.add(id);
+    }
+  }
+
+  return result.filter((g) => g.paneIds.length > 0);
+}
+
+/** Fuzzy-filters inbox sections across title, message, subtitle, host, and cwd. */
+export function filterInboxSections(sections: readonly InboxSection[], query: string): InboxSection[] {
+  const q = query.trim();
+  if (!q) return sections.slice();
+  const filtered: InboxSection[] = [];
+  for (const section of sections) {
+    const matches = fuzzyFilter(
+      q,
+      section.items,
+      (item) => `${item.title} ${item.message} ${item.subtitle} ${item.sessionName} ${item.remoteHost ?? ""} ${item.pane.cwd}`,
+    ).map((m) => m.item);
+    if (matches.length > 0) {
+      filtered.push({ ...section, items: matches });
+    }
+  }
+  return filtered;
+}
+
+/** Computes a pane's effective live inbox state from OMG 1.0 `PaneInfo`,
+ * optional in-pane native view activity, and notification preferences. */
+export function effectivePaneState(
+  pane: PaneInfo,
+  opts: {
+    includeIdle?: boolean;
+    nativeActivity?: Activity | null;
+    statusEnabled?: (kind: StatusKind) => boolean;
+  } = {},
+): InboxEffectiveState {
+  const enabled = opts.statusEnabled ?? (() => true);
+  if (pane.exited != null) {
+    return pane.exited !== 0 && enabled("error") ? "Error" : "Idle";
+  }
+  if (pane.context?.state === "Attention") {
+    return "Blocked";
+  }
+  const filterActivity = (a: Activity | null | undefined): Activity => {
+    if (!a || a === "Idle") return "Idle";
+    const kind = a.toLowerCase() as StatusKind;
+    return enabled(kind) ? a : "Idle";
+  };
+  const termAct = filterActivity(pane.activity);
+  const viewAct = filterActivity(opts.nativeActivity);
+  const best = ACTIVITY_PRIORITY.indexOf(termAct) <= ACTIVITY_PRIORITY.indexOf(viewAct) ? termAct : viewAct;
+  if (best !== "Idle") return best;
+  if (pane.progress != null && Number.isFinite(pane.progress) && enabled("working")) {
+    return "Working";
+  }
+  if ((opts.includeIdle ?? true) && pane.bell) {
+    return "Bell";
+  }
+  return "Idle";
+}
+
+function isMeaningfulRawTitle(pane: PaneInfo): boolean {
+  const t = cleanText(pane.title);
+  if (!t) return false;
+  if (t === pane.program) return false;
+  if (/\\(pwsh|powershell|cmd)\.exe$/i.test(t) || /^(Windows PowerShell|Administrator: )/i.test(t)) return false;
+  return true;
+}
+
+function resolveBestLiveTitle(
+  pane: PaneInfo,
+  tab: TabInfo | undefined,
+  opts: {
+    viewTitle?: string | null;
+    providedTitle?: string | null;
+    snapshot?: string;
+    preferSnapshotOnShell?: boolean;
+  },
+): string {
+  const manual = cleanText(pane.name);
+  if (manual) return manual;
+
+  const viewTitle = cleanText(opts.viewTitle);
+  if (viewTitle) return viewTitle;
+
+  const provided = cleanText(opts.providedTitle);
+  if (provided) return provided;
+
+  const statusTitle = cleanText(pane.program_status?.title);
+  if (statusTitle) return statusTitle;
+
+  if (isMeaningfulRawTitle(pane)) {
+    const raw = cleanText(pane.title);
+    if (!isShell(pane.program) || raw !== baseName(pane.cwd)) return raw;
+  }
+
+  if (opts.preferSnapshotOnShell && opts.snapshot) {
+    return opts.snapshot;
+  }
+
+  const tabName = cleanText(tab?.name);
+  if (tabName) return tabName;
+
+  if (opts.snapshot) return opts.snapshot;
+
+  const fallback = cleanText(paneTitle(pane));
+  return fallback || cleanText(baseName(pane.cwd)) || cleanText(pane.program) || `Pane ${pane.id}`;
+}
+
+function makeReportSignature(state: InboxEffectiveState, pane: PaneInfo): string {
+  return [
+    state,
+    cleanText(pane.activity_message),
+    cleanText(pane.program_status?.title),
+    pane.bell ? "1" : "0",
+    pane.context?.state === "Attention" ? "auth" : "",
+  ].join("\0");
+}
+
+function clampProgress(value: number | null | undefined): number | null {
+  if (value == null || !Number.isFinite(value)) return null;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+function formatCommandDuration(ms: number): string {
+  const sec = Math.max(1, Math.round(ms / 1000));
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  if (m < 60) return `${m}m ${String(sec % 60).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+function isValidRecord(raw: unknown): raw is InboxRecord {
+  if (!raw || typeof raw !== "object") return false;
+  const r = raw as Record<string, unknown>;
+  const validBucket = r.bucket === "attention" || r.bucket === "working" || r.bucket === "done";
+  const validState = r.state === "Blocked" || r.state === "Error" || r.state === "Bell" || r.state === "Working" || r.state === "Done";
+  const validLast =
+    r.lastActivity === "Blocked" ||
+    r.lastActivity === "Error" ||
+    r.lastActivity === "Bell" ||
+    r.lastActivity === "Working" ||
+    r.lastActivity === "Done" ||
+    r.lastActivity === "Idle";
+  return (
+    typeof r.paneId === "number" &&
+    Number.isFinite(r.paneId) &&
+    validBucket &&
+    validState &&
+    validLast &&
+    typeof r.titleSnapshot === "string" &&
+    typeof r.messageSnapshot === "string" &&
+    (r.programHint === null || typeof r.programHint === "string") &&
+    typeof r.startedAt === "number" &&
+    Number.isFinite(r.startedAt) &&
+    typeof r.lastActivityAt === "number" &&
+    Number.isFinite(r.lastActivityAt) &&
+    (r.acknowledgedAt === null || (typeof r.acknowledgedAt === "number" && Number.isFinite(r.acknowledgedAt))) &&
+    (r.completedAt === null || (typeof r.completedAt === "number" && Number.isFinite(r.completedAt))) &&
+    typeof r.unread === "boolean" &&
+    typeof r.dismissed === "boolean" &&
+    typeof r.reportSignature === "string"
+  );
+}
+
+function parsePersistedInbox(text: string | null): PersistedInbox | null {
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object" || parsed.version !== 1 || !Array.isArray(parsed.records)) {
+      return null;
+    }
+    const serverStartedAt =
+      typeof parsed.serverStartedAt === "number" && Number.isFinite(parsed.serverStartedAt)
+        ? parsed.serverStartedAt
+        : null;
+    const records: InboxRecord[] = [];
+    const seen = new Set<number>();
+    for (const item of parsed.records) {
+      if (!isValidRecord(item) || seen.has(item.paneId)) continue;
+      seen.add(item.paneId);
+      records.push({
+        ...item,
+        titleSnapshot: cleanText(item.titleSnapshot),
+        messageSnapshot: cleanText(item.messageSnapshot),
+        programHint: item.programHint ? cleanText(item.programHint) : null,
+      });
+    }
+    return { version: 1, serverStartedAt, records };
+  } catch {
+    return null;
+  }
+}
+
+function pruneBounded(map: Map<number, InboxRecord>, maxRecords: number): Map<number, InboxRecord> {
+  if (map.size <= maxRecords) return map;
+  const entries = [...map.values()];
+  // Evict dismissed records first, then oldest read Done items, then oldest Done items.
+  // Never evict live attention/working panes before done history.
+  const evictionPriority = (r: InboxRecord): number => {
+    if (r.dismissed) return 0;
+    if (r.bucket === "done" && !r.unread) return 1;
+    if (r.bucket === "done") return 2;
+    if (r.bucket === "working") return 3;
+    return 4;
+  };
+  entries.sort((a, b) => {
+    const p = evictionPriority(a) - evictionPriority(b);
+    if (p !== 0) return p;
+    const ta = a.completedAt ?? a.lastActivityAt;
+    const tb = b.completedAt ?? b.lastActivityAt;
+    if (ta !== tb) return ta - tb;
+    return a.paneId - b.paneId;
+  });
+  const toDrop = map.size - maxRecords;
+  const next = new Map(map);
+  for (let i = 0; i < toDrop; i++) {
+    next.delete(entries[i]!.paneId);
+  }
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Reactive Inbox Store Factory (injectable for deterministic tests + app singleton)
+// ---------------------------------------------------------------------------
+
+export interface InboxStore {
+  readonly open: Accessor<boolean>;
+  readonly focusRequest: Accessor<number>;
+  readonly filter: Accessor<string>;
+  readonly sections: Accessor<InboxSection[]>;
+  readonly allSections: Accessor<InboxSection[]>;
+  readonly items: Accessor<InboxItem[]>;
+  readonly attentionCount: Accessor<number>;
+  readonly unreadCount: Accessor<number>;
+  readonly doneCount: Accessor<number>;
+  readonly records: Accessor<Map<number, InboxRecord>>;
+
+  setOpen(open: boolean): void;
+  openInbox(): void;
+  closeInbox(): void;
+  toggle(): void;
+  setFilter(query: string): void;
+  requestFocus(): void;
+
+  /** Hydrate persisted inbox records from storage. */
+  load(): Promise<void>;
+  /** Synchronously sync records against the current model (also runs reactively once started). */
+  sync(): void;
+  /** Process a real-time `PaneEvent` (`notify`, `commandFinished`, `bell`, `activity`, `exited`). */
+  handleEvent(event: PaneEvent): void;
+  /** Start reactive model/focus/event tracking (idempotent within a reactive root). */
+  start(): () => void;
+
+  /** Mark a pane's inbox entry read without removing Done history or bumping recency. */
+  markRead(paneId: number): void;
+  /** Dismiss a Done (or acknowledged) inbox entry until the pane starts new activity. */
+  dismiss(paneId: number): void;
+  /** Dismiss every entry currently in the Done bucket. */
+  clearDone(): void;
+  /** Jump to a pane (across sessions and Tab Groups) without closing Inbox mode. */
+  jumpTo(paneId: number): void;
+  /** Flush any pending debounced persistence write immediately. */
+  flush(): Promise<void>;
+  /** Reset in-memory state (useful for tests). */
+  reset(): void;
+}
+
+export function createInboxStore(options: InboxStoreOptions): InboxStore {
+  const now = options.now ?? (() => Date.now());
+  const maxRecords = Math.max(1, options.maxRecords ?? MAX_INBOX_RECORDS);
+  const storageKey = options.storageKey ?? INBOX_STORAGE_KEY;
+  const persistDebounceMs = options.persistDebounceMs ?? PERSIST_DEBOUNCE_MS;
+  const isModelReceived = options.modelReceived ?? (() => true);
+  const isWindowFocused = options.windowFocused ?? (() => true);
+  const getSettings = options.settings ?? (() => settings());
+  const getStatus = options.status ?? (() => ({ state: "connected" as const, generation: 1, server: null }));
+  const getViewActivity = options.paneViewActivity ?? ((id: number) => paneView(id)?.activity());
+  const getViewTitle = options.paneViewTitle ?? ((id: number) => visibleView(id)?.title());
+  const getTitleProvider = options.titleProvider ?? (() => titleProvider());
+
+  const openSig = signal(false);
+  const focusReqSig = signal(0);
+  const filterSig = signal("");
+  const recordsSig = signal<Map<number, InboxRecord>>(new Map());
+
+  const knownPaneIds = new Set<number>();
+  let persistedServerStartedAt: number | null | undefined = undefined;
+  let hydrated = false;
+  let loadPromise: Promise<void> | null = null;
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingWrite: Promise<void> = Promise.resolve();
+  let lastServerStartedAt: number | null = null;
+
+  function locatePane(m: Model, paneId: number): { session: SessionInfo; tab: TabInfo } | undefined {
+    for (const s of m.sessions) {
+      for (const t of s.tabs) {
+        if (tabPanes(t).includes(paneId)) return { session: s, tab: t };
+      }
+    }
+    return undefined;
+  }
+
+  function schedulePersist(map: Map<number, InboxRecord>): void {
+    if (!options.storage) return;
+    if (saveTimer) clearTimeout(saveTimer);
+    const writeNow = () => {
+      saveTimer = null;
+      const payload: PersistedInbox = {
+        version: 1,
+        serverStartedAt: getStatus().server?.started_at ?? lastServerStartedAt,
+        records: [...map.values()].slice(0, maxRecords),
+      };
+      pendingWrite = pendingWrite
+        .then(() => options.storage!.setItem(storageKey, JSON.stringify(payload)))
+        .catch(() => {});
+    };
+    if (persistDebounceMs <= 0) {
+      writeNow();
+    } else {
+      saveTimer = setTimeout(writeNow, persistDebounceMs);
+    }
+  }
+
+  function commitRecords(next: Map<number, InboxRecord>, persist = true): void {
+    const bounded = pruneBounded(next, maxRecords);
+    recordsSig.set(bounded);
+    if (persist) schedulePersist(bounded);
+  }
+
+  function sync(): void {
+    const m = untracked(options.model);
+    const received = untracked(isModelReceived);
+    const st = untracked(getStatus);
+    const focusedId = untracked(options.focusedPaneId);
+    const winFocused = untracked(isWindowFocused);
+    const cfg = untracked(getSettings);
+    const provider = untracked(getTitleProvider);
+    const ts = now();
+
+    const serverStarted = st.server?.started_at ?? null;
+    if (serverStarted != null) lastServerStartedAt = serverStarted;
+
+    // Index all panes attached to an open session tab.
+    const liveLocations = new Map<number, { session: SessionInfo; tab: TabInfo }>();
+    for (const session of m.sessions) {
+      for (const tab of session.tabs) {
+        for (const id of tabPanes(tab)) {
+          liveLocations.set(id, { session, tab });
+        }
+      }
+    }
+    const livePanes = new Map<number, PaneInfo>();
+    for (const p of m.panes) {
+      if (liveLocations.has(p.id)) livePanes.set(p.id, p);
+    }
+
+    const prevMap = untracked(recordsSig);
+    const nextMap = new Map(prevMap);
+    let changed = false;
+
+    // If hydrated records belonged to a previous nexd instance, drop stale
+    // entries once the current server identity is known.
+    if (
+      received &&
+      st.state === "connected" &&
+      persistedServerStartedAt !== undefined
+    ) {
+      if (
+        persistedServerStartedAt != null &&
+        serverStarted != null &&
+        persistedServerStartedAt !== serverStarted
+      ) {
+        for (const paneId of [...nextMap.keys()]) {
+          if (!knownPaneIds.has(paneId)) {
+            nextMap.delete(paneId);
+            changed = true;
+          }
+        }
+      }
+      persistedServerStartedAt = undefined;
+    }
+
+    // Prune records for closed panes/tabs once the server model has arrived.
+    if (received && st.state === "connected") {
+      for (const paneId of [...nextMap.keys()]) {
+        if (!livePanes.has(paneId)) {
+          nextMap.delete(paneId);
+          changed = true;
+        }
+      }
+      for (const paneId of [...knownPaneIds]) {
+        if (!livePanes.has(paneId)) knownPaneIds.delete(paneId);
+      }
+    }
+
+    const statusEnabled = (kind: StatusKind) => cfg.status[kind]?.enabled ?? true;
+
+    for (const [paneId, pane] of livePanes) {
+      const loc = liveLocations.get(paneId)!;
+      const prev = nextMap.get(paneId);
+      const firstSight = !knownPaneIds.has(paneId);
+      const live = effectivePaneState(pane, {
+        includeIdle: cfg.includeIdle,
+        nativeActivity: getViewActivity(paneId),
+        statusEnabled,
+      });
+      const focused = winFocused && focusedId === paneId;
+      const sig = makeReportSignature(live, pane);
+      const viewTitle = getViewTitle(paneId);
+      const providedTitle = provider?.(pane) ?? null;
+      const bestTitle = resolveBestLiveTitle(pane, loc.tab, {
+        viewTitle,
+        providedTitle,
+        snapshot: prev?.titleSnapshot,
+        preferSnapshotOnShell: live === "Idle" || live === "Done",
+      });
+      const liveMessage = cleanText(pane.activity_message);
+      const programHint = cleanText(pane.program_status?.app) || cleanText(pane.program) || prev?.programHint || null;
+
+      // On first discovery of an already-active pane, estimate when it became active
+      // from `last_output_ms` so pre-existing runs reflect realistic ages (e.g. `6h`).
+      const discoveredAt = firstSight && pane.last_output_ms > 0 ? Math.max(0, ts - pane.last_output_ms) : ts;
+
+      if (live === "Working") {
+        if (!prev) {
+          nextMap.set(paneId, {
+            paneId,
+            bucket: "working",
+            state: "Working",
+            lastActivity: "Working",
+            titleSnapshot: bestTitle,
+            messageSnapshot: liveMessage,
+            programHint,
+            startedAt: discoveredAt,
+            lastActivityAt: discoveredAt,
+            acknowledgedAt: null,
+            completedAt: null,
+            unread: false,
+            dismissed: false,
+            reportSignature: sig,
+          });
+          changed = true;
+        } else if (shouldRecordActivityTransition(prev.lastActivity, "Working")) {
+          nextMap.set(paneId, {
+            ...prev,
+            bucket: "working",
+            state: "Working",
+            lastActivity: "Working",
+            titleSnapshot: bestTitle,
+            messageSnapshot: liveMessage,
+            programHint,
+            startedAt: ts,
+            lastActivityAt: ts,
+            unread: false,
+            dismissed: false,
+            reportSignature: sig,
+          });
+          changed = true;
+        } else if (
+          prev.bucket !== "working" ||
+          prev.dismissed ||
+          prev.titleSnapshot !== bestTitle ||
+          prev.messageSnapshot !== liveMessage ||
+          prev.programHint !== programHint ||
+          prev.reportSignature !== sig
+        ) {
+          nextMap.set(paneId, {
+            ...prev,
+            bucket: "working",
+            state: "Working",
+            lastActivity: "Working",
+            titleSnapshot: bestTitle,
+            messageSnapshot: liveMessage,
+            programHint,
+            dismissed: false,
+            reportSignature: sig,
+          });
+          changed = true;
+        }
+      } else if (live === "Blocked" || live === "Error" || live === "Bell") {
+        const isTransition = !prev || shouldRecordActivityTransition(prev.lastActivity, live);
+        const isNewReport = !!prev && prev.lastActivity === live && prev.reportSignature !== sig;
+        if (isTransition || isNewReport) {
+          const stamp = !prev ? discoveredAt : ts;
+          nextMap.set(paneId, {
+            paneId,
+            bucket: "attention",
+            state: live,
+            lastActivity: live,
+            titleSnapshot: bestTitle,
+            messageSnapshot: liveMessage || prev?.messageSnapshot || "",
+            programHint,
+            startedAt: prev?.startedAt ?? stamp,
+            lastActivityAt: stamp,
+            acknowledgedAt: focused ? ts : (prev?.acknowledgedAt ?? null),
+            completedAt: prev?.completedAt ?? null,
+            unread: !focused,
+            dismissed: false,
+            reportSignature: sig,
+          });
+          changed = true;
+        } else if (prev) {
+          const nextUnread = focused ? false : prev.unread;
+          const nextAck = focused && prev.unread ? ts : prev.acknowledgedAt;
+          const nextMsg = liveMessage || prev.messageSnapshot;
+          if (
+            prev.unread !== nextUnread ||
+            prev.acknowledgedAt !== nextAck ||
+            prev.titleSnapshot !== bestTitle ||
+            prev.messageSnapshot !== nextMsg ||
+            prev.programHint !== programHint
+          ) {
+            nextMap.set(paneId, {
+              ...prev,
+              titleSnapshot: bestTitle,
+              messageSnapshot: nextMsg,
+              programHint,
+              unread: nextUnread,
+              acknowledgedAt: nextAck,
+            });
+            changed = true;
+          }
+        }
+      } else if (live === "Done") {
+        const isTransition = !prev || shouldRecordActivityTransition(prev.lastActivity, "Done");
+        const isNewReport = !!prev && prev.lastActivity === "Done" && prev.reportSignature !== sig;
+        if (isTransition || isNewReport) {
+          const stamp = !prev ? discoveredAt : ts;
+          nextMap.set(paneId, {
+            paneId,
+            bucket: "done",
+            state: "Done",
+            lastActivity: "Done",
+            titleSnapshot: bestTitle,
+            messageSnapshot: liveMessage || prev?.messageSnapshot || "",
+            programHint,
+            startedAt: prev?.startedAt ?? stamp,
+            lastActivityAt: stamp,
+            acknowledgedAt: focused ? ts : (prev?.acknowledgedAt ?? null),
+            completedAt: stamp,
+            unread: !focused,
+            dismissed: false,
+            reportSignature: sig,
+          });
+          changed = true;
+        } else if (prev) {
+          const nextUnread = focused ? false : prev.unread;
+          const nextAck = focused && prev.unread ? ts : prev.acknowledgedAt;
+          const nextMsg = liveMessage || prev.messageSnapshot;
+          if (
+            prev.unread !== nextUnread ||
+            prev.acknowledgedAt !== nextAck ||
+            prev.titleSnapshot !== bestTitle ||
+            prev.messageSnapshot !== nextMsg ||
+            prev.programHint !== programHint
+          ) {
+            nextMap.set(paneId, {
+              ...prev,
+              titleSnapshot: bestTitle,
+              messageSnapshot: nextMsg,
+              programHint,
+              unread: nextUnread,
+              acknowledgedAt: nextAck,
+            });
+            changed = true;
+          }
+        }
+      } else if (prev) {
+        // `live === "Idle"` on a tracked pane.
+        if (prev.lastActivity === "Working") {
+          // Working -> Idle completion: capture into Done bucket with timestamp + preserved title.
+          nextMap.set(paneId, {
+            ...prev,
+            bucket: "done",
+            state: "Done",
+            lastActivity: "Idle",
+            titleSnapshot: bestTitle,
+            programHint,
+            lastActivityAt: ts,
+            completedAt: ts,
+            acknowledgedAt: focused ? ts : prev.acknowledgedAt,
+            unread: !focused,
+            dismissed: false,
+            reportSignature: sig,
+          });
+          changed = true;
+        } else if (shouldRecordAcknowledgment(prev.lastActivity, "Idle")) {
+          // Done / Blocked / Error / Bell -> Idle (e.g. `markSeen` on focus or prompt resolved).
+          // Keep entry visible in Done history; never bump `lastActivityAt` (OMG 0.x rule).
+          const wasWaiting = prev.bucket === "attention";
+          const markAcknowledged = focused || prev.lastActivity === "Done" || wasWaiting;
+          nextMap.set(paneId, {
+            ...prev,
+            bucket: "done",
+            state: "Done",
+            lastActivity: "Idle",
+            titleSnapshot: bestTitle,
+            programHint,
+            completedAt: prev.completedAt ?? prev.lastActivityAt,
+            acknowledgedAt: markAcknowledged ? ts : prev.acknowledgedAt,
+            unread: focused ? false : prev.lastActivity === "Done" ? prev.unread : false,
+            reportSignature: sig,
+          });
+          changed = true;
+        } else if (focused && prev.unread) {
+          // User focused an already-Idle Done/Bell item: auto-clear unread without bumping recency.
+          nextMap.set(paneId, {
+            ...prev,
+            bucket: prev.bucket === "attention" ? "done" : prev.bucket,
+            state: prev.bucket === "attention" ? "Done" : prev.state,
+            unread: false,
+            acknowledgedAt: ts,
+            titleSnapshot: bestTitle,
+            programHint,
+          });
+          changed = true;
+        } else if (prev.titleSnapshot !== bestTitle && !isShell(pane.program)) {
+          nextMap.set(paneId, {
+            ...prev,
+            titleSnapshot: bestTitle,
+            programHint,
+          });
+          changed = true;
+        }
+      }
+
+      knownPaneIds.add(paneId);
+    }
+
+    if (changed) {
+      commitRecords(nextMap, true);
+    }
+  }
+
+  function handleEvent(event: PaneEvent): void {
+    const m = untracked(options.model);
+    const pane = m.panes.find((p) => p.id === event.pane);
+    const loc = locatePane(m, event.pane);
+    if (!pane || !loc) return;
+
+    const cfg = untracked(getSettings);
+    const focused = untracked(isWindowFocused) && untracked(options.focusedPaneId) === event.pane;
+    const prevMap = untracked(recordsSig);
+    const prev = prevMap.get(event.pane);
+    const ts = now();
+    const provider = untracked(getTitleProvider);
+    const liveTitle = resolveBestLiveTitle(pane, loc.tab, {
+      viewTitle: getViewTitle(event.pane),
+      providedTitle: provider?.(pane) ?? null,
+      snapshot: prev?.titleSnapshot,
+      preferSnapshotOnShell: false,
+    });
+    const programHint = cleanText(pane.program_status?.app) || cleanText(pane.program) || prev?.programHint || null;
+
+    if (event.type === "notify") {
+      if (!cfg.terminalNotifications || loc.tab.muted) return;
+      const notifyTitle = cleanText(event.title) || liveTitle;
+      const notifyBody = cleanText(event.body);
+      const keepHigherState = prev?.bucket === "attention" && (prev.state === "Blocked" || prev.state === "Error");
+      const nextState: InboxActiveState = keepHigherState ? prev.state : "Bell";
+      const nextMap = new Map(prevMap);
+      nextMap.set(event.pane, {
+        paneId: event.pane,
+        bucket: "attention",
+        state: nextState,
+        lastActivity: prev?.lastActivity ?? "Idle",
+        titleSnapshot: notifyTitle,
+        messageSnapshot: notifyBody,
+        programHint,
+        startedAt: prev?.startedAt ?? ts,
+        lastActivityAt: ts,
+        acknowledgedAt: focused ? ts : (prev?.acknowledgedAt ?? null),
+        completedAt: prev?.completedAt ?? null,
+        unread: !focused,
+        dismissed: false,
+        reportSignature: `notify\0${notifyTitle}\0${notifyBody}`,
+      });
+      commitRecords(nextMap, true);
+      return;
+    }
+
+    if (event.type === "commandFinished") {
+      if (!cfg.commandNotifications || loc.tab.muted) return;
+      if (event.millis < cfg.commandMinSeconds * 1000) return;
+      const failed = event.code != null && event.code !== 0;
+      const summary = failed
+        ? `Failed (exit ${event.code}) after ${formatCommandDuration(event.millis)}`
+        : `Finished in ${formatCommandDuration(event.millis)}`;
+      const nextMap = new Map(prevMap);
+      nextMap.set(event.pane, {
+        paneId: event.pane,
+        bucket: failed ? "attention" : "done",
+        state: failed ? "Error" : "Done",
+        lastActivity: prev?.lastActivity ?? "Idle",
+        titleSnapshot: liveTitle,
+        messageSnapshot: summary,
+        programHint,
+        startedAt: prev?.startedAt ?? Math.max(0, ts - event.millis),
+        lastActivityAt: ts,
+        acknowledgedAt: focused ? ts : (prev?.acknowledgedAt ?? null),
+        completedAt: failed ? (prev?.completedAt ?? null) : ts,
+        unread: !focused,
+        dismissed: false,
+        reportSignature: `cmd\0${event.code ?? 0}\0${event.millis}\0${ts}`,
+      });
+      commitRecords(nextMap, true);
+      return;
+    }
+
+    if (event.type === "bell") {
+      if (!cfg.includeIdle || loc.tab.muted) return;
+      if (prev && (prev.bucket === "working" || prev.bucket === "attention")) return;
+      const nextMap = new Map(prevMap);
+      nextMap.set(event.pane, {
+        paneId: event.pane,
+        bucket: "attention",
+        state: "Bell",
+        lastActivity: "Bell",
+        titleSnapshot: liveTitle,
+        messageSnapshot: prev?.messageSnapshot || "",
+        programHint,
+        startedAt: prev?.startedAt ?? ts,
+        lastActivityAt: ts,
+        acknowledgedAt: focused ? ts : (prev?.acknowledgedAt ?? null),
+        completedAt: prev?.completedAt ?? null,
+        unread: !focused,
+        dismissed: false,
+        reportSignature: `bell\0${ts}`,
+      });
+      commitRecords(nextMap, true);
+      return;
+    }
+
+    if (event.type === "activity" || event.type === "exited") {
+      sync();
+    }
+  }
+
+  function markRead(paneId: number): void {
+    const prevMap = untracked(recordsSig);
+    const prev = prevMap.get(paneId);
+    const pane = untracked(options.model).panes.find((p) => p.id === paneId);
+    if (pane && (pane.bell || pane.activity === "Done")) {
+      options.onMarkSeen?.(paneId);
+    }
+    if (!prev) return;
+
+    const ts = now();
+    const isIdleAttention =
+      prev.bucket === "attention" &&
+      prev.state === "Bell" &&
+      (!pane || (pane.activity === "Idle" && !pane.bell));
+
+    if (!prev.unread && !isIdleAttention) return;
+
+    const nextMap = new Map(prevMap);
+    nextMap.set(paneId, {
+      ...prev,
+      bucket: isIdleAttention ? "done" : prev.bucket,
+      state: isIdleAttention ? "Done" : prev.state,
+      completedAt: isIdleAttention ? (prev.completedAt ?? prev.lastActivityAt) : prev.completedAt,
+      unread: false,
+      acknowledgedAt: ts,
+    });
+    commitRecords(nextMap, true);
+  }
+
+  function dismiss(paneId: number): void {
+    const prevMap = untracked(recordsSig);
+    const prev = prevMap.get(paneId);
+    if (!prev || prev.dismissed) return;
+    const ts = now();
+    const nextMap = new Map(prevMap);
+    nextMap.set(paneId, {
+      ...prev,
+      dismissed: true,
+      unread: false,
+      acknowledgedAt: ts,
+    });
+    commitRecords(nextMap, true);
+  }
+
+  function clearDone(): void {
+    const prevMap = untracked(recordsSig);
+    const ts = now();
+    let changed = false;
+    const nextMap = new Map(prevMap);
+    for (const [id, rec] of prevMap) {
+      if (rec.bucket === "done" && !rec.dismissed) {
+        nextMap.set(id, {
+          ...rec,
+          dismissed: true,
+          unread: false,
+          acknowledgedAt: ts,
+        });
+        changed = true;
+      }
+    }
+    if (changed) commitRecords(nextMap, true);
+  }
+
+  function jumpTo(paneId: number): void {
+    const where = locatePane(untracked(options.model), paneId);
+    if (!where) return;
+    options.onJumpToPane?.(paneId, where);
+    markRead(paneId);
+  }
+
+  async function load(): Promise<void> {
+    if (hydrated || !options.storage) return;
+    if (loadPromise) return loadPromise;
+    loadPromise = (async () => {
+      try {
+        const text = await options.storage!.getItem(storageKey);
+        const parsed = parsePersistedInbox(text);
+        hydrated = true;
+        if (!parsed || parsed.records.length === 0) return;
+        persistedServerStartedAt = parsed.serverStartedAt;
+        const current = untracked(recordsSig);
+        const merged = new Map<number, InboxRecord>();
+        for (const rec of parsed.records) {
+          merged.set(rec.paneId, rec);
+        }
+        // Live records already captured during startup take precedence.
+        for (const [id, rec] of current) {
+          merged.set(id, rec);
+        }
+        commitRecords(merged, false);
+        sync();
+      } catch {
+        hydrated = true;
+      } finally {
+        loadPromise = null;
+      }
+    })();
+    return loadPromise;
+  }
+
+  function start(): () => void {
+    void load();
+    const disposers: Array<() => void> = [];
+    if (options.onPaneEvent) {
+      disposers.push(options.onPaneEvent(handleEvent));
+    }
+    // Reconcile whenever model, status, settings, or focus changes.
+    effect(() => {
+      options.model();
+      isModelReceived();
+      getStatus();
+      getSettings();
+      options.focusedPaneId();
+      isWindowFocused();
+      getTitleProvider();
+      // Also subscribe to in-pane view activity changes for tracked panes.
+      const m = options.model();
+      for (const p of m.panes) {
+        getViewActivity(p.id);
+        getViewTitle(p.id);
+      }
+      untracked(sync);
+    });
+    const stop = () => {
+      for (const off of disposers.splice(0)) off();
+    };
+    cleanup(stop);
+    return stop;
+  }
+
+  const allSections = computed<InboxSection[]>(() => {
+    const m = options.model();
+    const recs = recordsSig();
+    const focusedId = options.focusedPaneId();
+    const provider = getTitleProvider();
+
+    if (recs.size === 0 || m.panes.length === 0) return [];
+
+    const locations = new Map<number, { session: SessionInfo; tab: TabInfo }>();
+    for (const session of m.sessions) {
+      for (const tab of session.tabs) {
+        for (const id of tabPanes(tab)) {
+          locations.set(id, { session, tab });
+        }
+      }
+    }
+    const panesById = new Map<number, PaneInfo>(m.panes.map((p) => [p.id, p]));
+
+    // Collect active non-dismissed entries first so we can apply OMG 0.x's
+    // single-host SSH omission across all visible inbox rows.
+    interface RawRow {
+      record: InboxRecord;
+      pane: PaneInfo;
+      session: SessionInfo;
+      tab: TabInfo;
+      remoteHost: string | null;
+    }
+
+    const rawRows: RawRow[] = [];
+    const distinctRemoteHosts = new Set<string>();
+    let hasLocal = false;
+
+    for (const record of recs.values()) {
+      if (record.dismissed) continue;
+      const pane = panesById.get(record.paneId);
+      const loc = locations.get(record.paneId);
+      if (!pane || !loc) continue;
+      const ssh = sshTarget(pane);
+      const remoteHost = ssh ? cleanText(ssh.host) || null : null;
+      if (remoteHost) distinctRemoteHosts.add(remoteHost.toLowerCase());
+      else hasLocal = true;
+      rawRows.push({ record, pane, session: loc.session, tab: loc.tab, remoteHost });
+    }
+
+    if (rawRows.length === 0) return [];
+
+    // OMG 0.x commit `5014d4857`: omit redundant SSH host prefix when every
+    // visible inbox row belongs to a single remote host.
+    const includeRemoteHost = distinctRemoteHosts.size > 1 || hasLocal;
+
+    const buckets: Record<InboxBucket, InboxItem[]> = {
+      attention: [],
+      working: [],
+      done: [],
+    };
+
+    for (const { record, pane, session, tab, remoteHost } of rawRows) {
+      const sName = cleanText(sessionTitle(session));
+      const isExplicitNotification =
+        record.bucket === "attention" &&
+        record.state === "Bell" &&
+        record.reportSignature.startsWith("notify\0") &&
+        !!record.titleSnapshot;
+      const title =
+        cleanText(pane.name) ||
+        (isExplicitNotification ? record.titleSnapshot : "") ||
+        resolveBestLiveTitle(pane, tab, {
+          viewTitle: getViewTitle(pane.id),
+          providedTitle: provider?.(pane) ?? null,
+          snapshot: record.titleSnapshot,
+          preferSnapshotOnShell: record.bucket === "done" || record.lastActivity === "Idle",
+        });
+
+      let subtitle: string;
+      if (remoteHost) {
+        if (includeRemoteHost) {
+          subtitle = sName && sName.toLowerCase() !== remoteHost.toLowerCase()
+            ? `${remoteHost} · ${sName}`
+            : remoteHost;
+        } else {
+          subtitle = sName || cleanText(baseName(pane.cwd)) || remoteHost;
+        }
+      } else {
+        subtitle = sName || cleanText(baseName(pane.cwd)) || "Local";
+      }
+
+      const recencyAt = Math.max(record.startedAt, record.lastActivityAt);
+      const continueAnchorAt = Math.max(recencyAt, record.acknowledgedAt ?? 0);
+      const timestamp =
+        record.bucket === "done"
+          ? (record.completedAt ?? record.lastActivityAt)
+          : record.bucket === "working"
+            ? record.startedAt
+            : record.lastActivityAt;
+
+      const message =
+        record.bucket === "done"
+          ? record.messageSnapshot
+          : cleanText(pane.activity_message) || record.messageSnapshot;
+
+      const dismissible =
+        record.bucket === "done" ||
+        (record.bucket === "attention" && record.state === "Bell" && pane.activity === "Idle");
+
+      buckets[record.bucket].push({
+        paneId: pane.id,
+        tabId: tab.id,
+        sessionId: session.id,
+        pane,
+        bucket: record.bucket,
+        state: record.state,
+        title,
+        subtitle,
+        message,
+        progress: record.bucket === "working" ? clampProgress(pane.progress) : null,
+        remote: remoteHost != null,
+        remoteHost,
+        sessionName: sName,
+        unread: record.unread,
+        active: focusedId === pane.id,
+        muted: tab.muted,
+        timestamp,
+        recencyAt,
+        continueAnchorAt,
+        dismissible,
+      });
+    }
+
+    // OMG 0.x urgency-first sorting inside Needs Attention; newest-first inside Working & Done.
+    buckets.attention.sort((a, b) => {
+      const rank = inboxUrgencyRank(a.state) - inboxUrgencyRank(b.state);
+      if (rank !== 0) return rank;
+      if (a.unread !== b.unread) return a.unread ? -1 : 1;
+      if (b.recencyAt !== a.recencyAt) return b.recencyAt - a.recencyAt;
+      return a.paneId - b.paneId;
+    });
+
+    buckets.working.sort((a, b) => {
+      if (b.recencyAt !== a.recencyAt) return b.recencyAt - a.recencyAt;
+      return a.paneId - b.paneId;
+    });
+
+    buckets.done.sort((a, b) => {
+      if (b.timestamp !== a.timestamp) return b.timestamp - a.timestamp;
+      if (a.unread !== b.unread) return a.unread ? -1 : 1;
+      return a.paneId - b.paneId;
+    });
+
+    const sections: InboxSection[] = [];
+    for (const id of SECTION_ORDER) {
+      if (buckets[id].length > 0) {
+        sections.push({ id, title: SECTION_TITLES[id], items: buckets[id] });
+      }
+    }
+    return sections;
+  });
+
+  const sections = computed<InboxSection[]>(() => filterInboxSections(allSections(), filterSig()));
+  const items = computed<InboxItem[]>(() => sections().flatMap((s) => s.items));
+
+  /** Unread items on unmuted tabs (cleared when the user focuses the pane). */
+  const unreadCount = computed<number>(() => {
+    let count = 0;
+    for (const section of allSections()) {
+      for (const item of section.items) {
+        if (!item.muted && item.unread) count++;
+      }
+    }
+    return count;
+  });
+
+  /** OMG 0.x `attentionCount`: items waiting for the user on unmuted tabs
+   * (`Needs Attention` items + unread `Done` items; `Working` does not count). */
+  const attentionCount = computed<number>(() => {
+    let count = 0;
+    for (const section of allSections()) {
+      for (const item of section.items) {
+        if (item.muted) continue;
+        if (item.bucket === "attention" || (item.bucket === "done" && item.unread)) {
+          count++;
+        }
+      }
+    }
+    return count;
+  });
+
+  const doneCount = computed<number>(() => allSections().find((s) => s.id === "done")?.items.length ?? 0);
+
+  function setOpen(next: boolean): void {
+    batch(() => {
+      openSig.set(next);
+      if (next) focusReqSig.update((n) => n + 1);
+      else filterSig.set("");
+    });
+  }
+
+  function openInbox(): void {
+    setOpen(true);
+  }
+
+  function closeInbox(): void {
+    setOpen(false);
+  }
+
+  function toggle(): void {
+    setOpen(!untracked(openSig));
+  }
+
+  function setFilter(query: string): void {
+    filterSig.set(query);
+  }
+
+  function requestFocus(): void {
+    focusReqSig.update((n) => n + 1);
+  }
+
+  async function flush(): Promise<void> {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      if (options.storage) {
+        const payload: PersistedInbox = {
+          version: 1,
+          serverStartedAt: getStatus().server?.started_at ?? lastServerStartedAt,
+          records: [...untracked(recordsSig).values()].slice(0, maxRecords),
+        };
+        pendingWrite = pendingWrite
+          .then(() => options.storage!.setItem(storageKey, JSON.stringify(payload)))
+          .catch(() => {});
+      }
+    }
+    await pendingWrite;
+  }
+
+  function reset(): void {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    knownPaneIds.clear();
+    persistedServerStartedAt = undefined;
+    hydrated = false;
+    loadPromise = null;
+    batch(() => {
+      openSig.set(false);
+      filterSig.set("");
+      recordsSig.set(new Map());
+    });
+  }
+
+  return {
+    open: openSig,
+    focusRequest: focusReqSig,
+    filter: filterSig,
+    sections,
+    allSections,
+    items,
+    attentionCount,
+    unreadCount,
+    doneCount,
+    records: recordsSig,
+    setOpen,
+    openInbox,
+    closeInbox,
+    toggle,
+    setFilter,
+    requestFocus,
+    load,
+    sync,
+    handleEvent,
+    start,
+    markRead,
+    dismiss,
+    clearDone,
+    jumpTo,
+    flush,
+    reset,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Default Application Singleton
+// ---------------------------------------------------------------------------
+
+function jumpAcrossWorkspace(paneId: number, where?: { session: SessionInfo; tab: TabInfo }): void {
+  const target = where ?? tabOfPane(paneId);
+  if (!target) return;
+  // Reveal hidden tabs owned by another Tab Group before selecting.
+  tabView()?.reveal(target.tab.id);
+  currentSessionId.set(target.session.id);
+  void selectTab(target.tab.id);
+  void focusPane(paneId);
+}
+
+export const defaultInboxStore: InboxStore = createInboxStore({
+  model,
+  modelReceived,
+  status,
+  focusedPaneId,
+  windowFocused,
+  settings,
+  onPaneEvent,
+  paneViewActivity: (id) => paneView(id)?.activity(),
+  paneViewTitle: (id) => visibleView(id)?.title(),
+  titleProvider: () => titleProvider(),
+  onMarkSeen: (id) => void markSeen(id),
+  onJumpToPane: (id, where) => jumpAcrossWorkspace(id, where),
+  storage: Storage,
+});
+
+let appInboxStarted = false;
+
+/** Starts the app-wide inbox lifecycle tracker (idempotent). Call once inside
+ * the app root (`App.tsx`); `InboxSidebar` also safely ensures it is started. */
+export function startInbox(): void {
+  if (appInboxStarted) return;
+  appInboxStarted = true;
+  const stop = defaultInboxStore.start();
+  cleanup(() => {
+    stop();
+    appInboxStarted = false;
+  });
+}
+
+export const inboxOpen: Accessor<boolean> = defaultInboxStore.open;
+export const inboxFocusRequest: Accessor<number> = defaultInboxStore.focusRequest;
+export const inboxFilter: Accessor<string> = defaultInboxStore.filter;
+export const inboxSections: Accessor<InboxSection[]> = defaultInboxStore.sections;
+export const inboxAllSections: Accessor<InboxSection[]> = defaultInboxStore.allSections;
+export const inboxItems: Accessor<InboxItem[]> = defaultInboxStore.items;
+export const inboxAttentionCount: Accessor<number> = defaultInboxStore.attentionCount;
+export const inboxUnreadCount: Accessor<number> = defaultInboxStore.unreadCount;
+export const inboxDoneCount: Accessor<number> = defaultInboxStore.doneCount;
+
+export function setInboxOpen(open: boolean): void {
+  defaultInboxStore.setOpen(open);
+}
+
+export function openInbox(): void {
+  defaultInboxStore.openInbox();
+}
+
+export function closeInbox(): void {
+  defaultInboxStore.closeInbox();
+}
+
+export function toggleInbox(): void {
+  defaultInboxStore.toggle();
+}
+
+export function setInboxFilter(query: string): void {
+  defaultInboxStore.setFilter(query);
+}
+
+export function markInboxRead(paneId: number): void {
+  defaultInboxStore.markRead(paneId);
+}
+
+export function dismissInboxItem(paneId: number): void {
+  defaultInboxStore.dismiss(paneId);
+}
+
+export function clearDoneInbox(): void {
+  defaultInboxStore.clearDone();
+}
+
+export function jumpToInboxPane(paneId: number): void {
+  defaultInboxStore.jumpTo(paneId);
+}

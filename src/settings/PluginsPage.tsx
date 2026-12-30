@@ -3,7 +3,8 @@
 // Nothing here needs a terminal or init.lua (which still works, as in Rex).
 
 import { cleanup, computed, effect, openUrl, signal, untracked, View } from "nsh";
-import { builtins, enabled, toggleBuiltIn } from "../extensions/builtins";
+import { toggleBuiltIn } from "../extensions/builtins";
+import { activeExtensions, isExtensionEnabled } from "../extensions/registry";
 import { agentsBusy, agentsInstalled, agentsPartial, setAgentIntegration } from "../state/agents";
 import { pluginCommands } from "../state/commands";
 import { catalog, catalogPlugin, loadRegistry, type CatalogPlugin, type PluginField } from "../state/plugin-catalog";
@@ -74,8 +75,8 @@ export function PluginsPage() {
     <View testID="page-plugins">
       <Section title="Built-in">
         <Card>
-          {builtins.map((ext, i) => {
-            const hasPrefs = () => !!ext.preferences && enabled(ext);
+          {activeExtensions().map((ext, i) => {
+            const hasPrefs = () => !!ext.preferences && isExtensionEnabled(ext);
             return (
               <Row
                 first={i === 0}
@@ -85,7 +86,7 @@ export function PluginsPage() {
                 onPress={hasPrefs() ? () => goTo(ext.id) : undefined}
                 control={
                   <View class="flex-row items-center gap-2.5">
-                    <Switch testID={`${ext.id}-enabled`} label={ext.title} checked={enabled(ext)}
+                    <Switch testID={`${ext.id}-enabled`} label={ext.title} checked={isExtensionEnabled(ext)}
                       onChange={on => toggleBuiltIn(ext, on)} />
                     <View class="w-3 items-center">
                       {hasPrefs() ? <Icon name="chevronRight" size={10} tone="fg-placeholder" /> : null}

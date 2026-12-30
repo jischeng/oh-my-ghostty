@@ -195,3 +195,140 @@ test("Terminal Colors, Cursor, Keyboard and Scrolling settings persist", async (
 
   settings.dispose();
 }, 40000);
+
+test("Settings sidebar Extensions section lists enabled extension pages, highlights directly, toggles dynamically, and searches", async () => {
+  const app = await open("../App.tsx", {
+    width: 1100,
+    height: 700,
+    platform: "macos",
+    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, shareUsage: false, revision: 9 }) },
+    network: {
+      "GET https://bedirhangull.github.io/rex-plugin-registry/registry.json": { error: "offline" },
+      "GET https://rexplugins.dev/index.json": { error: "offline" },
+    },
+  });
+  await app.waitFor("id:pane-terminal", { timeout: 20000 });
+  await app.keyboard.press("cmd+,");
+  const settings = app.window("settings");
+
+  // Extensions section starts expanded below Developer with enabled preference extensions.
+  await app.waitFor("id:settings-extensions-toggle", { timeout: 10000 });
+  expect(app.accessibility("id:settings-extensions-toggle")?.expanded).toBe(true);
+  expect(app.shows("id:settings-nav-ext-agent-sessions")).toBe(true);
+  expect(app.shows("id:settings-nav-ext-quick-input")).toBe(true);
+  expect(app.shows("id:settings-nav-ext-agent-quota")).toBe(true);
+  expect(app.shows("id:settings-nav-ext-classic-agent-icons")).toBe(true);
+  // AI Rename is disabled by default so it does not appear in Extensions yet.
+  expect(app.shows("id:settings-nav-ext-ai-rename")).toBe(false);
+
+  // Clicking an extension row opens its page directly and highlights THAT row (not Plugins).
+  await app.press("id:settings-nav-ext-quick-input");
+  await app.waitFor("id:page-quick-input");
+  expect(app.accessibility("id:settings-nav-ext-quick-input")?.selected).toBe(true);
+  expect(app.accessibility("id:settings-nav-plugins")?.selected).toBe(false);
+
+  // Editing an option inside the extension page works cleanly and persists.
+  await app.press("id:quick-input-enter");
+  await app.waitUntil(() => JSON.parse(app.storage()["nex.settings.v1"] ?? "{}").quickInputEnterSends === true, { timeout: 5000 });
+  expect(app.shows("id:page-quick-input")).toBe(true);
+
+  // Switching to Agent Quota highlights Agent Quota and clears Quick Input.
+  await app.press("id:settings-nav-ext-agent-quota");
+  await app.waitFor("id:page-agent-quota");
+  expect(app.accessibility("id:settings-nav-ext-agent-quota")?.selected).toBe(true);
+  expect(app.accessibility("id:settings-nav-ext-quick-input")?.selected).toBe(false);
+  expect(app.accessibility("id:settings-nav-plugins")?.selected).toBe(false);
+
+  // Toggling extensions in Plugins immediately updates the Extensions sidebar list.
+  await app.press("id:settings-nav-plugins");
+  await app.waitFor("id:page-plugins");
+  await app.press("id:agent-quota-enabled");
+  await app.waitUntil(() => !app.shows("id:settings-nav-ext-agent-quota"), { timeout: 5000 });
+  await app.press("id:ai-rename-enabled");
+  await app.waitFor("id:settings-nav-ext-ai-rename", { timeout: 5000 });
+
+  // Search Settings finds enabled extensions by title/keyword and excludes disabled ones.
+  await app.type("id:settings-search", "rename");
+  await app.waitFor("id:settings-nav-ext-ai-rename");
+  expect(app.shows("id:settings-nav-ext-agent-quota")).toBe(false);
+  await app.press("id:settings-nav-ext-ai-rename");
+  await app.waitFor("id:page-ai-rename");
+  expect(app.accessibility("id:settings-nav-ext-ai-rename")?.selected).toBe(true);
+  await app.clear("id:settings-search");
+  await app.waitFor("id:settings-extensions-toggle");
+
+  // Disabling all extensions with preferences hides the entire Extensions section.
+  await app.press("id:settings-nav-plugins");
+  for (const id of ["agent-sessions", "quick-input", "classic-agent-icons", "ai-rename"]) {
+    await app.press(`id:${id}-enabled`);
+  }
+  await app.waitUntil(() => !app.shows("id:settings-extensions-section"), { timeout: 5000 });
+
+  // Re-enabling one restores the Extensions section.
+  await app.press("id:quick-input-enabled");
+  await app.waitFor("id:settings-nav-ext-quick-input", { timeout: 5000 });
+
+  settings.dispose();
+}, 40000);
+
+test("Settings sidebar Extensions collapsed state persists across reopens and cold start", async () => {
+  const app = await open("../App.tsx", {
+    width: 1100,
+    height: 700,
+    platform: "macos",
+    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, shareUsage: false, revision: 9 }) },
+  });
+  await app.waitFor("id:pane-terminal", { timeout: 20000 });
+  await app.keyboard.press("cmd+,");
+  const settings = app.window("settings");
+
+  await app.waitFor("id:settings-extensions-toggle", { timeout: 10000 });
+  expect(app.shows("id:settings-nav-ext-quick-input")).toBe(true);
+
+  // Open an extension page, then collapse the Extensions section.
+  await app.press("id:settings-nav-ext-quick-input");
+  await app.waitFor("id:page-quick-input");
+  await app.press("id:settings-extensions-toggle");
+  await app.waitUntil(() => !app.shows("id:settings-nav-ext-quick-input"), { timeout: 5000 });
+  expect(app.accessibility("id:settings-extensions-toggle")?.expanded).toBe(false);
+  expect(app.texts("id:settings-extensions-count").join("")).toBe("4");
+  await app.waitUntil(() => app.storage()["nex.settings.extensionsExpanded.v1"] === "false", { timeout: 5000 });
+
+  // Back button still works cleanly while collapsed.
+  await app.press("id:settings-back");
+  await app.waitFor("id:page-general");
+
+  // Close Settings and reopen: collapsed state sticks.
+  await app.keyboard.press("cmd+w");
+  await app.waitUntil(() => settings.state() === null, { timeout: 5000 });
+  await app.keyboard.press("cmd+,");
+  await app.waitFor("id:settings-extensions-toggle", { timeout: 10000 });
+  expect(app.accessibility("id:settings-extensions-toggle")?.expanded).toBe(false);
+  expect(app.shows("id:settings-nav-ext-quick-input")).toBe(false);
+
+  const persisted = { ...app.storage() };
+  settings.dispose();
+  app.dispose();
+
+  // Cold launch with persisted storage keeps Extensions collapsed.
+  const app2 = await open("../App.tsx", {
+    width: 1100,
+    height: 700,
+    platform: "macos",
+    storage: persisted,
+  });
+  await app2.waitFor("id:pane-terminal", { timeout: 20000 });
+  await app2.keyboard.press("cmd+,");
+  const settings2 = app2.window("settings");
+  await app2.waitFor("id:settings-extensions-toggle", { timeout: 10000 });
+  await app2.waitUntil(() => app2.accessibility("id:settings-extensions-toggle")?.expanded === false, { timeout: 5000 });
+  expect(app2.shows("id:settings-nav-ext-quick-input")).toBe(false);
+
+  // Expanding brings the rows back and updates persisted state.
+  await app2.press("id:settings-extensions-toggle");
+  await app2.waitFor("id:settings-nav-ext-quick-input", { timeout: 5000 });
+  await app2.waitUntil(() => app2.storage()["nex.settings.extensionsExpanded.v1"] === "true", { timeout: 5000 });
+
+  settings2.dispose();
+  app2.dispose();
+}, 50000);

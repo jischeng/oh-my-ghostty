@@ -1,22 +1,23 @@
 // Settings (⌘,): a window of its own, 740 × 570 as Rex's, Rex's layout: a 214 pt
-// sidebar (search, then the categories) and the
-// detail area (back/forward, the page title, 560 pt of grouped cards).
+// sidebar (search, then the categories and a collapsible Extensions section)
+// and the detail area (back/forward, the page title, 560 pt of grouped cards).
 // Only settings this app honors are shown.
 
-import { cleanup, computed, effect, platform, Scroll, signal, Text, untracked, View, type ScrollRef } from "nsh";
+import { cleanup, computed, effect, platform, Scroll, signal, Storage, Text, untracked, View, type ScrollRef } from "nsh";
 import { TitleBar } from "nsh/base";
 import { Window, type WindowRef } from "nsh/desktop";
 import { ownWindowControls, settingsOpen, settingsPage } from "../state/ui";
-import { AppIcon, color, colorTransition, glassBackdrop, glassOn, sidebarBevel, glassSurface, IconButton, NavPill, SearchField, secondaryWindowMaterial, WindowControls, type IconName } from "../ui";
+import { AppIcon, color, colorTransition, glassBackdrop, glassOn, Icon, sidebarBevel, glassSurface, IconButton, NavPill, SearchField, secondaryWindowMaterial, WindowControls, type IconName } from "../ui";
 import { InterfacePage, PanesPage, TabsPage } from "./InterfacePages";
 import { ThemesPage } from "./ThemesPage";
 import { AdvancedFontPage, TerminalPage } from "./TerminalPage";
 import { ShortcutsPage, shortcutsMenu } from "./ShortcutsPage";
 import { NotificationsPage, StatusPage } from "./NotificationsPages";
 import { DeveloperPage } from "./DeveloperPage";
-import { builtins, enabled } from "../extensions/builtins";
+import { extensionById, extensionIcon, extensionPreferencePages, isExtensionEnabled } from "../extensions/registry";
 import { PluginPage, PluginsPage } from "./PluginsPage";
-import { pluginName } from "../state/plugins";
+import { catalogPlugin } from "../state/plugin-catalog";
+import { pluginName, pluginState } from "../state/plugins";
 import { GeneralPage } from "./GeneralPage";
 import { RemoteHostsPage } from "./RemoteHostsPage";
 import { ForwardSection } from "./ForwardSection";
@@ -31,6 +32,15 @@ interface PageDef {
   /** Shown in the sidebar (sub-pages keep their parent selected). */
   parent?: string;
   keywords?: string;
+}
+
+interface ExtensionNavItem {
+  id: string;
+  pageId: string;
+  title: string;
+  icon: IconName;
+  keywords?: string;
+  description?: string;
 }
 
 export const PAGES: PageDef[] = [
@@ -48,18 +58,83 @@ export const PAGES: PageDef[] = [
   { id: "status:error", title: "Error", icon: "bell", tone: "notifications", parent: "notifications" },
   { id: "status:done", title: "Done", icon: "bell", tone: "notifications", parent: "notifications" },
   { id: "plugins", title: "Plugins", icon: "plug", tone: "plugins", keywords: "rex lua plugin marketplace actions extensions install diffdeck linear jira homemade" },
-  ...builtins.filter(ext => ext.preferences).map(({id, title}) =>
-    ({ id, title, icon: "plug", tone: "plugins", parent: "plugins" } as const)),
   { id: "remote-hosts", title: "Remote Hosts", icon: "globe", tone: "remote", keywords: "server servers host hosts remote ssh omgd aliases favorites pair pairing revoke unpair address" },
   { id: "developer", title: "Developer", icon: "hammer", tone: "developer", keywords: "diagnostics debug version fps performance frame rate" },
 ];
 
 const GROUPS = [["general"], ["interface", "themes"], ["terminal", "shortcuts", "notifications"], ["plugins", "remote-hosts", "developer"]];
 
-/** A page by its id; `plugin:<id>` is a plugin's own, under Plugins. */
+const EXTENSIONS_EXPANDED_KEY = "nex.settings.extensionsExpanded.v1";
+const extensionsExpanded = signal(true);
+let extensionsExpandedLoaded = false;
+let extensionsExpandedTouched = false;
+
+function loadExtensionsExpanded() {
+  if (extensionsExpandedLoaded) return;
+  extensionsExpandedLoaded = true;
+  void Storage.getItem(EXTENSIONS_EXPANDED_KEY)
+    .then((raw) => {
+      if (extensionsExpandedTouched) return;
+      if (raw === "false" || raw === "0") extensionsExpanded.set(false);
+      else if (raw === "true" || raw === "1") extensionsExpanded.set(true);
+    })
+    .catch(() => {});
+}
+
+function toggleExtensionsExpanded() {
+  extensionsExpandedTouched = true;
+  const next = !extensionsExpanded();
+  extensionsExpanded.set(next);
+  Storage.setItem(EXTENSIONS_EXPANDED_KEY, next ? "true" : "false").catch(() => {});
+}
+
+/** Reactive navigation items for the collapsible Extensions sidebar section:
+ * enabled native/runtime extensions with preferences, followed by enabled
+ * Rex Lua plugins that have setup fields. */
+const extensionNavItems = computed<ExtensionNavItem[]>(() => {
+  const nativeItems: ExtensionNavItem[] = extensionPreferencePages().map((page) => ({
+    id: page.id,
+    pageId: page.id,
+    title: page.title,
+    icon: page.icon,
+    keywords: page.keywords,
+    description: page.description,
+  }));
+  const luaItems: ExtensionNavItem[] = (pluginState()?.plugins ?? [])
+    .filter((p) => p.enabled && !p.byInit && (catalogPlugin(p.id)?.fields.length ?? 0) > 0)
+    .map((p) => ({
+      id: `plugin-${p.id}`,
+      pageId: `plugin:${p.id}`,
+      title: pluginName(p.id),
+      icon: "plug",
+      description: catalogPlugin(p.id)?.description,
+    }));
+  return [...nativeItems, ...luaItems];
+});
+
+/** A page by its id; enabled extensions and configurable Lua plugins live in
+ * the Extensions section rather than under Plugins. */
 function pageOf(id: string): PageDef | undefined {
-  if (id.startsWith("plugin:")) return { id, title: pluginName(id.slice(7)), icon: "plug", tone: "plugins", parent: "plugins" };
-  return PAGES.find((p) => p.id === id);
+  const core = PAGES.find((p) => p.id === id);
+  if (core) return core;
+  const ext = extensionById(id);
+  if (ext?.preferences) {
+    if (isExtensionEnabled(ext)) {
+      return { id: ext.id, title: ext.title, icon: extensionIcon(ext), tone: "plugins" };
+    }
+    return { id: ext.id, title: "Plugins", icon: "plug", tone: "plugins", parent: "plugins" };
+  }
+  if (id.startsWith("plugin:")) {
+    const inExtensions = extensionNavItems().some((item) => item.pageId === id);
+    return {
+      id,
+      title: pluginName(id.slice(7)),
+      icon: "plug",
+      tone: "plugins",
+      parent: inExtensions ? undefined : "plugins",
+    };
+  }
+  return undefined;
 }
 
 /** Back/forward history of the pages visited. */
@@ -107,10 +182,36 @@ function SidebarRow(props: { page: PageDef }) {
       onPress={() => goTo(props.page.id)}
     >
       <AppIcon icon={props.page.icon} tone={props.page.tone} />
-      <Text class={`text-[13px] text-foreground ${selected() ? "font-semibold" : ""}`}>{props.page.title}</Text>
+      <Text class={`flex-1 min-w-0 line-clamp-1 text-[13px] text-foreground ${selected() ? "font-semibold" : ""}`}>{props.page.title}</Text>
     </View>
   );
 }
+
+function ExtensionSidebarRow(props: { item: ExtensionNavItem }) {
+  const selected = () => settingsPage() === props.item.pageId;
+  return (
+    <View
+      testID={`settings-nav-ext-${props.item.id}`}
+      role="tab"
+      accessibilityLabel={props.item.title}
+      accessibilityState={{ selected: selected() }}
+      class={`h-8 flex-row items-center gap-2 px-1.5 rounded-[8px] ${
+        selected() ? "bg-sidebar-accent" : glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover"
+      }`}
+      style={colorTransition()}
+      onPress={() => goTo(props.item.pageId)}
+    >
+      <View class="w-5 h-5 items-center justify-center shrink-0">
+        <Icon name={props.item.icon} size={16} tone={selected() ? "foreground" : "fg-secondary"} />
+      </View>
+      <Text class={`flex-1 min-w-0 line-clamp-1 text-[13px] text-foreground ${selected() ? "font-semibold" : ""}`}>{props.item.title}</Text>
+    </View>
+  );
+}
+
+type SearchMatch =
+  | { kind: "core"; page: PageDef }
+  | { kind: "ext"; item: ExtensionNavItem };
 
 /** Whether the Settings window is the active one. */
 const settingsWindow = signal<WindowRef | null>(null);
@@ -119,14 +220,21 @@ const settingsMaximized = computed(() => settingsWindow()?.state()?.mode === "ma
 
 function Sidebar() {
   const query = signal("");
-  const matches = computed(() => {
+  const activeInExtensions = computed(() => extensionNavItems().some((item) => item.pageId === settingsPage()));
+  const matches = computed<SearchMatch[] | null>(() => {
     const q = query().trim().toLowerCase();
     if (!q) return null;
-    return PAGES.filter(p => !builtins.some(ext => ext.id === p.id && !enabled(ext))).filter((p) => `${p.title} ${p.keywords ?? ""}`.toLowerCase().includes(q));
+    const coreMatches: SearchMatch[] = PAGES
+      .filter((p) => `${p.title} ${p.keywords ?? ""}`.toLowerCase().includes(q))
+      .map((page) => ({ kind: "core", page }));
+    const extMatches: SearchMatch[] = extensionNavItems()
+      .filter((item) => `${item.title} ${item.keywords ?? ""} ${item.description ?? ""}`.toLowerCase().includes(q))
+      .map((item) => ({ kind: "ext", item }));
+    return [...coreMatches, ...extMatches];
   });
   return (
     <View
-      class={`w-[214px] px-2 gap-3.5 ${glassOn() ? "" : "bg-sidebar"}`}
+      class={`w-[214px] gap-3.5 ${glassOn() ? "" : "bg-sidebar"}`}
       // Off macOS (no traffic lights above it) the search field's middle is
       // the back/forward pill's, 26 pt down the 52 pt title bar, and it sits
       // as far from the window's left edge as from its top: 12 pt.
@@ -137,38 +245,107 @@ function Sidebar() {
         ...(glassOn() ? glassSurface(color("sidebar"), 0.72, focused()) : {}),
       }}
     >
-      <View class="mx-1">
+      <View class="px-3">
         <SearchField variant="sidebar" placeholder="Search Settings" value={query()} onChange={(v) => query.set(v)} testID="settings-search" />
       </View>
-      <If
-        when={matches()}
-        else={
-          <View class="gap-3">
-            {GROUPS.map((g) => (
-              <View class="gap-0">
-                {g.map((id) => (
-                  <SidebarRow page={PAGES.find((p) => p.id === id)!} />
-                ))}
+      <Scroll class="flex-1 min-h-0" testID="settings-sidebar-scroll">
+        <View class="px-2 pb-3">
+          <If
+            when={matches()}
+            else={
+              <View>
+                <View class="gap-3">
+                  {GROUPS.map((g) => (
+                    <View class="gap-0">
+                      {g.map((id) => (
+                        <SidebarRow page={PAGES.find((p) => p.id === id)!} />
+                      ))}
+                    </View>
+                  ))}
+                </View>
+                <If when={extensionNavItems().length > 0}>
+                  <View testID="settings-extensions-section" class="mt-3 pt-2.5 border-t border-separator/50 gap-0.5">
+                    <View
+                      testID="settings-extensions-toggle"
+                      role="button"
+                      accessibilityLabel="Extensions"
+                      accessibilityState={{ expanded: extensionsExpanded() }}
+                      class={`group px-2 h-6 flex-row items-center justify-between rounded-[6px] ${
+                        !extensionsExpanded() && activeInExtensions()
+                          ? "bg-sidebar-accent"
+                          : glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover"
+                      }`}
+                      style={colorTransition()}
+                      onPress={toggleExtensionsExpanded}
+                    >
+                      <Text
+                        class={`text-[11.5px] font-medium ${
+                          !extensionsExpanded() && activeInExtensions()
+                            ? "text-foreground"
+                            : "text-fg-muted group-hover:text-fg-secondary"
+                        }`}
+                      >
+                        Extensions
+                      </Text>
+                      <View class="flex-row items-center gap-1.5">
+                        {!extensionsExpanded() ? (
+                          <Text
+                            testID="settings-extensions-count"
+                            class={`text-[11px] ${activeInExtensions() ? "text-fg-secondary" : "text-fg-muted"}`}
+                            style={{ fontVariant: ["tabular-nums"] }}
+                          >
+                            {extensionNavItems().length}
+                          </Text>
+                        ) : null}
+                        <Icon
+                          name={extensionsExpanded() ? "chevronDown" : "chevronRight"}
+                          size={12}
+                          tone={!extensionsExpanded() && activeInExtensions() ? "foreground" : "fg-muted"}
+                        />
+                      </View>
+                    </View>
+                    <If when={extensionsExpanded()}>
+                      <View class="gap-0">
+                        {extensionNavItems().map((item) => (
+                          <ExtensionSidebarRow item={item} />
+                        ))}
+                      </View>
+                    </If>
+                  </View>
+                </If>
               </View>
-            ))}
-          </View>
-        }
-      >
-        {(list) => (
-          <View>
-            {list().length === 0 ? <Text class="text-[12px] text-fg-muted px-2">No Results</Text> : null}
-            {list().map((p) => (
-              <SidebarRow page={p} />
-            ))}
-          </View>
-        )}
-      </If>
+            }
+          >
+            {(list) => (
+              <View>
+                {list().length === 0 ? <Text class="text-[12px] text-fg-muted px-2">No Results</Text> : null}
+                {list().map((entry) =>
+                  entry.kind === "core" ? <SidebarRow page={entry.page} /> : <ExtensionSidebarRow item={entry.item} />,
+                )}
+              </View>
+            )}
+          </If>
+        </View>
+      </Scroll>
     </View>
   );
 }
 
-function Preferences(props: { ext: (typeof builtins)[number] }) {
-  return props.ext.preferences!();
+function ExtensionPage() {
+  // Resolve the render function directly so unrelated Settings updates never
+  // unmount an active extension preferences view.
+  const renderFn = computed(() => extensionPreferencePages().find((p) => p.id === settingsPage())?.render ?? null);
+  const disabledFallback = computed(() => {
+    if (renderFn()) return false;
+    const ext = extensionById(settingsPage());
+    return !!ext?.preferences;
+  });
+  return (
+    <>
+      {renderFn() ? renderFn()!() : null}
+      {disabledFallback() ? <PluginsPage /> : null}
+    </>
+  );
 }
 
 function Page() {
@@ -186,9 +363,7 @@ function Page() {
       {id() === "notifications" ? <NotificationsPage /> : null}
       {id().startsWith("status:") ? <StatusPage kind={id().slice(7) as any} /> : null}
       {id() === "plugins" ? <PluginsPage /> : null}
-      {builtins.filter(ext => ext.preferences).map(ext => (
-        <If when={id() === ext.id}>{() => enabled(ext) ? <Preferences ext={ext} /> : <PluginsPage />}</If>
-      ))}
+      <ExtensionPage />
       {id().startsWith("plugin:") ? <PluginPage id={id().slice(7)} /> : null}
       {id() === "remote-hosts" ? <><ForwardSection /><RemoteHostsPage /></> : null}
       {id() === "developer" ? <DeveloperPage /> : null}
@@ -237,6 +412,7 @@ function fitOnScreen(w: WindowRef) {
 }
 
 export function SettingsWindow() {
+  loadExtensionsExpanded();
   let win: WindowRef | undefined;
   // Each page opens at its top: the detail is one scroll view for every
   // page, which would otherwise keep the last page's offset.

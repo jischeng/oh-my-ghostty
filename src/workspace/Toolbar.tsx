@@ -17,6 +17,8 @@ import { currentSession, currentTab, paneInfo, sessions } from "../nex/client";
 import type { TabInfo } from "../nex/types";
 import { layoutPanes } from "../nex/types";
 import { bindingsOf, commandsById } from "../state/commands";
+import { appearance } from "../state/appearance";
+import { tabGroupOrdinal, tabJumpDigit, tabJumpHintsVisible, tabJumpLabel } from "../state/keymap";
 import { requestCloseTab } from "../state/closing";
 import { setSetting, settings } from "../state/settings";
 import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, liftedTab, measureTabsBar, registerTabsBar, tabGrab, tabShiftStyle } from "../state/tabDrag";
@@ -103,6 +105,19 @@ function TabPill(props: { tab: TabInfo; index: number; step: number; viewport: n
   });
   const progress = () => tabProgress(props.tab);
   const title = () => tabTitle(props.tab);
+  const jumpDigit = () => tabJumpDigit(props.tab.id);
+  const showJumpBadge = () => tabJumpHintsVisible() && jumpDigit() != null;
+  const groupOrdinal = () => tabGroupOrdinal(props.tab.id) ?? (props.index + 1);
+  const jumpPillStyle = () =>
+    appearance() === "dark"
+      ? {
+          backgroundColor: active() ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.065)",
+          borderColor: active() ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.09)",
+        }
+      : {
+          backgroundColor: active() ? "rgba(0,0,0,0.08)" : "rgba(0,0,0,0.05)",
+          borderColor: active() ? "rgba(0,0,0,0.14)" : "rgba(0,0,0,0.09)",
+        };
 
   const menu = () =>
     Menu.popup([
@@ -170,13 +185,26 @@ function TabPill(props: { tab: TabInfo; index: number; step: number; viewport: n
       onContextMenu={() => menu()}
     >
       {!numberOnly() ? <TabIcon tab={props.tab} active={active()} tabWidth={props.step} /> : null}
-      {settings().showTabNumbers ? (
+      {settings().showTabNumbers && !showJumpBadge() ? (
         <Text testID={`tab-number-${props.index}`} class={`line-clamp-1 text-[12px] ${active() ? "font-semibold text-foreground" : "text-fg-secondary"}`}
-          style={{ fontVariant: ["tabular-nums"] }}>{props.index + 1}</Text>
+          style={{ fontVariant: ["tabular-nums"] }}>{groupOrdinal()}</Text>
       ) : null}
       {hasTitle() ? <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} strong={active()} /> : <View class="flex-1" />}
-      <View class={`${tiny() ? "w-4" : "w-6"} h-6 items-center justify-center`}>
-        {hovered() ? (
+      <View class={`${showJumpBadge() ? "min-w-6" : tiny() ? "w-4" : "w-6"} h-6 items-center justify-center shrink-0`}>
+        {showJumpBadge() ? (
+          <View
+            testID={`tab-jump-${jumpDigit()}`}
+            class="h-[18px] min-w-[22px] px-[4px] rounded-[4px] items-center justify-center border"
+            style={jumpPillStyle()}
+          >
+            <Text
+              class={`text-[10px] font-medium ${active() ? "text-foreground" : "text-fg-secondary"}`}
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
+              {tabJumpLabel(jumpDigit()!)}
+            </Text>
+          </View>
+        ) : hovered() ? (
           <IconButton testID={`tab-close-${props.index}`} hintSide={props.below ? "top" : "bottom"}
             variant={tiny() ? "compactTab" : "tab"} icon="close" label="Close Tab" onPress={() => requestCloseTab(props.tab.id)} />
         ) : props.tab.muted ? <Icon name="bellOff" size={12} tone="fg-secondary" label="Muted" /> : null}

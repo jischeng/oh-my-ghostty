@@ -2,6 +2,7 @@
 
 import { View } from "nsh";
 import { agentIconThemes, currentAgentIcons } from "../state/agentIcons";
+import { currentTabIconRenderer, tabIconRendererOptions } from "../state/tabIcons";
 import {
   setSetting,
   settings,
@@ -12,6 +13,7 @@ import {
   type PaneStyle,
   type ShellIconTheme,
   type TabIconColor,
+  type TabIconLayout,
   type ToastPosition,
   type ToolbarLayout,
   type Visibility,
@@ -226,12 +228,14 @@ export function TabsPage() {
             <DisclosureRow first label="Agent icons" testID="agent-icon-plugins" value="Nex"
               description="Enable an icon pack in Plugins." onPress={() => goTo("plugins")} />
           )}
-          <Row label="Split icons" control={
-            <Segmented testID="tab-icon-layout" label="Split icons" value={s().tabIconLayout}
-              options={[{ value: "panes" as const, label: "Pane layout" }, { value: "stacked" as const, label: "Stacked" }]}
-              onChange={v => setSetting("tabIconLayout", v)} />
-          } />
-          {s().tabIconLayout === "stacked" ? (
+          {tabIconRendererOptions().length > 1 ? (
+            <Row label="Split icons" control={
+              <Segmented testID="tab-icon-layout" label="Split icons" value={currentTabIconRenderer().id}
+                options={tabIconRendererOptions()}
+                onChange={v => setSetting("tabIconLayout", v as TabIconLayout)} />
+            } />
+          ) : null}
+          {currentTabIconRenderer().supportsStackCount ? (
             <Row label="Stacked icons per tab" control={
               <Segmented label="Stacked icons per tab" testID="tab-icon-count" value={String(s().tabIconCount)}
                 options={[{ value: "1", label: "1" }, { value: "2", label: "2" }, { value: "3", label: "3" }]}

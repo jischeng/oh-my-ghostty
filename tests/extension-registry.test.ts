@@ -301,3 +301,56 @@ test("runtime override of real bundled agent-quota inherits its Settings switch 
   expect(commandsById.get("quota.hotfixAction")).toBeUndefined();
   expect(commandsById.get("view.toggleQuota")).toBeDefined();
 });
+
+test("runtime extensions declaratively contribute programMarkProviders and tabIconRenderers with reactive teardown", async () => {
+  const { currentTabIconRenderer, resolveProgramMark, tabIconRendererOptions } = await import("../src/extensions/registry");
+  const { resetSettings } = await import("../src/state/settings");
+  const customSvg = "data:image/svg+xml,<svg id='ext-mark'/>";
+  const customExt = makeExt({
+    id: "test-tab-icon-ext",
+    title: "Custom Tab Icons",
+    programMarkProviders: [
+      {
+        id: "ext-git-mark",
+        priority: 5,
+        resolve: (kind) => (kind === "git" ? customSvg : undefined),
+      },
+    ],
+    tabIconRenderers: [
+      {
+        id: "panes",
+        label: "Custom Panes",
+        render: (ctx) => ctx.renderDefaultStack(),
+      },
+    ],
+  });
+
+  const prevLayout = settings().tabIconLayout;
+  setSetting("tabIconLayout", "panes");
+  expect(currentTabIconRenderer().id).toBe("stacked");
+
+  const dispose = registerRuntimeExtension(customExt);
+  try {
+    expect(resolveProgramMark("git")?.url).toBe(customSvg);
+    expect(tabIconRendererOptions().some((o) => o.value === "panes")).toBe(true);
+    expect(currentTabIconRenderer().id).toBe("panes");
+
+    // Disabling the extension immediately suspends its mark provider and renderer.
+    setExtensionEnabled(customExt, false);
+    expect(resolveProgramMark("git")).toBeUndefined();
+    expect(currentTabIconRenderer().id).toBe("stacked");
+
+    // Re-enabling restores both cleanly.
+    setExtensionEnabled(customExt, true);
+    expect(resolveProgramMark("git")?.url).toBe(customSvg);
+    expect(currentTabIconRenderer().id).toBe("panes");
+  } finally {
+    dispose();
+    setSetting("tabIconLayout", prevLayout);
+    resetSettings(["tabIconLayout"]);
+  }
+
+  expect(resolveProgramMark("git")).toBeUndefined();
+  expect(tabIconRendererOptions().some((o) => o.value === "panes")).toBe(false);
+  expect(currentTabIconRenderer().id).toBe("stacked");
+});

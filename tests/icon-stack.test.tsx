@@ -4,8 +4,18 @@
 
 import { expect, test } from "nsh/test";
 import type { Layout, PaneInfo, TabInfo } from "../src/nex/types";
-import { setSetting } from "../src/state/settings";
-import { identifyProgram, primaryTabProgram, stackLayerGeometry, tabStackPanes, tileColored } from "../src/ui/program-icon";
+import { resetSettings, setSetting } from "../src/state/settings";
+import {
+  activeCustomTabIconRenderer,
+  currentTabIconRenderer,
+  DEFAULT_TAB_ICON_RENDERER_ID,
+  registerProgramMarkProvider,
+  registerTabIconRenderer,
+  resolveProgramMark,
+  tabIconRendererOptions,
+  tabIconRenderers,
+} from "../src/state/tabIcons";
+import { agentMark, identifyProgram, stackLayerGeometry, tabStackPanes, tileColored } from "../src/ui/program-icon";
 import { paneWireframeCells, WIREFRAME_HEIGHT, WIREFRAME_WIDTH } from "../src/ui/tab-icon-layout";
 import { paneTitleParts } from "../src/workspace/titles";
 
@@ -48,7 +58,7 @@ test("identifyProgram matches agents, editors, tools and falls back to shell", (
   expect(identifyProgram(undefined)).toBe("shell");
 });
 
-test("tabStackPanes promotes a sibling AI agent when a plain shell is focused, while honoring non-shell focus", () => {
+test("tabStackPanes places the focused pane in front followed by remaining panes in layout order", () => {
   const panes = new Map<number, PaneInfo>([
     [1, fakePane(1, { title: "Antigravity", program: "agy" })],
     [2, fakePane(2, { title: "nsh", program: "nsh" })],
@@ -85,36 +95,91 @@ test("tabStackPanes promotes a sibling AI agent when a plain shell is focused, w
     },
   };
 
-  // Focused pane is plain shell (3: zsh) while Antigravity (1) runs in the tab:
-  // Antigravity is promoted to the front card with focused shell right behind it.
+  // Pure original Rex behavior: focused pane (3: zsh) is always front,
+  // followed by remaining panes in layout order (1, 2).
   const stack3 = tabStackPanes(tab, 3, (id) => panes.get(id));
-  expect(stack3.map((p) => p?.id)).toEqual([1, 3, 2]);
+  expect(stack3.map((p) => p?.id)).toEqual([3, 1, 2]);
 
-  // Focusing a non-shell program (4: nvim) keeps the focused pane in front.
+  // Focusing editor (4) puts editor in front followed by 1, 2.
   const focusedEditor = tabStackPanes({ ...tab, focused: 4 }, 3, (id) => panes.get(id));
   expect(focusedEditor.map((p) => p?.id)).toEqual([4, 1, 2]);
 
-  // Focusing Antigravity (1) directly places it in front in layout order.
+  // Focusing Antigravity (1) places it in front in layout order.
   const focusedAg = tabStackPanes({ ...tab, focused: 1 }, 3, (id) => panes.get(id));
   expect(focusedAg.map((p) => p?.id)).toEqual([1, 2, 3]);
 
-  // Without an AI agent in the tab, focusing shell (3) keeps shell in front.
-  const noAgentPanes = new Map<number, PaneInfo>([
-    [1, fakePane(1, { title: "lazygit", program: "lazygit" })],
-    [2, fakePane(2, { title: "nsh", program: "nsh" })],
-    [3, fakePane(3, { title: "zsh", program: "zsh" })],
-    [4, fakePane(4, { title: "nvim", program: "nvim" })],
-  ]);
-  expect(tabStackPanes(tab, 3, (id) => noAgentPanes.get(id)).map((p) => p?.id)).toEqual([3, 1, 2]);
+  // Respects tabIconCount = 1 and 2 with focused pane always first.
+  expect(tabStackPanes(tab, 1, (id) => panes.get(id)).map((p) => p?.id)).toEqual([3]);
+  expect(tabStackPanes(tab, 2, (id) => panes.get(id)).map((p) => p?.id)).toEqual([3, 1]);
+});
 
-  // Respects tabIconCount = 1 and 2 while keeping the AI agent surfaced.
-  expect(tabStackPanes(tab, 1, (id) => panes.get(id)).map((p) => p?.id)).toEqual([1]);
-  expect(tabStackPanes(tab, 2, (id) => panes.get(id)).map((p) => p?.id)).toEqual([1, 3]);
+test("registerProgramMarkProvider supports priority overrides, non-agent kinds and clean disposal", () => {
+  const lowUrl = "data:image/svg+xml,<svg id='low'/>";
+  const highUrl = "data:image/svg+xml,<svg id='high'/>";
+  const shellUrl = "data:image/svg+xml,<svg id='shell'/>";
+  const stopLow = registerProgramMarkProvider({
+    id: "test-low",
+    priority: 1,
+    resolve: (kind) => (kind === "codex" ? lowUrl : kind === "shell" ? { url: shellUrl, fg: "#ffaa00" } : undefined),
+  });
+  const stopHigh = registerProgramMarkProvider({
+    id: "test-high",
+    priority: 10,
+    resolve: (kind) => (kind === "codex" ? { url: highUrl, bg: "#112233" } : undefined),
+  });
+  try {
+    expect(() => registerProgramMarkProvider({ id: "test-high", resolve: () => undefined })).toThrow("duplicate");
+    expect(resolveProgramMark("codex")).toEqual({ url: highUrl, bg: "#112233" });
+    expect(agentMark("codex")).toBe(highUrl);
+    expect(resolveProgramMark("shell")).toEqual({ url: shellUrl, fg: "#ffaa00" });
+    expect(resolveProgramMark("git")).toBeUndefined();
 
-  // primaryTabProgram mirrors the same agent-preservation rule for "panes" mode.
-  expect(primaryTabProgram([panes.get(3), panes.get(1)]).kind).toBe("antigravity");
-  expect(primaryTabProgram([panes.get(4), panes.get(1)]).kind).toBe("editor");
-  expect(primaryTabProgram([panes.get(3), noAgentPanes.get(1)]).kind).toBe("shell");
+    stopHigh();
+    expect(resolveProgramMark("codex")).toEqual({ url: lowUrl });
+    expect(agentMark("codex")).toBe(lowUrl);
+  } finally {
+    stopHigh();
+    stopLow();
+  }
+  expect(resolveProgramMark("shell")).toBeUndefined();
+});
+
+test("registerTabIconRenderer falls back unregistered layouts like legacy 'panes' to pure Rex 'stacked'", () => {
+  try {
+    expect(tabIconRenderers().map((r) => r.id)).toEqual([DEFAULT_TAB_ICON_RENDERER_ID]);
+    expect(tabIconRendererOptions()).toEqual([{ value: "stacked", label: "Stacked" }]);
+
+    // Legacy saved "panes" gracefully falls back to pure Rex "stacked".
+    setSetting("tabIconLayout", "panes");
+    expect(currentTabIconRenderer().id).toBe("stacked");
+    expect(currentTabIconRenderer().supportsStackCount).toBe(true);
+    expect(activeCustomTabIconRenderer()).toBeNull();
+
+    // Reserved built-in id cannot be overwritten.
+    expect(() => registerTabIconRenderer({ id: "stacked", label: "Dup", render: () => null as any })).toThrow("duplicate");
+
+    const customRender = () => null as any;
+    const dispose = registerTabIconRenderer({ id: "panes", label: "Pane layout", render: customRender });
+    try {
+      expect(tabIconRendererOptions()).toEqual([
+        { value: "stacked", label: "Stacked" },
+        { value: "panes", label: "Pane layout" },
+      ]);
+      expect(currentTabIconRenderer().id).toBe("panes");
+      expect(currentTabIconRenderer().supportsStackCount).toBe(false);
+      expect(activeCustomTabIconRenderer()?.render).toBe(customRender);
+    } finally {
+      dispose();
+      dispose(); // idempotent
+    }
+
+    // Disposing rolls cleanly back to pure Rex "stacked".
+    expect(tabIconRendererOptions()).toEqual([{ value: "stacked", label: "Stacked" }]);
+    expect(currentTabIconRenderer().id).toBe("stacked");
+    expect(activeCustomTabIconRenderer()).toBeNull();
+  } finally {
+    resetSettings(["tabIconLayout"]);
+  }
 });
 
 test("tileColored honours all four tabIconColor settings", () => {

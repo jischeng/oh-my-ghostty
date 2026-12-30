@@ -6,12 +6,14 @@ import { registerTabTarget, tabDropKey } from "../state/paneDrag";
 import { TitleBar } from "nsh/base";
 import { Menu, titleBar } from "nsh/desktop";
 import * as A from "../nex/actions";
-import { bottomPanels, enabled, panePanels, sidebarHeaders, tabMenuItems } from "../extensions/builtins";
+import { bottomPanels, enabled, panePanels, sidebarFooters, tabMenuItems } from "../extensions/builtins";
 import { ExtensionButtons } from "../inspector/Inspector";
 import { canMoveToSession, currentSessionId, currentTab, sessions } from "../nex/client";
 import { tabPanes, type SessionInfo, type TabInfo } from "../nex/types";
+import { appearance } from "../state/appearance";
 import { requestCloseSession, requestCloseTab } from "../state/closing";
 import { bindingsOf, commandsById, openSettings } from "../state/commands";
+import { tabGroupOrdinal, tabJumpDigit, tabJumpHintsVisible, tabJumpLabel } from "../state/keymap";
 import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, lifted, liftedTab, measureTabsBar, registerTabsBar, sessionShiftStyle, tabGrab, tabShiftStyle, type TabPlace } from "../state/tabDrag";
 import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
@@ -92,6 +94,19 @@ function hint(id: string, fallback?: string): string {
   return k ? `${title} (${shortcutLabel(k)})` : title;
 }
 
+function jumpBadgeStyle(lit: boolean) {
+  if (appearance() === "dark") {
+    return {
+      backgroundColor: lit ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.065)",
+      borderColor: lit ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.09)",
+    };
+  }
+  return {
+    backgroundColor: lit ? "rgba(0,0,0,0.08)" : "rgba(0,0,0,0.05)",
+    borderColor: lit ? "rgba(0,0,0,0.14)" : "rgba(0,0,0,0.09)",
+  };
+}
+
 function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
   const lit = computed(() => currentSessionId() === props.session.id && currentTab()?.id === props.tab.id);
   const hovered = signal(false);
@@ -107,6 +122,9 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
   const dropLit = () => tabDropKey() === dropKey;
   const activity = () => tabActivity(props.tab);
   const paneCount = () => tabPanes(props.tab).length;
+  const jumpDigit = () => tabJumpDigit(props.tab.id);
+  const showJumpBadge = () => tabJumpHintsVisible() && jumpDigit() != null;
+  const groupOrdinal = () => tabGroupOrdinal(props.tab.id) ?? (props.index + 1);
   const summary = computed(() => tabPaneSummary(props.tab));
   const hintContent = tabIconTooltip(() => tabTooltip(props.tab), summary, () => sidebarSide() === "left" ? "right" : "left");
   const menu = () =>
@@ -175,8 +193,21 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
       <TabIcon tab={props.tab} active={lit()} />
       <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} strong={lit()}
         sidebar={lit() || hot() ? "highlighted" : "inactive"} />
-      <View class="w-6 h-6 items-center justify-center shrink-0">
-        {hot() ? (
+      <View class="min-w-6 h-6 items-center justify-center shrink-0">
+        {showJumpBadge() ? (
+          <View
+            testID={`sidebar-tab-jump-${jumpDigit()}`}
+            class="h-[18px] min-w-[24px] px-[5px] rounded-[4px] items-center justify-center border"
+            style={jumpBadgeStyle(lit())}
+          >
+            <Text
+              class={`text-[10px] font-medium ${lit() ? "text-foreground" : "text-fg-secondary"}`}
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
+              {tabJumpLabel(jumpDigit()!)}
+            </Text>
+          </View>
+        ) : hot() ? (
           <IconButton testID={`sidebar-tab-close-${props.index}`} variant="pane" hintAlign={sidebarSide() === "right" ? "end" : "start"} icon="close" label={hint("tab.close", "Close Tab")} onPress={() => requestCloseTab(props.tab.id)} />
         ) : !lit() && settings().activityInTabs && activity() !== "Idle" ? (
           <View testID={`sidebar-tab-activity-${props.index}`} accessibilityLabel={activity()}>
@@ -185,7 +216,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
         ) : props.tab.muted ? (
           <Icon name="bellOff" size={13} tone="fg-secondary" label="Muted" />
         ) : settings().showTabNumbers ? (
-          <Text testID={`sidebar-tab-number-${props.index}`} class="text-[11px] text-fg-secondary" style={{ fontVariant: ["tabular-nums"] }}>{props.index + 1}</Text>
+          <Text testID={`sidebar-tab-number-${props.index}`} class="text-[11px] text-fg-secondary" style={{ fontVariant: ["tabular-nums"] }}>{groupOrdinal()}</Text>
         ) : paneCount() > 1 ? (
           <Text testID={`sidebar-tab-panes-${props.index}`} class="text-[11px] text-fg-muted" style={{ fontVariant: ["tabular-nums"] }}>{paneCount()}</Text>
         ) : null}
@@ -309,21 +340,22 @@ export function SessionSidebar() {
   const listHeight = signal(0);
   // Replaced by the tab bar during a drag, it hears no leave.
   cleanup(dragTabLeave);
-  const hasExtensionButtons = () => [...panePanels, ...bottomPanels].some(enabled);
-  const hasHeader = () => sidebarHeaders.some(enabled);
+  const extCount = () => [...panePanels, ...bottomPanels].filter(enabled).length;
+  const hasExtensionButtons = () => extCount() > 0;
   const shellMenu = () =>
     void Menu.popup(shellChoices().map((c) => ({ label: c.name, onSelect: () => newTabWithShell(c.id) })));
-  // Narrowed, Row 1 hides secondary buttons (Activity first, then Command
-  // Palette) so the inline tab-group pill (`Main ⌄`) stays legible without
-  // crushing into `M…` and `+` never clips against the sidebar's edge.
-  // Compact 26 pt sidebar circles keep all three actions visible at the
-  // default 260 pt width on macOS while reserving ~62–66 pt for `Main ⌄`.
-  const showPalette = () => (hasHeader() ? sidebarTitleRoom() >= 142 : sidebarTitleRoom() >= 118);
-  const showActivity = () => (hasHeader() ? sidebarTitleRoom() >= 170 : sidebarTitleRoom() >= 152);
-  // Fixed Row 1 chrome: pl-2 (8) + toggle slot (28) + new-tab (26) + pr-1 (4) = 66 pt.
-  const headerRoom = computed(() =>
-    Math.max(0, sidebarTitleRoom() - 66 - (showPalette() ? 26 : 0) - (showActivity() ? 26 : 0)),
-  );
+  // Pure Rex top bar thresholds: hide secondary buttons (Activity first, then
+  // Command Palette) when narrowed so `+` never clips against the sidebar edge.
+  const showPalette = () => sidebarTitleRoom() >= 118;
+  const showActivity = () => sidebarTitleRoom() >= 152;
+  // Remaining horizontal room in the sidebar footer for the Tab Groups pill
+  // beside New Session (`[⊞+]`), accounting for extension buttons and Settings.
+  const footerRoom = computed(() => {
+    const count = extCount();
+    // px-1.5 (12) + ext buttons (count * 32 + sep 5) + gear (26) + new session (26) + gap (6)
+    const extW = count > 0 ? count * 32 + 5 : 0;
+    return Math.max(0, sidebarWidth() - 12 - extW - 26 - 26 - 6);
+  });
   return (
     <SidebarDrawer
       edge={sidebarSide()}
@@ -341,33 +373,22 @@ export function SessionSidebar() {
           </View>
         </TitleBar>
       ) : null}
-      {/* Its title bar: it moves the window, and keeps clear of macOS's
-          traffic lights; the controls take their presses. The sidebar
-          button sits at the window's edge, on either side, with the inline
-          tab-group switcher immediately beside it so sessions start directly
-          underneath Row 1. */}
+      {/* Pure Rex title bar: moves the window and keeps clear of macOS traffic
+          lights; sidebar toggle on its edge, Activity / Palette / New Tab on the other. */}
       <TitleBar style={{ height: barHeight() }}>
-        <View class={`flex-1 h-full items-center pl-2 pr-1 ${right() ? "flex-row-reverse" : "flex-row"}`}>
+        <View class={`flex-1 h-full items-center gap-0.5 pl-2 pr-1 ${right() ? "flex-row-reverse" : "flex-row"}`}>
           {right() ? (
             <IconButton variant="toolbar" icon="sidebarRight" hintSide="bottom" hintAlign="end" testID="hide-sidebar" label={hint("view.toggleSidebar")} onPress={toggleSidebar} />
           ) : (
-            // `SidebarButton`'s place (28 pt layout slot so `Main ⌄` sits optically
-            // beside the 16 pt glyph inside the overlaid 32 pt `SidebarButton`).
-            <View class="w-7 h-8 shrink-0" />
+            // `SidebarButton`'s place.
+            <View class="w-8 h-8 shrink-0" />
           )}
-          <SidebarHeaderRoom.Provider value={headerRoom}>
-            <View class="min-w-0 shrink flex-row items-center">
-              {sidebarHeaders.map(ext => (
-                <If when={enabled(ext)}>{ext.sidebarHeader!(hint)}</If>
-              ))}
-            </View>
-          </SidebarHeaderRoom.Provider>
-          <View class="flex-1 min-w-0" />
-          <View class="flex-row items-center shrink-0">
+          <View class="flex-1" />
+          <View class="flex-row items-center gap-0.5 shrink-0">
           {showActivity() ? (
             <View ref={(r) => { activityBtnEl = r; }}>
               <IconButton
-                variant="sidebar"
+                variant="toolbar"
                 testID="toolbar-activity"
                 hintSide="bottom" hintAlign={right() ? "end" : "start"}
                 icon="eye"
@@ -379,7 +400,7 @@ export function SessionSidebar() {
           ) : null}
           {showPalette() ? (
             <IconButton
-              variant="sidebar"
+              variant="toolbar"
               testID="toolbar-palette"
               hintSide="bottom" hintAlign={right() ? "end" : "start"}
               icon="command"
@@ -389,7 +410,7 @@ export function SessionSidebar() {
             />
           ) : null}
           <View class="flex-row items-center" onContextMenu={shellChoices().length > 0 ? shellMenu : undefined}>
-            <IconButton variant="sidebar" hintSide="bottom" hintAlign={right() ? "end" : "start"} testID="toolbar-new-tab" icon="plus" label={hint("tab.new")} onPress={() => void A.newTab()} />
+            <IconButton variant="toolbar" hintSide="bottom" hintAlign={right() ? "end" : "start"} testID="toolbar-new-tab" icon="plus" label={hint("tab.new")} onPress={() => void A.newTab()} />
             {shellChoices().length > 1 ? (
               <IconButton variant="menu" testID="toolbar-new-tab-shell" icon="chevronDown" label="New Tab with Shell" onPress={shellMenu} />
             ) : null}
@@ -429,12 +450,25 @@ export function SessionSidebar() {
           </Each>
         </View>
       </Scroll>
-      <View class="h-10 flex-row items-center px-2 gap-0.5">
-        <ExtensionButtons hint={hint} right={right()} />
-        {hasExtensionButtons() ? <View class="w-px h-3.5 bg-separator mx-1" /> : null}
-        <IconButton variant="toolbar" icon="gear" hintAlign={right() ? "end" : "start"} testID="sidebar-settings" label={hint("app.settings")} onPress={() => openSettings()} />
-        <View class="flex-1" />
-        <IconButton variant="toolbar" icon="stackPlus" hintAlign={right() ? "end" : "start"} testID="sidebar-new-session" label={hint("session.new")} onPress={() => void A.newSession()} />
+      <View class="h-10 flex-row items-center px-1.5 gap-0.5">
+        <View class="flex-row items-center shrink-0">
+          <ExtensionButtons hint={hint} right={right()} />
+          {hasExtensionButtons() ? <View class="w-px h-3.5 bg-separator mx-0.5" /> : null}
+          <IconButton variant="sidebar" size={16} icon="gear" hintAlign={right() ? "end" : "start"} testID="sidebar-settings" label={hint("app.settings")} onPress={() => openSettings()} />
+        </View>
+        <View class="flex-1 min-w-0" />
+        <View class="min-w-0 shrink flex-row items-center gap-0.5">
+          <SidebarHeaderRoom.Provider value={footerRoom}>
+            <View class="min-w-0 shrink flex-row items-center">
+              {sidebarFooters.map(ext => (
+                <If when={enabled(ext)}>{ext.sidebarFooter!(hint)}</If>
+              ))}
+            </View>
+          </SidebarHeaderRoom.Provider>
+          <View class="shrink-0">
+            <IconButton variant="sidebar" size={16} icon="stackPlus" hintAlign={right() ? "end" : "start"} testID="sidebar-new-session" label={hint("session.new")} onPress={() => void A.newSession()} />
+          </View>
+        </View>
       </View>
       {settings().paneStyle === "compact" && shown() ? (
         <View

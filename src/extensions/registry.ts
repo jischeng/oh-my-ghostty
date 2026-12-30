@@ -10,8 +10,46 @@
 import { computed, signal, type JSX } from "nsh";
 import { focusedWindow, type MenuItem } from "nsh/desktop";
 import type { Command } from "../state/commands";
-import { registerAgentIcons, type AgentIconTheme } from "../state/agentIcons";
+import { registerAgentIcons, type AgentIconTheme, type AgentKind } from "../state/agentIcons";
+import {
+  activeProgramMarkProviders,
+  currentTabIconRenderer,
+  DEFAULT_TAB_ICON_RENDERER_ID,
+  registerProgramMarkProvider,
+  registerTabIconRenderer,
+  resolveProgramMark,
+  tabIconRendererOptions,
+  tabIconRenderers,
+  type ProgramMark,
+  type ProgramMarkProvider,
+  type ProgramTileRenderOptions,
+  type TabIconPreview,
+  type TabIconRenderContext,
+  type TabIconRenderer,
+  type TabIconRendererInfo,
+} from "../state/tabIcons";
 import { setSetting, settings, type Settings } from "../state/settings";
+
+export {
+  activeProgramMarkProviders,
+  currentTabIconRenderer,
+  DEFAULT_TAB_ICON_RENDERER_ID,
+  registerAgentIcons,
+  registerProgramMarkProvider,
+  registerTabIconRenderer,
+  resolveProgramMark,
+  tabIconRendererOptions,
+  tabIconRenderers,
+  type AgentIconTheme,
+  type AgentKind,
+  type ProgramMark,
+  type ProgramMarkProvider,
+  type ProgramTileRenderOptions,
+  type TabIconPreview,
+  type TabIconRenderContext,
+  type TabIconRenderer,
+  type TabIconRendererInfo,
+};
 import { editorOpen, mainWindow } from "../state/ui";
 import type { IconName } from "../ui";
 import { inPaneView } from "./pane";
@@ -51,8 +89,11 @@ export interface ExtensionDescriptor {
     render: () => JSX.Element;
   };
   sidebarHeader?: (hint: (id: string) => string) => JSX.Element;
+  sidebarFooter?: (hint: (id: string) => string) => JSX.Element;
   tabMenu?: (tab: number) => MenuItem;
   agentIcons?: readonly AgentIconTheme[];
+  programMarkProviders?: readonly ProgramMarkProvider[];
+  tabIconRenderers?: readonly TabIconRenderer[];
   preferences?: () => JSX.Element;
   commands: Command[];
 }
@@ -158,9 +199,11 @@ export function registerBuiltinExtension(ext: ExtensionDescriptor): () => void {
 export function registerRuntimeExtension(ext: ExtensionDescriptor): () => void {
   const token = Symbol(`runtime:${ext.id}`);
   const disposers: (() => void)[] = [];
-  if (ext.agentIcons?.length) {
+  if (ext.agentIcons?.length || ext.programMarkProviders?.length || ext.tabIconRenderers?.length) {
     const active = computed(() => extensionById(ext.id) === ext && isExtensionEnabled(ext));
-    for (const theme of ext.agentIcons) disposers.push(registerAgentIcons(theme, active));
+    for (const theme of ext.agentIcons ?? []) disposers.push(registerAgentIcons(theme, active));
+    for (const provider of ext.programMarkProviders ?? []) disposers.push(registerProgramMarkProvider(provider, active));
+    for (const renderer of ext.tabIconRenderers ?? []) disposers.push(registerTabIconRenderer(renderer, active));
   }
   const teardown = () => {
     for (const stop of disposers.splice(0)) stop();

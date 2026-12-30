@@ -36,6 +36,83 @@ test("narrowing the macOS sidebar hides secondary titlebar buttons instead of cl
   expect(app.shows("id:toolbar-palette")).toBe(false);
 });
 
+test("holding Cmd reveals Rex-style ⌘1..⌘9 jump badges across sessions in the active Tab Group", async () => {
+  const app = await open("../App.tsx", {
+    platform: "macos",
+    width: 1200,
+    height: 720,
+    storage: {
+      "nex.settings.v1": JSON.stringify({
+        onboarded: true,
+        askFullDiskAccess: false,
+        revision: 9,
+        animationStyle: "off",
+        closeConfirm: "never",
+        showTabNumbers: false,
+      }),
+    },
+  });
+  try {
+    await app.waitFor("id:pane-terminal", { timeout: 20000 });
+    // Pure Rex top bar at default 260px width: all 3 right-side buttons visible,
+    // and Tab Groups switcher lives cleanly in the footer beside New Session.
+    expect(app.shows("id:hide-sidebar")).toBe(true);
+    expect(app.shows("id:toolbar-activity")).toBe(true);
+    expect(app.shows("id:toolbar-palette")).toBe(true);
+    expect(app.shows("id:toolbar-new-tab")).toBe(true);
+    await app.waitFor("id:tab-group-picker");
+    expect(app.layout("id:tab-group-picker")!.y).toBeGreaterThan(app.layout("id:sidebar-list")!.y);
+
+    // Split tab 0 so it shows a pane count badge ("2") at rest.
+    await app.keyboard.press("cmd+d");
+    await app.waitUntil(() => app.count("id:pane-terminal") === 2);
+    await app.waitFor("id:sidebar-tab-panes-0");
+    // Add a second tab in session 0 and a second session with 1 tab -> 3 tabs across 2 sessions.
+    await app.keyboard.press("cmd+t");
+    await app.waitUntil(() => app.count("role:tab") === 2);
+    await app.keyboard.press("cmd+shift+n");
+    await app.waitFor("id:sidebar-session-1");
+    await app.waitUntil(() => app.count("role:tab") === 3);
+
+    // At rest (showTabNumbers: false), no jump badges are shown and split pane count is visible.
+    expect(app.count("id:sidebar-tab-jump-1")).toBe(0);
+    expect(app.shows("id:sidebar-tab-panes-0")).toBe(true);
+
+    // Hold Cmd: ⌘1, ⌘2, ⌘3 keycaps appear across both sessions and take precedence over pane count.
+    await app.keyboard.down("mod");
+    await app.hover("id:workspace");
+    await app.waitFor("id:sidebar-tab-jump-1");
+    expect(app.texts("id:sidebar-tab-jump-1")).toEqual(["⌘1"]);
+    expect(app.texts("id:sidebar-tab-jump-2")).toEqual(["⌘2"]);
+    expect(app.texts("id:sidebar-tab-jump-3")).toEqual(["⌘3"]);
+    expect(app.count("id:sidebar-tab-panes-0")).toBe(0);
+
+    // Releasing Cmd hides all jump badges and restores the pane count cleanly.
+    await app.keyboard.up("mod");
+    await app.hover("id:sidebar-list");
+    await app.waitUntil(() => app.count("id:sidebar-tab-jump-1") === 0);
+    expect(app.count("id:sidebar-tab-jump-2")).toBe(0);
+    expect(app.count("id:sidebar-tab-jump-3")).toBe(0);
+    expect(app.shows("id:sidebar-tab-panes-0")).toBe(true);
+
+    // Jump across sessions with ⌘1 and ⌘3, then clean up extra tabs/splits for subsequent tests.
+    await app.keyboard.press("cmd+1");
+    await app.waitUntil(() => app.accessibility("id:sidebar-session-0")?.selected === true && app.count("id:pane-terminal") === 2);
+    await app.keyboard.press("cmd+3");
+    await app.waitUntil(() => app.accessibility("id:sidebar-session-1")?.selected === true && app.count("id:pane-terminal") === 1);
+    await app.keyboard.press("cmd+alt+w"); // closes session 1's only tab
+    await app.waitUntil(() => app.count("role:tab") === 2 && app.count("id:sidebar-session-1") === 0);
+    await app.keyboard.press("cmd+2");
+    await app.waitUntil(() => app.accessibility("id:sidebar-tab-1")?.selected === true);
+    await app.keyboard.press("cmd+alt+w"); // closes tab 1
+    await app.waitUntil(() => app.count("role:tab") === 1);
+    await app.keyboard.press("cmd+w"); // closes split pane
+    await app.waitUntil(() => app.count("id:pane-terminal") === 1);
+  } finally {
+    app.dispose();
+  }
+}, 45000);
+
 test("numbered tabs follow selection in a scrolling sidebar and a crowded tab bar", async () => {
   const app = await open("../App.tsx", {
     platform: "macos", width: 520, height: 340,
@@ -52,6 +129,14 @@ test("numbered tabs follow selection in a scrolling sidebar and a crowded tab ba
     const visible = (id: string) => app.layout("id:" + id)?.clipped === false;
     expect(visible("sidebar-tab-11")).toBe(true);
     expect(visible("sidebar-tab-0")).toBe(false);
+    // Holding Cmd on 12 tabs labels the last tab (12th) as ⌘9, matching Rex.
+    await app.keyboard.down("mod");
+    await app.hover("id:workspace");
+    await app.waitFor("id:sidebar-tab-jump-9");
+    expect(app.texts("id:sidebar-tab-jump-9")).toEqual(["⌘9"]);
+    await app.keyboard.up("mod");
+    await app.hover("id:sidebar-list");
+    await app.waitUntil(() => app.count("id:sidebar-tab-jump-9") === 0);
     await app.keyboard.press("cmd+1");
     await app.waitUntil(() => visible("sidebar-tab-0"));
     expect(app.texts("id:sidebar-session-count-0")).toEqual(["12"]);

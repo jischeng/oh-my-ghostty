@@ -11,10 +11,11 @@
 
 import { Image, View } from "nsh";
 import { Icon as NshIcon } from "nsh-icon";
-import { paneTabActivity, visibleView } from "../extensions/pane";
+import { visibleView } from "../extensions/pane";
 import { paneInfo } from "../nex/client";
-import { layoutPanes, type Activity, type PaneInfo, type TabInfo } from "../nex/types";
-import { agentNames, currentAgentIcons, type AgentIconTheme, type AgentKind } from "../state/agentIcons";
+import { layoutPanes, type PaneInfo, type TabInfo } from "../nex/types";
+import { agentNames, type AgentIconTheme, type AgentKind } from "../state/agentIcons";
+import { resolveProgramMark } from "../state/tabIcons";
 import { activeTheme, appearance } from "../state/appearance";
 import { settings } from "../state/settings";
 import { Icon, type IconTone } from "./icon";
@@ -82,91 +83,29 @@ const SVG_EDITOR_MONO = svgUri(
     `</svg>`,
 );
 
-const AGENT_ACTIVITY_PRIORITY: Record<Activity, number> = {
-  Blocked: 4,
-  Error: 3,
-  Working: 2,
-  Done: 1,
-  Idle: 0,
-};
-
-/** Whether a classified program kind is a recognized AI coding agent. */
-export function isAgentProgram(kind: ProgramKind): boolean {
-  return kind === "agent" || kind in agentNames;
-}
-
 /** Resolves a pane's visible program kind, accounting for in-pane views
  * such as ACP Agent Sessions. */
 export function paneProgramKind(pane?: ProgramPane): ProgramKind {
   return (pane?.id != null ? visibleView(pane.id)?.program() : undefined) ?? identifyProgram(pane);
 }
 
-function findPrimaryAgentIndex<T extends ProgramPane | undefined>(ordered: readonly T[], start: number): number {
-  let bestIndex = -1;
-  let bestScore = -1;
-  for (let i = start; i < ordered.length; i++) {
-    const pane = ordered[i];
-    if (!isAgentProgram(paneProgramKind(pane))) continue;
-    const activity = pane?.id != null ? paneTabActivity(pane.id, pane.activity) : pane?.activity ?? "Idle";
-    const score = AGENT_ACTIVITY_PRIORITY[activity] ?? 0;
-    if (score > bestScore) {
-      bestScore = score;
-      bestIndex = i;
-    }
-  }
-  return bestIndex;
-}
-
-/** Orders candidate panes (focused first) for icon presentation, promoting
- * the primary AI agent pane to the front when the focused pane is only a
- * generic shell so Codex/Claude/Gemini/ACP tabs stay unmistakable at a glance. */
-export function prioritizeStackPanes<T extends ProgramPane | undefined>(
-  ordered: readonly T[],
-  maxCount = settings().tabIconCount,
-): T[] {
-  const limit = Math.max(1, Math.min(3, Math.round(maxCount)));
-  if (ordered.length <= 1) return ordered.slice(0, limit);
-  if (paneProgramKind(ordered[0]) === "shell") {
-    const agentIndex = findPrimaryAgentIndex(ordered, 1);
-    if (agentIndex > 0) {
-      const promoted = [
-        ordered[agentIndex],
-        ...ordered.slice(0, agentIndex),
-        ...ordered.slice(agentIndex + 1),
-      ];
-      return promoted.slice(0, limit);
-    }
-  }
-  return ordered.slice(0, limit);
-}
-
-/** Selects the primary pane and program kind to represent a tab's icon:
- * respects the focused pane when it is an agent or non-shell tool, and
- * surfaces a sibling AI agent when the focused pane is only a plain shell. */
-export function primaryTabProgram<T extends ProgramPane | undefined>(
-  ordered: readonly T[],
-): { pane: T | undefined; kind: ProgramKind } {
-  const [front] = prioritizeStackPanes(ordered, 1);
-  return { pane: front, kind: paneProgramKind(front) };
-}
-
 /** Orders the panes of a tab for the icon stack: focused pane first (front),
- * promoting a sibling AI agent when the focused pane is a generic shell,
- * then remaining panes in layout order, capped to `maxCount` (1–3). */
+ * then the remaining panes in layout order, capped to `maxCount` (1–3). */
 export function tabStackPanes(
   tab: TabInfo,
   maxCount = settings().tabIconCount,
   lookup: (id: number) => PaneInfo | undefined = paneInfo,
 ): (PaneInfo | undefined)[] {
+  const limit = Math.max(1, Math.min(3, Math.round(maxCount)));
   const ids = layoutPanes(tab.layout);
   const floatIds = (tab.floats ?? []).map((f) => f.pane).filter((id) => !ids.includes(id));
   const all = [...ids, ...floatIds];
-  const orderedIds = all.includes(tab.focused)
+  const ordered = all.includes(tab.focused)
     ? [tab.focused, ...all.filter((id) => id !== tab.focused)]
     : all.length > 0
       ? all
       : [tab.focused];
-  return prioritizeStackPanes(orderedIds.map((id) => lookup(id)), maxCount);
+  return ordered.slice(0, limit).map((id) => lookup(id));
 }
 
 interface TileVisual {
@@ -250,8 +189,9 @@ function visual(kind: ProgramKind) {
   return VISUALS[kind] ?? genericAgent;
 }
 
-export function agentMark(kind: ProgramKind, theme = currentAgentIcons()): string | undefined {
-  return kind in agentNames ? theme.marks[kind as AgentKind]?.url : undefined;
+export function agentMark(kind: ProgramKind, theme?: AgentIconTheme): string | undefined {
+  if (theme) return kind in agentNames ? theme.marks[kind as AgentKind]?.url : undefined;
+  return resolveProgramMark(kind)?.url;
 }
 
 function shellStyle(colored: boolean, depth: number): { backgroundImage?: string; backgroundColor?: string; glyphColor: string } {
@@ -295,17 +235,19 @@ export function tileColored(depth: number, tabActive: boolean): boolean {
   return true;
 }
 
-/** One shared glyph for pane headers, the quota panel and pane maps. */
+/** One shared glyph for pane headers, the quota panel and custom renderers. */
 export function ProgramGlyph(props: { pane?: ProgramPane; kind?: ProgramKind; size?: number; tone?: IconTone; theme?: AgentIconTheme }) {
   const render = () => {
     const k = props.kind ?? identifyProgram(props.pane);
     const s = props.size ?? 13;
     const tone = props.tone ?? "foreground";
+    const mark = props.theme
+      ? (k in agentNames ? props.theme.marks[k as AgentKind]?.url : undefined)
+      : resolveProgramMark(k, props.pane)?.url;
+    if (mark) return <NshIcon testID={"agent-logo-" + k} icon={mark} size={s} class={`text-${tone}`} />;
     if (k === "shell") return <Icon name="terminal" size={s} tone={tone} />;
     const v = visual(k);
-    const mark = agentMark(k, props.theme);
-    const svg = mark ?? v.svgMono;
-    if (svg) return <NshIcon testID={mark ? "agent-logo-" + k : "program-glyph-" + k} icon={svg} size={s} class={`text-${tone}`} />;
+    if (v.svgMono) return <NshIcon testID={"program-glyph-" + k} icon={v.svgMono} size={s} class={`text-${tone}`} />;
     return <Icon name={v.icon ?? "terminal"} size={s} tone={tone} />;
   };
   return <>{render()}</>;
@@ -337,13 +279,18 @@ export function ProgramTile(props: {
     const k = kind();
     const d = depth();
     const useColor = colored();
-    const isLight = k !== "shell" && !!visual(k).lightTile && useColor;
-    const fill =
-      k === "shell"
-        ? shellStyle(useColor, d)
-        : useColor && visual(k).bg
-          ? { backgroundImage: visual(k).bg }
-          : { backgroundColor: color("tab-icon") };
+    const custom = resolveProgramMark(k, props.pane);
+    const isLight = (custom?.lightTile ?? (k !== "shell" && !!visual(k).lightTile)) && useColor;
+    const fill: { backgroundImage?: string; backgroundColor?: string } =
+      useColor && custom?.bg
+        ? custom.bg.includes("gradient(")
+          ? { backgroundImage: custom.bg }
+          : { backgroundColor: custom.bg }
+        : k === "shell"
+          ? shellStyle(useColor, d)
+          : useColor && visual(k).bg
+            ? { backgroundImage: visual(k).bg }
+            : { backgroundColor: color("tab-icon") };
 
     return {
       width: w(),
@@ -372,18 +319,25 @@ export function ProgramTile(props: {
     const k = kind();
     const useColor = colored();
     const gs = glyphSize();
+    const custom = resolveProgramMark(k, props.pane);
+    if (custom) {
+      if (useColor && custom.colorUrl) {
+        return <Image testID={"agent-logo-" + k} src={custom.colorUrl} style={{ width: gs, height: gs }} />;
+      }
+      const fallbackFg = k === "shell" ? shellStyle(true, 0).glyphColor : visual(k).fg;
+      const fg = useColor ? (custom.fg ?? fallbackFg ?? color("foreground")) : color("fg-secondary");
+      return <NshIcon testID={"agent-logo-" + k} icon={custom.url} size={gs} class={`text-[${fg}]`} />;
+    }
     if (k === "shell") {
       const sh = shellStyle(useColor, 0);
       return <Icon name="terminal" size={gs} color={sh.glyphColor} strokeWidth={2.2} />;
     }
     const v = visual(k);
-    const mark = agentMark(k);
-    if (useColor && !mark && v.svgColor) {
+    if (useColor && v.svgColor) {
       return <Image src={v.svgColor} style={{ width: gs, height: gs }} />;
     }
-    const svg = mark ?? v.svgMono;
     const fg = useColor ? (v.fg ?? color("foreground")) : color("fg-secondary");
-    if (svg) return <NshIcon testID={mark ? "agent-logo-" + k : "program-glyph-" + k} icon={svg} size={gs} class={`text-[${fg}]`} />;
+    if (v.svgMono) return <NshIcon testID={"program-glyph-" + k} icon={v.svgMono} size={gs} class={`text-[${fg}]`} />;
     return <Icon name={v.icon ?? "terminal"} size={gs} color={fg} strokeWidth={2.1} />;
   };
 
@@ -445,14 +399,17 @@ export function stackLayerGeometry(size: number, count: number): StackLayerGeom[
 export function TabIconStack(props: {
   tab?: TabInfo;
   /** Explicit panes (used by Settings ▸ Tabs live previews). */
-  panes?: (ProgramPane | undefined)[];
+  panes?: readonly (ProgramPane | undefined)[];
   active?: boolean;
   size?: number;
 }) {
   const s = () => props.size ?? 22;
   const active = () => props.active ?? true;
   const list = () => {
-    if (props.panes) return prioritizeStackPanes(props.panes);
+    if (props.panes) {
+      const limit = Math.max(1, Math.min(3, Math.round(settings().tabIconCount)));
+      return props.panes.slice(0, limit);
+    }
     if (props.tab) return tabStackPanes(props.tab);
     return [undefined];
   };

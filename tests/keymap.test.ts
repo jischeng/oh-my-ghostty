@@ -53,3 +53,42 @@ test("Super can stand for Ctrl, Shift or both", () => {
   expect(withSuper("super+shift+left", "ctrl+shift")).toBe(null);
   expect(withSuper("super+shift+left", "shift")).toBe(null);
 });
+
+test("active Tab Group jump numbering and modifier hold detection follow Rex conventions", async () => {
+  const { isJumpModifierHeld, resolveGroupTabIndex, tabJumpDigitForList, tabJumpLabel } = await import("../src/state/keymap");
+  const makeList = (n: number) => Array.from({ length: n }, (_, i) => ({ tab: { id: 100 + i } }));
+
+  // 3 tabs -> 1, 2, 3
+  const three = makeList(3);
+  expect(three.map((e) => tabJumpDigitForList(three, e.tab.id))).toEqual([1, 2, 3]);
+  expect(resolveGroupTabIndex(three, 0)?.tab.id).toBe(100);
+  expect(resolveGroupTabIndex(three, -1)?.tab.id).toBe(102);
+  expect(resolveGroupTabIndex(three, 5)).toBeUndefined();
+
+  // 9 tabs -> 1..9
+  const nine = makeList(9);
+  expect(nine.map((e) => tabJumpDigitForList(nine, e.tab.id))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
+  // 12 tabs -> 1..8 on first 8, null on 9..11, and 9 on last (12th)
+  const twelve = makeList(12);
+  expect(twelve.map((e) => tabJumpDigitForList(twelve, e.tab.id))).toEqual([
+    1, 2, 3, 4, 5, 6, 7, 8, null, null, null, 9,
+  ]);
+  expect(resolveGroupTabIndex(twelve, -1)?.tab.id).toBe(111);
+
+  // macOS: Command alone triggers ⌘1..⌘9; chords with Shift/Alt/Ctrl do not
+  const mods = { control: false, alt: false, shift: false, platform: false, altGraph: false };
+  expect(isJumpModifierHeld({ ...mods, platform: true }, "macos")).toBe(true);
+  expect(isJumpModifierHeld({ ...mods, platform: true, shift: true }, "macos")).toBe(false);
+  expect(isJumpModifierHeld({ ...mods, platform: true, alt: true }, "macos")).toBe(false);
+  expect(isJumpModifierHeld({ ...mods, control: true }, "macos")).toBe(false);
+  expect(tabJumpLabel(1, "macos")).toBe("⌘1");
+  expect(tabJumpLabel(9, "macos")).toBe("⌘9");
+
+  // Non-macOS: Ctrl (or Ctrl+Alt) triggers ^1..^9; Shift/Super chords do not
+  expect(isJumpModifierHeld({ ...mods, control: true }, "linux")).toBe(true);
+  expect(isJumpModifierHeld({ ...mods, control: true, alt: true }, "windows")).toBe(true);
+  expect(isJumpModifierHeld({ ...mods, control: true, shift: true }, "linux")).toBe(false);
+  expect(isJumpModifierHeld({ ...mods, platform: true }, "linux")).toBe(false);
+  expect(tabJumpLabel(3, "linux")).toBe("^3");
+});

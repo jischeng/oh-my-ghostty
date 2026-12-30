@@ -190,6 +190,7 @@ export function PickerButton(props: {
   label: string;
   hint: string;
   align: "start" | "end";
+  placement?: Placement;
   expanded?: boolean;
   iconOnly?: boolean;
   testID?: string;
@@ -205,7 +206,7 @@ export function PickerButton(props: {
         props.expanded
           ? undefined
           : (
-            <Tooltip placement="bottom" align={props.align} class="bg-panel border border-panel-border rounded-[8px] px-2 py-1">
+            <Tooltip placement={props.placement ?? "bottom"} align={props.align} class="bg-panel border border-panel-border rounded-[8px] px-2 py-1">
               <Text class="text-[12px] font-medium text-foreground max-w-[320px]">{props.value}</Text>
               <Text class="text-[11px] text-fg-secondary">{props.hint}</Text>
             </Tooltip>
@@ -213,7 +214,7 @@ export function PickerButton(props: {
       }
       class={liveFills(
         `h-7 max-w-full min-w-0 shrink flex-row items-center justify-center rounded-full ${
-          props.iconOnly ? "w-6 px-0" : props.icon ? "pl-2 pr-1.5 gap-1" : "pl-1.5 pr-1 gap-0.5"
+          props.iconOnly ? "w-7 px-0" : props.icon ? "pl-2 pr-1.5 gap-1" : "pl-1.5 pr-1 gap-0.5"
         } hover:bg-tab-hover active:bg-toolbar-pressed ${
           props.expanded ? "bg-toolbar-pressed" : ""
         }`,
@@ -223,7 +224,7 @@ export function PickerButton(props: {
       {props.icon ? <Icon name={props.icon} size={13} tone={props.expanded ? "foreground" : "toolbar-icon"} /> : null}
       {!props.iconOnly ? (
         <>
-          <Text class="shrink line-clamp-1 text-[13px] font-semibold text-foreground">{props.value}</Text>
+          <Text class={`shrink line-clamp-1 text-[12px] font-medium ${props.expanded ? "text-foreground" : "text-fg-secondary"}`}>{props.value}</Text>
           <Icon name="chevronDown" size={10} tone={props.expanded ? "foreground" : "toolbar-icon"} />
         </>
       ) : null}

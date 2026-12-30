@@ -439,7 +439,7 @@ function GroupPopoverContent() {
   );
 }
 
-function GroupHeader(props: { hint: (id: string) => string }) {
+function GroupFooter(props: { hint: (id: string) => string }) {
   headerMounted.set(true);
   cleanup(() => {
     headerMounted.set(false);
@@ -451,12 +451,12 @@ function GroupHeader(props: { hint: (id: string) => string }) {
   });
   const align = () => (settings().toolbarLayout === "right" ? "end" : "start") as "start" | "end";
   const room = SidebarHeaderRoom();
-  // Drop the folder glyph before truncating the group name; in ultra-narrow
-  // macOS titlebars collapse cleanly to a circular folder pill instead of "M…".
+  // Drop the folder glyph before truncating the group name; at minimum width
+  // collapse cleanly to a circular folder pill instead of crushing into "M…".
   const iconOnly = () => room() < 44;
-  const showIcon = () => iconOnly() || room() >= 88;
+  const showIcon = () => iconOnly() || room() >= 78;
   return (
-    <View class="min-w-0 shrink flex-row items-center" testID="tab-group-header">
+    <View class="min-w-0 shrink flex-row items-center" testID="tab-group-footer">
       <Popover
         class="min-w-0 shrink"
         open={popoverMode() !== null}
@@ -464,9 +464,10 @@ function GroupHeader(props: { hint: (id: string) => string }) {
           if (e.open) openAnchored("list", false);
           else closeAnchored();
         }}
-        placement="bottom"
+        placement="top"
         align={align()}
         offset={4}
+        margin={8}
         closeOnEscape={popoverMode() === "list"}
         closeOnPressOutside
         popupClass="rounded-(--radius-panel)"
@@ -477,6 +478,7 @@ function GroupHeader(props: { hint: (id: string) => string }) {
             icon={showIcon() ? "folder" : undefined}
             iconOnly={iconOnly()}
             value={activeGroup().name}
+            placement="top"
             align={align()}
             expanded={popoverMode() !== null}
             label={`Tab group: ${activeGroup().name}`}
@@ -497,7 +499,7 @@ export const tabGroups: BuiltIn = {
     startTabGroups();
     cleanup(closeAnchored);
   },
-  sidebarHeader: hint => <If when={running()}><GroupHeader hint={hint} /></If>,
+  sidebarFooter: hint => <If when={running()}><GroupFooter hint={hint} /></If>,
   tabMenu: moveMenu,
   commands: [
     { id: "tabGroups.switch", title: "Switch Tab Group...", group: "Tab", page: true, keywords: "folder workspace 分组 标签组",

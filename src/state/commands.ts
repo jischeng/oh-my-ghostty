@@ -18,6 +18,7 @@ import { showToast } from "./toasts";
 import { appVersion, canInstallUpdate, checkForUpdates, installUpdate } from "./updates";
 import { requestClosePane, requestCloseSession, requestCloseTab } from "./closing";
 import { shellChoices } from "./shell";
+import { goToGroupTab } from "./keymap";
 import { setSidebarVisible, sidebarOpen, toggleSidebar } from "../workspace/Sidebar";
 import { pluginActions, pluginState, reloadPlugins, runPluginAction } from "./plugins";
 
@@ -170,7 +171,7 @@ const coreCommandsBeforeExtensions: Command[] = [
     mac: [`cmd+${i + 1}`],
     other: [`ctrl+alt+${i + 1}`],
     palette: false,
-    run: () => A.goToTab(i === 8 ? -1 : i),
+    run: () => void goToGroupTab(i === 8 ? -1 : i),
   })),
   // Pane
   { id: "pane.splitLeft", title: "Split Pane Left", group: "Pane", mac: ["cmd+shift+left"], palette: true, enabled: hasPane, keywords: "split left", run: () => A.split(pane()!, "Left") },

@@ -99,13 +99,16 @@ test("the sidebar switches sets with live splits, local tab order, safe removal 
     await app.waitFor(terminal, { timeout: 25000 });
     await app.waitFor(picker);
     const edge = app.layout("id:pane-area")!.x;
-    // Tab group switcher lives directly on Row 1 beside the sidebar toggle (no Row 2 strip).
-    const hideBox = app.layout("id:hide-sidebar")!;
+    // Tab group switcher lives in the sidebar footer right beside New Session (`[⊞+]`),
+    // keeping Row 1 pure Rex (`[◫] ... [+]`).
+    const settingsBox = app.layout("id:sidebar-settings")!;
     const pickerBox = app.layout(picker)!;
-    const newTabBox = app.layout("id:toolbar-new-tab")!;
-    expect(Math.abs((pickerBox.y + pickerBox.height / 2) - (hideBox.y + hideBox.height / 2))).toBeLessThanOrEqual(2);
-    expect(pickerBox.x).toBeGreaterThanOrEqual(hideBox.x + hideBox.width - 4);
-    expect(pickerBox.x + pickerBox.width).toBeLessThanOrEqual(newTabBox.x);
+    const newSessionBox = app.layout("id:sidebar-new-session")!;
+    const hideBox = app.layout("id:hide-sidebar")!;
+    expect(Math.abs((pickerBox.y + pickerBox.height / 2) - (newSessionBox.y + newSessionBox.height / 2))).toBeLessThanOrEqual(2);
+    expect(pickerBox.y).toBeGreaterThan(hideBox.y + hideBox.height);
+    expect(pickerBox.x).toBeGreaterThanOrEqual(settingsBox.x + settingsBox.width - 1);
+    expect(pickerBox.x + pickerBox.width).toBeLessThanOrEqual(newSessionBox.x + 1);
     expect(app.count("id:tab-group-last")).toBe(0);
     await nameTab(app, "Build");
     await app.keyboard.press("cmd+t");
@@ -118,8 +121,8 @@ test("the sidebar switches sets with live splits, local tab order, safe removal 
     await app.waitFor("id:tab-group-popover");
     const triggerBox = app.layout(picker)!;
     const popoverBox = app.layout("id:tab-group-popover")!;
-    expect(popoverBox.y).toBeGreaterThanOrEqual(triggerBox.y + triggerBox.height);
-    expect(Math.abs(popoverBox.x - triggerBox.x)).toBeLessThan(16);
+    // Footer popover opens cleanly UPWARD above the trigger.
+    expect(popoverBox.y + popoverBox.height).toBeLessThanOrEqual(triggerBox.y + 1);
     await app.press("id:tab-group-rename");
     await app.waitFor("id:tab-group-inline-input");
     await app.clear("id:tab-group-inline-input");
@@ -240,6 +243,21 @@ test("a group spans sessions and restores the selected tab on reattach to the sa
     await app.keyboard.press("cmd+shift+n");
     await app.waitFor("id:sidebar-session-1");
     await nameTab(app, "Beta");
+    // ⌘1..⌘9 scope the entire active Tab Group across sessions, never jumping to other groups.
+    await app.keyboard.press("cmd+1");
+    await app.waitUntil(() => selected(app, "Alpha"));
+    await app.keyboard.press("cmd+2");
+    await app.waitUntil(() => selected(app, "Beta"));
+    // Out-of-range index stays in the active group (never reveals Main's hidden tab).
+    await app.keyboard.press("cmd+3");
+    await app.wait(100);
+    expect(selected(app, "Beta")).toBe(true);
+    expect(app.accessibility(picker)?.name).toBe("Tab group: Study");
+    await app.keyboard.press("cmd+1");
+    await app.waitUntil(() => selected(app, "Alpha"));
+    // ⌘9 jumps to the last tab in the active Tab Group (across to Session 1's Beta).
+    await app.keyboard.press("cmd+9");
+    await app.waitUntil(() => selected(app, "Beta"));
     await app.press("role:tab[Alpha]");
     await app.waitUntil(() => selected(app, "Alpha"));
     await app.keyboard.press("cmd+shift+j");

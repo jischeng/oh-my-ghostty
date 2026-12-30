@@ -14,6 +14,7 @@ import { tabPanes } from "./src/nex/types";
 import * as A from "./src/nex/actions";
 import { applyAppearance } from "./src/state/appearance";
 import { commands, editsField, keyId, keysOf, pluginCommands, pluginOnlyBinds, setFullScreenToggle, setNoticeDismiss } from "./src/state/commands";
+import { clearJumpModifiers, handleJumpKeyDown, handleJumpKeyUp, handleJumpMouseModifiers, startJumpModifierTracking } from "./src/state/keymap";
 import { cancelPromptIfLeft, runPluginAction, startPlugins } from "./src/state/plugins";
 import { bottomPanelFocused, recordingShortcut, terminalHasKeyboard } from "./src/state/ui";
 import { startNotifications } from "./src/state/notify";
@@ -231,9 +232,18 @@ function Workspace() {
       style={glassOn() ? glassGround(color("chrome"), windowFocused()) : undefined}
       macos={{ backdrop: glassOn() ? glassBackdrop() : undefined }}
       testID="workspace"
-      // A pane dragged past the pane area: its moves and release.
-      onMouseMove={paneDragMove}
-      onMouseUp={paneDragEnd}
+      // Hold ⌘ (or Ctrl off macOS) to reveal Rex-style tab jump keycaps.
+      onKeyDown={handleJumpKeyDown}
+      onKeyUp={handleJumpKeyUp}
+      // A pane dragged past the pane area: its moves and release (and live modifier sync).
+      onMouseMove={(e) => {
+        handleJumpMouseModifiers(e);
+        paneDragMove(e);
+      }}
+      onMouseUp={(e) => {
+        handleJumpMouseModifiers(e);
+        paneDragEnd();
+      }}
       // A tab dragged off the tabs: it follows the pointer, and goes back.
       canDrop={isDraggedTab}
       onDragOver={(e) => dragTabAway(e.value, e)}
@@ -350,6 +360,7 @@ function App() {
   applyAppearance();
   effect(() => setFpsEnabled(settings().showFps));
   bindShortcuts();
+  startJumpModifierTracking();
   startNotifications(showPane);
   startRex();
   startPlugins();
@@ -393,6 +404,9 @@ function App() {
         id="main"
         open={open()}
         onOpenChange={(e) => open.set(e.open)}
+        onFocusChange={(e) => {
+          if (!e.focused) clearJumpModifiers();
+        }}
         ref={(r) => {
           win = r;
           mainWindow.set(r);

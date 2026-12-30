@@ -6,6 +6,7 @@ import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import { agentSessions } from "./agent-sessions/integration";
 import type { Command } from "../state/commands";
 import { registerAgentIcons } from "../state/agentIcons";
+import { registerProgramMarkProvider, registerTabIconRenderer } from "../state/tabIcons";
 import { classicAgentIcons } from "./agent-icons/classic";
 import { ClassicIconSettings } from "./agent-icons/settings";
 import { aiRename, AiRenameSettings } from "./ai-rename/integration";
@@ -143,9 +144,11 @@ for (const ext of bundledBuiltins) registerBuiltinExtension(ext);
 export const builtins: BuiltIn[] = reactiveArray(activeExtensions);
 export const enabled = (ext: BuiltIn) => isExtensionEnabled(ext);
 const sidebarHeadersList = computed(() => activeExtensions().filter(ext => ext.sidebarHeader));
+const sidebarFootersList = computed(() => activeExtensions().filter(ext => ext.sidebarFooter));
 const panePanelsList = computed(() => activeExtensions().filter(ext => ext.pane));
 const bottomPanelsList = computed(() => activeExtensions().filter(ext => ext.bottom));
 export const sidebarHeaders: BuiltIn[] = reactiveArray(sidebarHeadersList);
+export const sidebarFooters: BuiltIn[] = reactiveArray(sidebarFootersList);
 export const tabMenuItems = (tab: number) => activeExtensions().flatMap(ext => ext.tabMenu && enabled(ext) ? [ext.tabMenu(tab)] : []);
 export const panePanels: BuiltIn[] = reactiveArray(panePanelsList);
 export const bottomPanels: BuiltIn[] = reactiveArray(bottomPanelsList);
@@ -213,13 +216,15 @@ export function startBuiltins(settingsLoaded: Promise<void>) {
   const ready = signal(false);
   void settingsLoaded.then(() => ready.set(true));
   for (const ext of bundledBuiltins) {
-    if (!ext.activate && !ext.agentIcons?.length) continue;
+    if (!ext.activate && !ext.agentIcons?.length && !ext.programMarkProviders?.length && !ext.tabIconRenderers?.length) continue;
     // Superseded built-ins deactivate cleanly while a runtime override owns their id,
     // and reactivate automatically if the runtime extension is disposed.
     const active = computed(() => ready() && extensionById(ext.id) === ext && enabled(ext));
     // Register resources once. Their availability follows the extension's
     // switch without writing signals from a reactive effect.
     for (const theme of ext.agentIcons ?? []) cleanup(registerAgentIcons(theme, active));
+    for (const provider of ext.programMarkProviders ?? []) cleanup(registerProgramMarkProvider(provider, active));
+    for (const renderer of ext.tabIconRenderers ?? []) cleanup(registerTabIconRenderer(renderer, active));
     if (!ext.activate) continue;
     effect(() => {
       if (active()) untracked(ext.activate!);

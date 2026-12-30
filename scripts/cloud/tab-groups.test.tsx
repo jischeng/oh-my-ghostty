@@ -43,6 +43,7 @@ test("switch groups in the native sidebar without moving the terminal", async ()
     await app.keyboard.press("enter");
     await app.press("id:tab-group-picker");
     await app.waitFor("id:tab-group-popover");
+    await app.waitFor("id:tab-group-rename");
     await app.press("id:tab-group-rename");
     await enter("Work");
     await shot("01-work");
@@ -79,9 +80,13 @@ test("switch groups in the native sidebar without moving the terminal", async ()
     await app.press("id:tab-group-rename");
     await enter("Workspace with a very long folder name");
     const picker = app.layout("id:tab-group-picker")!;
+    const settingsBtn = app.layout("id:sidebar-settings")!;
+    const newSession = app.layout("id:sidebar-new-session")!;
     const newTab = app.layout("id:toolbar-new-tab")!;
     expect(app.count("id:tab-group-last")).toBe(0);
-    expect(picker.x + picker.width <= newTab.x).toBe(true);
+    expect(picker.x >= settingsBtn.x + settingsBtn.width - 1).toBe(true);
+    expect(picker.x + picker.width <= newSession.x + 1).toBe(true);
+    expect(newSession.x + newSession.width <= 180).toBe(true);
     expect(newTab.x + newTab.width <= 180).toBe(true);
     await shot("06-narrow");
     await app.hover("id:tab-group-picker");

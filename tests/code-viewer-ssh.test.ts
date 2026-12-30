@@ -320,20 +320,21 @@ os.chmod(unreadable, 0o000)
     }
 
     // 3. Real `loadGitDiff` on seeded remote repo `/home/omgtest/repos/demo-repo`
+    const repoDir = "/home/omgtest/repos/demo-repo";
     const repoSource: ViewerSource = {
       id: `live:ssh:omg-ssh-test:demo-repo:${target.generation}`,
       host: "omg-ssh-test",
       remote: true,
-      cwd: "/home/omgtest/repos/demo-repo",
+      cwd: repoDir,
       run(argv) {
-        const wrapped =
-          argv[0] === "git"
-            ? ["git", "-C", "/home/omgtest/repos/demo-repo", ...argv.slice(1)]
-            : argv;
+        // Run from the fixture checkout even when Git is prefixed with
+        // locale assignments. Preserve the exact argv from the viewer.
+        const wrapped = ["env", "-C", repoDir, ...argv];
         return executeTarget(target, wrapped, 10_000, () => activeTarget, (op) => Nex.request(op));
       },
     };
     const repo = await repository(repoSource.run).status();
+    expect(repo.root).toBe(repoDir);
     expect(repo.branch).toBe("main");
     const noteChange = repo.changes.find((c) => c.path === "note.txt")!;
     expect(noteChange).toBeDefined();

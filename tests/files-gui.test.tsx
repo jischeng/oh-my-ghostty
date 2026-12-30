@@ -135,7 +135,7 @@ test("GTK4 visual & interactive verification across Dark, Light, Narrow 220px, L
     // 4. Large directory (1,200 entries), scrolled mid-list: verify virtualization & smooth rendering.
     await app.press("id:gui-btn-large");
     await app.waitFor("label:Folder shard-01", { timeout: 8_000 });
-    expect(app.texts("id:files-footer-text")[0]).toContain("1,200 items");
+    expect(app.texts("id:files-root-count")[0]).toContain("1,200");
     // Must virtualize — never mount all 1,200 rows.
     expect(app.count("role:treeitem")).toBeLessThan(120);
     await app.scroll("id:files-tree-list", 4200);

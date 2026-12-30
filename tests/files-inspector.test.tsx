@@ -368,7 +368,7 @@ describe("FilesInspector UI", () => {
     try {
       await app.press("id:btn-large");
       await app.waitFor("label:File item-1.txt");
-      expect(app.texts("id:files-footer-text")[0]).toContain("1,200 items");
+      expect(app.texts("id:files-root-count")[0]).toContain("1,200");
 
       // Virtualized List must NOT mount all 1,200 rows at once
       const mountedCount = app.count("role:treeitem");

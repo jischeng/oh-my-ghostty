@@ -25,9 +25,9 @@ import {
   type Point,
   type ViewRef,
 } from "nsh";
-import { Button, colorTransition, middleTruncate, tooltip, type IconTone } from "../../ui";
+import { Button, colorTransition, middleTruncate, rowFill, tooltip, type IconTone } from "../../ui";
 import { resumeAfterPopup } from "../../state/ui";
-import { createFilesController } from "./controller";
+import { createFilesController, filesTargetKey } from "./controller";
 import {
   buildContextMenuItems,
   FileContextMenu,
@@ -42,6 +42,7 @@ import { resolveShallowMatchIcon, type FilesGlyphName } from "./icons";
 import { sanitizeDisplayName } from "./paths";
 import type {
   DirectoryErrorCode,
+  FilesCachedSnapshot,
   FilesController,
   FilesHostAdapter,
   FilesState,
@@ -57,6 +58,51 @@ const TABULAR_NUMS: { fontVariant: FontVariantName[] } = {
 
 const NARROW_BREAKPOINT = 256;
 const NOTICE_DURATION_MS = 1800;
+const COLD_LOADING_DELAY_MS = 150;
+const MAX_CACHE_ENTRIES = 6;
+
+/** Target-keyed pure-data snapshot caches (zero live listeners or timers retained). */
+const nexFilesCache = new Map<string, FilesCachedSnapshot>();
+const adapterFilesCaches = new WeakMap<FilesHostAdapter, Map<string, FilesCachedSnapshot>>();
+
+function cacheMapFor(externalAdapter?: FilesHostAdapter): Map<string, FilesCachedSnapshot> {
+  if (!externalAdapter) return nexFilesCache;
+  let map = adapterFilesCaches.get(externalAdapter);
+  if (!map) {
+    map = new Map();
+    adapterFilesCaches.set(externalAdapter, map);
+  }
+  return map;
+}
+
+function readFilesCache(
+  externalAdapter: FilesHostAdapter | undefined,
+  target: PaneTarget | null,
+): FilesCachedSnapshot | null {
+  if (!target) return null;
+  const map = cacheMapFor(externalAdapter);
+  const key = filesTargetKey(target);
+  const hit = map.get(key);
+  if (!hit) return null;
+  map.delete(key);
+  map.set(key, hit);
+  return hit;
+}
+
+function writeFilesCache(
+  externalAdapter: FilesHostAdapter | undefined,
+  snapshot: FilesCachedSnapshot | null,
+) {
+  if (!snapshot) return;
+  const map = cacheMapFor(externalAdapter);
+  map.delete(snapshot.targetKey);
+  map.set(snapshot.targetKey, snapshot);
+  while (map.size > MAX_CACHE_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 export interface FilesInspectorProps {
   /** Keep the tree mounted under a preview, but let the front surface own its keys. */
@@ -185,7 +231,8 @@ function errorMeta(code: DirectoryErrorCode): {
   }
 }
 
-/** Centered empty/loading/error/unavailable card inside the tree viewport. */
+/** Centered empty/loading/error/unavailable state inside the tree viewport,
+ * optically matched to InspectorNote. */
 function CenterState(props: {
   testID: string;
   icon: FilesGlyphName;
@@ -198,10 +245,11 @@ function CenterState(props: {
     <View
       testID={props.testID}
       class="flex-1 items-center justify-center px-4 py-5 gap-2 min-w-0"
+      style={{ paddingBottom: 32 }}
     >
-      <FilesIcon name={props.icon} size={20} tone={props.tone} />
+      <FilesIcon name={props.icon} size={18} tone={props.tone} />
       <Text
-        class="text-[13px] font-medium text-foreground text-center"
+        class="text-[12px] font-medium text-foreground text-center"
         style={{ numberOfLines: 2, textOverflow: "ellipsis" }}
       >
         {props.title}
@@ -210,7 +258,7 @@ function CenterState(props: {
         {(text) => (
           <Text
             class="text-[11px] text-fg-secondary text-center line-clamp-4"
-            style={{ maxWidth: 260 }}
+            style={{ maxWidth: 240 }}
           >
             {text()}
           </Text>
@@ -309,14 +357,17 @@ function ShallowLocatePanel(props: {
                   const slash = rel.lastIndexOf("/");
                   return slash > 0 ? rel.slice(0, slash) : "";
                 };
+                const hovered = signal(false);
                 return (
                   <View class="px-1" style={{ height: 26 }}>
                     <View
                       testID={`files-shallow-result-${idx()}`}
                       role="button"
                       accessibilityLabel={`Reveal ${match().relativePath}`}
-                      class="flex-1 flex-row items-center gap-1.5 px-1.5 rounded-[5px] hover:bg-tab-hover min-w-0 overflow-hidden"
-                      style={colorTransition()}
+                      class="flex-1 flex-row items-center gap-1.5 px-1.5 rounded-[5px] min-w-0 overflow-hidden"
+                      style={{ ...colorTransition(), backgroundColor: rowFill(false, hovered()) }}
+                      onMouseEnter={() => hovered.set(true)}
+                      onMouseLeave={() => hovered.set(false)}
                       onPress={() => props.onSelectMatch(match())}
                     >
                       <FilesIcon name={icon().glyph} size={13} tone={icon().tone} />
@@ -363,9 +414,18 @@ export function FilesInspector(props: FilesInspectorProps) {
   // and switch cleanly if an injected `controller` or `adapter` prop changes.
   let ownedController: FilesController | null = null;
   let boundAdapter: FilesHostAdapter | null = null;
+  let savedScrollY = 0;
+  let pendingRestoreScrollY = 0;
+
+  const persistCurrentCache = () => {
+    const snap = ownedController?.exportCache?.();
+    if (!snap) return;
+    writeFilesCache(props.adapter, { ...snap, scrollY: savedScrollY });
+  };
 
   const disposeOwned = () => {
     if (ownedController) {
+      persistCurrentCache();
       ownedController.dispose();
       ownedController = null;
     }
@@ -384,12 +444,18 @@ export function FilesInspector(props: FilesInspectorProps) {
         onClose: props.onClose,
       });
     boundAdapter = adapter;
+    const cached = readFilesCache(props.adapter, adapter.getTarget());
+    if (cached && cached.scrollY > 0) {
+      savedScrollY = cached.scrollY;
+      pendingRestoreScrollY = cached.scrollY;
+    }
     ownedController = createFilesController({
       adapter,
       onOpenFile: props.onOpenFile,
       onInsertPath: props.onInsertPath,
       onClose: props.onClose,
       initialShowHidden: props.initialShowHidden,
+      initialCache: cached,
     });
     return ownedController;
   };
@@ -424,12 +490,16 @@ export function FilesInspector(props: FilesInspectorProps) {
 
       disposeOwned();
       boundAdapter = adapter;
+      const cached = readFilesCache(externalAdapter, adapter.getTarget());
+      savedScrollY = cached?.scrollY ?? 0;
+      pendingRestoreScrollY = savedScrollY;
       ownedController = createFilesController({
         adapter,
         onOpenFile: props.onOpenFile,
         onInsertPath: props.onInsertPath,
         onClose: props.onClose,
         initialShowHidden: props.initialShowHidden,
+        initialCache: cached,
       });
       activeController.set(ownedController);
     });
@@ -463,11 +533,13 @@ export function FilesInspector(props: FilesInspectorProps) {
   const contextMenuIndex = signal(0);
   const transientNotice = signal<string | null>(null);
   const scrollRevealTick = signal(0);
+  const showColdLoading = signal(false);
 
   let rootRef: ViewRef | undefined;
   let searchInputRef: InputRef | undefined;
   let listRef: ListRef | undefined;
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+  let coldLoadingTimer: ReturnType<typeof setTimeout> | null = null;
   let unmounted = false;
 
   const refreshPanelOrigin = () => {
@@ -501,6 +573,7 @@ export function FilesInspector(props: FilesInspectorProps) {
   cleanup(() => {
     unmounted = true;
     clearNoticeTimer();
+    if (coldLoadingTimer !== null) clearTimeout(coldLoadingTimer);
     disposeOwned();
   });
 
@@ -508,6 +581,39 @@ export function FilesInspector(props: FilesInspectorProps) {
   const state = () => ctrl().state();
   const rows = () => ctrl().rows();
   const showSearch = computed(() => searchOpen() || !!state().searchQuery);
+
+  // Delay cold-start loading spinner by 150ms so fast local directories never flash.
+  effect(() => {
+    const waitingCold = state().target !== null && state().rootLoading && rows().length === 0;
+    untracked(() => {
+      if (coldLoadingTimer !== null) {
+        clearTimeout(coldLoadingTimer);
+        coldLoadingTimer = null;
+      }
+      if (!waitingCold) {
+        showColdLoading.set(false);
+        return;
+      }
+      coldLoadingTimer = setTimeout(() => {
+        coldLoadingTimer = null;
+        if (!unmounted) showColdLoading.set(true);
+      }, COLD_LOADING_DELAY_MS);
+    });
+  });
+
+  // Evict cached snapshot on disconnect so stale remote trees are never revived.
+  effect(() => {
+    const s = state();
+    if (s.targetStatus.kind === "disconnected" || s.targetStatus.kind === "session-gone") {
+      const map = cacheMapFor(props.adapter);
+      if (s.targetStatus.hostLabel) {
+        const needle = `ssh:${s.targetStatus.hostLabel}:`;
+        for (const key of [...map.keys()]) {
+          if (key.includes(needle)) map.delete(key);
+        }
+      }
+    }
+  });
 
   const panelWidth = () => props.width ?? measuredSize().width;
   const effectiveBounds = () => ({
@@ -532,6 +638,8 @@ export function FilesInspector(props: FilesInspectorProps) {
     lastMenuRoot = s.rootPath;
     if (changed) {
       untracked(() => {
+        savedScrollY = 0;
+        pendingRestoreScrollY = 0;
         if (contextMenu()) contextMenu.set(null);
         if (searchOpen()) {
           searchOpen.set(false);
@@ -919,7 +1027,17 @@ export function FilesInspector(props: FilesInspectorProps) {
                             each={rows()}
                             keyExtractor={(r) => r.key}
                             estimatedItemSize={FILE_ROW_HEIGHT}
-                            onLayout={(e) => listHeight.set(e.bounds.size.height)}
+                            onLayout={(e) => {
+                              listHeight.set(e.bounds.size.height);
+                              if (pendingRestoreScrollY > 0) {
+                                const y = pendingRestoreScrollY;
+                                pendingRestoreScrollY = 0;
+                                listRef?.scrollToOffset({ offset: y, animated: false });
+                              }
+                            }}
+                            onScroll={(e) => {
+                              savedScrollY = Math.max(0, e.offset.y);
+                            }}
                           >
                             {(row, index) => (
                               <FileRow
@@ -927,6 +1045,7 @@ export function FilesInspector(props: FilesInspectorProps) {
                                 index={index}
                                 panelFocused={panelFocused}
                                 narrow={narrow}
+                                hasGit={() => state().git !== null}
                                 menuTargetPath={() => contextMenu()?.entry.path ?? null}
                                 onActivate={handleRowActivate}
                                 onContextMenu={handleOpenContextMenu}
@@ -988,16 +1107,20 @@ export function FilesInspector(props: FilesInspectorProps) {
                   </If>
                 }
               >
-                <CenterState
-                  testID="files-loading-state"
-                  icon="spinner"
-                  tone="status-working"
-                  title={
-                    state().targetStatus.isRemote && state().targetStatus.hostLabel
-                      ? `Loading ${middleTruncate(state().targetStatus.hostLabel!, 18)}…`
-                      : "Loading directory…"
-                  }
-                />
+                {showColdLoading() ? (
+                  <CenterState
+                    testID="files-loading-state"
+                    icon="spinner"
+                    tone="status-working"
+                    title={
+                      state().targetStatus.isRemote && state().targetStatus.hostLabel
+                        ? `Loading ${middleTruncate(state().targetStatus.hostLabel!, 18)}…`
+                        : "Loading directory…"
+                    }
+                  />
+                ) : (
+                  <View class="flex-1" />
+                )}
               </If>
             }
           >
@@ -1050,8 +1173,8 @@ export function FilesInspector(props: FilesInspectorProps) {
         />
       </View>
 
-      {/* Subtle status / action feedback footer */}
-      <If when={state().actionError || transientNotice() || footerSummary() || state().searchQuery.trim()}>
+      {/* Transient status / search match bar — hidden when idle (item count lives quietly in header) */}
+      <If when={state().actionError || transientNotice() || state().searchQuery.trim() || state().rootTruncated}>
         <View
           testID="files-footer"
           class="h-7 flex-row items-center px-3 border-t border-separator min-w-0 shrink-0"

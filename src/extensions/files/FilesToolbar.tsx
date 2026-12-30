@@ -1,6 +1,6 @@
-import { computed, platform, Text, View, type InputRef } from "nsh";
+import { computed, platform, signal, Text, View, type InputRef } from "nsh";
 import {
-  Icon, IconButton, InspectorContext, InspectorHostLabel, InspectorRefresh, Pressable, SearchField, tooltip,
+  colorTransition, Icon, IconButton, InspectorContext, InspectorHostLabel, InspectorRefresh, Pressable, rowFill, SearchField, tooltip,
 } from "../../ui";
 import { FilesIcon } from "./FilesIcon";
 import { sanitizeDisplayName } from "./paths";
@@ -20,17 +20,23 @@ function BreadcrumbTrail(props: {
         {(crumb, i) => {
           const last = () => i() === tail().length - 1;
           const path = () => sanitizeDisplayName(crumb().path);
+          const hovered = signal(false);
           return (
             <>
               {i() > 0 ? <Icon name="chevronRight" size={11} tone="fg-muted" /> : null}
-              <View class="shrink min-w-0" style={{ flexShrink: last() ? 1 : 2 }}>
+              <View
+                class="shrink min-w-0 rounded-(--radius-field)"
+                style={{ flexShrink: last() ? 1 : 2, ...colorTransition(), backgroundColor: !last() ? rowFill(false, hovered()) : "transparent" }}
+                onMouseEnter={() => { if (!last()) hovered.set(true); }}
+                onMouseLeave={() => hovered.set(false)}
+              >
                 {last() ? (
                   <Text class="px-1 text-[11px] font-medium text-foreground line-clamp-1" style={{ textOverflow: "ellipsis-middle" }}
                     tooltip={tooltip(path(), "bottom", "end")}>{sanitizeDisplayName(crumb().name)}</Text>
                 ) : (
                   <Pressable testID={`files-breadcrumb-${i()}`} label={`Open directory ${path()}`} tooltip={path()}
                     hintAlign="end" onPress={() => props.onNavigate(crumb().path)}
-                    class="px-1 h-5 justify-center rounded-(--radius-field) hover:bg-tab-hover focus-visible:outline-2 focus-visible:outline-ring">
+                    class="px-1 h-5 justify-center rounded-(--radius-field) focus-visible:outline-2 focus-visible:outline-ring">
                     <Text class="text-[11px] text-fg-secondary line-clamp-1">{sanitizeDisplayName(crumb().name)}</Text>
                   </Pressable>
                 )}
@@ -67,17 +73,49 @@ export interface FilesToolbarProps {
 
 export function FilesToolbar(props: FilesToolbarProps) {
   const narrow = () => props.panelWidth < 280;
+  // On standard Inspector widths, group directory actions directly beside Refresh
+  // on Row 1 so Row 2 stays a clean, uncluttered Host · path line. Below the narrow
+  // threshold (e.g. 220px), move the 4 action buttons onto Row 2 to avoid crowding.
+  const actionsOnRow1 = () => props.panelWidth >= (props.showClose ? 320 : 292);
   const hasTarget = computed(() => props.state.target !== null);
   const isRemote = () => props.state.targetStatus.isRemote;
   const hostLabel = () => props.state.targetStatus.hostLabel;
+  const showPath = () => hasTarget() && !props.state.isNavigatedAway && (actionsOnRow1() || !narrow());
   const headerTitle = () =>
     props.state.rootName ? sanitizeDisplayName(props.state.rootName) : "Files";
   const path = () => sanitizeDisplayName(props.state.rootPath ?? "");
   const shortcut = () => platform.os === "macos" ? "⌘F" : "Ctrl+F";
+  const dirtyCount = () => props.state.git ? Object.keys(props.state.git.files).length : 0;
+  const itemCountTooltip = () => {
+    const total = props.state.rootTotalCount;
+    const parts = [`${total.toLocaleString()} ${total === 1 ? "item" : "items"}`];
+    if (dirtyCount() > 0) parts.push(`${dirtyCount()} Git`);
+    if (props.state.rootTruncated) parts.push("truncated");
+    return parts.join(" · ");
+  };
   const host = () => (
     <InspectorHostLabel testID={isRemote() ? "files-host-badge" : "files-local-host"}
       host={isRemote() ? hostLabel() || "Remote" : "Local"} remote={isRemote()}
-      unavailable={!hasTarget()} ownLine={!props.searchOpen} />
+      unavailable={!hasTarget()} ownLine={!props.searchOpen && !showPath()} />
+  );
+  const actionButtons = (inRow1: boolean) => (
+    <View class="flex-row items-center shrink-0">
+      <IconButton testID="files-action-parent" variant="pane" icon="arrowUp" label="Parent Directory (..)"
+        disabled={!hasTarget() || !props.state.canNavigateUp} hintAlign="end" onPress={props.onParent} />
+      <IconButton testID="files-action-hidden" variant="pane" icon={props.state.showHidden ? "eye" : "eyeOff"}
+        label={props.state.showHidden ? "Hide Hidden Files" : "Show Hidden Files"}
+        active={props.state.showHidden} pressed={props.state.showHidden} disabled={!hasTarget()}
+        hintAlign="end" onPress={props.onToggleHidden} />
+      <IconButton testID="files-action-collapse" variant="pane" icon="collapseAll" label="Collapse All Folders"
+        hintAlign="end" disabled={!hasTarget() || props.state.expandedPaths.length === 0} onPress={props.onCollapseAll} />
+      {inRow1 && props.searchOpen ? (
+        <View class="w-6 h-6 shrink-0" />
+      ) : (
+        <IconButton testID="files-action-search" variant="pane" icon="search" label="Filter Files"
+          tooltip={`Filter Files (/ or ${shortcut()})`} hintAlign="end" hintSide="bottom" focusable={false}
+          disabled={!hasTarget()} onPress={props.onSearchOpen} />
+      )}
+    </View>
   );
 
   return (
@@ -86,14 +124,23 @@ export function FilesToolbar(props: FilesToolbarProps) {
         title={<>
           <FilesIcon name={hasTarget() ? "folderOpen" : isRemote() ? "cloudOff" : "folder"} size={14} tone="fg-secondary" />
           <Text testID="files-root-name" role="header"
-            class="flex-1 text-[13px] font-semibold text-foreground line-clamp-1"
+            class="shrink text-[13px] font-semibold text-foreground line-clamp-1"
             style={{ textOverflow: "ellipsis-middle" }}
             tooltip={tooltip(path(), "bottom", "end")}>
             {headerTitle()}
           </Text>
+          {hasTarget() && props.state.rootTotalCount > 0 && !(props.searchOpen && isRemote()) ? (
+            <Text testID="files-root-count" class="text-[11px] text-fg-muted shrink-0"
+              style={{ fontVariant: ["tabular-nums"] }}
+              tooltip={tooltip(itemCountTooltip(), "bottom", "end")}>
+              {props.state.rootTotalCount.toLocaleString()}
+            </Text>
+          ) : null}
+          <View class="flex-1" />
         </>}
         actions={<>
           {props.searchOpen && isRemote() ? host() : null}
+          {actionsOnRow1() ? actionButtons(true) : null}
           <InspectorRefresh testID="files-refresh-slot" buttonTestID="files-action-refresh"
             label="Refresh Files" isRefreshing={props.state.refreshing || props.state.rootLoading}
             disabled={!hasTarget() || props.state.rootLoading} onPress={props.onRefresh} />
@@ -105,24 +152,17 @@ export function FilesToolbar(props: FilesToolbarProps) {
       >
         <If when={props.searchOpen && hasTarget()} else={
           <View testID="files-tools" class="h-7 flex-row items-center gap-0.5 min-w-0">
-            <View class="flex-1 flex-row items-center gap-2 min-w-0">
+            <View class="flex-1 flex-row items-center gap-1.5 min-w-0">
               {isRemote() || hasTarget() ? host() : null}
-              {hasTarget() && !narrow() && !props.state.isNavigatedAway ? (
-                <Text testID="files-path" class="flex-1 text-[11px] text-fg-secondary line-clamp-1"
-                  style={{ userSelect: "text", textOverflow: "ellipsis-middle" }} tooltip={tooltip(path(), "bottom", "end")}>{path()}</Text>
+              {showPath() ? (
+                <>
+                  <Text class="text-[11px] text-fg-muted shrink-0">·</Text>
+                  <Text testID="files-path" class="flex-1 text-[11px] text-fg-muted line-clamp-1"
+                    style={{ userSelect: "text", textOverflow: "ellipsis-middle" }} tooltip={tooltip(path(), "bottom", "end")}>{path()}</Text>
+                </>
               ) : null}
             </View>
-            <IconButton testID="files-action-parent" variant="pane" icon="arrowUp" label="Parent Directory (..)"
-              disabled={!hasTarget() || !props.state.canNavigateUp} hintAlign="end" onPress={props.onParent} />
-            <IconButton testID="files-action-hidden" variant="pane" icon={props.state.showHidden ? "eye" : "eyeOff"}
-              label={props.state.showHidden ? "Hide Hidden Files" : "Show Hidden Files"}
-              active={props.state.showHidden} pressed={props.state.showHidden} disabled={!hasTarget()}
-              hintAlign="end" onPress={props.onToggleHidden} />
-            <IconButton testID="files-action-collapse" variant="pane" icon="collapseAll" label="Collapse All Folders"
-              hintAlign="end" disabled={!hasTarget() || props.state.expandedPaths.length === 0} onPress={props.onCollapseAll} />
-            <IconButton testID="files-action-search" variant="pane" icon="search" label="Filter Files"
-              tooltip={`Filter Files (/ or ${shortcut()})`} hintAlign="end" hintSide="bottom" focusable={false}
-              disabled={!hasTarget()} onPress={props.onSearchOpen} />
+            {!actionsOnRow1() ? actionButtons(false) : null}
           </View>
         }>
           <View testID="files-search-bar" class="h-7 min-w-0">

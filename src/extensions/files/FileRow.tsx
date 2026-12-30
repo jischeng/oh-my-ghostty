@@ -4,8 +4,8 @@
 // every reactive read stays inside accessors/JSX closures so recycled cells
 // update cleanly with zero stale state. Never overflows even in 220px panels.
 
-import { computed, Text, View, type Point } from "nsh";
-import { color, colorTransition, glassOn, rowFill, tooltip } from "../../ui";
+import { computed, signal, Text, View, type Point } from "nsh";
+import { color, colorTransition, rowFill, tooltip } from "../../ui";
 import { FilesIcon } from "./FilesIcon";
 import { gitStatusPresentation, resolveEntryIcon } from "./icons";
 import { sanitizeDisplayName } from "./paths";
@@ -102,6 +102,7 @@ export interface FileRowProps {
   readonly index: () => number;
   readonly panelFocused: () => boolean;
   readonly narrow: () => boolean;
+  readonly hasGit?: () => boolean;
   readonly menuTargetPath: () => string | null;
   readonly onActivate: (row: FlattenedFileRow) => void;
   readonly onContextMenu: (row: FlattenedFileRow, at: Point) => void;
@@ -112,6 +113,7 @@ export function FileRow(props: FileRowProps) {
   const clampedDepth = () => Math.min(props.row().depth, MAX_VISUAL_DEPTH);
   const indentPx = () => clampedDepth() * indentStep();
 
+  const hovered = signal(false);
   const isSelected = () => props.row().isSelected;
   const isStrongSelection = () => isSelected() && props.panelFocused();
   const isMenuTarget = () =>
@@ -124,13 +126,12 @@ export function FileRow(props: FileRowProps) {
     return list;
   };
 
-  const rowBgClass = () => {
-    if (isSelected()) return "";
-    if (isMenuTarget()) return "bg-panel-hover";
-    return glassOn()
-      ? "hover:bg-glass-hover active:bg-glass-pressed"
-      : "hover:bg-tab-hover active:bg-toolbar-pressed";
+  const rowBackground = () => {
+    if (isSelected()) return rowFill(strongSel(), true);
+    if (isMenuTarget()) return rowFill(false, true);
+    return rowFill(false, hovered());
   };
+  const strongSel = () => isStrongSelection();
 
   return (
     <View class="px-1 w-full min-w-0" style={{ height: FILE_ROW_HEIGHT }}>
@@ -196,7 +197,7 @@ export function FileRow(props: FileRowProps) {
           const displayName = () => sanitizeDisplayName(entry().name);
           const gitBadge = () => props.row().gitStatus;
           const gitRollup = () => (!gitBadge() ? props.row().gitRollup : null);
-          const strongSel = () => isStrongSelection();
+          const showGitColumn = () => (props.hasGit ? props.hasGit() : true);
 
           return (
             <View
@@ -208,8 +209,10 @@ export function FileRow(props: FileRowProps) {
                 expanded: entry().isDirectory ? props.row().isExpanded : undefined,
               }}
               tooltip={rowTooltip(props.row())}
-              class={`flex-1 flex-row items-center px-2 rounded-(--radius-row) min-w-0 overflow-hidden ${rowBgClass()}`}
-              style={{ ...colorTransition(), ...(isSelected() ? { backgroundColor: rowFill(strongSel(), true) } : {}) }}
+              class="flex-1 flex-row items-center px-2 rounded-(--radius-row) min-w-0 overflow-hidden"
+              style={{ ...colorTransition(), backgroundColor: rowBackground() }}
+              onMouseEnter={() => hovered.set(true)}
+              onMouseLeave={() => hovered.set(false)}
               onPress={() => props.onActivate(props.row())}
               onContextMenu={(e) => props.onContextMenu(props.row(), e.pagePosition)}
             >
@@ -290,42 +293,44 @@ export function FileRow(props: FileRowProps) {
                 </View>
               </If>
 
-              {/* Right-aligned Git status indicator (M/A/D/U/R/C/! or dirty dot for folders) */}
-              <View class="ml-1.5 w-4 items-center justify-center shrink-0">
-                <If when={gitBadge()}>
-                  {(status) => {
-                    const pres = () => gitStatusPresentation(status().kind);
-                    return (
-                      <Text
-                        testID={`files-row-git-${props.index()}`}
-                        class={`font-mono text-[12px] font-semibold shrink-0 ${pres().badgeClass}`}
-                        style={{ flexShrink: 0, numberOfLines: 1 }}
-                      >
-                        {status().badge}
-                      </Text>
-                    );
-                  }}
-                </If>
-                <If when={gitRollup()}>
-                  {(rollup) => {
-                    const pres = () => gitStatusPresentation(rollup().status);
-                    return (
-                      <View
-                        testID={`files-row-git-rollup-${props.index()}`}
-                        class="items-center justify-center shrink-0"
-                        style={{ flexShrink: 0 }}
-                      >
+              {/* Right-aligned Git status indicator — only reserved inside Git repos */}
+              <If when={showGitColumn()}>
+                <View class="ml-1.5 w-4 items-center justify-center shrink-0">
+                  <If when={gitBadge()}>
+                    {(status) => {
+                      const pres = () => gitStatusPresentation(status().kind);
+                      return (
+                        <Text
+                          testID={`files-row-git-${props.index()}`}
+                          class={`font-mono text-[12px] font-semibold shrink-0 ${pres().badgeClass}`}
+                          style={{ flexShrink: 0, numberOfLines: 1 }}
+                        >
+                          {status().badge}
+                        </Text>
+                      );
+                    }}
+                  </If>
+                  <If when={gitRollup()}>
+                    {(rollup) => {
+                      const pres = () => gitStatusPresentation(rollup().status);
+                      return (
                         <View
-                          class="w-[6px] h-[6px] rounded-full"
-                          style={{
-                            backgroundColor: color(pres().dotToken),
-                          }}
-                        />
-                      </View>
-                    );
-                  }}
-                </If>
-              </View>
+                          testID={`files-row-git-rollup-${props.index()}`}
+                          class="items-center justify-center shrink-0"
+                          style={{ flexShrink: 0 }}
+                        >
+                          <View
+                            class="w-[6px] h-[6px] rounded-full"
+                            style={{
+                              backgroundColor: color(pres().dotToken),
+                            }}
+                          />
+                        </View>
+                      );
+                    }}
+                  </If>
+                </View>
+              </If>
             </View>
           );
         }}

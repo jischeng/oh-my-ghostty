@@ -125,31 +125,31 @@ export interface ResolvedEntryIcon {
 }
 
 const EXACT_FILE_MAP: Readonly<Record<string, ResolvedEntryIcon>> = {
-  dockerfile: { glyph: "fileConfig", tone: "status-working", category: "docker" },
-  "docker-compose.yml": { glyph: "fileConfig", tone: "status-working", category: "docker" },
-  "docker-compose.yaml": { glyph: "fileConfig", tone: "status-working", category: "docker" },
-  makefile: { glyph: "fileTerminal", tone: "chart-4", category: "build" },
-  "cmakelists.txt": { glyph: "fileConfig", tone: "chart-4", category: "build" },
-  "cargo.toml": { glyph: "fileConfig", tone: "chart-4", category: "rust" },
+  dockerfile: { glyph: "fileConfig", tone: "fg-secondary", category: "docker" },
+  "docker-compose.yml": { glyph: "fileConfig", tone: "fg-secondary", category: "docker" },
+  "docker-compose.yaml": { glyph: "fileConfig", tone: "fg-secondary", category: "docker" },
+  makefile: { glyph: "fileTerminal", tone: "fg-secondary", category: "build" },
+  "cmakelists.txt": { glyph: "fileConfig", tone: "fg-secondary", category: "build" },
+  "cargo.toml": { glyph: "fileConfig", tone: "fg-secondary", category: "rust" },
   "cargo.lock": { glyph: "fileLock", tone: "fg-muted", category: "lock" },
-  "package.json": { glyph: "fileJson", tone: "status-done", category: "json" },
+  "package.json": { glyph: "fileJson", tone: "fg-secondary", category: "json" },
   "package-lock.json": { glyph: "fileLock", tone: "fg-muted", category: "lock" },
   "pnpm-lock.yaml": { glyph: "fileLock", tone: "fg-muted", category: "lock" },
   "yarn.lock": { glyph: "fileLock", tone: "fg-muted", category: "lock" },
   "bun.lock": { glyph: "fileLock", tone: "fg-muted", category: "lock" },
   "bun.lockb": { glyph: "fileLock", tone: "fg-muted", category: "lock" },
-  "nsh.json": { glyph: "fileJson", tone: "status-working", category: "config" },
+  "nsh.json": { glyph: "fileJson", tone: "fg-secondary", category: "config" },
   "nsh.lock": { glyph: "fileLock", tone: "fg-muted", category: "lock" },
-  "tsconfig.json": { glyph: "fileConfig", tone: "status-working", category: "typescript" },
-  ".gitignore": { glyph: "fileConfig", tone: "chart-4", category: "git" },
-  ".gitattributes": { glyph: "fileConfig", tone: "chart-4", category: "git" },
-  ".gitmodules": { glyph: "fileConfig", tone: "chart-4", category: "git" },
-  ".editorconfig": { glyph: "fileConfig", tone: "fg-secondary", category: "config" },
-  ".env": { glyph: "fileLock", tone: "status-blocked", category: "env" },
-  ".env.local": { glyph: "fileLock", tone: "status-blocked", category: "env" },
-  ".env.example": { glyph: "fileConfig", tone: "status-blocked", category: "env" },
-  "readme.md": { glyph: "fileText", tone: "status-working", category: "docs" },
-  readme: { glyph: "fileText", tone: "status-working", category: "docs" },
+  "tsconfig.json": { glyph: "fileConfig", tone: "fg-secondary", category: "typescript" },
+  ".gitignore": { glyph: "fileConfig", tone: "fg-muted", category: "git" },
+  ".gitattributes": { glyph: "fileConfig", tone: "fg-muted", category: "git" },
+  ".gitmodules": { glyph: "fileConfig", tone: "fg-muted", category: "git" },
+  ".editorconfig": { glyph: "fileConfig", tone: "fg-muted", category: "config" },
+  ".env": { glyph: "fileLock", tone: "fg-muted", category: "env" },
+  ".env.local": { glyph: "fileLock", tone: "fg-muted", category: "env" },
+  ".env.example": { glyph: "fileConfig", tone: "fg-muted", category: "env" },
+  "readme.md": { glyph: "fileText", tone: "fg-secondary", category: "docs" },
+  readme: { glyph: "fileText", tone: "fg-secondary", category: "docs" },
   license: { glyph: "fileText", tone: "fg-secondary", category: "docs" },
   "license.md": { glyph: "fileText", tone: "fg-secondary", category: "docs" },
   "license.txt": { glyph: "fileText", tone: "fg-secondary", category: "docs" },
@@ -158,124 +158,125 @@ const EXACT_FILE_MAP: Readonly<Record<string, ResolvedEntryIcon>> = {
 
 const EXT_MAP: Readonly<Record<string, ResolvedEntryIcon>> = {
   // TypeScript & JavaScript
-  ts: { glyph: "fileCode", tone: "status-working", category: "typescript" },
-  tsx: { glyph: "fileCode", tone: "status-working", category: "typescript" },
-  mts: { glyph: "fileCode", tone: "status-working", category: "typescript" },
-  cts: { glyph: "fileCode", tone: "status-working", category: "typescript" },
-  js: { glyph: "fileCode", tone: "status-blocked", category: "javascript" },
-  jsx: { glyph: "fileCode", tone: "status-blocked", category: "javascript" },
-  mjs: { glyph: "fileCode", tone: "status-blocked", category: "javascript" },
-  cjs: { glyph: "fileCode", tone: "status-blocked", category: "javascript" },
+  ts: { glyph: "fileCode", tone: "fg-secondary", category: "typescript" },
+  tsx: { glyph: "fileCode", tone: "fg-secondary", category: "typescript" },
+  mts: { glyph: "fileCode", tone: "fg-secondary", category: "typescript" },
+  cts: { glyph: "fileCode", tone: "fg-secondary", category: "typescript" },
+  js: { glyph: "fileCode", tone: "fg-secondary", category: "javascript" },
+  jsx: { glyph: "fileCode", tone: "fg-secondary", category: "javascript" },
+  mjs: { glyph: "fileCode", tone: "fg-secondary", category: "javascript" },
+  cjs: { glyph: "fileCode", tone: "fg-secondary", category: "javascript" },
 
   // Systems & compiled languages
-  rs: { glyph: "fileCode", tone: "chart-4", category: "rust" },
-  go: { glyph: "fileCode", tone: "status-working", category: "go" },
-  c: { glyph: "fileCode", tone: "status-working", category: "c" },
-  h: { glyph: "fileCode", tone: "chart-5", category: "c" },
-  cc: { glyph: "fileCode", tone: "status-working", category: "cpp" },
-  cpp: { glyph: "fileCode", tone: "status-working", category: "cpp" },
-  cxx: { glyph: "fileCode", tone: "status-working", category: "cpp" },
-  hpp: { glyph: "fileCode", tone: "chart-5", category: "cpp" },
-  zig: { glyph: "fileCode", tone: "status-blocked", category: "zig" },
-  swift: { glyph: "fileCode", tone: "chart-4", category: "swift" },
-  java: { glyph: "fileCode", tone: "chart-4", category: "java" },
-  kt: { glyph: "fileCode", tone: "chart-5", category: "kotlin" },
-  cs: { glyph: "fileCode", tone: "status-done", category: "csharp" },
+  rs: { glyph: "fileCode", tone: "fg-secondary", category: "rust" },
+  go: { glyph: "fileCode", tone: "fg-secondary", category: "go" },
+  c: { glyph: "fileCode", tone: "fg-secondary", category: "c" },
+  h: { glyph: "fileCode", tone: "fg-secondary", category: "c" },
+  cc: { glyph: "fileCode", tone: "fg-secondary", category: "cpp" },
+  cpp: { glyph: "fileCode", tone: "fg-secondary", category: "cpp" },
+  cxx: { glyph: "fileCode", tone: "fg-secondary", category: "cpp" },
+  hpp: { glyph: "fileCode", tone: "fg-secondary", category: "cpp" },
+  zig: { glyph: "fileCode", tone: "fg-secondary", category: "zig" },
+  swift: { glyph: "fileCode", tone: "fg-secondary", category: "swift" },
+  java: { glyph: "fileCode", tone: "fg-secondary", category: "java" },
+  kt: { glyph: "fileCode", tone: "fg-secondary", category: "kotlin" },
+  cs: { glyph: "fileCode", tone: "fg-secondary", category: "csharp" },
 
   // Scripting & web
-  py: { glyph: "fileCode", tone: "status-blocked", category: "python" },
-  rb: { glyph: "fileCode", tone: "chart-4", category: "ruby" },
-  php: { glyph: "fileCode", tone: "chart-5", category: "php" },
-  lua: { glyph: "fileCode", tone: "status-working", category: "lua" },
-  html: { glyph: "fileCode", tone: "chart-4", category: "web" },
-  htm: { glyph: "fileCode", tone: "chart-4", category: "web" },
-  css: { glyph: "fileCode", tone: "status-working", category: "style" },
-  scss: { glyph: "fileCode", tone: "chart-5", category: "style" },
-  less: { glyph: "fileCode", tone: "status-working", category: "style" },
-  vue: { glyph: "fileCode", tone: "status-done", category: "web" },
-  svelte: { glyph: "fileCode", tone: "chart-4", category: "web" },
-  proto: { glyph: "fileCode", tone: "chart-5", category: "schema" },
-  graphql: { glyph: "fileCode", tone: "chart-5", category: "schema" },
-  gql: { glyph: "fileCode", tone: "chart-5", category: "schema" },
-  nix: { glyph: "fileConfig", tone: "status-working", category: "config" },
+  py: { glyph: "fileCode", tone: "fg-secondary", category: "python" },
+  rb: { glyph: "fileCode", tone: "fg-secondary", category: "ruby" },
+  php: { glyph: "fileCode", tone: "fg-secondary", category: "php" },
+  lua: { glyph: "fileCode", tone: "fg-secondary", category: "lua" },
+  html: { glyph: "fileCode", tone: "fg-secondary", category: "web" },
+  htm: { glyph: "fileCode", tone: "fg-secondary", category: "web" },
+  css: { glyph: "fileCode", tone: "fg-secondary", category: "style" },
+  scss: { glyph: "fileCode", tone: "fg-secondary", category: "style" },
+  less: { glyph: "fileCode", tone: "fg-secondary", category: "style" },
+  vue: { glyph: "fileCode", tone: "fg-secondary", category: "web" },
+  svelte: { glyph: "fileCode", tone: "fg-secondary", category: "web" },
+  proto: { glyph: "fileCode", tone: "fg-secondary", category: "schema" },
+  graphql: { glyph: "fileCode", tone: "fg-secondary", category: "schema" },
+  gql: { glyph: "fileCode", tone: "fg-secondary", category: "schema" },
+  nix: { glyph: "fileConfig", tone: "fg-secondary", category: "config" },
 
   // Shell
-  sh: { glyph: "fileTerminal", tone: "status-done", category: "shell" },
-  bash: { glyph: "fileTerminal", tone: "status-done", category: "shell" },
-  zsh: { glyph: "fileTerminal", tone: "status-done", category: "shell" },
-  fish: { glyph: "fileTerminal", tone: "status-done", category: "shell" },
-  ps1: { glyph: "fileTerminal", tone: "status-working", category: "shell" },
-  bat: { glyph: "fileTerminal", tone: "status-done", category: "shell" },
-  cmd: { glyph: "fileTerminal", tone: "status-done", category: "shell" },
+  sh: { glyph: "fileTerminal", tone: "fg-secondary", category: "shell" },
+  bash: { glyph: "fileTerminal", tone: "fg-secondary", category: "shell" },
+  zsh: { glyph: "fileTerminal", tone: "fg-secondary", category: "shell" },
+  fish: { glyph: "fileTerminal", tone: "fg-secondary", category: "shell" },
+  ps1: { glyph: "fileTerminal", tone: "fg-secondary", category: "shell" },
+  bat: { glyph: "fileTerminal", tone: "fg-secondary", category: "shell" },
+  cmd: { glyph: "fileTerminal", tone: "fg-secondary", category: "shell" },
 
   // Data & configuration
-  json: { glyph: "fileJson", tone: "status-blocked", category: "json" },
-  jsonc: { glyph: "fileJson", tone: "status-blocked", category: "json" },
-  json5: { glyph: "fileJson", tone: "status-blocked", category: "json" },
-  yaml: { glyph: "fileConfig", tone: "chart-5", category: "config" },
-  yml: { glyph: "fileConfig", tone: "chart-5", category: "config" },
-  toml: { glyph: "fileConfig", tone: "chart-4", category: "config" },
+  json: { glyph: "fileJson", tone: "fg-secondary", category: "json" },
+  jsonc: { glyph: "fileJson", tone: "fg-secondary", category: "json" },
+  json5: { glyph: "fileJson", tone: "fg-secondary", category: "json" },
+  yaml: { glyph: "fileConfig", tone: "fg-secondary", category: "config" },
+  yml: { glyph: "fileConfig", tone: "fg-secondary", category: "config" },
+  toml: { glyph: "fileConfig", tone: "fg-secondary", category: "config" },
   ini: { glyph: "fileConfig", tone: "fg-secondary", category: "config" },
   cfg: { glyph: "fileConfig", tone: "fg-secondary", category: "config" },
   conf: { glyph: "fileConfig", tone: "fg-secondary", category: "config" },
-  xml: { glyph: "fileCode", tone: "chart-4", category: "xml" },
-  env: { glyph: "fileLock", tone: "status-blocked", category: "env" },
+  xml: { glyph: "fileCode", tone: "fg-secondary", category: "xml" },
+  env: { glyph: "fileLock", tone: "fg-muted", category: "env" },
 
   // Documentation & text
-  md: { glyph: "fileText", tone: "status-working", category: "markdown" },
-  mdx: { glyph: "fileText", tone: "status-working", category: "markdown" },
+  md: { glyph: "fileText", tone: "fg-secondary", category: "markdown" },
+  mdx: { glyph: "fileText", tone: "fg-secondary", category: "markdown" },
   txt: { glyph: "fileText", tone: "fg-secondary", category: "text" },
   rst: { glyph: "fileText", tone: "fg-secondary", category: "text" },
   log: { glyph: "fileText", tone: "fg-muted", category: "log" },
 
   // Databases & tables
-  sql: { glyph: "fileDatabase", tone: "status-working", category: "database" },
-  sqlite: { glyph: "fileDatabase", tone: "status-working", category: "database" },
-  sqlite3: { glyph: "fileDatabase", tone: "status-working", category: "database" },
-  db: { glyph: "fileDatabase", tone: "status-working", category: "database" },
-  parquet: { glyph: "fileDatabase", tone: "chart-5", category: "database" },
-  csv: { glyph: "fileSpreadsheet", tone: "status-done", category: "table" },
-  tsv: { glyph: "fileSpreadsheet", tone: "status-done", category: "table" },
-  xlsx: { glyph: "fileSpreadsheet", tone: "status-done", category: "table" },
-  xls: { glyph: "fileSpreadsheet", tone: "status-done", category: "table" },
+  sql: { glyph: "fileDatabase", tone: "fg-secondary", category: "database" },
+  sqlite: { glyph: "fileDatabase", tone: "fg-secondary", category: "database" },
+  sqlite3: { glyph: "fileDatabase", tone: "fg-secondary", category: "database" },
+  db: { glyph: "fileDatabase", tone: "fg-secondary", category: "database" },
+  parquet: { glyph: "fileDatabase", tone: "fg-secondary", category: "database" },
+  csv: { glyph: "fileSpreadsheet", tone: "fg-secondary", category: "table" },
+  tsv: { glyph: "fileSpreadsheet", tone: "fg-secondary", category: "table" },
+  xlsx: { glyph: "fileSpreadsheet", tone: "fg-secondary", category: "table" },
+  xls: { glyph: "fileSpreadsheet", tone: "fg-secondary", category: "table" },
 
   // Media
-  png: { glyph: "fileImage", tone: "chart-5", category: "image" },
-  jpg: { glyph: "fileImage", tone: "chart-5", category: "image" },
-  jpeg: { glyph: "fileImage", tone: "chart-5", category: "image" },
-  gif: { glyph: "fileImage", tone: "chart-5", category: "image" },
-  webp: { glyph: "fileImage", tone: "chart-5", category: "image" },
-  svg: { glyph: "fileImage", tone: "status-blocked", category: "image" },
-  ico: { glyph: "fileImage", tone: "chart-5", category: "image" },
-  icns: { glyph: "fileImage", tone: "chart-5", category: "image" },
-  avif: { glyph: "fileImage", tone: "chart-5", category: "image" },
-  mp4: { glyph: "fileVideo", tone: "chart-5", category: "video" },
-  mov: { glyph: "fileVideo", tone: "chart-5", category: "video" },
-  webm: { glyph: "fileVideo", tone: "chart-5", category: "video" },
-  mkv: { glyph: "fileVideo", tone: "chart-5", category: "video" },
-  mp3: { glyph: "fileAudio", tone: "chart-5", category: "audio" },
-  wav: { glyph: "fileAudio", tone: "chart-5", category: "audio" },
-  flac: { glyph: "fileAudio", tone: "chart-5", category: "audio" },
-  ogg: { glyph: "fileAudio", tone: "chart-5", category: "audio" },
+  png: { glyph: "fileImage", tone: "fg-secondary", category: "image" },
+  jpg: { glyph: "fileImage", tone: "fg-secondary", category: "image" },
+  jpeg: { glyph: "fileImage", tone: "fg-secondary", category: "image" },
+  gif: { glyph: "fileImage", tone: "fg-secondary", category: "image" },
+  webp: { glyph: "fileImage", tone: "fg-secondary", category: "image" },
+  svg: { glyph: "fileImage", tone: "fg-secondary", category: "image" },
+  ico: { glyph: "fileImage", tone: "fg-secondary", category: "image" },
+  icns: { glyph: "fileImage", tone: "fg-secondary", category: "image" },
+  avif: { glyph: "fileImage", tone: "fg-secondary", category: "image" },
+  mp4: { glyph: "fileVideo", tone: "fg-secondary", category: "video" },
+  mov: { glyph: "fileVideo", tone: "fg-secondary", category: "video" },
+  webm: { glyph: "fileVideo", tone: "fg-secondary", category: "video" },
+  mkv: { glyph: "fileVideo", tone: "fg-secondary", category: "video" },
+  mp3: { glyph: "fileAudio", tone: "fg-secondary", category: "audio" },
+  wav: { glyph: "fileAudio", tone: "fg-secondary", category: "audio" },
+  flac: { glyph: "fileAudio", tone: "fg-secondary", category: "audio" },
+  ogg: { glyph: "fileAudio", tone: "fg-secondary", category: "audio" },
 
   // Archives & security
-  zip: { glyph: "fileArchive", tone: "status-blocked", category: "archive" },
-  tar: { glyph: "fileArchive", tone: "status-blocked", category: "archive" },
-  gz: { glyph: "fileArchive", tone: "status-blocked", category: "archive" },
-  tgz: { glyph: "fileArchive", tone: "status-blocked", category: "archive" },
-  bz2: { glyph: "fileArchive", tone: "status-blocked", category: "archive" },
-  xz: { glyph: "fileArchive", tone: "status-blocked", category: "archive" },
-  zst: { glyph: "fileArchive", tone: "status-blocked", category: "archive" },
-  "7z": { glyph: "fileArchive", tone: "status-blocked", category: "archive" },
+  zip: { glyph: "fileArchive", tone: "fg-secondary", category: "archive" },
+  tar: { glyph: "fileArchive", tone: "fg-secondary", category: "archive" },
+  gz: { glyph: "fileArchive", tone: "fg-secondary", category: "archive" },
+  tgz: { glyph: "fileArchive", tone: "fg-secondary", category: "archive" },
+  bz2: { glyph: "fileArchive", tone: "fg-secondary", category: "archive" },
+  xz: { glyph: "fileArchive", tone: "fg-secondary", category: "archive" },
+  zst: { glyph: "fileArchive", tone: "fg-secondary", category: "archive" },
+  "7z": { glyph: "fileArchive", tone: "fg-secondary", category: "archive" },
   dmg: { glyph: "fileArchive", tone: "fg-secondary", category: "archive" },
   lock: { glyph: "fileLock", tone: "fg-muted", category: "lock" },
-  pem: { glyph: "fileLock", tone: "status-blocked", category: "key" },
-  key: { glyph: "fileLock", tone: "status-blocked", category: "key" },
-  crt: { glyph: "fileLock", tone: "status-blocked", category: "key" },
-  pub: { glyph: "fileLock", tone: "fg-secondary", category: "key" },
+  pem: { glyph: "fileLock", tone: "fg-muted", category: "key" },
+  key: { glyph: "fileLock", tone: "fg-muted", category: "key" },
+  crt: { glyph: "fileLock", tone: "fg-muted", category: "key" },
+  pub: { glyph: "fileLock", tone: "fg-muted", category: "key" },
 };
 
-/** Resolves a folder/file Lucide glyph and semantic token for any tree entry. */
+/** Resolves a folder/file Lucide glyph and calm Rex tone for any tree entry.
+ * Saturated semantic colors are reserved strictly for Git status and broken symlinks. */
 export function resolveEntryIcon(
   entry: Pick<FileEntry, "name" | "isDirectory" | "isSymlink" | "symlinkTargetKind" | "isHidden">,
   expanded = false,
@@ -288,15 +289,15 @@ export function resolveEntryIcon(
 
   if (entry.isDirectory) {
     if (entry.isSymlink) {
-      return { glyph: "folderSymlink", tone: "chart-5", category: "symlink-folder" };
+      return { glyph: "folderSymlink", tone: "fg-secondary", category: "symlink-folder" };
     }
     if (lower === ".git") {
-      return { glyph: "folderGit", tone: "chart-4", category: "git-folder" };
+      return { glyph: "folderGit", tone: "fg-muted", category: "git-folder" };
     }
     if (lower === "src" || lower === "lib" || lower === "crates" || lower === "packages") {
       return {
         glyph: expanded ? "folderOpen" : "folderCode",
-        tone: "status-working",
+        tone: "fg-secondary",
         category: "code-folder",
       };
     }
@@ -309,23 +310,23 @@ export function resolveEntryIcon(
     }
     return {
       glyph: expanded ? "folderOpen" : "folder",
-      tone: entry.isHidden ? "fg-muted" : "status-working",
+      tone: entry.isHidden ? "fg-muted" : "fg-secondary",
       category: "folder",
     };
   }
 
   if (entry.isSymlink) {
-    return { glyph: "fileSymlink", tone: "chart-5", category: "symlink-file" };
+    return { glyph: "fileSymlink", tone: "fg-secondary", category: "symlink-file" };
   }
 
   const exact = EXACT_FILE_MAP[lower];
   if (exact) return exact;
 
   if (lower.startsWith(".env.")) {
-    return { glyph: "fileLock", tone: "status-blocked", category: "env" };
+    return { glyph: "fileLock", tone: "fg-muted", category: "env" };
   }
   if (lower.startsWith("dockerfile.")) {
-    return { glyph: "fileConfig", tone: "status-working", category: "docker" };
+    return { glyph: "fileConfig", tone: "fg-secondary", category: "docker" };
   }
 
   const dotIdx = lower.lastIndexOf(".");

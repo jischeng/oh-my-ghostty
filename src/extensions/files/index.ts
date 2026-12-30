@@ -22,7 +22,7 @@ export {
   type GitStatusPresentation,
 } from "./icons";
 
-export { createFilesController } from "./controller";
+export { createFilesController, filesTargetKey } from "./controller";
 export {
   createNexFilesHostAdapter,
   createMockFilesHostAdapter,

@@ -34,6 +34,7 @@ import type {
   DirectoryCacheEntry,
   DirectoryError,
   FileEntry,
+  FilesCachedSnapshot,
   FilesController,
   FilesControllerOptions,
   FilesProvider,
@@ -47,6 +48,15 @@ import type {
 
 const MAX_CONCURRENT_DIR_LOADS = 4;
 const DEFAULT_AUTO_REFRESH_DEBOUNCE_MS = 300;
+const MAX_CACHED_DIRS = 64;
+
+export function filesTargetKey(target: PaneTarget): string {
+  const loc =
+    target.location === "Local"
+      ? "local"
+      : `ssh:${target.location.Ssh.host}:${target.location.Ssh.session}`;
+  return `${target.serverGeneration}:${target.pane}:${target.generation}:${loc}:${target.cwd}`;
+}
 
 function sameLocation(a: PaneTarget["location"], b: PaneTarget["location"]): boolean {
   if (a === b) return true;
@@ -134,6 +144,32 @@ export function createFilesController(options: FilesControllerOptions): FilesCon
 
   const listeners = new Set<(state: FilesState) => void>();
   const treeVersion = signal(0);
+
+  // Seed synchronously from a target-bound pure-data snapshot when available
+  // so switching Inspector tabs renders the exact tree on Frame 1 with zero flash.
+  let hydratedFromCache = false;
+  const seedStatus = adapter.getTargetStatus
+    ? adapter.getTargetStatus()
+    : targetStatusFromTarget(adapter.getTarget());
+  const seedTarget = seedStatus.kind === "ready" ? seedStatus.target : null;
+  const cache = options.initialCache;
+  if (cache && seedTarget && filesTargetKey(seedTarget) === cache.targetKey) {
+    activeStatus = seedStatus;
+    activeTarget = seedTarget;
+    rootPath = cache.rootPath;
+    showHidden = cache.showHidden;
+    searchQuery = cache.searchQuery;
+    selectedPath = cache.selectedPath;
+    gitSnapshot = cache.git;
+    for (const p of cache.expandedPaths) expandedSet.add(p);
+    for (const [k, entry] of cache.dirCache) {
+      if (entry.status === "loaded") {
+        dirCache.set(k, entry);
+        for (const item of entry.entries) entryIndex.set(item.path, item);
+      }
+    }
+    hydratedFromCache = dirCache.get(cache.rootPath)?.status === "loaded";
+  }
 
   function computeTreeProjection(): {
     rows: FlattenedFileRow[];
@@ -1226,8 +1262,36 @@ export function createFilesController(options: FilesControllerOptions): FilesCon
     );
   }
 
-  // Perform initial target sync immediately upon creation.
-  syncTarget();
+  // Perform initial target sync immediately upon creation (or silent refresh if seeded from cache).
+  if (hydratedFromCache) {
+    void refresh();
+  } else {
+    syncTarget();
+  }
+
+  function exportCache(): FilesCachedSnapshot | null {
+    if (disposed || !activeTarget || !rootPath || rootError) return null;
+    const rootEntry = dirCache.get(rootPath);
+    if (!rootEntry || rootEntry.status !== "loaded") return null;
+    const loadedDirs: Array<[string, DirectoryCacheEntry]> = [];
+    for (const [k, v] of dirCache.entries()) {
+      if (v.status === "loaded") {
+        loadedDirs.push([k, v]);
+        if (loadedDirs.length >= MAX_CACHED_DIRS) break;
+      }
+    }
+    return {
+      targetKey: filesTargetKey(activeTarget),
+      rootPath,
+      showHidden,
+      searchQuery,
+      selectedPath,
+      expandedPaths: [...expandedSet],
+      dirCache: loadedDirs,
+      git: gitSnapshot,
+      scrollY: 0,
+    };
+  }
 
   function dispose(): void {
     if (disposed) return;
@@ -1261,6 +1325,7 @@ export function createFilesController(options: FilesControllerOptions): FilesCon
       return () => listeners.delete(listener);
     },
     syncTarget,
+    exportCache,
 
     toggleExpand,
     expand,

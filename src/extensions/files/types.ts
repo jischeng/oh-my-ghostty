@@ -337,12 +337,25 @@ export interface FilesState {
   readonly disposed: boolean;
 }
 
+export interface FilesCachedSnapshot {
+  readonly targetKey: string;
+  readonly rootPath: string;
+  readonly showHidden: boolean;
+  readonly searchQuery: string;
+  readonly selectedPath: string | null;
+  readonly expandedPaths: readonly string[];
+  readonly dirCache: readonly (readonly [string, DirectoryCacheEntry])[];
+  readonly git: GitStatusSnapshot | null;
+  readonly scrollY: number;
+}
+
 export interface FilesControllerOptions {
   readonly adapter: FilesHostAdapter;
   readonly onOpenFile?: (target: PaneTarget, path: string) => void | Promise<void>;
   readonly onInsertPath?: (target: PaneTarget, path: string) => void | Promise<void>;
   readonly onClose?: () => void;
   readonly initialShowHidden?: boolean;
+  readonly initialCache?: FilesCachedSnapshot | null;
   readonly maxEntriesPerDir?: number;
   readonly commandTimeoutMs?: number;
   readonly autoRefreshDebounceMs?: number;
@@ -365,6 +378,8 @@ export interface FilesController {
   subscribe(listener: (state: FilesState) => void): () => void;
   /** Manually re-read target from adapter (safe/idempotent when unchanged). */
   syncTarget(): void;
+  /** Export a pure-data snapshot for zero-flash tab switching (no listeners/timers). */
+  exportCache?(): FilesCachedSnapshot | null;
 
   // Tree & navigation
   toggleExpand(dirPath: string): Promise<void>;

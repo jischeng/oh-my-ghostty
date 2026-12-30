@@ -320,7 +320,7 @@ export const defaultSettings: Settings = {
   agentStatusEnabled: false,
   agentQuotaEnabled: true,
   classicAgentIconsEnabled: true,
-  antigravityManualQuota: true,
+  antigravityManualQuota: false,
   aiRenameEnabled: false,
   inspectorOrder: [],
   inspectorModifier: "alt",

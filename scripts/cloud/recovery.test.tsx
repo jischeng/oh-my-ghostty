@@ -52,7 +52,7 @@ test("the workspace reconnects to a restarted daemon without replaying the remot
     await app.keyboard.press("enter");
     await app.waitUntil(() => app.count(term) === 1 && isRemote(), { timeout: 35000 });
     await app.waitUntil(() => group().server !== previous && group().active === 1);
-    expect(app.texts("id:tab-group-picker").join(" ")).toContain("Release");
+    expect(app.accessibility("id:tab-group-picker")?.name).toContain("Release");
     expect(app.count("role:tab")).toBe(1);
     if (!app.shows(editor)) await app.press("id:quick-input-toggle");
     await app.waitFor("id:quick-input-queue-confirm", { timeout: 12000 });

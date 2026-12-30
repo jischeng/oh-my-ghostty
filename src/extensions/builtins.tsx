@@ -2,7 +2,7 @@
 // preferences use its Settings and the same pane target drives every slot.
 // All bundled extensions register into the reactive ExtensionRegistry so
 // runtime `.nshpkg` overrides can cleanly supersede and roll back to them.
-import { cleanup, computed, effect, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, untracked } from "nsh";
 import { agentSessions } from "./agent-sessions/integration";
 import type { Command } from "../state/commands";
 import { registerAgentIcons } from "../state/agentIcons";
@@ -20,7 +20,6 @@ import { inspectorOpen, setInspectorVisible, toggleInspector } from "../inspecto
 import { quickInput, QuickInputSettings, renderQuickInput, startQuickInput } from "./quick-input/integration";
 import { AgentStatus } from "./agent-status/AgentStatus";
 import { AgentQuotaInspector, canRefreshAgentQuota, refreshAgentQuota } from "./agent-quota/integration";
-import { Card, Row, Section, Switch } from "../ui";
 import {
   activeExtensions,
   extensionById,
@@ -77,19 +76,8 @@ const bundledBuiltins: BuiltIn[] = [
     keywords: "usage limits subscription codex claude antigravity refresh",
     inspector: {
       label: "Quota", icon: "activity", command: "view.toggleQuota",
-      render: () => <AgentQuotaInspector antigravityManualQuota={settings().antigravityManualQuota} />,
+      render: () => <AgentQuotaInspector />,
     },
-    preferences: () => (
-      <View testID="page-agent-quota">
-        <Section title="Refresh">
-          <Card>
-            <Row first label="Check Antigravity manually" description="Run the usage command only when you press Refresh."
-              control={<Switch testID="quota-manual" label="Check Antigravity manually" checked={settings().antigravityManualQuota}
-                onChange={on => setSetting("antigravityManualQuota", on)} />} />
-          </Card>
-        </Section>
-      </View>
-    ),
     commands: [
       { id: "view.toggleQuota", title: "Toggle Agent Quota", group: "View", mac: ["cmd+alt+u"], other: ["ctrl+alt+u"],
         palette: true, keywords: "inspector usage limits subscription codex claude", run: () => toggleInspector("agent-quota") },

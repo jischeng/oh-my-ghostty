@@ -209,7 +209,6 @@ function Harness() {
               run={async () => null}
               activeProvider={null}
               focused={true}
-              antigravityManualQuota={true}
               unavailableIcon="cloud"
               unavailableTitle="Unmanaged SSH host"
               unavailable="Add this host in Remote Hosts to enable Files, Git, and Quota."

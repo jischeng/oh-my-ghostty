@@ -28,6 +28,11 @@ async function nameTab(app: App, name: string) {
   await app.waitFor(`role:tab[${name}]`, { timeout: 5000 });
 }
 
+async function newSession(app: App) {
+  await app.press("id:toolbar-new-menu");
+  await app.chooseMenuItem("New Session");
+}
+
 const at = (app: App, name: string) => app.layout(`role:tab[${name}]`)!;
 
 
@@ -37,7 +42,7 @@ test("a tab dragged in the sidebar moves in its session and into another", async
   await app.press("id:toolbar-new-tab");
   await app.waitUntil(() => app.count("role:tab") === 2, { timeout: 10000 });
   await nameTab(app, "two");
-  await app.press("id:sidebar-new-session");
+  await newSession(app);
   await app.waitUntil(() => app.count("role:tab") === 3, { timeout: 10000 });
   await nameTab(app, "other");
   const order = () => ["one", "two", "other"].sort((a, b) => at(app, a).y - at(app, b).y).join();
@@ -81,7 +86,7 @@ test("a tab dragged in the sidebar moves in its session and into another", async
 
 test("the palette moves the current tab to another session and follows it", async () => {
   const app = await start("left");
-  await app.press("id:sidebar-new-session");
+  await newSession(app);
   await app.waitFor("id:sidebar-session-1", { timeout: 10000 });
   await nameTab(app, "moved");
   const tabs = app.count("role:tab");
@@ -97,7 +102,7 @@ test("the palette moves the current tab to another session and follows it", asyn
 test("the tab left behind keeps its Done mark when the shown one moves away", async () => {
   const app = await start("left");
   const tabs = app.count("role:tab");
-  await app.press("id:sidebar-new-session");
+  await newSession(app);
   await app.waitUntil(() => app.count("role:tab") === tabs + 1, { timeout: 10000 });
   await nameTab(app, "stays");
   await app.wait(1500);

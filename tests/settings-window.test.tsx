@@ -216,9 +216,9 @@ test("Settings sidebar Extensions section lists enabled extension pages, highlig
   expect(app.accessibility("id:settings-extensions-toggle")?.expanded).toBe(true);
   expect(app.shows("id:settings-nav-ext-agent-sessions")).toBe(true);
   expect(app.shows("id:settings-nav-ext-quick-input")).toBe(true);
-  expect(app.shows("id:settings-nav-ext-agent-quota")).toBe(true);
   expect(app.shows("id:settings-nav-ext-classic-agent-icons")).toBe(true);
-  // AI Rename is disabled by default so it does not appear in Extensions yet.
+  // Agent Quota has no preferences page (Antigravity auto-refreshes); AI Rename is disabled by default.
+  expect(app.shows("id:settings-nav-ext-agent-quota")).toBe(false);
   expect(app.shows("id:settings-nav-ext-ai-rename")).toBe(false);
 
   // Clicking an extension row opens its page directly and highlights THAT row (not Plugins).
@@ -232,25 +232,25 @@ test("Settings sidebar Extensions section lists enabled extension pages, highlig
   await app.waitUntil(() => JSON.parse(app.storage()["nex.settings.v1"] ?? "{}").quickInputEnterSends === true, { timeout: 5000 });
   expect(app.shows("id:page-quick-input")).toBe(true);
 
-  // Switching to Agent Quota highlights Agent Quota and clears Quick Input.
-  await app.press("id:settings-nav-ext-agent-quota");
-  await app.waitFor("id:page-agent-quota");
-  expect(app.accessibility("id:settings-nav-ext-agent-quota")?.selected).toBe(true);
+  // Switching to OMG Classic Icons highlights it and clears Quick Input.
+  await app.press("id:settings-nav-ext-classic-agent-icons");
+  await app.waitFor("id:page-classic-agent-icons");
+  expect(app.accessibility("id:settings-nav-ext-classic-agent-icons")?.selected).toBe(true);
   expect(app.accessibility("id:settings-nav-ext-quick-input")?.selected).toBe(false);
   expect(app.accessibility("id:settings-nav-plugins")?.selected).toBe(false);
 
   // Toggling extensions in Plugins immediately updates the Extensions sidebar list.
   await app.press("id:settings-nav-plugins");
   await app.waitFor("id:page-plugins");
-  await app.press("id:agent-quota-enabled");
-  await app.waitUntil(() => !app.shows("id:settings-nav-ext-agent-quota"), { timeout: 5000 });
+  await app.press("id:classic-agent-icons-enabled");
+  await app.waitUntil(() => !app.shows("id:settings-nav-ext-classic-agent-icons"), { timeout: 5000 });
   await app.press("id:ai-rename-enabled");
   await app.waitFor("id:settings-nav-ext-ai-rename", { timeout: 5000 });
 
   // Search Settings finds enabled extensions by title/keyword and excludes disabled ones.
   await app.type("id:settings-search", "rename");
   await app.waitFor("id:settings-nav-ext-ai-rename");
-  expect(app.shows("id:settings-nav-ext-agent-quota")).toBe(false);
+  expect(app.shows("id:settings-nav-ext-classic-agent-icons")).toBe(false);
   await app.press("id:settings-nav-ext-ai-rename");
   await app.waitFor("id:page-ai-rename");
   expect(app.accessibility("id:settings-nav-ext-ai-rename")?.selected).toBe(true);
@@ -259,7 +259,7 @@ test("Settings sidebar Extensions section lists enabled extension pages, highlig
 
   // Disabling all extensions with preferences hides the entire Extensions section.
   await app.press("id:settings-nav-plugins");
-  for (const id of ["agent-sessions", "quick-input", "classic-agent-icons", "ai-rename"]) {
+  for (const id of ["agent-sessions", "quick-input", "ai-rename"]) {
     await app.press(`id:${id}-enabled`);
   }
   await app.waitUntil(() => !app.shows("id:settings-extensions-section"), { timeout: 5000 });
@@ -291,7 +291,7 @@ test("Settings sidebar Extensions collapsed state persists across reopens and co
   await app.press("id:settings-extensions-toggle");
   await app.waitUntil(() => !app.shows("id:settings-nav-ext-quick-input"), { timeout: 5000 });
   expect(app.accessibility("id:settings-extensions-toggle")?.expanded).toBe(false);
-  expect(app.texts("id:settings-extensions-count").join("")).toBe("4");
+  expect(app.texts("id:settings-extensions-count").join("")).toBe("3");
   await app.waitUntil(() => app.storage()["nex.settings.extensionsExpanded.v1"] === "false", { timeout: 5000 });
 
   // Back button still works cleanly while collapsed.

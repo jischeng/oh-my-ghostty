@@ -376,14 +376,28 @@ function resolveBestLiveTitle(
   return fallback || cleanText(baseName(pane.cwd)) || cleanText(pane.program) || `Pane ${pane.id}`;
 }
 
+/** Compact deterministic non-reversible digest so deduplication signatures
+ * never leak terminal/OSC message text into persisted storage. */
+function hashSignature(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
 function makeReportSignature(state: InboxEffectiveState, pane: PaneInfo): string {
-  return [
+  const raw = [
     state,
     cleanText(pane.activity_message),
     cleanText(pane.program_status?.title),
     pane.bell ? "1" : "0",
     pane.context?.state === "Attention" ? "auth" : "",
   ].join("\0");
+  return `report\0${hashSignature(raw)}`;
 }
 
 function clampProgress(value: number | null | undefined): number | null {
@@ -576,6 +590,12 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     return undefined;
   }
 
+  function serializeRecords(map: Map<number, InboxRecord>): InboxRecord[] {
+    // Never persist ephemeral terminal/OSC activity messages or notification
+    // bodies to disk (privacy: agent briefs & terminal messages stay in memory).
+    return [...map.values()].slice(0, maxRecords).map((r) => ({ ...r, messageSnapshot: "" }));
+  }
+
   function schedulePersist(map: Map<number, InboxRecord>): void {
     if (!options.storage) return;
     if (saveTimer) clearTimeout(saveTimer);
@@ -584,7 +604,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
       const payload: PersistedInbox = {
         version: 1,
         serverStartedAt: getStatus().server?.started_at ?? lastServerStartedAt,
-        records: [...map.values()].slice(0, maxRecords),
+        records: serializeRecords(map),
       };
       pendingWrite = pendingWrite
         .then(() => options.storage!.setItem(storageKey, JSON.stringify(payload)))
@@ -953,7 +973,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         completedAt: prev?.completedAt ?? null,
         unread: !focused,
         dismissed: false,
-        reportSignature: `notify\0${notifyTitle}\0${notifyBody}`,
+        reportSignature: `notify\0${hashSignature(`${notifyTitle}\0${notifyBody}`)}`,
       });
       commitRecords(nextMap, true);
       return;
@@ -1492,7 +1512,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         const payload: PersistedInbox = {
           version: 1,
           serverStartedAt: getStatus().server?.started_at ?? lastServerStartedAt,
-          records: [...untracked(recordsSig).values()].slice(0, maxRecords),
+          records: serializeRecords(untracked(recordsSig)),
         };
         pendingWrite = pendingWrite
           .then(() => options.storage!.setItem(storageKey, JSON.stringify(payload)))

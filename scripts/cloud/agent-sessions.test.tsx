@@ -127,7 +127,9 @@ test("minimum 520 × 320 window with sidebar and a pinned Quick Input draft", as
     await app.type("id:quick-input-editor", "Continue in the terminal.");
     await shot("terminal");
     inside("agent-sessions-toggle");
-    inside("sidebar-new-session");
+    await app.waitFor("id:tab-group-capsule");
+    inside("tab-group-capsule");
+    inside("toolbar-new-menu");
     await app.press("id:agent-sessions-toggle");
     await app.waitFor("id:agent-input");
     await shot("welcome");

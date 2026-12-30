@@ -484,6 +484,7 @@ test("persistence hydrates across GUI restart for same server, rejects stale ser
       program: "codex",
       title: `Task ${id}`,
       activity: id === 5 ? "Blocked" : id === 4 ? "Working" : "Done",
+      activity_message: id === 4 ? "Private agent brief" : null,
     }),
   );
   const modelSig = signal<Model>({
@@ -508,6 +509,8 @@ test("persistence hydrates across GUI restart for same server, rejects stale ser
   expect(storeA.records().has(5)).toBe(true); // Blocked kept
   expect(storeA.records().has(4)).toBe(true); // Working kept
   expect(storage.data[INBOX_STORAGE_KEY]).toBeTruthy();
+  // Privacy: ephemeral OSC activity messages are kept in memory, never written to Storage.
+  expect(storage.data[INBOX_STORAGE_KEY]).not.toContain("Private agent brief");
 
   // Simulate GUI restart reconnecting to the SAME nexd (started_at: 42_000),
   // where pane 4 already dropped to Idle and pane 3 was closed.

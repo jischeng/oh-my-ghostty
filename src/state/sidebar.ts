@@ -4,7 +4,6 @@
 import { computed, context, platform, signal } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { setSetting, settings } from "./settings";
-import { shellChoices } from "./shell";
 import { mainWindow } from "./ui";
 import { size } from "../ui";
 import { anyDrawerSettling, createDrawerMotion } from "../ui/sidebar-drawer";
@@ -114,13 +113,13 @@ export function sidebarRoomTakes(): { w: number; h: number } {
 }
 
 /** Room available inside the sidebar's top title bar after macOS traffic
- * lights (when on the left and not fullscreen) and optional shell chevron. */
+ * lights (when on the left and not fullscreen). */
 export const sidebarTitleRoom = computed(() => {
   const macInset =
     sidebarSide() === "left" && platform.os === "macos" && mainWindow()?.state()?.mode !== "fullScreen"
       ? titleBar().left || 80
       : 0;
-  return sidebarWidth() - macInset - (shellChoices().length > 1 ? 16 : 0);
+  return sidebarWidth() - macInset;
 });
 
 /** Starts dragging the sidebar's inner edge. */

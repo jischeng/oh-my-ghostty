@@ -45,9 +45,10 @@ test("the sidebar's tab menu moves a tab up, down and to another session", async
   expect(item(app, "Move Tab Down")!.disabled).toBe(true);
   await app.closeMenu();
   await app.press("id:toolbar-new-tab");
+  await app.chooseMenuItem("New Tab");
   await app.waitUntil(() => app.count("role:tab") === 2, { timeout: 10000 });
   await nameTab(app, "b");
-  await app.press("id:toolbar-new-menu");
+  await app.press("id:toolbar-new-tab");
   await app.chooseMenuItem("New Session");
   await app.waitUntil(() => app.count("role:tab") === 3, { timeout: 10000 });
   await nameTab(app, "c");

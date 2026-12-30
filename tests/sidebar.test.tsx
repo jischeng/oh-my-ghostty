@@ -32,6 +32,7 @@ test("narrowing the macOS sidebar hides secondary titlebar buttons instead of cl
   await app.waitFor("id:sidebar-tab-0", { timeout: 20000 });
   expect(app.shows("id:hide-sidebar")).toBe(true);
   expect(app.shows("id:toolbar-new-tab")).toBe(true);
+  expect(app.count("id:toolbar-new-menu")).toBe(0);
   expect(app.shows("id:toolbar-activity")).toBe(false);
   expect(app.shows("id:toolbar-palette")).toBe(false);
 });
@@ -54,13 +55,13 @@ test("holding Cmd reveals Rex-style ⌘1..⌘9 jump badges across sessions in th
   });
   try {
     await app.waitFor("id:pane-terminal", { timeout: 20000 });
-    // Pure Rex top bar at default 260px width: all 3 right-side buttons + creation menu chevron
-    // visible; Tab Group logo capsule sits directly in the bottom-right footer (replacing [⊞+]).
+    // Pure Rex top bar at default 260px width: single [+] button (no chevron) beside
+    // Activity and Command Palette; Tab Group logo capsule sits in the bottom-right footer.
     expect(app.shows("id:hide-sidebar")).toBe(true);
     expect(app.shows("id:toolbar-activity")).toBe(true);
     expect(app.shows("id:toolbar-palette")).toBe(true);
     expect(app.shows("id:toolbar-new-tab")).toBe(true);
-    expect(app.shows("id:toolbar-new-menu")).toBe(true);
+    expect(app.count("id:toolbar-new-menu")).toBe(0);
     expect(app.count("id:tab-group-dock")).toBe(0);
     expect(app.count("id:sidebar-new-session")).toBe(0);
     await app.waitFor("id:tab-group-capsule");
@@ -72,10 +73,10 @@ test("holding Cmd reveals Rex-style ⌘1..⌘9 jump badges across sessions in th
     expect(capsuleBox.y + capsuleBox.height).toBeLessThanOrEqual(footerBox.y + footerBox.height + 1);
     expect(capsuleBox.x).toBeGreaterThan(settingsBox.x + settingsBox.width);
     expect(capsuleBox.x + capsuleBox.width).toBeLessThanOrEqual(260);
-    // Top [+] creation menu consolidates New Tab, New Session, and New Tab Group.
-    await app.press("id:toolbar-new-menu");
+    // Single top [+] creation menu consolidates New Tab (first), New Session, and New Tab Group.
+    await app.press("id:toolbar-new-tab");
     const menuLabels = (app.menu() ?? []).map((m) => m.label);
-    expect(menuLabels).toContain("New Tab");
+    expect(menuLabels[0]).toBe("New Tab");
     expect(menuLabels).toContain("New Session");
     expect(menuLabels).toContain("New Tab Group");
     await app.closeMenu();

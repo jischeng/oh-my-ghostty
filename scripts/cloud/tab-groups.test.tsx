@@ -37,6 +37,7 @@ test("switch groups in the native sidebar without moving the terminal", async ()
     const edge = app.layout("id:pane-area")!.x;
     await rename("Editor");
     await app.press("id:toolbar-new-tab");
+    await app.chooseMenuItem("New Tab");
     await app.waitUntil(() => app.count("role:tab") === 2);
     await rename("Build");
     await app.type("id:pane-terminal", "project=sidebar; echo ready");
@@ -86,6 +87,7 @@ test("switch groups in the native sidebar without moving the terminal", async ()
     expect(app.count("id:tab-group-last")).toBe(0);
     expect(app.count("id:tab-group-dock")).toBe(0);
     expect(app.count("id:sidebar-new-session")).toBe(0);
+    expect(app.count("id:toolbar-new-menu")).toBe(0);
     expect(capsule.y >= footer.y - 1).toBe(true);
     expect(capsule.y + capsule.height <= footer.y + footer.height + 1).toBe(true);
     expect(settingsBtn.x + settingsBtn.width < capsule.x).toBe(true);

@@ -54,6 +54,7 @@ test("Agent tab icons on real split panes", async () => {
   await app.waitUntil(() => app.layout("id:sidebar-tab-0 >> id:tab-icon-focus")!.x <= left.x);
   expect(app.layout("id:sidebar-tab-0 >> id:pane-mark-codex")!.x).toBe(left.x);
   await app.press("id:toolbar-new-tab");
+  await app.chooseMenuItem("New Tab");
   await app.waitUntil(() => app.count("id:pane-header") === 1);
   await demo(0, "Claude Code", "idle");
   await split("right", 2);
@@ -116,6 +117,7 @@ test("A narrow tab keeps the focused mark and counts the panes that cannot fit",
   await app.waitFor("id:sidebar-tab-0 >> id:agent-logo-claude");
   for (let i = 1; i <= 3; i++) {
     await app.press("id:toolbar-new-tab");
+    await app.chooseMenuItem("New Tab");
     await app.waitFor("id:sidebar-tab-" + i);
   }
   const split = async (count: number) => {

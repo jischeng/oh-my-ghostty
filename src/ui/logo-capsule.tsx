@@ -114,7 +114,10 @@ export function computeCapsuleWindow(
 
   const usable = Math.max(CAPSULE_HEIGHT, Math.floor(maxWidth));
   const fit = Math.max(1, Math.floor((usable - CAPSULE_PAD * 2 + CAPSULE_GAP) / CAPSULE_SLOT_STEP));
-  const capped = maxVisibleSlots != null ? Math.max(1, Math.min(fit, maxVisibleSlots)) : fit;
+  const capped =
+    maxVisibleSlots != null && maxVisibleSlots > 0
+      ? Math.max(1, Math.min(fit, Math.floor(maxVisibleSlots)))
+      : fit;
   const visibleSlots = Math.max(1, Math.min(total, capped));
 
   const clampedActive = Math.max(0, Math.min(total - 1, activeIndex));

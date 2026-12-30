@@ -45,11 +45,13 @@ import {
   capsulePressedFill,
   LogoCapsule,
 } from "../../ui/logo-capsule";
-import { activeGroup, create, moveTo, previousGroup, remove, rename, running, setIcon, startTabGroups, state, switchTo } from "./controller";
+import { activeGroup, create, cycleGroup, moveTo, previousGroup, remove, rename, running, setIcon, startTabGroups, state, switchTo } from "./controller";
+import { TabGroupsSettings } from "./settings";
 import {
   groupIcon,
   TAB_GROUP_ICON_LABELS,
   TAB_GROUP_ICONS,
+  TAB_GROUP_SHORTCUT_BY_ID,
   validName,
   type TabGroupIconName,
 } from "./model";
@@ -218,6 +220,12 @@ function moveMenu(tab: number): MenuItem {
 function switchBack() {
   const previous = previousGroup();
   if (previous && !dialogsOpen()) switchTo(previous.id);
+}
+
+function stepGroup(delta: -1 | 1) {
+  if (dialogsOpen()) return;
+  closeAnchored();
+  cycleGroup(delta);
 }
 
 /** Creates a brand-new Tab Group immediately with the next distinct logo
@@ -684,6 +692,7 @@ export function GroupFooterControl(props: { hint: (id: string) => string }) {
           itemKey={(g) => g.id}
           activeIndex={activeIndex()}
           maxWidth={maxWidth()}
+          maxVisibleSlots={state().visibleSlots}
           arrowNavigation={popoverMode() === null}
           onStep={(nextIdx) => {
             const target = state().groups[nextIdx];
@@ -788,19 +797,38 @@ export function GroupFooterControl(props: { hint: (id: string) => string }) {
   );
 }
 
+export { TabGroupsSettings };
+
 export const tabGroups: BuiltIn = {
   id: owner, title: "Tab Groups", setting: "tabGroupsEnabled",
   description: "Switch between sets of tabs without stopping their programs.",
+  icon: "layers",
+  keywords: "workspace tab groups capsule icons shortcuts 分组 标签组 工作区",
+  preferences: TabGroupsSettings,
   activate() {
     startTabGroups();
     cleanup(closeAnchored);
   },
   tabMenu: moveMenu,
   commands: [
+    { id: "group.prev", title: "Previous Tab Group", group: "Tab", palette: true,
+      keywords: "workspace previous left prev cycle tab group 上一个 分组 工作区",
+      mac: [...TAB_GROUP_SHORTCUT_BY_ID["group.prev"].mac],
+      other: [...TAB_GROUP_SHORTCUT_BY_ID["group.prev"].other],
+      enabled: () => running() && state().groups.length > 1, run: () => stepGroup(-1) },
+    { id: "group.next", title: "Next Tab Group", group: "Tab", palette: true,
+      keywords: "workspace next right cycle tab group 下一个 分组 工作区",
+      mac: [...TAB_GROUP_SHORTCUT_BY_ID["group.next"].mac],
+      other: [...TAB_GROUP_SHORTCUT_BY_ID["group.next"].other],
+      enabled: () => running() && state().groups.length > 1, run: () => stepGroup(1) },
     { id: "tabGroups.switch", title: "Switch Tab Group...", group: "Tab", page: true, keywords: "folder workspace 分组 标签组",
-      mac: ["cmd+alt+k"], other: ["ctrl+alt+k"], enabled: running, run: () => pickGroup() },
+      mac: [...TAB_GROUP_SHORTCUT_BY_ID["tabGroups.switch"].mac],
+      other: [...TAB_GROUP_SHORTCUT_BY_ID["tabGroups.switch"].other],
+      enabled: running, run: () => pickGroup() },
     { id: "tabGroups.last", title: "Switch to Last Tab Group", group: "Tab", keywords: "previous toggle",
-      mac: ["cmd+shift+j"], other: ["ctrl+shift+j"], enabled: () => running() && !!previousGroup(), run: switchBack },
+      mac: [...TAB_GROUP_SHORTCUT_BY_ID["tabGroups.last"].mac],
+      other: [...TAB_GROUP_SHORTCUT_BY_ID["tabGroups.last"].other],
+      enabled: () => running() && !!previousGroup(), run: switchBack },
     { id: "tabGroups.new", title: "New Tab Group", group: "Tab", keywords: "group workspace 新建分组", enabled: running, run: createTabGroup },
     { id: "tabGroups.move", title: "Move Tab to Group...", group: "Tab", page: true, enabled: () => running() && !!currentTab(), run: () => pickGroup(currentTab()!.id) },
     { id: "tabGroups.rename", title: "Rename Tab Group...", group: "Tab", page: true, enabled: running, run: () => nameGroup({ rename: activeGroup().id }) },

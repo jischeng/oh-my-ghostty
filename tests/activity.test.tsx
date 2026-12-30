@@ -134,6 +134,7 @@ test("Sidebar Inbox tracks background Working -> Done transitions, lights the in
     // Open a fresh shell tab of our own so the OSC 7501 command executes immediately.
     const initialTabs = app.count("role:tab");
     await app.press("id:toolbar-new-tab");
+    await app.chooseMenuItem("New Tab");
     await app.waitUntil(() => app.count("role:tab") === initialTabs + 1, { timeout: 10000 });
     await app.wait(800);
     // Emit OSC 7501 Working -> Done on our fresh tab while switched away to a newer tab.
@@ -143,6 +144,7 @@ test("Sidebar Inbox tracks background Working -> Done transitions, lights the in
     );
     await app.keyboard.press("enter");
     await app.press("id:toolbar-new-tab");
+    await app.chooseMenuItem("New Tab");
     await app.waitUntil(() => app.count("role:tab") === initialTabs + 2, { timeout: 10000 });
 
     // Background transition lights the quiet indicator dot on [👁] while Inbox is closed.
@@ -155,8 +157,9 @@ test("Sidebar Inbox tracks background Working -> Done transitions, lights the in
     expect(app.count("id:toolbar-activity-dot")).toBe(0);
     expect(app.texts("id:inbox-section-done").join(" ")).toContain("Reviewing changes");
 
-    // Pressing [+] (New Tab) cleanly exits Inbox mode and reveals the Sessions list.
+    // Pressing [+] -> New Tab cleanly exits Inbox mode and reveals the Sessions list.
     await app.press("id:toolbar-new-tab");
+    await app.chooseMenuItem("New Tab");
     await app.waitFor("id:sidebar-list", { timeout: 5000 });
     expect(app.count("id:inbox-sidebar")).toBe(0);
     await app.waitUntil(() => app.count("role:tab") === initialTabs + 3, { timeout: 10000 });

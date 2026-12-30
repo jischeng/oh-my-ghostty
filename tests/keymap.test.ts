@@ -140,3 +140,60 @@ test("orderGroupTabsForSidebar matches SidebarHostList visual order across This 
   expect(ordered.map((e) => e.tab.id)).toEqual([10, 12, 11, 20]);
   expect(ordered.map((e) => tabJumpDigitForList(ordered, e.tab.id))).toEqual([1, 2, 3, 4]);
 });
+
+test("Tab Group cycling shortcuts (group.prev / group.next) have zero conflicts across macOS, non-macOS, Default and Omarchy keymaps", async () => {
+  const { allCommands, keyId } = await import("../src/state/commands");
+  const prev = commandsById.get("group.prev")!;
+  const next = commandsById.get("group.next")!;
+  const last = commandsById.get("tabGroups.last")!;
+  const switcher = commandsById.get("tabGroups.switch")!;
+  expect(prev).toBeDefined();
+  expect(next).toBeDefined();
+  expect(prev.mac).toEqual(["cmd+alt+[", "ctrl+cmd+left"]);
+  expect(next.mac).toEqual(["cmd+alt+]", "ctrl+cmd+right"]);
+  expect(prev.other).toEqual(["ctrl+alt+shift+["]);
+  expect(next.other).toEqual(["ctrl+alt+shift+]"]);
+
+  const groupIds = new Set(["group.prev", "group.next", "tabGroups.last", "tabGroups.switch"]);
+  const reservedMac = new Set(["cmd+q", "cmd+h", "cmd+alt+h", "cmd+m", "cmd+z", "cmd+shift+z", "cmd+x", "cmd+shift+w"]);
+  const all = allCommands();
+
+  // Check raw mac & other bindings across every command for collisions against Tab Group shortcuts.
+  for (const field of ["mac", "other"] as const) {
+    const groupKeys = new Map<string, string>();
+    for (const c of [prev, next, last, switcher]) {
+      for (const k of c[field] ?? []) {
+        expect(groupKeys.has(k)).toBe(false);
+        groupKeys.set(k, c.id);
+        if (field === "mac") expect(reservedMac.has(k)).toBe(false);
+      }
+    }
+    for (const c of all) {
+      if (groupIds.has(c.id)) continue;
+      for (const k of c[field] ?? []) {
+        expect(groupKeys.has(k)).toBe(false);
+      }
+    }
+  }
+
+  // Check resolved keymapBindings in both Default and Omarchy across every Super stand-in.
+  for (const km of ["default", "omarchy"] as const) {
+    const superKeys = km === "omarchy" ? (["super", "alt", "ctrl", "shift", "ctrl+shift"] as const) : (["super"] as const);
+    for (const sk of superKeys) {
+      const groupKeyIds = new Set<string>();
+      for (const c of [prev, next, last, switcher]) {
+        for (const k of keymapBindings(c, km, sk)) {
+          const id = keyId(k);
+          expect(groupKeyIds.has(id)).toBe(false);
+          groupKeyIds.add(id);
+        }
+      }
+      for (const c of all) {
+        if (groupIds.has(c.id)) continue;
+        for (const k of keymapBindings(c, km, sk)) {
+          expect(groupKeyIds.has(keyId(k))).toBe(false);
+        }
+      }
+    }
+  }
+});

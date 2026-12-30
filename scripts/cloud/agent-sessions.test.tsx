@@ -129,7 +129,8 @@ test("minimum 520 × 320 window with sidebar and a pinned Quick Input draft", as
     inside("agent-sessions-toggle");
     await app.waitFor("id:tab-group-capsule");
     inside("tab-group-capsule");
-    inside("toolbar-new-menu");
+    inside("toolbar-new-tab");
+    expect(app.count("id:toolbar-new-menu")).toBe(0);
     await app.press("id:agent-sessions-toggle");
     await app.waitFor("id:agent-input");
     await shot("welcome");

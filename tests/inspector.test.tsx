@@ -55,6 +55,11 @@ test("LogoCapsule sliding window bounds 12-16+ candidates to 3-4 visible slots, 
   for (let i = 0; i < 4; i++) {
     expect(capsuleSlotVisual(i, fits)).toEqual({ opacity: 1, scale: 1, peeking: false, inWindow: true });
   }
+
+  // Optional maxVisibleSlots cap (0/undefined = Auto; positive caps cleanly and clamps to maxWidth).
+  expect(computeCapsuleWindow(12, 6, 220, 0).visibleSlots).toBe(8);
+  expect(computeCapsuleWindow(12, 6, 220, 3).visibleSlots).toBe(3);
+  expect(computeCapsuleWindow(12, 6, 84, 6).visibleSlots).toBe(3);
 });
 
 test("Git, Files and Quota share one header, fixed action slots and a keyboard tab list", async () => {

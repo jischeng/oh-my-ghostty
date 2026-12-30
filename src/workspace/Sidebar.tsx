@@ -395,6 +395,26 @@ export function SessionSidebar() {
   cleanup(registerTabsBar(() => (inboxOpen() ? undefined : tabsEl)));
   let activityBtnEl: ViewRef | undefined;
   cleanup(registerActivityTrigger(() => (shown() && showActivity() ? activityBtnEl : undefined)));
+  let newBtnEl: ViewRef | undefined;
+  let newBtnAnchor: { x: number; y: number } | undefined;
+  const createMenuOpen = signal(false);
+  const measureNewBtn = () => {
+    const el = newBtnEl;
+    if (!el) return;
+    void el.measure().then((m) => {
+      if (el !== newBtnEl || !m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
+      newBtnAnchor = {
+        x: Math.round(m.pagePosition.x),
+        y: Math.round(m.pagePosition.y + m.bounds.size.height + 4),
+      };
+    }).catch(() => {});
+  };
+  effect(() => {
+    sidebarWidth();
+    sidebarSide();
+    barHeight();
+    if (shown()) measureNewBtn();
+  });
   cleanup(() => sidebarFocused.set(false));
   const listHeight = signal(0);
   // Replaced by the tab bar during a drag, it hears no leave.
@@ -414,6 +434,7 @@ export function SessionSidebar() {
     void A.newSession();
   };
   const createMenu = () => {
+    if (createMenuOpen()) return;
     const items: MenuItem[] = [
       {
         label: "New Tab",
@@ -427,8 +448,10 @@ export function SessionSidebar() {
       },
     ];
     if (tabGroupsEnabled() && tabGroupsRunning()) {
+      const groupNewCmd = commandsById.get("tabGroups.new");
       items.push({
         label: "New Tab Group",
+        shortcut: groupNewCmd ? bindingsOf(groupNewCmd)[0] : undefined,
         onSelect: () => {
           if (inboxOpen()) closeInbox();
           createTabGroup();
@@ -439,23 +462,43 @@ export function SessionSidebar() {
     if (shells.length > 1) {
       items.push(
         { type: "separator" },
-        ...shells.map((c) => ({
-          label: c.name,
-          onSelect: () => {
-            if (inboxOpen()) closeInbox();
-            newTabWithShell(c.id);
-          },
-        })),
+        {
+          label: "New Tab with Shell",
+          submenu: shells.map((c) => ({
+            label: c.name,
+            onSelect: () => {
+              if (inboxOpen()) closeInbox();
+              newTabWithShell(c.id);
+            },
+          })),
+        },
       );
     }
-    void Menu.popup(items);
+    const openAt = (at?: { x: number; y: number }) => {
+      createMenuOpen.set(true);
+      void Menu.popup(items, at).finally(() => createMenuOpen.set(false));
+    };
+    if (newBtnAnchor) {
+      openAt(newBtnAnchor);
+      measureNewBtn();
+    } else if (newBtnEl) {
+      const el = newBtnEl;
+      void el.measure().then((m) => {
+        const at =
+          m && m.bounds.size.width > 0 && m.bounds.size.height > 0
+            ? { x: Math.round(m.pagePosition.x), y: Math.round(m.pagePosition.y + m.bounds.size.height + 4) }
+            : undefined;
+        if (at) newBtnAnchor = at;
+        openAt(at);
+      }).catch(() => openAt());
+    } else {
+      openAt();
+    }
   };
   // Pure Rex top bar thresholds: hide secondary buttons (Activity first, then
-  // Command Palette) when narrowed so `[+][⌄]` never clips against the sidebar edge.
-  // `sidebarTitleRoom` already accounts for 16px when multiple shells are present.
-  const titleRoom = () => sidebarTitleRoom() - (shellChoices().length > 1 ? 0 : 16);
-  const showPalette = () => titleRoom() >= 118;
-  const showActivity = () => titleRoom() >= 152;
+  // Command Palette) when narrowed so `[+]` never clips against the sidebar edge.
+  const showPalette = () => sidebarTitleRoom() >= 118;
+  const showActivity = () => sidebarTitleRoom() >= 152;
   // Remaining horizontal room in the sidebar footer for the bottom-right Tab
   // Group icon capsule, accounting for extension buttons and Settings.
   const footerRoom = computed(() => {
@@ -524,9 +567,24 @@ export function SessionSidebar() {
               onPress={() => openPalette()}
             />
           ) : null}
-          <View class="flex-row items-center" onContextMenu={createMenu}>
-            <IconButton variant="toolbar" hintSide="bottom" hintAlign={right() ? "end" : "start"} testID="toolbar-new-tab" icon="plus" label={hint("tab.new")} onPress={newTab} />
-            <IconButton variant="menu" testID="toolbar-new-menu" hintSide="bottom" hintAlign="end" icon="chevronDown" label="New Tab, Session, or Tab Group" onPress={createMenu} />
+          <View
+            ref={(r) => {
+              newBtnEl = r;
+              measureNewBtn();
+            }}
+            onLayout={measureNewBtn}
+            onContextMenu={createMenu}
+          >
+            <IconButton
+              variant="toolbar"
+              hintSide="bottom"
+              hintAlign={right() ? "end" : "start"}
+              testID="toolbar-new-tab"
+              icon="plus"
+              label={tabGroupsEnabled() ? "New Tab, Session, or Tab Group" : "New Tab or Session"}
+              pressed={createMenuOpen()}
+              onPress={createMenu}
+            />
           </View>
           </View>
         </View>

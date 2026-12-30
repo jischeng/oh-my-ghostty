@@ -10,6 +10,7 @@ import {
   isValidGroupIcon,
   nextDefaultGroupName,
   nextUnusedIcon,
+  normalizeVisibleSlots,
   project,
   readGroups,
   reconcile,
@@ -26,6 +27,8 @@ export const state = signal(initialGroups());
 export const activeGroup = computed(() => state().groups.find(g => g.id === state().active)!);
 const loaded = signal(false);
 let writes = Promise.resolve();
+let visibleSlotsTouched = false;
+let pendingVisibleSlots: number | undefined;
 
 function save(next: Groups) {
   const old = state();
@@ -36,13 +39,32 @@ function save(next: Groups) {
     next.groups.length === 1 &&
     old.groups.length === 1 &&
     next.groups[0].name === old.groups[0].name &&
-    next.groups[0].icon === old.groups[0].icon
+    next.groups[0].icon === old.groups[0].icon &&
+    next.visibleSlots === old.visibleSlots
   ) return;
   writes = writes.then(async () => {
     await Storage.setItem(KEY, JSON.stringify(state()));
   }).catch(() => {
     showToast({ kind: "error", title: "Couldn't save tab groups" });
   });
+}
+
+/** Configured maximum visible icon slots in the sidebar capsule (`0` = Auto, `1..8` = fixed cap). */
+export function visibleSlots(): number {
+  return state().visibleSlots ?? 0;
+}
+
+/** Updates and persists the sidebar capsule's maximum visible icon slots (`0` = Auto, `1..8` = cap). */
+export function setVisibleSlots(slots: number) {
+  const normalized = normalizeVisibleSlots(slots);
+  visibleSlotsTouched = true;
+  pendingVisibleSlots = normalized;
+  const s = state();
+  if (s.visibleSlots === normalized) return;
+  const next: Groups = { ...s };
+  if (normalized == null) delete next.visibleSlots;
+  else next.visibleSlots = normalized;
+  save(next);
 }
 
 function remember(s: Groups, tab: number): Groups {
@@ -92,6 +114,18 @@ export function switchTo(id: number) {
   if (id === state().active) return;
   find.set(null);
   show(selectGroup(state(), id));
+}
+
+/** Cycles to the previous (`-1`) or next (`+1`) Tab Group in capsule order
+ * with clean wrap-around. */
+export function cycleGroup(delta: -1 | 1) {
+  if (!running()) return;
+  const { groups, active } = state();
+  if (groups.length < 2) return;
+  const idx = groups.findIndex(g => g.id === active);
+  const current = idx >= 0 ? idx : 0;
+  const target = groups[(current + delta + groups.length) % groups.length];
+  if (target && target.id !== active) switchTo(target.id);
 }
 
 export function moveTo(tab: number, id: number, s = state()) {
@@ -153,7 +187,14 @@ export function startTabGroups() {
     let live = true;
     void Storage.getItem(KEY).then(readGroups, () => initialGroups()).then(saved => {
       if (!live) return;
-      state.set(saved);
+      if (visibleSlotsTouched) {
+        const next: Groups = { ...saved };
+        if (pendingVisibleSlots == null) delete next.visibleSlots;
+        else next.visibleSlots = pendingVisibleSlots;
+        state.set(next);
+      } else {
+        state.set(saved);
+      }
       loaded.set(true);
     });
     cleanup(() => { live = false; });

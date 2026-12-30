@@ -29,7 +29,7 @@ async function nameTab(app: App, name: string) {
 }
 
 async function newSession(app: App) {
-  await app.press("id:toolbar-new-menu");
+  await app.press("id:toolbar-new-tab");
   await app.chooseMenuItem("New Session");
 }
 
@@ -40,6 +40,7 @@ test("a tab dragged in the sidebar moves in its session and into another", async
   const app = await start("left");
   await nameTab(app, "one");
   await app.press("id:toolbar-new-tab");
+  await app.chooseMenuItem("New Tab");
   await app.waitUntil(() => app.count("role:tab") === 2, { timeout: 10000 });
   await nameTab(app, "two");
   await newSession(app);
@@ -109,6 +110,7 @@ test("the tab left behind keeps its Done mark when the shown one moves away", as
   await app.type("id:pane-terminal", "sleep 4; printf '\\033]7501;state=done:app=x\\007'; sleep 60");
   await app.keyboard.press("enter");
   await app.press("id:toolbar-new-tab");
+  await app.chooseMenuItem("New Tab");
   await app.waitUntil(() => app.count("role:tab") === tabs + 2, { timeout: 10000 });
   await nameTab(app, "leaves");
   await app.waitFor("id:sidebar-tab-activity-0", { timeout: 15000 });

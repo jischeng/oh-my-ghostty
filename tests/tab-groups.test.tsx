@@ -5,6 +5,7 @@ import {
   initialGroups,
   nextDefaultGroupName,
   nextUnusedIcon,
+  normalizeVisibleSlots,
   project,
   readGroups,
   reconcile,
@@ -12,6 +13,7 @@ import {
   selectGroup,
   validName,
 } from "../src/extensions/tab-groups/model";
+import { computeCapsuleWindow } from "../src/ui/logo-capsule";
 import type { SessionInfo, TabInfo } from "../src/nex/types";
 
 function session(id: number, tabs: number[]): SessionInfo {
@@ -67,6 +69,7 @@ test("bad storage, duplicate or blank names, and icon assignment/persistence sta
   expect(validName(s.groups, secondName)).toBe(true);
   const parsed = readGroups(JSON.stringify({
     ...s,
+    visibleSlots: 4,
     groups: [
       { id: 0, name: "Main", icon: "rocket" },
       { id: 1, name: "Code", icon: "code" },
@@ -74,6 +77,21 @@ test("bad storage, duplicate or blank names, and icon assignment/persistence sta
   }));
   expect(groupIcon(parsed.groups[0]!, 0)).toBe("rocket");
   expect(groupIcon(parsed.groups[1]!, 1)).toBe("code");
+  expect(parsed.visibleSlots).toBe(4);
+  // visibleSlots survives reconcile across sessions and servers, and normalizes bounds safely.
+  expect(reconcile(parsed, [session(1, [11])], "srv-a", true).visibleSlots).toBe(4);
+  expect(reconcile(parsed, [session(1, [11])], "srv-b", true).visibleSlots).toBe(4);
+  expect(normalizeVisibleSlots(0)).toBe(undefined);
+  expect(normalizeVisibleSlots(-2)).toBe(undefined);
+  expect(normalizeVisibleSlots("3")).toBe(undefined);
+  expect(normalizeVisibleSlots(3)).toBe(3);
+  expect(normalizeVisibleSlots(12)).toBe(8);
+  // computeCapsuleWindow treats 0/undefined as Auto and caps to 1..8 while clamping to narrow widths.
+  expect(computeCapsuleWindow(12, 5, 220, undefined).visibleSlots).toBe(8);
+  expect(computeCapsuleWindow(12, 5, 220, 0).visibleSlots).toBe(8);
+  expect(computeCapsuleWindow(12, 5, 220, 3).visibleSlots).toBe(3);
+  expect(computeCapsuleWindow(12, 5, 220, 4).visibleSlots).toBe(4);
+  expect(computeCapsuleWindow(12, 5, 84, 6).visibleSlots).toBe(3);
 });
 
 const key = "nex.settings.v1";
@@ -346,8 +364,9 @@ test("bottom-right logo capsule creates groups via top [+] menu, switches in 1 c
     expect(app.accessibility(picker)?.name).toBe("Tab group: Main");
     expect(app.shows("id:tab-group-pill-0")).toBe(true);
 
-    // Consolidated top [+] creation menu creates a New Tab Group instantaneously with next distinct icon.
-    await app.press("id:toolbar-new-menu");
+    // Single consolidated top [+] creation menu (zero separate chevron) creates a New Tab Group instantaneously.
+    expect(app.count("id:toolbar-new-menu")).toBe(0);
+    await app.press("id:toolbar-new-tab");
     await app.chooseMenuItem("New Tab Group");
     await app.waitFor("id:tab-group-pill-1");
     expect(app.shows("id:tab-group-pill-0")).toBe(true);
@@ -381,8 +400,8 @@ test("bottom-right logo capsule creates groups via top [+] menu, switches in 1 c
     await app.keyboard.press("escape");
     await app.waitUntil(() => app.count("id:tab-group-popover") === 0);
 
-    // Creating a new Session via the same top [+] menu works seamlessly.
-    await app.press("id:toolbar-new-menu");
+    // Creating a new Session via the same single top [+] menu works seamlessly.
+    await app.press("id:toolbar-new-tab");
     await app.chooseMenuItem("New Session");
     await app.waitFor("id:sidebar-session-1");
   } finally { app.dispose(); }
@@ -468,5 +487,94 @@ test("sliding-window LogoCapsule scales to 12 tab groups with bounded viewport a
     expect(pill11At11.x).toBeGreaterThanOrEqual(capsuleBox.x);
     expect(pill11At11.x + pill11At11.width).toBeLessThanOrEqual(capsuleBox.x + capsuleBox.width);
     expect(app.layout("id:tab-group-pill-10")?.clipped).toBe(false);
+
+    // Zero-conflict left/right cycling shortcuts wrap around cleanly and glide the LogoCapsule window!
+    // At G11 -> cmd+alt+] wraps forward to G0!
+    await app.keyboard.press("cmd+alt+]");
+    await app.waitUntil(() => app.accessibility(picker)?.name === "Tab group: G0");
+    assertPickerInsideCapsule();
+    expect(app.layout("id:tab-group-pill-0")?.clipped).toBe(false);
+    // Secondary macOS arrow shortcut ctrl+cmd+right cycles right to G1 -> G2!
+    await app.keyboard.press("ctrl+cmd+right");
+    await app.waitUntil(() => app.accessibility(picker)?.name === "Tab group: G1");
+    await app.keyboard.press("cmd+alt+]");
+    await app.waitUntil(() => app.accessibility(picker)?.name === "Tab group: G2");
+    assertPickerInsideCapsule();
+    // Cycling left with cmd+alt+[ and ctrl+cmd+left steps G2 -> G1 -> G0 -> wraps back to G11!
+    await app.keyboard.press("cmd+alt+[");
+    await app.waitUntil(() => app.accessibility(picker)?.name === "Tab group: G1");
+    await app.keyboard.press("ctrl+cmd+left");
+    await app.waitUntil(() => app.accessibility(picker)?.name === "Tab group: G0");
+    await app.keyboard.press("cmd+alt+[");
+    await app.waitUntil(() => app.accessibility(picker)?.name === "Tab group: G11");
+    assertPickerInsideCapsule();
+    expect(app.layout("id:tab-group-pill-11")?.clipped).toBe(false);
+  } finally { app.dispose(); }
+}, 90000);
+
+test("Tab Groups Settings page configures capsule visible icons inside tab-groups storage and lists live shortcuts", async () => {
+  const icons = ["home", "sparkles", "code", "rocket", "terminal", "layers", "flame", "globe"] as const;
+  const eightGroups = icons.map((icon, id) => ({ id, name: `W${id}`, icon }));
+  const app = await open("../App.tsx", {
+    platform: "macos", width: 1200, height: 696,
+    storage: {
+      [key]: JSON.stringify({ ...options, sidebarWidth: 320 }),
+      [saved]: JSON.stringify({
+        groups: eightGroups,
+        active: 3,
+        previous: 0,
+        server: "",
+        membership: {},
+      }),
+    },
+  });
+  try {
+    await app.waitFor(terminal, { timeout: 25000 });
+    await app.waitFor("id:tab-group-capsule");
+    await app.waitFor(picker);
+
+    // Wide 320px sidebar with Auto shows > 4 slots cleanly (width > 106px).
+    const autoWidth = app.layout("id:tab-group-capsule")!.width;
+    expect(autoWidth).toBeGreaterThan(106);
+
+    // Open Settings -> Extensions -> Tab Groups.
+    await app.keyboard.press("cmd+,");
+    const settingsWin = app.window("settings");
+    await app.waitFor("id:settings-nav-ext-tab-groups", { timeout: 10000 });
+    await app.press("id:settings-nav-ext-tab-groups");
+    await app.waitFor("id:page-tab-groups");
+    expect(app.shows("id:tab-groups-visible-slots")).toBe(true);
+
+    // Shortcuts card shows live bindings for all 4 navigation commands.
+    expect(app.texts("id:tab-groups-shortcut-group.prev").join(" ")).toContain("⌥⌘[");
+    expect(app.texts("id:tab-groups-shortcut-group.next").join(" ")).toContain("⌥⌘]");
+    expect(app.texts("id:tab-groups-shortcut-tabGroups.last").join(" ")).toContain("⇧⌘J");
+    expect(app.texts("id:tab-groups-shortcut-tabGroups.switch").join(" ")).toContain("⌥⌘K");
+
+    // Set Visible icons to 3 -> capsule shrinks to exact 3-slot width (3*24 + 2*2 + 4 = 80px)
+    // and persists in omg.tab-groups.v1 (NEVER pollutes core nex.settings.v1).
+    await app.press("id:tab-groups-visible-slots");
+    await app.press("text:3");
+    await app.waitUntil(() => app.layout("id:tab-group-capsule")?.width === 80, { timeout: 5000 });
+    await app.waitUntil(() => JSON.parse(app.storage()[saved] ?? "{}").visibleSlots === 3, { timeout: 5000 });
+    expect("tabGroupCapsuleSlots" in JSON.parse(app.storage()[key] ?? "{}")).toBe(false);
+
+    // Set Visible icons to 4 -> capsule updates immediately to 4-slot width (4*24 + 3*2 + 4 = 106px).
+    await app.press("id:tab-groups-visible-slots");
+    await app.press("text:4");
+    await app.waitUntil(() => app.layout("id:tab-group-capsule")?.width === 106, { timeout: 5000 });
+    await app.waitUntil(() => JSON.parse(app.storage()[saved] ?? "{}").visibleSlots === 4, { timeout: 5000 });
+
+    // Set Visible icons back to Auto -> restores full adaptive width and clears visibleSlots.
+    await app.press("id:tab-groups-visible-slots");
+    await app.press("text:Auto");
+    await app.waitUntil(() => app.layout("id:tab-group-capsule")?.width === autoWidth, { timeout: 5000 });
+    await app.waitUntil(() => JSON.parse(app.storage()[saved] ?? "{}").visibleSlots === undefined, { timeout: 5000 });
+
+    // Clicking "Customize shortcuts…" jumps cleanly to Settings ▸ Shortcuts.
+    await app.press("id:tab-groups-customize-shortcuts");
+    await app.waitFor("id:page-shortcuts");
+
+    settingsWin.dispose();
   } finally { app.dispose(); }
 }, 90000);

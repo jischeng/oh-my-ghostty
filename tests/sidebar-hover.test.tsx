@@ -16,6 +16,7 @@ test("hover reveals Close without shifting or selecting an inactive long title",
     await app.keyboard.press("enter");
     await app.waitFor("role:tab[" + title + "]");
     await app.press("id:toolbar-new-tab");
+    await app.chooseMenuItem("New Tab");
     await app.waitFor("id:sidebar-tab-1");
     const name = "text:" + title;
     await app.hover("id:toolbar-new-tab");

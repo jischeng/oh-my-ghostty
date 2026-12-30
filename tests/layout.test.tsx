@@ -110,6 +110,7 @@ test("a slide turned back leaves the sidebar's tabs to drag, by its button or it
   await app.waitFor("id:sidebar-tab-0", { timeout: 20000 });
   const tabs = app.count("role:tab");
   await app.press("id:toolbar-new-tab");
+  await app.chooseMenuItem("New Tab");
   await app.waitUntil(() => app.count("role:tab") === tabs + 1, { timeout: 10000 });
   const settled = () => app.count("id:session-sidebar") === 1 && app.count("id:tab-strip") === 0;
 

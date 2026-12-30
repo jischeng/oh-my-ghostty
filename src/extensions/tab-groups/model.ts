@@ -66,6 +66,62 @@ export function nextDefaultGroupName(groups: readonly Group[], icon?: TabGroupIc
   return `Group ${groups.length + 1}`;
 }
 
+export const TAB_GROUP_VISIBLE_SLOT_MIN = 1;
+export const TAB_GROUP_VISIBLE_SLOT_MAX = 8;
+
+export interface TabGroupShortcutSpec {
+  readonly id: "group.prev" | "group.next" | "tabGroups.last" | "tabGroups.switch";
+  readonly label: string;
+  readonly mac: readonly string[];
+  readonly other: readonly string[];
+}
+
+/** Single source of truth for default Tab Group navigation shortcuts, shared
+ * by the command descriptors (`integration.tsx`) and the Settings summary
+ * (`settings.tsx`) without introducing a circular import on `state/commands`. */
+export const TAB_GROUP_SHORTCUTS: readonly TabGroupShortcutSpec[] = [
+  {
+    id: "group.prev",
+    label: "Previous Tab Group",
+    mac: ["cmd+alt+[", "ctrl+cmd+left"],
+    other: ["ctrl+alt+shift+["],
+  },
+  {
+    id: "group.next",
+    label: "Next Tab Group",
+    mac: ["cmd+alt+]", "ctrl+cmd+right"],
+    other: ["ctrl+alt+shift+]"],
+  },
+  {
+    id: "tabGroups.last",
+    label: "Last Tab Group",
+    mac: ["cmd+shift+j"],
+    other: ["ctrl+shift+j"],
+  },
+  {
+    id: "tabGroups.switch",
+    label: "Switch Tab Group…",
+    mac: ["cmd+alt+k"],
+    other: ["ctrl+alt+k"],
+  },
+];
+
+export const TAB_GROUP_SHORTCUT_BY_ID: Readonly<Record<TabGroupShortcutSpec["id"], TabGroupShortcutSpec>> = {
+  "group.prev": TAB_GROUP_SHORTCUTS[0]!,
+  "group.next": TAB_GROUP_SHORTCUTS[1]!,
+  "tabGroups.last": TAB_GROUP_SHORTCUTS[2]!,
+  "tabGroups.switch": TAB_GROUP_SHORTCUTS[3]!,
+};
+
+/** Normalizes a capsule visible-slot cap: `undefined` means Auto (fit
+ * available sidebar footer width); integers `1..8` cap the maximum slots. */
+export function normalizeVisibleSlots(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  const n = Math.trunc(value);
+  if (n <= 0) return undefined;
+  return Math.max(TAB_GROUP_VISIBLE_SLOT_MIN, Math.min(TAB_GROUP_VISIBLE_SLOT_MAX, n));
+}
+
 // Group 0 is the permanent home for existing tabs. Icons and names are
 // presentation only. A tab keeps its membership when it moves between Nex sessions.
 export interface Group {
@@ -82,6 +138,9 @@ export interface Groups {
   server: string;
   membership: Record<number, number>;
   remote?: Record<number, string>;
+  /** Optional upper cap (`1..8`) on visible icon slots in the sidebar capsule;
+   * omitted (`undefined`) means Auto (adapt to available footer width). */
+  visibleSlots?: number;
 }
 
 export function initialGroups(): Groups {
@@ -107,12 +166,14 @@ export function readGroups(raw: string | null): Groups {
       groups.push({ id: g.id, name: g.name.trim(), icon, last: Number.isSafeInteger(g.last) ? g.last : undefined });
     }
     const known = (id: number) => groups.some(g => g.id === id) ? id : 0;
+    const visibleSlots = normalizeVisibleSlots(saved.visibleSlots);
     return {
       groups, active: known(saved.active), previous: known(saved.previous),
       server: typeof saved.server === "string" ? saved.server : "",
       membership: saved.membership ?? {},
       remote: Object.fromEntries(Object.entries(saved.remote ?? {}).filter(([id, key]) =>
         /^[1-9]\d*$/.test(id) && typeof key === "string" && key.length > 0 && key.length <= 64 * 1024)) as Record<number, string>,
+      ...(visibleSlots != null ? { visibleSlots } : {}),
     };
   } catch {
     return initialGroups();
@@ -187,7 +248,11 @@ export function reconcile(
       : { id: g.id, name: g.name, ...(g.icon ? { icon: g.icon } : {}) };
   });
   const active = same || Object.values(membership).includes(s.active) ? s.active : 0;
-  return { groups, membership, server, remote, active, previous: same || matched.size ? s.previous : 0 };
+  return {
+    groups, membership, server, remote, active,
+    previous: same || matched.size ? s.previous : 0,
+    ...(s.visibleSlots != null ? { visibleSlots: s.visibleSlots } : {}),
+  };
 }
 
 export function selectGroup(s: Groups, id: number): Groups {

@@ -90,8 +90,10 @@ test("the sidebar shows by default: sessions with their tabs; it hides and comes
   // The tabs live in the sidebar: no tab strip above the panes.
   expect(app.shows("id:tab-0")).toBe(false);
   await app.press("id:toolbar-new-tab");
+  await app.chooseMenuItem("New Tab");
   await app.waitFor("id:sidebar-tab-1", { timeout: 10000 });
-  await app.press("id:sidebar-new-session");
+  await app.press("id:toolbar-new-tab");
+  await app.chooseMenuItem("New Session");
   await app.waitFor("id:sidebar-session-1", { timeout: 10000 });
   // Its toggle hides it. The toolbar's session button then names the session
   // and opens the list of sessions; a button beside it brings the sidebar back.

@@ -1,46 +1,39 @@
-//! Teaching coding agents to use `rex` (Rex's Settings ▸ Integrations ▸
-//! "Integrate with available agents"): a skill and a session hook for each
-//! agent, in the same shape Rex installs them.
-//!
-//! Both are stubs that run `rex __internal …`, so the content comes from
-//! whichever `rex` the agent's terminal has: Nex's in a Nex pane (first on
-//! its PATH), Rex's in a Rex pane. An install Rex made already serves Nex,
-//! and Nex leaves it alone.
-//!
-//! - Claude Code: `~/.claude/skills/rex/SKILL.md`, and a `SessionStart`
-//!   hook in `~/.claude/settings.json`.
-//! - Codex, OpenCode and Pi: `~/.agents/skills/rex/SKILL.md`; Codex also
-//!   gets a `SessionStart` hook in `~/.codex/hooks.json`.
+//! OMG's optional agent integration. Rex and upstream Nex share a different
+//! skill and SessionStart command. Leave those and user-edited files alone.
+//! The stub delegates to the private CLI of the pane running the agent.
 
 use serde_json::{Map, Value as Json, json};
 use std::path::{Path, PathBuf};
 
-/// The user's home folder, where agents keep their configuration.
-pub fn user_home() -> Option<PathBuf> {
-    dirs::home_dir()
+/// The CLI and the app must resolve the same agent configuration roots.
+/// Skills shared by several agents stay under the user's .agents directory.
+pub struct AgentDirs {
+    shared: PathBuf,
+    claude: PathBuf,
+    codex: PathBuf,
 }
 
-/// The skill: what agents read to learn when to use `rex`.
-pub const SKILL: &str = r#"---
-name: rex
-description: Use the rex CLI to manage terminal sessions, open tabs, arrange panes, run commands, read terminal output, and talk to agents in other panes.
-metadata:
-  rex-stub: "2"
----
-<!-- Installed by "rex skill setup". Remove it with "rex skill remove". -->
+impl AgentDirs {
+    fn for_home(home: &Path) -> Self {
+        Self { shared: home.join(".agents"), claude: home.join(".claude"), codex: home.join(".codex") }
+    }
 
-Run `rex __internal skill` and follow the guide it prints. The guide comes from
-the `rex` command of the terminal you run in, so it describes the commands that
-terminal supports.
+    pub fn current() -> Option<Self> {
+        let mut roots = Self::for_home(&dirs::home_dir()?);
+        for (key, path) in [("CLAUDE_CONFIG_DIR", &mut roots.claude), ("CODEX_HOME", &mut roots.codex)] {
+            if let Some(dir) = std::env::var_os(key).filter(|s| !s.is_empty()) {
+                *path = crate::paths::from_start_folder(dir);
+            }
+        }
+        Some(roots)
+    }
+}
 
-If the command fails, start with `rex whoami --json`, then use `rex --help`.
-"#;
-
-/// What marks a hook as this integration's (Rex's included).
-const HOOK_MARK: &str = "rex __internal session-start";
+pub const SKILL: &str = include_str!("agents/omg/SKILL.md");
 
 fn hook_command(agent: &str) -> String {
-    format!("/bin/sh -c 'rex __internal session-start --agent {agent} 2>/dev/null || true'")
+    // Never look up a common executable name on an unrelated terminal's PATH.
+    format!(r#"/bin/sh -c 'if [ "$TERM_PROGRAM" = OMG ] && [ -n "$OMG_CLI" ]; then "$OMG_CLI" __internal session-start --agent {agent} 2>/dev/null || true; fi'"#)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,21 +49,26 @@ struct Place {
     hook: Option<(PathBuf, &'static str)>,
 }
 
-fn places(home: &Path) -> Vec<Place> {
-    vec![
-        Place {
+fn places(dirs: &AgentDirs) -> Vec<Place> {
+    let mut places = Vec::new();
+    // Do not create project-specific agent configuration for an absent agent.
+    let claude = &dirs.claude;
+    if claude.is_dir() {
+        places.push(Place {
             agent: Agent::Claude,
             name: "Claude Code",
-            skill: home.join(".claude/skills/rex/SKILL.md"),
-            hook: Some((home.join(".claude/settings.json"), "claude")),
-        },
-        Place {
-            agent: Agent::Agents,
-            name: "Codex, OpenCode and Pi",
-            skill: home.join(".agents/skills/rex/SKILL.md"),
-            hook: Some((home.join(".codex/hooks.json"), "codex")),
-        },
-    ]
+            skill: claude.join("skills/omg/SKILL.md"),
+            hook: Some((claude.join("settings.json"), "claude")),
+        });
+    }
+    let codex = &dirs.codex;
+    places.push(Place {
+        agent: Agent::Agents,
+        name: "Codex, OpenCode and Pi",
+        skill: dirs.shared.join("skills/omg/SKILL.md"),
+        hook: codex.is_dir().then(|| (codex.join("hooks.json"), "codex")),
+    });
+    places
 }
 
 /// Whether each agent has the skill and hook.
@@ -95,7 +93,12 @@ fn read_json(path: &Path) -> Result<Option<Json>, String> {
         Ok(text) => serde_json::from_str(&text)
             .map(Some)
             .map_err(|e| format!("{} is not valid JSON ({e}); left it alone", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if let Ok(to) = std::fs::read_link(path) {
+                return Err(format!("{} links to {}, which isn't there; left it alone", path.display(), to.display()));
+            }
+            Ok(None)
+        }
         Err(e) => Err(format!("could not read {}: {e}", path.display())),
     }
 }
@@ -148,80 +151,113 @@ fn write_json(path: &Path, value: &Json) -> Result<(), String> {
     Ok(())
 }
 
-fn is_our_hook(hook: &Json) -> bool {
-    hook["command"].as_str().is_some_and(|c| c.contains(HOOK_MARK))
+fn is_our_hook(hook: &Json, agent: &str) -> bool {
+    hook["type"] == "command" && hook["command"] == hook_command(agent)
 }
 
-fn is_ours(entry: &Json) -> bool {
-    entry["hooks"].as_array().is_some_and(|hooks| hooks.iter().any(is_our_hook))
-}
-
-fn has_hook(settings: &Json) -> bool {
-    settings["hooks"]["SessionStart"].as_array().is_some_and(|entries| entries.iter().any(is_ours))
+fn has_hook(settings: &Json, agent: &str) -> bool {
+    settings["hooks"]["SessionStart"].as_array().is_some_and(|entries| {
+        entries.iter().any(|entry| {
+            entry["hooks"].as_array().is_some_and(|hooks| hooks.iter().any(|h| is_our_hook(h, agent)))
+        })
+    })
 }
 
 fn has_skill(path: &Path) -> bool {
-    std::fs::read_to_string(path).is_ok_and(|t| t.contains("rex __internal skill"))
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+        && std::fs::read_to_string(path).is_ok_and(|t| t == SKILL)
 }
 
-pub fn status(home: &Path) -> Vec<Status> {
-    places(home)
+pub fn status(dirs: &AgentDirs) -> Vec<Status> {
+    places(dirs)
         .into_iter()
         .map(|p| Status {
             agent: p.agent,
             name: p.name,
             skill: has_skill(&p.skill),
-            hook: p.hook.as_ref().map(|(file, _)| read_json(file).ok().flatten().is_some_and(|s| has_hook(&s))),
+            hook: p.hook.as_ref().map(|(file, agent)| read_json(file).ok().flatten().is_some_and(|s| has_hook(&s, agent))),
         })
         .collect()
 }
 
-/// Installs what is missing; says what it changed. Agents that aren't
-/// installed (no `~/.claude`, no `~/.codex`, …) still get the skill, so they
-/// find it once they are.
-pub fn setup(home: &Path) -> Result<Vec<String>, String> {
+/// A preview uses the same ownership checks as installation. It never
+/// creates directories, touches settings or runs a terminal command.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Action {
+    Setup,
+    Remove,
+}
+
+pub fn setup(dirs: &AgentDirs) -> Result<Vec<String>, String> {
+    configure(dirs, Action::Setup, false)
+}
+
+pub fn remove(dirs: &AgentDirs) -> Result<Vec<String>, String> {
+    configure(dirs, Action::Remove, false)
+}
+
+pub fn configure(dirs: &AgentDirs, action: Action, preview: bool) -> Result<Vec<String>, String> {
     let mut changed = Vec::new();
     let mut errors = Vec::new();
-    for p in places(home) {
-        if !has_skill(&p.skill) {
-            // `exists` is false for a link to nothing: left alone, as the
-            // settings files are.
-            if p.skill.exists() || std::fs::symlink_metadata(&p.skill).is_ok() {
-                errors.push(format!("{} exists and isn't this skill; left it alone", p.skill.display()));
-            } else {
-                let dir = p.skill.parent().unwrap_or(home);
-                match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&p.skill, SKILL)) {
-                    Ok(()) => changed.push(format!("installed the skill at {}", p.skill.display())),
-                    Err(e) => errors.push(format!("could not write {}: {e}", p.skill.display())),
-                }
-            }
-        }
-        if let Some((file, agent)) = &p.hook {
-            // Only into an agent that is there: a hooks file is the agent's
-            // own configuration.
-            if !file.parent().is_some_and(Path::is_dir) {
-                continue;
-            }
-            match read_json(file) {
-                Ok(settings) => {
-                    let mut settings = settings.unwrap_or_else(|| json!({}));
-                    if has_hook(&settings) {
-                        continue;
-                    }
-                    if let Err(e) = add_hook(&mut settings, agent) {
-                        errors.push(format!("{}: {e}", file.display()));
-                        continue;
-                    }
-                    match write_json(file, &settings) {
-                        Ok(()) => changed.push(format!("added the session hook to {}", file.display())),
-                        Err(e) => errors.push(e),
-                    }
-                }
-                Err(e) => errors.push(e),
-            }
+    for place in places(dirs) {
+        if let Err(error) = configure_place(&place, action, preview, &mut changed) {
+            errors.push(error);
         }
     }
     if errors.is_empty() { Ok(changed) } else { Err(errors.join("\n")) }
+}
+
+fn configure_place(place: &Place, action: Action, preview: bool, changed: &mut Vec<String>) -> Result<(), String> {
+    let path = &place.skill;
+    let dir = path.parent().expect("skill directory");
+    let install = action == Action::Setup;
+    let owned = has_skill(path);
+    if install && !owned && std::fs::symlink_metadata(path).is_ok() {
+        return Err(format!("{} exists and isn't this skill; left it alone", path.display()));
+    }
+    // Validate the settings before installing a stub. A malformed file
+    // must not leave an agent half enabled.
+    let hook = if let Some((file, agent)) = &place.hook {
+        let mut settings = read_json(file)?.unwrap_or_else(|| json!({}));
+        if install == has_hook(&settings, agent) {
+            None
+        } else {
+            if install {
+                add_hook(&mut settings, agent).map_err(|e| format!("{}: {e}", file.display()))?;
+            } else {
+                remove_hook(&mut settings, agent);
+            }
+            Some((file, settings))
+        }
+    } else {
+        None
+    };
+
+    if install && !owned {
+        if !preview {
+            use std::io::Write;
+            std::fs::create_dir_all(dir)
+                .and_then(|_| std::fs::File::create_new(path))
+                .and_then(|mut file| file.write_all(SKILL.as_bytes()))
+                .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        }
+        changed.push(format!("install skill at {}", path.display()));
+    }
+    if let Some((file, settings)) = hook {
+        if !preview {
+            write_json(file, &settings)?;
+        }
+        let verb = if install { "add" } else { "remove" };
+        changed.push(format!("{verb} OMG session hook in {}", file.display()));
+    }
+    if !install && owned {
+        if !preview {
+            std::fs::remove_file(path).map_err(|e| format!("could not remove {}: {e}", path.display()))?;
+            let _ = std::fs::remove_dir(dir);
+        }
+        changed.push(format!("remove skill at {}", path.display()));
+    }
+    Ok(())
 }
 
 fn add_hook(settings: &mut Json, agent: &str) -> Result<(), String> {
@@ -232,52 +268,23 @@ fn add_hook(settings: &mut Json, agent: &str) -> Result<(), String> {
     let start = start.as_array_mut().ok_or("its \"hooks.SessionStart\" isn't a list")?;
     let mut hook = json!({ "type": "command", "command": hook_command(agent), "timeout": 5 });
     if agent == "codex" {
-        hook["statusMessage"] = json!("Loading terminal context");
+        hook["statusMessage"] = json!("Loading OMG terminal context");
     }
     start.push(json!({ "hooks": [hook] }));
     Ok(())
 }
 
-/// Takes out the skills and hooks (Rex's too: they are the same thing).
-pub fn remove(home: &Path) -> Result<Vec<String>, String> {
-    let mut changed = Vec::new();
-    let mut errors = Vec::new();
-    for p in places(home) {
-        if has_skill(&p.skill) {
-            match std::fs::remove_file(&p.skill) {
-                Ok(()) => {
-                    if let Some(dir) = p.skill.parent() {
-                        let _ = std::fs::remove_dir(dir);
-                    }
-                    changed.push(format!("removed {}", p.skill.display()));
-                }
-                Err(e) => errors.push(format!("could not remove {}: {e}", p.skill.display())),
-            }
-        }
-        if let Some((file, _)) = &p.hook {
-            match read_json(file) {
-                Ok(Some(mut settings)) if has_hook(&settings) => {
-                    // Only our hooks: an entry may hold the user's beside
-                    // ours, and goes only when nothing is left in it.
-                    if let Some(start) = settings["hooks"]["SessionStart"].as_array_mut() {
-                        for entry in start.iter_mut() {
-                            if let Some(hooks) = entry["hooks"].as_array_mut() {
-                                hooks.retain(|h| !is_our_hook(h));
-                            }
-                        }
-                        start.retain(|e| e["hooks"].as_array().is_none_or(|h| !h.is_empty()));
-                    }
-                    match write_json(file, &settings) {
-                        Ok(()) => changed.push(format!("removed the session hook from {}", file.display())),
-                        Err(e) => errors.push(e),
-                    }
-                }
-                Ok(_) => {}
-                Err(e) => errors.push(e),
-            }
-        }
+fn remove_hook(settings: &mut Json, agent: &str) {
+    // An entry may contain other commands. Preserve even pre-existing
+    // empty groups because hook approval can depend on position.
+    if let Some(start) = settings["hooks"]["SessionStart"].as_array_mut() {
+        start.retain_mut(|entry| {
+            let Some(hooks) = entry.get_mut("hooks").and_then(Json::as_array_mut) else { return true };
+            let before = hooks.len();
+            hooks.retain(|h| !is_our_hook(h, agent));
+            before == 0 || !hooks.is_empty()
+        });
     }
-    if errors.is_empty() { Ok(changed) } else { Err(errors.join("\n")) }
 }
 
 #[cfg(test)]
@@ -294,50 +301,57 @@ mod tests {
     #[test]
     fn setup_is_idempotent_and_keeps_other_settings() {
         let home = temp_home("setup");
+        let dirs = AgentDirs::for_home(&home);
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         std::fs::write(
             home.join(".claude/settings.json"),
             r#"{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"x"}]}]},"alpha":1}"#,
         )
         .unwrap();
-        let first = setup(&home).unwrap();
+        let first = setup(&dirs).unwrap();
         assert_eq!(first.len(), 3, "{first:?}"); // two skills, Claude's hook; no ~/.codex
-        assert!(setup(&home).unwrap().is_empty());
+        assert!(setup(&dirs).unwrap().is_empty());
         let text = std::fs::read_to_string(home.join(".claude/settings.json")).unwrap();
         let settings: Json = serde_json::from_str(&text).unwrap();
         assert_eq!(settings["model"], "opus");
         assert_eq!(settings["hooks"]["Stop"][0]["hooks"][0]["command"], "x");
-        assert!(has_hook(&settings));
+        assert!(has_hook(&settings, "claude"));
         // Key order is kept.
         assert!(text.find("\"model\"").unwrap() < text.find("\"alpha\"").unwrap());
         assert!(!home.join(".codex/hooks.json").exists());
-        let st = status(&home);
+        let st = status(&dirs);
         assert!(st.iter().all(|s| s.skill));
         assert_eq!(st[0].hook, Some(true));
 
-        let removed = remove(&home).unwrap();
+        let removed = remove(&dirs).unwrap();
         assert_eq!(removed.len(), 3, "{removed:?}");
         let settings: Json = serde_json::from_str(&std::fs::read_to_string(home.join(".claude/settings.json")).unwrap()).unwrap();
-        assert!(!has_hook(&settings));
+        assert!(!has_hook(&settings, "claude"));
         assert_eq!(settings["hooks"]["Stop"][0]["hooks"][0]["command"], "x");
-        assert!(!home.join(".claude/skills/rex").exists());
+        assert!(!home.join(".claude/skills/omg").exists());
         let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
     fn remove_keeps_the_users_hooks_beside_ours() {
         let home = temp_home("mixed");
+        let dirs = AgentDirs::for_home(&home);
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         let ours = hook_command("claude");
         std::fs::write(
             home.join(".claude/settings.json"),
-            format!(r#"{{"hooks":{{"SessionStart":[{{"hooks":[{{"type":"command","command":"mine.sh"}},{{"type":"command","command":"{ours}"}}]}},{{"hooks":[{{"type":"command","command":"{ours}"}}]}}]}}}}"#, ours = ours.replace('\'', "'")),
+            json!({"hooks": {"SessionStart": [
+                {"hooks": [{"type": "command", "command": "mine.sh"}, {"type": "command", "command": ours}]},
+                {"hooks": [{"type": "command", "command": ours}]},
+                {"hooks": []}
+            ]}}).to_string(),
         )
         .unwrap();
-        remove(&home).unwrap();
+        remove(&dirs).unwrap();
         let settings: Json = serde_json::from_str(&std::fs::read_to_string(home.join(".claude/settings.json")).unwrap()).unwrap();
         let start = settings["hooks"]["SessionStart"].as_array().unwrap();
-        assert_eq!(start.len(), 1);
+        assert_eq!(start.len(), 2);
+        assert_eq!(start[1], json!({"hooks": []}));
         assert_eq!(start[0]["hooks"].as_array().unwrap().len(), 1);
         assert_eq!(start[0]["hooks"][0]["command"], "mine.sh");
         let _ = std::fs::remove_dir_all(&home);
@@ -348,6 +362,7 @@ mod tests {
     fn a_linked_private_settings_file_stays_linked_and_private() {
         use std::os::unix::fs::PermissionsExt;
         let home = temp_home("link");
+        let dirs = AgentDirs::for_home(&home);
         std::fs::create_dir_all(home.join("dotfiles")).unwrap();
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         let real = home.join("dotfiles/claude-settings.json");
@@ -356,14 +371,14 @@ mod tests {
         let link = home.join(".claude/settings.json");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         for step in [setup, remove] {
-            step(&home).unwrap();
+            step(&dirs).unwrap();
             assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
             assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
             let settings: Json = serde_json::from_str(&std::fs::read_to_string(&real).unwrap()).unwrap();
             assert_eq!(settings["env"]["KEY"], "secret");
         }
         let settings: Json = serde_json::from_str(&std::fs::read_to_string(&real).unwrap()).unwrap();
-        assert!(!has_hook(&settings));
+        assert!(!has_hook(&settings, "claude"));
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -371,26 +386,54 @@ mod tests {
     #[test]
     fn a_link_to_nothing_is_left_alone() {
         let home = temp_home("dangling");
+        let dirs = AgentDirs::for_home(&home);
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         let link = home.join(".claude/settings.json");
         std::os::unix::fs::symlink(home.join("unmounted/settings.json"), &link).unwrap();
-        std::fs::create_dir_all(home.join(".agents/skills/rex")).unwrap();
-        let skill = home.join(".agents/skills/rex/SKILL.md");
+        std::fs::create_dir_all(home.join(".agents/skills/omg")).unwrap();
+        let skill = home.join(".agents/skills/omg/SKILL.md");
         std::os::unix::fs::symlink(home.join("unmounted/SKILL.md"), &skill).unwrap();
-        let err = setup(&home).unwrap_err();
+        let err = setup(&dirs).unwrap_err();
         assert!(err.contains("isn't there"), "{err}");
         assert!(err.contains("SKILL.md exists"), "{err}");
         assert!(std::fs::symlink_metadata(&skill).unwrap().file_type().is_symlink());
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert!(!home.join("unmounted").exists());
+        assert!(!home.join(".claude/skills").exists());
         let leftovers: Vec<_> = std::fs::read_dir(home.join(".claude")).unwrap().flatten().map(|e| e.file_name()).collect();
         assert!(leftovers.iter().all(|n| !n.to_string_lossy().contains(".nex-")), "{leftovers:?}");
         let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
-    fn rex_install_counts_and_bad_json_is_left_alone() {
+    fn foreign_and_edited_skills_never_grant_ownership() {
+        let home = temp_home("foreign");
+        let dirs = AgentDirs::for_home(&home);
+        let codex = home.join(".codex");
+        let dir = home.join(".agents/skills/omg");
+        std::fs::create_dir_all(&codex).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("SKILL.md");
+        let edited = format!("{SKILL}\nMore instructions");
+        std::fs::write(&path, &edited).unwrap();
+        let file = codex.join("hooks.json");
+        let foreign = json!({"hooks":{"SessionStart":[{"hooks":[
+            {"type":"command", "command": format!("echo {}", hook_command("codex"))}
+        ]}]}});
+        std::fs::write(&file, foreign.to_string()).unwrap();
+        assert!(setup(&dirs).is_err());
+        assert!(remove(&dirs).unwrap().is_empty());
+        assert_eq!(read_json(&file).unwrap().unwrap(), foreign);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+        assert!(!home.join(".claude").exists());
+        assert!(status(&dirs).iter().all(|s| !s.installed()));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn rex_is_independent_and_bad_json_is_left_alone() {
         let home = temp_home("rex");
+        let dirs = AgentDirs::for_home(&home);
         std::fs::create_dir_all(home.join(".claude/skills/rex")).unwrap();
         std::fs::write(home.join(".claude/skills/rex/SKILL.md"), "Run `rex __internal skill --feature-session-naming=false`").unwrap();
         std::fs::write(
@@ -400,13 +443,23 @@ mod tests {
         .unwrap();
         std::fs::create_dir_all(home.join(".codex")).unwrap();
         std::fs::write(home.join(".codex/hooks.json"), "{ not json").unwrap();
-        let err = setup(&home).unwrap_err();
+        let rex = home.join(".claude/skills/rex/SKILL.md");
+        let original = std::fs::read(&rex).unwrap();
+        assert!(status(&dirs).iter().all(|s| !s.installed()));
+        let err = setup(&dirs).unwrap_err();
         assert!(err.contains("hooks.json is not valid JSON"), "{err}");
         assert_eq!(std::fs::read_to_string(home.join(".codex/hooks.json")).unwrap(), "{ not json");
-        let st = status(&home);
+        assert!(!home.join(".agents/skills/omg").exists());
+        let st = status(&dirs);
         assert!(st[0].installed());
         let settings: Json = serde_json::from_str(&std::fs::read_to_string(home.join(".claude/settings.json")).unwrap()).unwrap();
-        assert_eq!(settings["hooks"]["SessionStart"].as_array().unwrap().len(), 1);
+        assert_eq!(settings["hooks"]["SessionStart"].as_array().unwrap().len(), 2);
+        assert!(remove(&dirs).is_err());
+        assert_eq!(std::fs::read(rex).unwrap(), original);
+        let settings = read_json(&home.join(".claude/settings.json")).unwrap().unwrap();
+        let hooks = settings["hooks"]["SessionStart"].as_array().unwrap();
+        assert_eq!(hooks.len(), 1);
+        assert!(hooks[0]["hooks"][0]["command"].as_str().unwrap().contains("rex __internal"));
         let _ = std::fs::remove_dir_all(&home);
     }
 }

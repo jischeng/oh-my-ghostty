@@ -7,6 +7,7 @@
 //! nexd --status        say whether a server runs, and where
 //! nexd omg-ssh HOST    run an omgd viewer in this terminal (Unix)
 //! nexd --stop          ask the running server to stop (its programs end)
+//! nexd omg …           OMG's agent CLI (including skill setup)
 //! nexd rex …           Nex's `rex` command for Rex plugins (see rex.rs)
 //! ```
 //!
@@ -31,6 +32,15 @@ fn main() {
             Err(error) => {
                 eprintln!("OMG SSH: {error}");
                 std::process::exit(1);
+            }
+        }
+    }
+    if args.first().is_some_and(|arg| arg == "omg") {
+        match agent::omg::run(&args[1..]) {
+            Ok(code) => std::process::exit(code),
+            Err((message, code)) => {
+                eprintln!("omg: {message}");
+                std::process::exit(code);
             }
         }
     }
@@ -99,6 +109,7 @@ fn usage() -> ! {
     eprintln!(
         "usage: nexd [--listen ADDR] [--rex-listen ENDPOINT]... [--rex-allow-anonymous] [--shell CMD] [--no-session] | --status | --stop | --version"
     );
+    eprintln!("  nexd omg --help for OMG agent commands and skill setup");
     eprintln!("  --rex-listen takes unix://PATH or HOST:PORT; non-loopback TCP needs --rex-allow-anonymous");
     std::process::exit(2);
 }

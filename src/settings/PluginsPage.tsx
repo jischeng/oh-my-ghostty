@@ -4,7 +4,7 @@
 
 import { cleanup, computed, effect, openUrl, signal, untracked, View } from "nsh";
 import { builtins, enabled, toggleBuiltIn } from "../extensions/builtins";
-import { agentsInstalled, setAgentIntegration } from "../state/agents";
+import { agentsBusy, agentsInstalled, agentsPartial, setAgentIntegration } from "../state/agents";
 import { pluginCommands } from "../state/commands";
 import { catalog, catalogPlugin, loadRegistry, type CatalogPlugin, type PluginField } from "../state/plugin-catalog";
 import {
@@ -88,14 +88,17 @@ export function PluginsPage() {
           ))}
         </Card>
       </Section>
-      <Section title="Coding Agents" footnote="Teach Claude Code, Codex, OpenCode and Pi how to use rex.">
+      <Section title="Coding Agents" footnote="Claude Code and Codex also get session hooks. Rex settings stay in place.">
         <Card>
           <Row
             testID="agent-integration"
             first
-            label="Integrate with available agents"
-            description="Installs a rex skill and session hooks for supported agents."
-            control={<Switch label="Integrate with available agents" checked={agentsInstalled()} onChange={(v) => setAgentIntegration(v)} />}
+            label="OMG agent integration"
+            description={agentsPartial()
+              ? "Partially installed. Turn off to remove the remaining OMG files."
+              : "Install the omg skill for Claude Code, Codex, OpenCode and Pi."}
+            control={<Switch testID="agent-integration-toggle" label="OMG agent integration"
+              checked={agentsInstalled()} disabled={agentsBusy()} onChange={(v) => setAgentIntegration(v)} />}
           />
         </Card>
       </Section>

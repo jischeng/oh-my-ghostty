@@ -560,21 +560,33 @@ impl State {
         }
         cmd.env("NEX_PANE_ID", id.to_string());
         cmd.env("NEX", "1");
-        // Nex's `rex` command, for Rex plugins' programs (`rex do …`).
-        // A local server only: the command talks to this machine's app.
-        if self.config.publish_endpoint
+        // Keep Rex plugins working. Give local agents a separate, absolute
+        // entry point even when a login shell reorders PATH. Never inherit
+        // another terminal's routing hints or pass them to an SSH viewer.
+        for key in ["REX_BLOCK", "OMG_CLI", "OMG_PANE_ID", "OMG_SERVER_PID"] {
+            cmd.env_remove(key);
+        }
+        #[cfg(unix)]
+        let local = viewer.is_none();
+        #[cfg(not(unix))]
+        let local = true;
+        if local && self.config.publish_endpoint
             && let Some(dir) = rex_command_dir()
         {
             cmd.env("PATH", crate::paths::path_with_first(dir));
             cmd.env("REX_BLOCK", id.to_string());
+            cmd.env("NEX_HOME", crate::paths::home());
+            cmd.env("OMG_CLI", dir.join(if cfg!(windows) { "omg.cmd" } else { "omg" }));
+            cmd.env("OMG_PANE_ID", id.to_string());
+            cmd.env("OMG_SERVER_PID", self.info.pid.to_string());
         }
         // Where `rex` reaches this server. A Rex session the server was
         // started from must not leak into its panes.
         cmd.env_remove("REX_SESSION");
         cmd.env_remove("REX_WINDOW");
         match &self.rex_server {
-            Some(server) => cmd.env("REX_SERVER", server),
-            None => cmd.env_remove("REX_SERVER"),
+            Some(server) if local => cmd.env("REX_SERVER", server),
+            _ => cmd.env_remove("REX_SERVER"),
         }
         #[cfg(unix)]
         if let Some(viewer) = &viewer {
@@ -2298,6 +2310,11 @@ fn serve_client(state: Arc<Mutex<State>>, stream: TcpStream) {
     let (tx, rx) = channel::<Frame>();
     let client = {
         let mut st = state.lock();
+        // The poller sleeps when the last app disconnects. A short-lived
+        // agent may use only the initial model, before the next poll tick.
+        if st.clients.is_empty() {
+            st.refresh_foreground_programs();
+        }
         let id = st.id();
         st.clients.insert(id, Client { name: client_name, tx: FrameTx::Unbounded(tx.clone()), protocol });
         let mut info = st.info.clone();

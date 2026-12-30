@@ -4,6 +4,7 @@
 
 import { platform, signal, Storage } from "nsh";
 import { validIconId, type AppIconId } from "./appIconPolicy";
+import type { Activity } from "../nex/types";
 import type { RemoteHost } from "./remoteHosts";
 
 export type ColorScheme = "auto" | "light" | "dark";
@@ -14,6 +15,7 @@ export type PaneStyle = "comfortable" | "compact";
  * panes, or the sidebar on the left or the right. */
 export type ToolbarLayout = "above" | "left" | "right" | "below";
 export type AnimationStyle = "snappy" | "natural" | "off";
+export type TabIconLayout = "panes" | "stacked";
 export type TabIconColor = "always" | "forActivePanes" | "forActiveTabs" | "never";
 export type ShellIconTheme = "default" | "useTheme" | "useThemeAccent";
 export type ProgramFill = "off" | "automatic" | "always";
@@ -66,7 +68,9 @@ export interface Settings {
   showWindowOnLaunch: boolean;
   // Interface ▸ Tabs
   tabsFill: boolean;
+  tabIconLayout: TabIconLayout;
   tabIconCount: number;
+  agentIconTheme: string;
   tabIconColor: TabIconColor;
   shellIconTheme: ShellIconTheme;
   /** The shell new panes start: "auto" or a shell's id ("nu", "pwsh",
@@ -170,7 +174,9 @@ export interface Settings {
   quickInputEnabled: boolean;
   quickInputAutoSend: boolean;
   quickInputEnterSends: boolean;
+  agentStatusEnabled: boolean;
   agentQuotaEnabled: boolean;
+  classicAgentIconsEnabled: boolean;
   antigravityManualQuota: boolean;
   aiRenameEnabled: boolean;
   /** User order includes disabled panels so enabling one restores its place. */
@@ -226,7 +232,9 @@ export const defaultSettings: Settings = {
   animationStyle: "snappy",
   showWindowOnLaunch: true,
   tabsFill: false,
+  tabIconLayout: "panes",
   tabIconCount: 3,
+  agentIconTheme: "omg-classic",
   tabIconColor: "always",
   shellIconTheme: "default",
   shell: "auto",
@@ -309,7 +317,9 @@ export const defaultSettings: Settings = {
   quickInputEnabled: true,
   quickInputAutoSend: false,
   quickInputEnterSends: false,
+  agentStatusEnabled: false,
   agentQuotaEnabled: true,
+  classicAgentIconsEnabled: true,
   antigravityManualQuota: true,
   aiRenameEnabled: false,
   inspectorOrder: [],
@@ -407,6 +417,11 @@ export async function loadSettings(): Promise<void> {
           (platform.os !== "macos" && stored.inspectorModifier === "cmd+alt")) {
         delete stored.inspectorModifier;
       }
+      // A non-default stack limit was an explicit choice before pane maps.
+      if (stored.tabIconLayout == null && (stored.tabIconCount === 1 || stored.tabIconCount === 2)) {
+        stored.tabIconLayout = "stacked";
+      }
+      if (stored.tabIconLayout !== "stacked" && stored.tabIconLayout !== "panes") delete stored.tabIconLayout;
       stored.revision = 9;
       settings.set(merge(defaultSettings, stored));
     }
@@ -444,6 +459,13 @@ export function resetSettings(keys?: (keyof Settings)[]) {
     return next;
   });
   persist();
+}
+
+/** Filter presentation settings without changing the underlying activity. */
+export function visibleTabActivity(activity: Activity): Activity {
+  if (activity === "Idle" || !settings().activityInTabs) return "Idle";
+  const status = settings().status[activity.toLowerCase() as StatusKind];
+  return status.enabled && status.showInTabs ? activity : "Idle";
 }
 
 /** Cursor blink period in ms, 0 for none. */

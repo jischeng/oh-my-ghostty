@@ -25,6 +25,7 @@ test("ACP in an actual local pane streams tool updates, waits for a decision and
     await app.type(input, "approve");
     await app.press(send);
     await app.waitFor("id:agent-approval", { timeout: 6000 });
+    expect(app.count("id:tab-0 >> id:pane-mark-agent")).toBe(1);
     expect(app.count("id:agent-tool")).toBe(2);
     expect(app.count("id:agent-plan")).toBe(1);
     expect(app.texts().join(" ")).toContain("src/retry.ts");
@@ -260,7 +261,10 @@ test("A new split gets its own agent and switching focus does not copy drafts or
     await app.type(input, "left draft");
     await app.keyboard.press("cmd+d");
     await app.waitFor(terminal);
-    await app.wait(180);
+    await app.waitFor("id:tab-0 >> id:pane-mark-agent");
+    const summary = app.accessibility("id:tab-0")?.description;
+    expect(summary).toContain("Agent");
+    expect(summary).not.toContain("left draft");
     await app.keyboard.press("cmd+shift+a");
     await app.waitUntil(() => app.count(input) === 2);
     for (const key of "right draft") await app.keyboard.press(key === " " ? "space" : key);

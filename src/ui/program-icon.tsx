@@ -14,26 +14,14 @@ import { Icon as NshIcon } from "nsh-icon";
 import { visibleView } from "../extensions/pane";
 import { paneInfo } from "../nex/client";
 import { layoutPanes, type PaneInfo, type TabInfo } from "../nex/types";
+import { agentNames, currentAgentIcons, type AgentIconTheme, type AgentKind } from "../state/agentIcons";
 import { activeTheme, appearance } from "../state/appearance";
 import { settings } from "../state/settings";
-import { Icon } from "./icon";
+import { Icon, type IconTone } from "./icon";
 import type { IconName } from "./icons";
 import { color, duration, motion } from "./tokens";
-
-export type ProgramKind =
-  | "agent"
-  | "antigravity"
-  | "claude"
-  | "codex"
-  | "gemini"
-  | "cursor"
-  | "editor"
-  | "git"
-  | "docker"
-  | "ssh"
-  | "build"
-  | "runtime"
-  | "shell";
+import { identifyProgram, type ProgramKind, type ProgramPane } from "./program";
+export { identifyProgram, type ProgramKind } from "./program";
 
 function svgUri(svg: string): string {
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
@@ -94,34 +82,6 @@ const SVG_EDITOR_MONO = svgUri(
     `</svg>`,
 );
 
-const MATCHERS: [ProgramKind, RegExp][] = [
-  ["antigravity", /(?:^|[\s/\\:_.-])(antigravity|agy)(?:$|[\s/\\:_.-])/i],
-  ["claude", /(?:^|[\s/\\:_.-])claude(?:$|[\s/\\:_.-])/i],
-  ["codex", /(?:^|[\s/\\:_.-])(codex|openai)(?:$|[\s/\\:_.-])/i],
-  ["gemini", /(?:^|[\s/\\:_.-])gemini(?:$|[\s/\\:_.-])/i],
-  ["cursor", /(?:^|[\s/\\:_.-])cursor(?:$|[\s/\\:_.-])/i],
-  ["editor", /(?:^|[\s/\\:_.-])(nvim|neovim|vim|vi|hx|helix|nano|emacs)(?:$|[\s/\\:_.-])/i],
-  ["git", /(?:^|[\s/\\:_.-])(lazygit|git|tig|gh|jj)(?:$|[\s/\\:_.-])/i],
-  ["docker", /(?:^|[\s/\\:_.-])(docker|podman|kubectl|k9s|orb)(?:$|[\s/\\:_.-])/i],
-  ["ssh", /(?:^|[\s/\\:_.-])(ssh|mosh|tmux|screen)(?:$|[\s/\\:_.-])/i],
-  ["build", /(?:^|[\s/\\:_.-])(cargo|rustc|nsh|make|just|zig|go|bazel|cmake)(?:$|[\s/\\:_.-])/i],
-  ["runtime", /(?:^|[\s/\\:_.-])(node|bun|deno|npm|pnpm|yarn|python|python3|ipython|uv|ruby|irb)(?:$|[\s/\\:_.-])/i],
-];
-
-/** Classifies a pane into a program/agent icon kind from its title, live
- * foreground executable and user name. */
-export function identifyProgram(pane?: Pick<PaneInfo, "name" | "title" | "program"> & Partial<Pick<PaneInfo, "context">>): ProgramKind {
-  if (!pane) return "shell";
-  if (typeof pane.context?.location === "object") return "ssh";
-  const haystacks = [pane.title, pane.program, pane.name ?? ""];
-  for (const [kind, re] of MATCHERS) {
-    for (const h of haystacks) {
-      if (h && re.test(h)) return kind;
-    }
-  }
-  return "shell";
-}
-
 /** Orders the panes of a tab for the icon stack: focused pane first (front),
  * then the remaining panes in layout order, capped to `maxCount` (1–3). */
 export function tabStackPanes(
@@ -140,15 +100,15 @@ export function tabStackPanes(
 }
 
 interface TileVisual {
-  bg: string;
-  fg: string;
+  bg?: string;
+  fg?: string;
   svgColor?: string;
   svgMono?: string;
   icon?: IconName;
   lightTile?: boolean;
 }
 
-const VISUALS: Record<Exclude<ProgramKind, "shell">, TileVisual> = {
+const VISUALS: Partial<Record<ProgramKind, TileVisual>> = {
   antigravity: {
     bg: "linear-gradient(180deg, #ffffff 0%, #f5f6f8 100%)",
     fg: "#1f2328",
@@ -213,6 +173,17 @@ const VISUALS: Record<Exclude<ProgramKind, "shell">, TileVisual> = {
   },
 };
 
+// Agents added after Nex's original set have no colored card of their
+// own. They share a neutral surface and keep their individual mark.
+const genericAgent: TileVisual = { icon: "sparkles" };
+function visual(kind: ProgramKind) {
+  return VISUALS[kind] ?? genericAgent;
+}
+
+export function agentMark(kind: ProgramKind, theme = currentAgentIcons()): string | undefined {
+  return kind in agentNames ? theme.marks[kind as AgentKind]?.url : undefined;
+}
+
 function shellStyle(colored: boolean, depth: number): { backgroundImage?: string; backgroundColor?: string; glyphColor: string } {
   if (!colored) return { backgroundColor: color("tab-icon"), glyphColor: color("fg-secondary") };
   const mode = settings().shellIconTheme;
@@ -254,15 +225,18 @@ export function tileColored(depth: number, tabActive: boolean): boolean {
   return true;
 }
 
-/** Monochrome program glyph for pane headers (`Antigravity`, `Claude`, `>_`, …). */
-export function ProgramGlyph(props: { pane?: Pick<PaneInfo, "name" | "title" | "program">; kind?: ProgramKind; size?: number }) {
+/** One shared glyph for pane headers, the quota panel and pane maps. */
+export function ProgramGlyph(props: { pane?: ProgramPane; kind?: ProgramKind; size?: number; tone?: IconTone; theme?: AgentIconTheme }) {
   const render = () => {
     const k = props.kind ?? identifyProgram(props.pane);
     const s = props.size ?? 13;
-    if (k === "shell") return <Icon name="terminal" size={s} tone="foreground" />;
-    const v = VISUALS[k];
-    if (v.svgMono) return <NshIcon icon={v.svgMono} size={s} class="text-foreground" />;
-    return <Icon name={v.icon ?? "terminal"} size={s} tone="foreground" />;
+    const tone = props.tone ?? "foreground";
+    if (k === "shell") return <Icon name="terminal" size={s} tone={tone} />;
+    const v = visual(k);
+    const mark = agentMark(k, props.theme);
+    const svg = mark ?? v.svgMono;
+    if (svg) return <NshIcon testID={mark ? "agent-logo-" + k : "program-glyph-" + k} icon={svg} size={s} class={`text-${tone}`} />;
+    return <Icon name={v.icon ?? "terminal"} size={s} tone={tone} />;
   };
   return <>{render()}</>;
 }
@@ -271,7 +245,7 @@ export function ProgramGlyph(props: { pane?: Pick<PaneInfo, "name" | "title" | "
  * `height` so stacked cards are wider than they are tall and the whole stack
  * reads as a balanced square. */
 export function ProgramTile(props: {
-  pane?: Pick<PaneInfo, "name" | "title" | "program">;
+  pane?: ProgramPane;
   kind?: ProgramKind;
   size?: number;
   width?: number;
@@ -293,12 +267,12 @@ export function ProgramTile(props: {
     const k = kind();
     const d = depth();
     const useColor = colored();
-    const isLight = k !== "shell" && !!VISUALS[k].lightTile && useColor;
+    const isLight = k !== "shell" && !!visual(k).lightTile && useColor;
     const fill =
       k === "shell"
         ? shellStyle(useColor, d)
-        : useColor
-          ? { backgroundImage: VISUALS[k].bg }
+        : useColor && visual(k).bg
+          ? { backgroundImage: visual(k).bg }
           : { backgroundColor: color("tab-icon") };
 
     return {
@@ -332,14 +306,15 @@ export function ProgramTile(props: {
       const sh = shellStyle(useColor, 0);
       return <Icon name="terminal" size={gs} color={sh.glyphColor} strokeWidth={2.2} />;
     }
-    const v = VISUALS[k];
-    if (useColor && v.svgColor) {
+    const v = visual(k);
+    const mark = agentMark(k);
+    if (useColor && !mark && v.svgColor) {
       return <Image src={v.svgColor} style={{ width: gs, height: gs }} />;
     }
-    if (v.svgMono) {
-      return <NshIcon icon={v.svgMono} size={gs} class={useColor ? `text-[${v.fg}]` : "text-fg-secondary"} />;
-    }
-    return <Icon name={v.icon ?? "terminal"} size={gs} color={useColor ? v.fg : color("fg-secondary")} strokeWidth={2.1} />;
+    const svg = mark ?? v.svgMono;
+    const fg = useColor && v.fg ? v.fg : color("fg-secondary");
+    if (svg) return <NshIcon icon={svg} size={gs} class={`text-[${fg}]`} />;
+    return <Icon name={v.icon ?? "terminal"} size={gs} color={fg} strokeWidth={2.1} />;
   };
 
   return (
@@ -400,7 +375,7 @@ export function stackLayerGeometry(size: number, count: number): StackLayerGeom[
 export function TabIconStack(props: {
   tab?: TabInfo;
   /** Explicit panes (used by Settings ▸ Tabs live previews). */
-  panes?: (Pick<PaneInfo, "name" | "title" | "program"> | undefined)[];
+  panes?: (ProgramPane | undefined)[];
   active?: boolean;
   size?: number;
 }) {
@@ -443,7 +418,7 @@ export function TabIconStack(props: {
           >
             <ProgramTile
               pane={pane}
-              kind={pane && "id" in pane && typeof pane.id === "number" ? visibleView(pane.id)?.program() : undefined}
+              kind={pane?.id != null ? visibleView(pane.id)?.program() : undefined}
               width={g.width}
               height={g.height}
               radius={g.radius}

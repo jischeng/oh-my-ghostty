@@ -337,21 +337,21 @@ impl Nex {
         disk_access::probe_dir().map(|p| p.to_string_lossy().into_owned())
     }
 
-    /// Teaches coding agents to use `rex` (see `nex_core::agents`): `action`
+    /// Teaches coding agents to use `omg` (see `nex_core::agents`): `action`
     /// is `status`, `setup` or `remove`. Answers `{ installed, partly,
     /// changed, error }`: `installed` when every agent has the skill and
     /// its hook, `partly` when some do.
     pub fn agent_integration(action: String) -> JsonValue {
         use nex_core::agents;
-        let Some(home) = agents::user_home() else {
+        let Some(dirs) = agents::AgentDirs::current() else {
             return serde_json::json!({ "installed": false, "partly": false, "changed": [], "error": "no home folder" });
         };
         let outcome = match action.as_str() {
-            "setup" => agents::setup(&home),
-            "remove" => agents::remove(&home),
+            "setup" => agents::setup(&dirs),
+            "remove" => agents::remove(&dirs),
             _ => Ok(Vec::new()),
         };
-        let status = agents::status(&home);
+        let status = agents::status(&dirs);
         let (changed, error) = match outcome {
             Ok(c) => (c, None),
             Err(e) => (Vec::new(), Some(e)),

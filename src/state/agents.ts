@@ -1,10 +1,6 @@
-// Settings ▸ Plugins ▸ Coding Agents (Rex's Settings ▸ Integrations): the
-// rex skill and session hooks that teach Claude Code, Codex, OpenCode and Pi
-// to use Nex's `rex` command. The switch shows what is installed on disk;
-// turning it on installs, off removes. Nothing is written until someone turns
-// it on in Nex (`agentIntegration`, off by default): after that, at launch an
-// install only gets what it lacks (an agent installed since, say). One Rex
-// made alone is left as it is.
+// Settings ▸ Plugins ▸ Coding Agents manages the OMG skill and hooks only.
+// A Rex or Nex installation never enables this preference. After opt-in,
+// fill in missing OMG files when an additional agent becomes available.
 
 import { signal } from "nsh";
 import { Nex } from "nex-native";
@@ -14,30 +10,38 @@ import { showToast } from "./toasts";
 
 type Answer = { installed: boolean; partly: boolean; changed: string[]; error: string | null };
 
-/** Whether every agent has the skill and its hook. */
+// Keep the switch usable for removing a partial install. Never complete
+// one on startup solely because Rex or another tool is present.
 export const agentsInstalled = signal(false);
+export const agentsPartial = signal(false);
+export const agentsBusy = signal(false);
 
 async function ask(action: "status" | "setup" | "remove"): Promise<Answer> {
   const answer = (await Nex.agentIntegration(action)) as Answer;
-  agentsInstalled.set(!!answer.installed);
+  agentsInstalled.set(answer.installed || answer.partly);
+  agentsPartial.set(answer.partly && !answer.installed);
   return answer;
 }
 
-/** At launch: reads what is installed, and completes an install the
- * setting keeps. */
 export function startAgentIntegration(settingsLoaded: Promise<void>) {
   if (demoMode) return;
-  void ask("status");
+  agentsBusy.set(true);
   void settingsLoaded.then(async () => {
     const now = await ask("status");
     if (settings().agentIntegration && now.partly && !now.installed) await ask("setup");
-  });
+  }).finally(() => agentsBusy.set(false));
 }
 
 export async function setAgentIntegration(on: boolean) {
-  const answer = await ask(on ? "setup" : "remove");
-  setSetting("agentIntegration", on);
-  if (answer.error) {
-    showToast({ kind: "error", title: on ? "Could not set up every agent" : "Could not remove everything", body: answer.error }, 8000);
+  if (agentsBusy()) return;
+  agentsBusy.set(true);
+  try {
+    const answer = await ask(on ? "setup" : "remove");
+    setSetting("agentIntegration", on && !answer.error);
+    if (answer.error) {
+      showToast({ kind: "error", title: on ? "Could not set up every agent" : "Could not remove everything", body: answer.error }, 8000);
+    }
+  } finally {
+    agentsBusy.set(false);
   }
 }

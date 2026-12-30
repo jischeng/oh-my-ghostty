@@ -247,6 +247,7 @@ export const commands: Command[] = [
   { id: "view.toggleActivity", title: "Toggle Activity", group: "View", mac: ["cmd+."], other: ["ctrl+shift+."], palette: true, run: toggleActivity },
   { id: "view.toggleToolbarLayout", title: "Toggle Toolbar Layout", group: "View", mac: ["cmd+shift+s"], palette: true, run: () => toggleToolbarLayout() },
   { id: "view.changeTheme", title: "Change Theme...", group: "View", palette: true, page: true, run: () => openPalette({ kind: "theme" }) },
+  { id: "view.tabIcons", title: "Tab Icon Settings...", group: "View", palette: true, keywords: "agent logos theme omg classic pane layout stacked split", run: () => openSettings("tabs") },
   { id: "view.toggleInterfaceStyle", title: "Toggle Interface Style", group: "View", palette: true, keywords: "glass classic liquid", run: () => setSetting("interfaceStyle", settings().interfaceStyle === "glass" ? "classic" : "glass") },
   { id: "view.switchAppearance", title: "Switch Appearance Mode", group: "View", palette: true, run: () => setSetting("colorScheme", settings().colorScheme === "dark" ? "light" : settings().colorScheme === "light" ? "auto" : "dark") },
   { id: "view.toggleFps", title: "Toggle FPS Monitor", group: "View", palette: true, keywords: "fps performance frame rate", run: () => setSetting("showFps", !settings().showFps) },

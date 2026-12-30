@@ -4,6 +4,9 @@ import { cleanup, computed, effect, signal, untracked, type JSX } from "nsh";
 import { inPaneView } from "./pane";
 import { agentSessions } from "./agent-sessions/integration";
 import type { Command } from "../state/commands";
+import { registerAgentIcons, type AgentIconTheme } from "../state/agentIcons";
+import { classicAgentIcons } from "./agent-icons/classic";
+import { ClassicIconSettings } from "./agent-icons/settings";
 import { aiRename, AiRenameSettings } from "./ai-rename/integration";
 import { settings, setSetting, type Settings } from "../state/settings";
 import { focusedWindow, type MenuItem } from "nsh/desktop";
@@ -13,6 +16,7 @@ import { renderFilesInspector } from "../inspector/files";
 import { renderGitInspector } from "../inspector/git";
 import { inspectorOpen, setInspectorVisible, toggleInspector } from "../inspector/state";
 import { quickInput, QuickInputSettings, renderQuickInput, startQuickInput } from "./quick-input/integration";
+import { AgentStatus } from "./agent-status/AgentStatus";
 import { AgentQuotaInspector, canRefreshAgentQuota, refreshAgentQuota } from "./agent-quota/integration";
 import { Card, Row, Section, Switch } from "../ui";
 import type { IconName } from "../ui";
@@ -39,6 +43,7 @@ export interface BuiltIn {
   };
   sidebarHeader?: (hint: (id: string) => string) => JSX.Element;
   tabMenu?: (tab: number) => MenuItem;
+  agentIcons?: readonly AgentIconTheme[];
   preferences?: () => JSX.Element;
   commands: Command[];
 }
@@ -103,6 +108,13 @@ export const builtins: BuiltIn[] = [
     ],
   },
   {
+    id: "classic-agent-icons", title: "OMG Classic Icons", setting: "classicAgentIconsEnabled",
+    description: "Add the agent logos from OMG 0.x to tab icon settings.",
+    agentIcons: [classicAgentIcons],
+    preferences: ClassicIconSettings,
+    commands: [],
+  },
+  {
     id: "ai-rename", title: "AI Rename", setting: "aiRenameEnabled",
     description: "Show agent task titles. Manual names always take priority.",
     activate() {
@@ -121,6 +133,16 @@ export const builtins: BuiltIn[] = [
     ],
   },
   tabGroups,
+  // Existing inspector numbers stay stable when this optional panel is enabled.
+  {
+    id: "agent-status", title: "Agent Status", setting: "agentStatusEnabled",
+    description: "Group reported activity and progress by project directory or host.",
+    inspector: { label: "Agents", icon: "layers", command: "view.toggleAgentStatus", render: () => <AgentStatus /> },
+    commands: [
+      { id: "view.toggleAgentStatus", title: "Toggle Agent Status", group: "View", palette: true,
+        keywords: "agents work progress waiting project host", run: () => toggleInspector("agent-status") },
+    ],
+  },
 ];
 
 export const enabled = (ext: BuiltIn) => settings()[ext.setting];
@@ -195,8 +217,12 @@ export function startBuiltins(settingsLoaded: Promise<void>) {
   const ready = signal(false);
   void settingsLoaded.then(() => ready.set(true));
   for (const ext of builtins) {
-    if (!ext.activate) continue;
+    if (!ext.activate && !ext.agentIcons?.length) continue;
     const active = computed(() => ready() && enabled(ext));
+    // Register resources once. Their availability follows the extension's
+    // switch without writing signals from a reactive effect.
+    for (const theme of ext.agentIcons ?? []) cleanup(registerAgentIcons(theme, active));
+    if (!ext.activate) continue;
     effect(() => {
       if (active()) untracked(ext.activate!);
     });

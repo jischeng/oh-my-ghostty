@@ -106,9 +106,10 @@ def main(command: list[str]) -> int:
     if not Path("/.dockerenv").exists() or Path.home() != Path("/home/chengjisheng/omg-dev/home"):
         raise SystemExit("run inside omg-dev-ubuntu24")
     if command == ["test-recovery"]:
-        # Permit this one owned-daemon scenario without exposing arbitrary
-        # shell commands to the isolated-ssh test interface.
+        # Only named fixtures can use the exec path on a private SSH host.
         command = ["exec", "python3", "-B", "scripts/cloud/test-recovery.py"]
+    elif command == ["test-file-links"]:
+        command = ["exec", "bash", "scripts/cloud/test-file-links.sh"]
     elif not command or command[0] not in {"verify", "test-rust", "test-headless", "test-gui",
                                          "gui-smoke", "ssh-omgd-e2e"}:
         raise SystemExit("expected a verification or test command")

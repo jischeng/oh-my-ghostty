@@ -22,8 +22,8 @@ import { setSetting, settings } from "../state/settings";
 import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, liftedTab, measureTabsBar, registerTabsBar, tabGrab, tabShiftStyle } from "../state/tabDrag";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { mainWindow, openPalette, overlay, ownWindowControls, toggleActivity, windowMaximized } from "../state/ui";
-import { color, colorTransition, rowFill, tooltip, translucent, Icon, IconButton, ProgressBar, shortcutLabel, TabIconStack, WindowControls } from "../ui";
-import { sessionTitle, tabProgress, tabTitle, tabTitleParts, tabTooltip } from "./titles";
+import { color, colorTransition, rowFill, tooltip, translucent, Icon, IconButton, ProgressBar, shortcutLabel, TabIcon, tabIconTooltip, WindowControls } from "../ui";
+import { sessionTitle, tabProgress, tabTitle, tabTitleParts, tabPaneSummary, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 import { sidebarHidden, sidebarSide, toggleSidebar } from "./Sidebar";
 import { moveToSessionItem } from "./tabMove";
@@ -85,9 +85,12 @@ function TabPill(props: { tab: TabInfo; index: number; step: number; viewport: n
   cleanup(registerTabTarget(dropKey, props.tab.id, () => el, "toolbar-bar"));
   const dropLit = () => tabDropKey() === dropKey;
   const active = computed(() => currentTab()?.id === props.tab.id);
-  const dense = () => props.step < (settings().showTabNumbers ? 108 : 96);
-  const hasTitle = () => props.step >= (settings().showTabNumbers ? 92 : 72);
-  const numberOnly = () => settings().showTabNumbers && props.step < 58;
+  const summary = computed(() => tabPaneSummary(props.tab));
+  const hintContent = tabIconTooltip(() => tabTooltip(props.tab), summary, () => props.below ? "top" : "bottom");
+  const tiny = () => props.step < 80;
+  const gap = () => tiny() ? 0 : props.step < 120 ? 4 : 8;
+  const hasTitle = () => props.step >= (settings().showTabNumbers ? 136 : 110);
+  const numberOnly = () => settings().showTabNumbers && props.step < 70;
   effect(() => {
     if (!active() || liftedTab() != null) return;
     // Selection and a shrinking viewport can both move a tab out of view.
@@ -127,19 +130,20 @@ function TabPill(props: { tab: TabInfo; index: number; step: number; viewport: n
       dragValue={{ tab: props.tab.id }}
       // The bar around it moves the window; a tab moves itself.
       desktop={{ windowDrag: false }}
-      class={`h-[30px] flex-row items-center overflow-hidden data-dragging:opacity-0 rounded-(--radius-row) border border-transparent ${
-        dense() ? "justify-center gap-1 px-1" : "pl-1.5 pr-1 gap-2"
-      }`}
+      class="h-[30px] flex-row items-center overflow-hidden data-dragging:opacity-0 rounded-(--radius-row) border border-transparent"
       style={{
-        width: props.step,
+        width: props.step, gap: gap(),
+        // At 44pt the map uses 24pt, Close 16pt, the inset and rim 4pt.
+        paddingLeft: tiny() ? 2 : 6, paddingRight: tiny() ? 0 : 4,
         ...tabShiftStyle(props.tab.id, "X", props.step),
         ...(dropLit() ? dropLitStyle() : { backgroundColor: rowFill(active(), hovered()) }),
       }}
-      tooltip={tooltip(tabTooltip(props.tab), props.below ? "top" : "bottom")}
+      accessibilityDescription={summary()}
+      tooltip={hintContent}
       onMouseEnter={() => hoveredTab.set(props.tab.id)}
       onMouseLeave={() => hoveredTab() === props.tab.id && hoveredTab.set(null)}
       // A touch, not a press: its buttons take theirs, but still drag it.
-      onTouchStart={(e) => grabTab(e, el, 8)}
+      onTouchStart={(e) => grabTab(e, el, gap())}
       // Rex selects a tab as it is pressed, so a dragged tab is the one shown.
       onPressDown={() => {
         if (!active()) void A.selectTab(props.tab.id);
@@ -150,20 +154,18 @@ function TabPill(props: { tab: TabInfo; index: number; step: number; viewport: n
       }}
       onContextMenu={() => menu()}
     >
-      {!numberOnly() ? <TabIconStack tab={props.tab} active={active()} size={22} /> : null}
+      {!numberOnly() ? <TabIcon tab={props.tab} active={active()} tabWidth={props.step} /> : null}
       {settings().showTabNumbers ? (
         <Text testID={`tab-number-${props.index}`} class={`line-clamp-1 text-[12px] ${active() ? "font-semibold text-foreground" : "text-fg-secondary"}`}
           style={{ fontVariant: ["tabular-nums"] }}>{props.index + 1}</Text>
       ) : null}
-      {hasTitle() ? <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} strong={active()} /> : null}
-      {!dense() ? (
-        <View class="w-6 h-6 items-center justify-center">
-          {hovered() ? (
-            <IconButton testID={`tab-close-${props.index}`} hintSide={props.below ? "top" : "bottom"}
-              variant="pane" icon="close" label="Close Tab" onPress={() => requestCloseTab(props.tab.id)} />
-          ) : props.tab.muted ? <Icon name="bellOff" size={12} tone="fg-secondary" label="Muted" /> : null}
-        </View>
-      ) : null}
+      {hasTitle() ? <TitleLabel class="flex-1" parts={tabTitleParts(props.tab)} strong={active()} /> : <View class="flex-1" />}
+      <View class={`${tiny() ? "w-4" : "w-6"} h-6 items-center justify-center`}>
+        {hovered() ? (
+          <IconButton testID={`tab-close-${props.index}`} hintSide={props.below ? "top" : "bottom"}
+            variant={tiny() ? "compactTab" : "pane"} icon="close" label="Close Tab" onPress={() => requestCloseTab(props.tab.id)} />
+        ) : props.tab.muted ? <Icon name="bellOff" size={12} tone="fg-secondary" label="Muted" /> : null}
+      </View>
       {divided() ? (
         <View
           testID={`tab-divider-${props.index}`}

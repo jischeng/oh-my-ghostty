@@ -1,0 +1,80 @@
+import { activityOrder } from "../../nex/activity";
+import { tabPanes, type Model, type PaneInfo, type Status } from "../../nex/types";
+
+export type GroupBy = "project" | "host";
+type Connection = Pick<Status, "state" | "generation">;
+type Activity = typeof activityOrder[number];
+export const activityLabels = { Blocked: "Waiting", Error: "Error", Working: "Working", Done: "Done" };
+
+export interface Entry {
+  pane: number;
+  session: number;
+  tab: number;
+  generation: string;
+  server: number;
+  location: string;
+  host: string;
+  project: string;
+  activity: Activity;
+  title: string;
+  message: string;
+  progress: number | null;
+  sessionName: string;
+  heading: string;
+}
+
+function display(value?: string | null) {
+  return (value ?? "").replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, " ").trim().slice(0, 512);
+}
+
+function ready(p: PaneInfo) {
+  return p.exited == null && p.context?.state === "Ready" && p.context.location !== "Unknown" && !!p.context.generation;
+}
+
+/** Project means the exact reported working directory on a particular host.
+ * Do not inspect the repository, terminal text or process tree. */
+export function entries(model: Model, status: Connection, by: GroupBy): Entry[] {
+  if (status.state !== "connected") return [];
+  const panes = new Map(model.panes.map((p) => [p.id, p]));
+  const groups = new Map<string, Entry[]>();
+  for (const session of model.sessions) for (const tab of session.tabs) {
+    for (const id of tabPanes(tab)) {
+      const p = panes.get(id);
+      if (!p || !ready(p)) continue;
+      const progress = p.progress != null && Number.isFinite(p.progress) ? Math.max(0, Math.min(100, Math.round(p.progress))) : null;
+      if (p.activity === "Idle" && progress == null) continue;
+      const activity = p.activity === "Idle" ? "Working" : p.activity;
+      const loc = p.context.location;
+      const remote = typeof loc === "object" ? loc.Ssh : null;
+      const host = remote ? "SSH · " + display(remote.host) : "Local";
+      const project = display(p.cwd) || "No directory";
+      const key = JSON.stringify([remote?.host ?? null, by === "project" ? p.cwd : null]);
+      const group = groups.get(key) ?? [];
+      group.push({
+        pane: id, tab: tab.id, session: session.id, generation: p.context.generation, server: status.generation,
+        location: JSON.stringify(loc), host, project, activity,
+        title: display(p.name) || display(p.program_status?.title) || display(p.program_status?.app) || display(p.program) || "Pane " + id,
+        message: display(p.activity_message), progress, sessionName: display(session.name), heading: "",
+      });
+      groups.set(key, group);
+    }
+  }
+  const compare = (a: Entry, b: Entry) => activityOrder.indexOf(a.activity) - activityOrder.indexOf(b.activity);
+  const sorted = Array.from(groups.values(), (group) => group.sort(compare)).sort((a, b) => compare(a[0]!, b[0]!));
+  return sorted.flatMap((group) => {
+    const first = group[0]!;
+    first.heading = (by === "project" ? first.project + " · " + first.host : first.host) + "  (" + group.length + ")";
+    return group;
+  });
+}
+
+/** A reused pane id after reconnect, or a stale row after a move, cannot
+ * redirect a click. Check both the owner and the current attachment. */
+export function stillHere(row: Entry, model: Model, status: Connection) {
+  if (status.state !== "connected" || row.server !== status.generation) return false;
+  const p = model.panes.find((pane) => pane.id === row.pane);
+  const session = model.sessions.find((item) => item.id === row.session);
+  const tab = session?.tabs.find((item) => item.id === row.tab);
+  return !!p && ready(p) && p.context.generation === row.generation &&
+    JSON.stringify(p.context.location) === row.location && !!tab && tabPanes(tab).includes(row.pane);
+}

@@ -93,6 +93,9 @@ fn globals(args: &[String]) -> (Option<String>, bool, Vec<String>) {
 
 fn run(args: Vec<String>) -> Result<(), Fail> {
     let (server, json, words) = globals(&args);
+    if server.as_deref().is_some_and(|s| s.trim().is_empty()) {
+        return usage("an explicit server cannot be empty");
+    }
     // `send` and `capture` go to the server, or to the app as before when
     // the server has no Rex listener to reach (none by default on Windows).
     let through_app = matches!(words.first().map(String::as_str), Some("send" | "capture")) && !crate::agent::has_endpoint(server.clone());

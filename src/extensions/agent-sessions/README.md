@@ -51,8 +51,8 @@ omg-dev test-rust nex-native acp::tests
 omg-dev test-headless tests/agent-sessions-model.test.ts tests/agent-sessions.test.tsx
 omg-dev exec mkdir -p .nsh/agent-sessions
 omg-dev test-gui scripts/cloud/agent-sessions.test.tsx
-omg-dev test-gui scripts/cloud/agent-sessions-ssh.test.tsx
-omg-dev verify
+omg-dev isolated-ssh test-gui scripts/cloud/agent-sessions-ssh.test.tsx
+omg-dev isolated-ssh verify
 omg-dev gui-smoke
 ```
 

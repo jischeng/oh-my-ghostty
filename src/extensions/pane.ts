@@ -3,7 +3,8 @@
 // participate in activity and closing, but never take keyboard focus.
 import { computed, signal, type JSX } from "nsh";
 import { focusedPaneId } from "../nex/client";
-import type { ProgramKind } from "../ui/program-icon";
+import type { ProgramKind } from "../ui/program";
+import { visibleTabActivity } from "../state/settings";
 import type { Activity } from "../nex/types";
 
 interface PaneView {
@@ -30,6 +31,14 @@ export const paneView = (pane: number) => views().get(pane);
 export function visibleView(pane: number) {
   const view = paneView(pane);
   return view?.visible() ? view : undefined;
+}
+
+/** A running native view can request attention even while its shell is visible. */
+export function paneTabActivity(id: number, terminal: Activity = "Idle"): Activity {
+  const a = visibleTabActivity(terminal);
+  const b = visibleTabActivity(paneView(id)?.activity() ?? "Idle");
+  const order: Activity[] = ["Blocked", "Error", "Working", "Done", "Idle"];
+  return order.indexOf(a) <= order.indexOf(b) ? a : b;
 }
 
 export const inPaneView = computed(() => {

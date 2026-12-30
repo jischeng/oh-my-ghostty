@@ -11,7 +11,7 @@ export function TitleLabel(props: { parts: TitleParts; strong?: boolean; class?:
     <View class={`flex-row items-baseline gap-1.5 min-w-0 overflow-hidden ${props.class ?? ""}`}>
       <Text
         class={`line-clamp-1 text-[13px] ${props.sidebar === "inactive" ? "text-tab-foreground-inactive" : "text-foreground"} ${props.strong ? "font-medium" : ""}`}
-        style={{ flexShrink: 0, maxWidth: !props.parts.detail ? "100%" : props.sidebar ? "80%" : "70%" }}
+        style={{ flexShrink: 0, maxWidth: props.parts.detail.length <= 1 ? "100%" : props.sidebar ? "80%" : "70%" }}
       >
         {props.parts.main}
       </Text>

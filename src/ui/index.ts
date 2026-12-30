@@ -13,6 +13,7 @@ export { Switch, PopupSelect, Segmented, Stepper, Slider, TextField, Tile, Searc
 export { Section, Card, Row, DisclosureRow, Footnote, Value, AppIcon, Caption, ControlStrip, StripCell } from "./form";
 export { Keycap, ShortcutChip, StatusDot, ProgressBar, ShellTile, Badge, Count, ACTIVITY_TONE } from "./marks";
 export { InspectorHeader, InspectorTabs, InspectorContext, InspectorHostLabel, InspectorHeading, InspectorRefresh, InspectorNote, InspectorRow, InspectorGrip } from "./inspector";
+export { TabIcon, tabIconTooltip } from "./tab-icon";
 export {
   identifyProgram,
   stackLayerGeometry,

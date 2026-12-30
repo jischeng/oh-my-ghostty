@@ -51,3 +51,31 @@ test("Activity opens just under its button in the sidebar", async () => {
     app.dispose();
   }
 }, 60000);
+
+test("an idle pane with a bell stays reachable after adding grouped Agent Status", async () => {
+  const app = await open("../App.tsx", {
+    width: 1080, height: 680, platform: "macos",
+    storage: { "nex.settings.v1": JSON.stringify({
+      onboarded: true, askFullDiskAccess: false, revision: 9, includeIdle: true,
+      agentStatusEnabled: true, toolbarLayout: "above", playSounds: false, systemNotifications: false,
+    }) },
+  });
+  try {
+    await app.waitFor(TERMINAL, { timeout: 20000 });
+    // Several tests share one server. Start a shell of our own for the bell.
+    const tabs = app.count("role:tab");
+    await app.press("id:toolbar-new-tab");
+    await app.waitUntil(() => app.count("role:tab") === tabs + 1);
+    await app.type(TERMINAL, "sleep 3; printf '\\033]2;Bell check\\007\\007'; exec cat");
+    await app.keyboard.press("enter");
+    await app.press("id:toolbar-new-tab");
+    await app.waitUntil(() => app.count("role:tab") === tabs + 2);
+    await app.press("id:toolbar-activity");
+    await app.waitFor("text:Bells", { timeout: 8500 });
+    await app.waitFor("id:activity-popover >> text:Bell check");
+    await app.type("id:activity-filter", "Bell check");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => !app.count("id:activity-popover"));
+    await app.waitFor("id:pane-title >> text:Bell check");
+  } finally { app.dispose(); }
+}, 30000);

@@ -24,6 +24,7 @@ import { FindBar } from "../overlays/FindBar";
 import { computeRects, dragShares, withShares, type DividerRect } from "./layout";
 import { panesSliding, sidebarRoom, sidebarRoomTakes } from "./Sidebar";
 import { paneTitle, paneTitleParts } from "./titles";
+import { terminalFileLinks } from "./fileLinks";
 import { TitleLabel } from "./TitleLabel";
 
 const HEADER = 32;
@@ -153,6 +154,7 @@ function PaneCard(props: {
   });
   const focused = () => props.tab.focused === props.id;
   const multi = () => !!props.floating || layoutPanes(props.tab.layout).length > 1;
+  const openFile = terminalFileLinks(() => props.id);
   const zoomed = () => props.tab.zoomed === props.id;
   const compact = () => settings().paneStyle === "compact";
   // Hovered: over its terminal (which says so itself: the pointer over a
@@ -285,7 +287,7 @@ function PaneCard(props: {
           <View
             testID="pane-title"
             tooltip={tooltip([title().main, title().detail].filter(Boolean).join(" · "), "bottom")}
-            class={`flex-row items-center gap-1.5 h-6 px-1.5 -ml-1.5 rounded-[6px] shrink ${multi() ? (glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover") : ""}`}
+            class={`flex-row items-center gap-1.5 h-6 px-1.5 -ml-1.5 rounded-[6px] overflow-hidden shrink ${multi() ? (glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover") : ""}`}
             style={colorTransition()}
             desktop={{ windowDrag: multi() ? false : props.titleBar ? true : undefined }}
             onPress={() => A.focusPane(props.id)}
@@ -311,8 +313,8 @@ function PaneCard(props: {
           {headerRoom() >= ACTIONS_WIDTH && (focused() || hovered()) ? (
             // No gap: the 24 pt buttons are 24 pt apart (Rex).
             <View class="flex-row items-center">
-              <IconButton variant="pane" hintSide="bottom" hintAlign="end" icon="splitRight" label={labelWith("Split Right", "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
-              <IconButton variant="pane" hintSide="bottom" hintAlign="end" icon="splitDown" label={labelWith("Split Down", "pane.splitDown")} onPress={() => A.split(props.id, "Down")} />
+              <IconButton testID="pane-split-right" variant="pane" hintSide="bottom" hintAlign="end" icon="splitRight" label={labelWith("Split Right", "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
+              <IconButton testID="pane-split-down" variant="pane" hintSide="bottom" hintAlign="end" icon="splitDown" label={labelWith("Split Down", "pane.splitDown")} onPress={() => A.split(props.id, "Down")} />
               <IconButton
                 variant="pane"
                 hintSide="bottom"
@@ -419,6 +421,7 @@ function PaneCard(props: {
         }}
         openLinks={settings().linkHandling !== "neverOpen"}
         onOpenLink={(e) => openLink(e.url)}
+        onOpenFile={openFile}
         onFileDrag={(e: { over: boolean }) => {
           filesOver.set(e.over);
           if (e.over) {
@@ -443,7 +446,7 @@ function labelWith(title: string, id: string): string {
 
 function openLink(url: string) {
   const mode = settings().linkHandling;
-  if (mode === "neverOpen") return;
+  if (mode === "neverOpen" || /^file:/i.test(url.trimStart())) return;
   if (mode === "alwaysOpen" || /^https?:/i.test(url)) {
     openUrl(url);
     return;

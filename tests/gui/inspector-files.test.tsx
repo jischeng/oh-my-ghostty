@@ -23,6 +23,7 @@ for (const mode of ["light", "dark"] as const) {
       const before = app.layout("id:files-tree-container")!;
       expect(app.count(input)).toBe(0);
       const tools = app.layout("id:files-tools")!;
+      await app.hover("id:files-tree-container");
       await app.screenshot(`.nsh/inspector-rest-${mode}.png`);
       await app.press("id:files-action-search");
       await app.waitFor(input);
@@ -77,6 +78,10 @@ test("the panel capsule previews reordering without selecting the dragged tab", 
     await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "FilesQuotaGit");
     expect(app.accessibility("id:inspector-tabs-files")?.selected).toBe(true);
     await app.wait(340);
+    const selected = app.viewStyle("id:inspector-tabs-files")!;
+    expect(selected.effectiveOpacity).toBe(1);
+    expect(selected.backgroundColor).toBeDefined();
+    expect(selected.backgroundColor).not.toBe(app.viewStyle("id:inspector-tabs")!.backgroundColor);
     await app.screenshot(".nsh/inspector-dropped.png");
     await app.press("id:files-action-search");
     await app.keyboard.press("r");
@@ -85,6 +90,7 @@ test("the panel capsule previews reordering without selecting the dragged tab", 
     await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "QuotaFilesGit");
     expect(app.value("id:files-search-input")).toBe("r");
     await app.wait(340);
+    expect(app.viewStyle("id:inspector-tabs-files")!.backgroundColor).toBe(selected.backgroundColor);
     await app.screenshot(".nsh/inspector-search.png");
   } finally { app.dispose(); }
 });
@@ -102,6 +108,7 @@ test("glass retains panel names and the tree position in the compact toolbar", a
     await app.press("id:inspector-tabs-files");
     await app.waitFor("id:files-action-search");
     await app.wait(420);
+    expect(app.viewStyle("id:inspector-tabs")?.backgroundColor).toBeDefined();
     await app.screenshot(".nsh/inspector-glass.png");
     const y = app.layout("id:files-tree-container")!.y;
     await app.press("id:files-action-search");

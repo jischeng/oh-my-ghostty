@@ -24,6 +24,7 @@ import { FindBar } from "../overlays/FindBar";
 import { computeRects, dragShares, withShares, type DividerRect } from "./layout";
 import { panesSliding, sidebarRoom, sidebarRoomTakes } from "./Sidebar";
 import { paneTitle, paneTitleParts } from "./titles";
+import { terminalFileLinks } from "./fileLinks";
 import { TitleLabel } from "./TitleLabel";
 
 const HEADER = 32;
@@ -153,6 +154,7 @@ function PaneCard(props: {
   });
   const focused = () => props.tab.focused === props.id;
   const multi = () => !!props.floating || layoutPanes(props.tab.layout).length > 1;
+  const openFile = terminalFileLinks(() => props.id);
   const zoomed = () => props.tab.zoomed === props.id;
   const compact = () => settings().paneStyle === "compact";
   // Hovered: over its terminal (which says so itself: the pointer over a
@@ -419,6 +421,7 @@ function PaneCard(props: {
         }}
         openLinks={settings().linkHandling !== "neverOpen"}
         onOpenLink={(e) => openLink(e.url)}
+        onOpenFile={openFile}
         onFileDrag={(e: { over: boolean }) => {
           filesOver.set(e.over);
           if (e.over) {
@@ -443,7 +446,7 @@ function labelWith(title: string, id: string): string {
 
 function openLink(url: string) {
   const mode = settings().linkHandling;
-  if (mode === "neverOpen") return;
+  if (mode === "neverOpen" || /^file:/i.test(url.trimStart())) return;
   if (mode === "alwaysOpen" || /^https?:/i.test(url)) {
     openUrl(url);
     return;

@@ -1,10 +1,11 @@
 import { cleanup, computed } from "nsh";
 import { DiffViewer } from "../extensions/code-viewer/DiffViewer";
-import { GitInspector } from "../extensions/git/GitInspector";
+import { GitInspector, type GitUnavailable } from "../extensions/git/GitInspector";
 import { closeEditor, openEditor } from "../extensions/editor";
 import { focusedPaneId, focusedPaneTarget, paneInfo, status } from "../nex/client";
 import type { PaneTarget } from "../nex/target";
 import { runPaneCommand } from "../nex/actions";
+import { openSettings } from "../state/ui";
 import { gitOperations } from "./gitActions";
 import type { GitSource } from "../extensions/git/model";
 
@@ -23,13 +24,24 @@ const source = computed<(GitSource & { target: PaneTarget }) | null>(() => {
   };
 });
 
-function unavailableReason() {
+function unavailableReason(): string | GitUnavailable {
   const s = status();
   if (s.state !== "connected") return "Waiting for the session server…";
   if ((s.server?.protocol ?? 0) < 9) return "Restart with the OMG session server supporting protocol 9.";
   const pane = paneInfo(focusedPaneId());
   if (!pane || pane.exited != null) return "Select a running terminal.";
-  if (pane.context.location === "Unknown") return "Use Connect via OMG SSH for a managed remote terminal.";
+  if (pane.context.location === "Unknown") {
+    return {
+      icon: "gitBranch",
+      title: "Unmanaged SSH host",
+      text: "Add this host in Remote Hosts to view Git status and history.",
+      action: {
+        label: "Open Remote Hosts",
+        testID: "git-open-remote-hosts",
+        onPress: () => openSettings("remote-hosts"),
+      },
+    };
+  }
   return "Waiting for a verified host and working directory.";
 }
 

@@ -16,9 +16,58 @@ export type Repository = { root: string; branch: string; oid: string; changes: C
 export type PatchLine = { kind: "meta" | "hunk" | "add" | "remove" | "context"; text: string; number: string };
 
 const hash = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const posixLocaleEnv = ["env", "LC_ALL=C", "LANG=C", "LANGUAGE=C"];
 const git = ["git", "--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "color.ui=false", "-c", "log.showSignature=false"];
 const diffFlags = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--unified=3", "--no-color-moved"];
 const decode = (bytes: number[], strict = true) => new TextDecoder("utf-8", { fatal: strict, ignoreBOM: true }).decode(new Uint8Array(bytes));
+
+export const NOT_GIT_REPO_MESSAGE = "This folder is outside a Git repository.";
+
+const NOT_GIT_REPO_RE =
+  /not a git repository|outside a git repository|must be run in a work tree|不是\s*git\s*仓库|并非\s*git\s*仓库|不在\s*git\s*仓库|必须在一个工作区中运行|git\s*リポジトリではありません|kein\s+git-repository|n'est pas un dépôt git|no es un repositorio git|não é um repositório git|не является git-репозиторием|git 저장소가 아닙니다/i;
+
+const REPO_ACCESS_ERROR_RE =
+  /dubious ownership|safe\.directory|permission denied|operation not permitted|not found|no such file|unable to read|权限|可疑所有权/i;
+
+const CLI_PREFIX_RE = /^(?:(?:fatal|error|warning)\s*:\s*|(?:致命错误|错误|警告)\s*[：:]\s*)/i;
+const CLI_HINT_LINE_RE = /^(?:hint\s*:|提示\s*[：:])/i;
+
+export function isNotGitRepoError(text: string): boolean {
+  return NOT_GIT_REPO_RE.test(text);
+}
+
+/** Normalize raw Git CLI stderr (including localized fatal/error prefixes) into
+ * calm, concise UI copy so raw CLI stderr is never dumped directly into the
+ * Inspector. Clean application and hook messages pass through untouched. */
+export function sanitizeGitError(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (isNotGitRepoError(trimmed)) return NOT_GIT_REPO_MESSAGE;
+  if (/dubious ownership|safe\.directory|可疑所有权/i.test(trimmed)) {
+    return "Git blocked this folder because its owner differs. Mark it safe in the terminal.";
+  }
+  if (/permission denied|operation not permitted|权限不够/i.test(trimmed)) {
+    return "Permission denied while reading this Git repository.";
+  }
+  if (/command not found|executable file not found|no such file or directory.*\bgit\b/i.test(trimmed)) {
+    return "Git is not installed or unavailable on PATH.";
+  }
+  if (/index\.lock|another git process/i.test(trimmed)) {
+    return "Git index is busy. Finish other Git operations and refresh.";
+  }
+  const hasCliPrefix = CLI_PREFIX_RE.test(trimmed);
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !CLI_HINT_LINE_RE.test(line));
+  if (hasCliPrefix || lines.length < trimmed.split(/\r?\n/).filter((l) => l.trim()).length) {
+    const first = (lines[0] ?? "").replace(CLI_PREFIX_RE, "").trim();
+    if (!first) return "Could not read Git status for this folder.";
+    const formatted = /^[a-z]/.test(first) ? first[0]!.toUpperCase() + first.slice(1) : first;
+    return formatted.slice(0, 200);
+  }
+  return trimmed.slice(0, 300);
+}
 
 function pathOf(raw: string): string {
   if (!raw || raw.startsWith("/") || raw.split("/").some((part) => !part || part === "." || part === "..")) {
@@ -109,14 +158,17 @@ export function parsePatch(raw: string): PatchLine[] {
   return rows;
 }
 
-export function repository(run: Run) {
-  async function read(args: string[], opts: { allowDiff?: boolean; text?: boolean } = {}) {
-    const r = await run([...git, ...args]);
+export function repository(run: Run, options: { posixEnv?: boolean } = {}) {
+  const command = options.posixEnv === false ? git : [...posixLocaleEnv, ...git];
+  async function read(args: string[], opts: { allowDiff?: boolean; text?: boolean; toplevel?: boolean } = {}) {
+    const r = await run([...command, ...args]);
     if (!r) throw new Error("The active pane changed");
     if (r.code !== 0 && !(opts.allowDiff && r.code === 1)) {
       const reason = decode(r.stderr, false).trim();
-      if (/not a git repository/i.test(reason)) throw new Error("This folder is outside a Git repository.");
-      throw new Error(reason.slice(0, 300) || "Git exited with code " + r.code);
+      if (isNotGitRepoError(reason) || (opts.toplevel && r.code === 128 && !REPO_ACCESS_ERROR_RE.test(reason))) {
+        throw new Error(NOT_GIT_REPO_MESSAGE);
+      }
+      throw new Error(sanitizeGitError(reason) || "Git exited with code " + r.code);
     }
     try {
       return decode(r.stdout, !opts.text);
@@ -126,7 +178,7 @@ export function repository(run: Run) {
   }
   return {
     async status(): Promise<Repository> {
-      const root = (await read(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
+      const root = (await read(["rev-parse", "--show-toplevel"], { toplevel: true })).replace(/\n$/, "");
       if (!root) throw new Error("Git did not report a worktree.");
       const raw = await read(["-C", root, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]);
       return parseStatus(root, raw);

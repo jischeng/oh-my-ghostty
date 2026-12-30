@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { parseLog, parsePatch, parseStatus, repository, type Run } from "../src/extensions/git/repository";
+import { isNotGitRepoError, parseLog, parsePatch, parseStatus, repository, sanitizeGitError, type Run } from "../src/extensions/git/repository";
 import { gitModel, type GitState } from "../src/extensions/git/model";
 
 const oid = "d".repeat(40);
@@ -112,4 +112,53 @@ test("an untracked nested repository is visible and never diffed recursively", a
   const git = repository(async () => { throw new Error("unexpected file access"); });
   expect(await git.patch(repo, item)).toEqual([]);
   expect(repo.changes.length).toBe(4);
+});
+
+test("repository forces LC_ALL=C on POSIX, recognizes localized non-Git errors, and sanitizes raw CLI stderr", async () => {
+  const seen: string[][] = [];
+  const encode = (s: string) => Array.from(new TextEncoder().encode(s));
+  const nonGitZh = "致命错误：不是 Git 仓库（或者任何父目录）：.git\n";
+  const git = repository(async (argv) => {
+    seen.push(argv);
+    return { code: 128, stdout: [], stderr: encode(nonGitZh) };
+  });
+  await expect(git.status()).rejects.toThrow("This folder is outside a Git repository.");
+  expect(seen[0]?.slice(0, 5)).toEqual(["env", "LC_ALL=C", "LANG=C", "LANGUAGE=C", "git"]);
+
+  // Unknown-locale exit 128 on rev-parse --show-toplevel also resolves cleanly to non-Git.
+  const unknownLocale = repository(async () => ({
+    code: 128,
+    stdout: [],
+    stderr: encode("error: qualche errore locale sconosciuto"),
+  }));
+  await expect(unknownLocale.status()).rejects.toThrow("This folder is outside a Git repository.");
+
+  // Dubious ownership is never misclassified as outside a Git repo, and is cleanly formatted.
+  const dubious = repository(async () => ({
+    code: 128,
+    stdout: [],
+    stderr: encode("fatal: detected dubious ownership in repository at '/work'\nTo add an exception...\n"),
+  }));
+  await expect(dubious.status()).rejects.toThrow("Git blocked this folder because its owner differs");
+
+  // Localized non-Git detection & CLI prefix stripping.
+  expect(isNotGitRepoError(nonGitZh)).toBe(true);
+  expect(isNotGitRepoError("fatal: not a git repository (or any of the parent directories): .git")).toBe(true);
+  expect(isNotGitRepoError("fatal: this operation must be run in a work tree")).toBe(true);
+  expect(sanitizeGitError("fatal: unable to access index\nhint: check permissions")).toBe("Unable to access index");
+  expect(sanitizeGitError("致命错误：无法读取对象\n提示：请检查权限")).toBe("无法读取对象");
+  expect(sanitizeGitError("stale")).toBe("stale");
+
+  // gitModel classifies localized snapshot errors from git_action as notGitRepo.
+  let state: GitState = {};
+  const m = gitModel({
+    host: "Local",
+    remote: false,
+    cwd: "/home/user",
+    run: async () => ({ code: 128, stdout: [], stderr: encode(nonGitZh) }),
+    operate: async () => ({ error: nonGitZh }),
+  }, (next) => { state = next; });
+  await m.refresh();
+  expect(state.notGitRepo).toBe(true);
+  expect(state.error).toBe("This folder is outside a Git repository.");
 });

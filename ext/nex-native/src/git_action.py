@@ -33,7 +33,8 @@ def require(ok, reason=STALE):
 
 
 def git(*args, index=None, data=None, codes=(0,)):
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="false")
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="false",
+               LC_ALL="C", LANG="C", LANGUAGE="C")
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
     r = subprocess.run(FLAGS + list(args), env=env, input=data or b"",
@@ -74,7 +75,13 @@ def file_hash(path, index=False):
 class Worktree:
     def __init__(self, request):
         self.request = request
-        self.root = Path(line("rev-parse", "--show-toplevel"))
+        try:
+            self.root = Path(line("rev-parse", "--show-toplevel"))
+        except Refused as e:
+            low = str(e).lower()
+            if "not a git repository" in low or "must be run in a work tree" in low:
+                raise Refused("This folder is outside a Git repository.")
+            raise
         self.directory = Path(line("rev-parse", "--absolute-git-dir"))
         self.index = Path(line("rev-parse", "--path-format=absolute", "--git-path", "index"))
         require(self.root.is_absolute() and self.directory.is_absolute() and self.index.is_absolute())

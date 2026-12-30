@@ -6,11 +6,12 @@ import { windowFocused } from "../../state/ui";
 import {
   color, colorTransition, Icon, IconButton, InspectorHeading,
   InspectorNote, InspectorRefresh, Pressable, rowFill, tooltip, translucent,
+  type IconName,
 } from "../../ui";
 import { InspectorPillSwitch, InspectorRemoteBadge, InspectorSectionHeader } from "../../ui/inspector";
 import { reviewable, type CheckedRepository } from "./actions";
 import { gitModel, type GitSource, type GitState } from "./model";
-import type { Change, Commit, PatchLine, Repository } from "./repository";
+import { sanitizeGitError, type Change, type Commit, type PatchLine, type Repository } from "./repository";
 
 const areas = { staged: "Staged", working: "Unstaged", untracked: "Untracked", conflict: "Conflicts" };
 const tabs = [{ value: "changes", label: "Changes" }, { value: "history", label: "History" }] as const;
@@ -62,8 +63,42 @@ function writeGitCache(key: string | undefined, entry: CachedGitEntry) {
   }
 }
 
-function Note(props: { text: string; error?: boolean; outside?: boolean }) {
-  return <InspectorNote icon={props.outside ? "folder" : "gitBranch"} testID="git-note" text={props.text} error={props.error} />;
+export interface GitUnavailable {
+  icon?: IconName;
+  title?: string;
+  text: string;
+  action?: { label: string; onPress: () => void; testID?: string };
+}
+
+function Note(props: {
+  icon?: IconName;
+  title?: string;
+  text: string;
+  error?: boolean;
+  action?: { label: string; onPress: () => void; testID?: string };
+}) {
+  return (
+    <InspectorNote
+      icon={props.icon ?? "gitBranch"}
+      testID="git-note"
+      title={props.title}
+      text={props.text}
+      error={props.error}
+      action={props.action}
+    />
+  );
+}
+
+function UnavailableNote(props: { value: string | GitUnavailable }) {
+  if (typeof props.value === "string") return <Note text={props.value} />;
+  return (
+    <Note
+      icon={props.value.icon}
+      title={props.value.title}
+      text={props.value.text}
+      action={props.value.action}
+    />
+  );
 }
 
 type ListPosition = { y: number };
@@ -244,7 +279,7 @@ function Patch(props: { lines: PatchLine[] }) {
 
 export function GitInspector(props: {
   source: GitSource | null;
-  unavailable: string;
+  unavailable: string | GitUnavailable;
   openDiff?: (owner: GitSource, repo: Repository, item: Change | Commit) => void;
 }) {
   const initialSource = untracked(() => props.source);
@@ -455,8 +490,16 @@ export function GitInspector(props: {
           }
         />
       ) : null}
-      {compactComposer() ? null : !props.source ? <Note text={props.unavailable} /> : !data().repo && data().error ? (
-        <Note outside={data().notGitRepo ?? true} text={data().error!} />
+      {compactComposer() ? null : !props.source ? (
+        <UnavailableNote value={props.unavailable} />
+      ) : !data().repo && data().notGitRepo ? (
+        <Note
+          icon="gitBranch"
+          title="Not a Git repository"
+          text="Switch to a pane inside a Git project to view changes and history."
+        />
+      ) : !data().repo && data().error ? (
+        <Note error title="Git unavailable" text={sanitizeGitError(data().error!) || "Could not read Git status for this folder."} />
       ) : !data().repo ? (
         showColdLoading() ? <Note text="Reading repository…" /> : <View class="flex-1" />
       ) : data().selection ? (

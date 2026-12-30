@@ -144,3 +144,32 @@ test("turning off Git in Plugins unmounts the visible provider and persists", as
   expect(app.count("id:git-toggle")).toBe(0);
   app.dispose();
 });
+
+test("a non-Git folder renders a calm two-tier empty state instead of raw Git stderr", async () => {
+  const app = await open("../App.tsx", {
+    platform: "macos",
+    width: 1200,
+    height: 700,
+    storage: settings({ inspectorVisible: true }),
+    modules: {
+      "nex-native": {
+        "Nex.launch": { command: ["/bin/cat"], cwd: "/tmp", title: "non-git-folder" },
+      },
+    },
+  });
+  try {
+    await app.waitFor("id:git-inspector", { timeout: 20000 });
+    await app.waitFor("id:git-note", { timeout: 10000 });
+    await app.waitUntil(
+      () => app.texts("id:git-note").join(" ").includes("Not a Git repository"),
+      { timeout: 10000 },
+    );
+    const noteText = app.texts("id:git-note").join(" ");
+    expect(noteText).toContain("Not a Git repository");
+    expect(noteText).toContain("Switch to a pane inside a Git project to view changes and history.");
+    expect(noteText).not.toContain("致命错误");
+    expect(noteText).not.toContain("fatal:");
+  } finally {
+    app.dispose();
+  }
+}, 30000);

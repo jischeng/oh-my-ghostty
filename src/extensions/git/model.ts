@@ -1,4 +1,14 @@
-import { repository, type Change, type Commit, type PatchLine, type Run } from "./repository";
+import { platform } from "nsh";
+import {
+  isNotGitRepoError,
+  NOT_GIT_REPO_MESSAGE,
+  repository,
+  sanitizeGitError,
+  type Change,
+  type Commit,
+  type PatchLine,
+  type Run,
+} from "./repository";
 import { reviewed, reviewable, snapshot, unknownResult, writeRequest, type CheckedRepository, type Operate, type Write } from "./actions";
 
 export interface GitSource {
@@ -28,7 +38,7 @@ export interface GitState {
 }
 
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
-const isNotGitRepoError = (text: string) => /not a git repository|outside a git repository/i.test(text);
+const cleanMessage = (e: unknown) => sanitizeGitError(message(e)) || "Could not read Git status for this folder.";
 
 export type InitialGitState = Pick<GitState, "repo" | "history" | "readOnly" | "error" | "notGitRepo">;
 
@@ -53,7 +63,10 @@ export function gitModel(source: GitSource, publish: (value: GitState) => void, 
     publish(state);
   }
   function queries(id: number) {
-    return repository((argv) => !closed && id === revision ? source.run(argv) : Promise.resolve(null));
+    return repository(
+      (argv) => !closed && id === revision ? source.run(argv) : Promise.resolve(null),
+      { posixEnv: source.remote || platform.os !== "windows" },
+    );
   }
 
   async function select(item: Change | Commit) {
@@ -76,7 +89,7 @@ export function gitModel(source: GitSource, publish: (value: GitState) => void, 
       const patch = await queries(id).patch(repo, item);
       if (id === revision) update({ ...state, patch, loading: undefined });
     } catch (e) {
-      if (id === revision) update({ ...state, loading: undefined, error: message(e) });
+      if (id === revision) update({ ...state, loading: undefined, error: cleanMessage(e) });
     }
   }
 
@@ -90,7 +103,7 @@ export function gitModel(source: GitSource, publish: (value: GitState) => void, 
       const commits = await queries(id).history(repo);
       if (id === revision) update({ ...state, history: commits, loading: undefined });
     } catch (e) {
-      if (id === revision) update({ ...state, loading: undefined, error: message(e) });
+      if (id === revision) update({ ...state, loading: undefined, error: cleanMessage(e) });
     }
   }
 
@@ -109,17 +122,17 @@ export function gitModel(source: GitSource, publish: (value: GitState) => void, 
           const res = await source.operate({ kind: "snapshot" });
           if (id !== revision) return;
           if (res.error && isNotGitRepoError(res.error)) {
-            update({ error: "This folder is outside a Git repository.", notGitRepo: true });
+            update({ error: NOT_GIT_REPO_MESSAGE, notGitRepo: true });
             return;
           }
           repo = snapshot(res);
         } catch (e) {
           const msg = message(e);
           if (isNotGitRepoError(msg)) {
-            if (id === revision) update({ error: "This folder is outside a Git repository.", notGitRepo: true });
+            if (id === revision) update({ error: NOT_GIT_REPO_MESSAGE, notGitRepo: true });
             return;
           }
-          readOnly = "Read only · " + msg;
+          readOnly = "Read only · " + (sanitizeGitError(msg) || msg);
         }
       }
       if (id !== revision) return;
@@ -129,8 +142,9 @@ export function gitModel(source: GitSource, publish: (value: GitState) => void, 
       update({ repo, history: keepHistory, readOnly });
       if (wantsHistory) await history(true);
     } catch (e) {
-      const msg = message(e);
-      if (id === revision) update({ error: msg, notGitRepo: isNotGitRepoError(msg) });
+      const raw = message(e);
+      const notGit = isNotGitRepoError(raw);
+      if (id === revision) update({ error: notGit ? NOT_GIT_REPO_MESSAGE : sanitizeGitError(raw) || raw, notGitRepo: notGit });
     }
   }
 
@@ -153,7 +167,7 @@ export function gitModel(source: GitSource, publish: (value: GitState) => void, 
       }).catch(() => ({ unknown: true, error: undefined, applied: false }));
       if (closed || id !== revision) return;
       if (!result.applied) {
-        update({ error: result.error || unknownResult });
+        update({ error: result.error ? sanitizeGitError(result.error) : unknownResult });
         return;
       }
       // Keep current repo list on screen until refresh completes cleanly.

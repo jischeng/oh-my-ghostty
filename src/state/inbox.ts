@@ -31,8 +31,19 @@ import { setSidebarVisible, sidebarOpen, sidebarRoom } from "./sidebar";
 import { hostKey, managedHostDisplayName, managedSSHHosts, type ManagedSSHHost } from "./sshHosts";
 import { cancelOverlay, closeOverlay, overlay, windowFocused } from "./ui";
 import type { IconName } from "../ui";
+import { isRemoteWrapper, isShellPromptTitle } from "../ui/program";
 import { hostSlug, localHostName } from "../workspace/SidebarHosts";
-import { baseName, isShell, paneTitle, sessionTitle, titleProvider } from "../workspace/titles";
+import {
+  baseName,
+  isRemoteShellTitle,
+  isShell,
+  remoteOfflineDetail,
+  sessionTitle,
+  shortPath,
+  shortRemotePath,
+  tabPaneTitleParts,
+  titleProvider,
+} from "../workspace/titles";
 
 export const INBOX_STORAGE_KEY = "nex.inbox.v1";
 export const INBOX_PREFS_STORAGE_KEY = "nex.inbox.prefs.v1";
@@ -383,12 +394,30 @@ export function effectivePaneState(
   return "Idle";
 }
 
-function isMeaningfulRawTitle(pane: PaneInfo): boolean {
-  const t = cleanText(pane.title);
-  if (!t) return false;
-  if (t === pane.program) return false;
-  if (/\\(pwsh|powershell|cmd)\.exe$/i.test(t) || /^(Windows PowerShell|Administrator: )/i.test(t)) return false;
-  return true;
+function isShellOrPromptTitle(pane: PaneInfo): boolean {
+  const raw = cleanText(pane.title);
+  if (!raw) return true;
+  if (raw === pane.program || isRemoteWrapper(raw) || isShell(raw)) return true;
+  if (isShellPromptTitle(raw, pane.cwd)) return true;
+  if (/\\(pwsh|powershell|cmd)\.exe$/i.test(raw) || /^(Windows PowerShell|Administrator: )/i.test(raw)) return true;
+
+  const ssh = sshTarget(pane);
+  const shortCwd = pane.cwd
+    ? ssh
+      ? shortRemotePath(pane.cwd, ssh.host, raw)
+      : shortPath(pane.cwd)
+    : "";
+
+  return isRemoteShellTitle(pane, shortCwd);
+}
+
+/** True when a pane is sitting at an idle shell — either a local shell process
+ * or a managed remote transport wrapper (`omgd`/`ssh`) whose OSC title is a
+ * shell prompt/path title rather than an active foreground program. */
+function isAtShell(pane: PaneInfo): boolean {
+  if (isShell(pane.program)) return true;
+  if (isRemoteWrapper(pane.program) && isShellOrPromptTitle(pane)) return true;
+  return false;
 }
 
 function resolveBestLiveTitle(
@@ -399,6 +428,7 @@ function resolveBestLiveTitle(
     providedTitle?: string | null;
     snapshot?: string;
     preferSnapshotOnShell?: boolean;
+    serverState?: Status["state"];
   },
 ): string {
   const manual = cleanText(pane.name);
@@ -413,9 +443,8 @@ function resolveBestLiveTitle(
   const statusTitle = cleanText(pane.program_status?.title);
   if (statusTitle) return statusTitle;
 
-  if (isMeaningfulRawTitle(pane)) {
-    const raw = cleanText(pane.title);
-    if (!isShell(pane.program) || raw !== baseName(pane.cwd)) return raw;
+  if (!isShellOrPromptTitle(pane)) {
+    return cleanText(pane.title);
   }
 
   if (opts.preferSnapshotOnShell && opts.snapshot) {
@@ -427,8 +456,16 @@ function resolveBestLiveTitle(
 
   if (opts.snapshot) return opts.snapshot;
 
-  const fallback = cleanText(paneTitle(pane));
-  return fallback || cleanText(baseName(pane.cwd)) || cleanText(pane.program) || `Pane ${pane.id}`;
+  const ssh = sshTarget(pane);
+  const parts = tabPaneTitleParts(pane, opts.serverState);
+  const tabFallback =
+    ssh && remoteOfflineDetail(pane, opts.serverState)
+      ? cleanText([parts.main, parts.detail].filter(Boolean).join(" · "))
+      : cleanText(parts.main);
+  if (tabFallback) return tabFallback;
+
+  const dir = ssh ? shortRemotePath(pane.cwd, ssh.host, pane.title) : baseName(pane.cwd);
+  return cleanText(dir) || cleanText(pane.program) || `Pane ${pane.id}`;
 }
 
 /** Compact deterministic non-reversible digest so deduplication signatures
@@ -957,11 +994,14 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
       const sig = makeReportSignature(live, pane);
       const viewTitle = getViewTitle(paneId);
       const providedTitle = provider?.(pane) ?? null;
+      const reuseSnapshot =
+        prev != null && !prev.dismissed && !(live === "Working" && prev.lastActivity === "Idle");
       const bestTitle = resolveBestLiveTitle(pane, loc.tab, {
         viewTitle,
         providedTitle,
-        snapshot: prev?.titleSnapshot,
+        snapshot: reuseSnapshot ? prev.titleSnapshot : undefined,
         preferSnapshotOnShell: live === "Idle" || live === "Done",
+        serverState: st.state,
       });
       const liveMessage = cleanText(pane.activity_message);
       const programHint = cleanText(pane.program_status?.app) || cleanText(pane.program) || prev?.programHint || null;
@@ -1168,7 +1208,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             programHint,
           });
           recordsChanged = true;
-        } else if (prev.titleSnapshot !== bestTitle && !isShell(pane.program)) {
+        } else if (!prev.dismissed && prev.titleSnapshot !== bestTitle && !isAtShell(pane)) {
           nextMap.set(paneId, {
             ...prev,
             titleSnapshot: bestTitle,
@@ -1221,8 +1261,9 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     const liveTitle = resolveBestLiveTitle(pane, loc.tab, {
       viewTitle: getViewTitle(event.pane),
       providedTitle: provider?.(pane) ?? null,
-      snapshot: prev?.titleSnapshot,
+      snapshot: prev && !prev.dismissed ? prev.titleSnapshot : undefined,
       preferSnapshotOnShell: false,
+      serverState: untracked(getStatus).state,
     });
     const programHint = cleanText(pane.program_status?.app) || cleanText(pane.program) || prev?.programHint || null;
 
@@ -1543,6 +1584,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     const activeSortBy = sortBySig();
     const focusedId = options.focusedPaneId();
     const provider = getTitleProvider();
+    const serverState = getStatus().state;
 
     if (m.sessions.length === 0 || m.panes.length === 0) return [];
 
@@ -1720,7 +1762,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             ? `${hostLabel} · ${sName}`
             : hostLabel;
         } else {
-          subtitle = sName || cleanText(baseName(pane.cwd)) || hostLabel;
+          subtitle = sName || cleanText(shortRemotePath(pane.cwd, remoteHost, pane.title)) || hostLabel;
         }
       } else {
         subtitle = sName || cleanText(baseName(pane.cwd)) || "Local";
@@ -1742,6 +1784,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             providedTitle: provider?.(pane) ?? null,
             snapshot: record.titleSnapshot,
             preferSnapshotOnShell: record.bucket === "done" || record.lastActivity === "Idle",
+            serverState,
           });
 
         const recencyAt = Math.max(...candidates.map((c) => Math.max(c.record.startedAt, c.record.lastActivityAt)));
@@ -1823,6 +1866,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
           resolveBestLiveTitle(pane, tab, {
             viewTitle: getViewTitle(pane.id),
             providedTitle: provider?.(pane) ?? null,
+            serverState,
           });
         const createdAt = meta?.createdAt ?? fallbackCreated;
         const updatedAt = meta?.updatedAt ?? createdAt;

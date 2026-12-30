@@ -134,7 +134,7 @@ function meaningful(p: PaneInfo): boolean {
   return true;
 }
 
-function remoteOfflineDetail(p: PaneInfo, serverState?: Status["state"]): string | null {
+export function remoteOfflineDetail(p: PaneInfo, serverState?: Status["state"]): string | null {
   const connection = serverState ?? status().state;
   if (connection === "disconnected" || connection === "connecting") {
     return "Server disconnected";
@@ -144,7 +144,7 @@ function remoteOfflineDetail(p: PaneInfo, serverState?: Status["state"]): string
   return state === "SessionGone" ? "Session ended" : state === "Attention" ? "Authentication required" : state;
 }
 
-function isRemoteShellTitle(p: PaneInfo, shortCwd: string): boolean {
+export function isRemoteShellTitle(p: PaneInfo, shortCwd: string): boolean {
   const t = p.title.trim();
   if (!t) return true;
   if (t === p.program || isRemoteWrapper(t) || isShell(t)) return true;

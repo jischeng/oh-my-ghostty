@@ -7,6 +7,7 @@
 //
 //   SHELL=/bin/zsh NEX_HOME=<temp dir> NEX_NO_DAEMON=1 nsh test tests/inbox.test.tsx
 
+import { homedir } from "os";
 import { signal } from "nsh";
 import { expect, open, test } from "nsh/test";
 import type { Groups } from "../src/extensions/tab-groups/model";
@@ -1040,6 +1041,314 @@ test("singleton inbox API exports toggle open state, filter, groupBy, sortBy, co
   clearDoneInbox();
   jumpToInboxPane(999);
   expect(inboxSections()).toEqual([]);
+});
+
+test("local shell and managed remote (omgd) Inbox titles match workspace tab titles while preserving explicit titles", () => {
+  const localHome = homedir().replace(/\\/g, "/").replace(/\/+$/, "");
+  const remoteCtx = (host = "cloud", state: PaneInfo["context"]["state"] = "Ready"): PaneInfo["context"] => ({
+    location: { Ssh: { host, session: "sess-1" } },
+    state,
+    generation: "ssh-1",
+  });
+
+  const panes: PaneInfo[] = [
+    // Local idle shell (`zsh`, `title: "zsh"`) -> folder name, never `"zsh — oh-my-ghostty-nex"`.
+    makePane(1, {
+      program: "zsh",
+      title: "zsh",
+      cwd: "/Users/dev/code/oh-my-ghostty-nex",
+      activity: "Idle",
+    }),
+    // Local idle shell at `$HOME` -> `"~"`.
+    makePane(2, {
+      program: "zsh",
+      title: "zsh",
+      cwd: localHome,
+      activity: "Idle",
+    }),
+    // Local idle shell with prompt / Oh-my-zsh truncated title -> folder name.
+    makePane(3, {
+      program: "-bash",
+      title: "peng@mac:~/code/oh-my-ghostty-nex",
+      cwd: "/Users/dev/code/oh-my-ghostty-nex",
+      activity: "Idle",
+    }),
+    // Managed remote `omgd` at home (`title: "omgd"`) -> `"~"`, never `"cloud · ~"`.
+    makePane(4, {
+      program: "omgd",
+      title: "omgd",
+      cwd: "/home/chengjisheng",
+      activity: "Idle",
+      context: remoteCtx("cloud"),
+    }),
+    // Managed remote `omgd` with user@host prompt title -> `"~"`, never `"chengjisheng@cloud: ~"`.
+    makePane(5, {
+      program: "omgd",
+      title: "chengjisheng@cloud: ~",
+      cwd: "/home/chengjisheng",
+      activity: "Idle",
+      context: remoteCtx("cloud"),
+    }),
+    // Managed remote `omgd` with Oh-my-zsh truncated title -> full folder name `"oh-my-ghostty-nex"`.
+    makePane(6, {
+      program: "omgd",
+      title: "..ghostty-nex",
+      cwd: "/home/chengjisheng/oh-my-ghostty-nex",
+      activity: "Idle",
+      context: remoteCtx("cloud"),
+    }),
+    // Managed remote `omgd` running codex via OSC 7501 app without title -> `"Codex"`, never `"Codex · cloud · ~/..."`.
+    makePane(7, {
+      program: "omgd",
+      title: "omgd",
+      cwd: "/home/chengjisheng/oh-my-ghostty-nex",
+      activity: "Working",
+      program_status: { app: "codex", title: "" },
+      context: remoteCtx("cloud"),
+    }),
+    // Explicit remote & local titles stay intact (OSC title, program_status.title, custom tab name).
+    makePane(8, {
+      program: "omgd",
+      title: "✳ Claude Code",
+      cwd: "/home/chengjisheng/oh-my-ghostty-nex",
+      activity: "Working",
+      context: remoteCtx("cloud"),
+    }),
+    makePane(9, {
+      program: "omgd",
+      title: "Approve release tag",
+      cwd: "/home/chengjisheng/oh-my-ghostty-nex",
+      activity: "Blocked",
+      context: remoteCtx("cloud"),
+    }),
+    makePane(10, {
+      program: "omgd",
+      title: "omgd",
+      cwd: "/home/chengjisheng/oh-my-ghostty-nex",
+      activity: "Working",
+      program_status: { app: "codex", title: "UI Polish Round 6" },
+      context: remoteCtx("cloud"),
+    }),
+    makePane(11, {
+      program: "omgd",
+      title: "chengjisheng@cloud: ~",
+      cwd: "/home/chengjisheng",
+      activity: "Idle",
+      context: remoteCtx("cloud"),
+    }),
+    // Offline managed remote surfaces connection detail cleanly.
+    makePane(12, {
+      program: "omgd",
+      title: "omgd",
+      cwd: "",
+      activity: "Idle",
+      context: remoteCtx("cloud", "Attention"),
+    }),
+  ];
+
+  const modelSig = signal<Model>({
+    version: 1,
+    sessions: [
+      makeSession(1, "local-dev", [makeTab(101, [1]), makeTab(102, [2]), makeTab(103, [3])]),
+      makeSession(2, "cloud-dev", [
+        makeTab(104, [4]),
+        makeTab(105, [5]),
+        makeTab(106, [6]),
+        makeTab(107, [7]),
+        makeTab(108, [8]),
+        makeTab(109, [9]),
+        makeTab(110, [10]),
+        makeTab(111, [11], { name: "Custom Cloud Tab" }),
+        makeTab(112, [12]),
+      ]),
+    ],
+    panes,
+  });
+
+  const store = createInboxStore({ model: modelSig, focusedPaneId: () => null, storage: null });
+  store.sync();
+
+  const titleOf = (tabId: number) => store.items().find((i) => i.tabId === tabId)!.title;
+  expect(titleOf(101)).toBe("oh-my-ghostty-nex");
+  expect(titleOf(102)).toBe("~");
+  expect(titleOf(103)).toBe("oh-my-ghostty-nex");
+  expect(titleOf(104)).toBe("~");
+  expect(titleOf(105)).toBe("~");
+  expect(titleOf(106)).toBe("oh-my-ghostty-nex");
+  expect(titleOf(107)).toBe("Codex");
+  expect(titleOf(108)).toBe("✳ Claude Code");
+  expect(titleOf(109)).toBe("Approve release tag");
+  expect(titleOf(110)).toBe("UI Polish Round 6");
+  expect(titleOf(111)).toBe("Custom Cloud Tab");
+  expect(titleOf(112)).toBe("cloud · Authentication required");
+});
+
+test("remote agent exit back to remote shell preserves Done titleSnapshot and never clobbers it with prompt titles", () => {
+  let clock = 1_700_000_000_000;
+  const remoteCtx: PaneInfo["context"] = {
+    location: { Ssh: { host: "cloud", session: "sess-1" } },
+    state: "Ready",
+    generation: "ssh-1",
+  };
+
+  const pAgent = makePane(20, {
+    program: "omgd",
+    title: "omgd",
+    cwd: "/home/chengjisheng/oh-my-ghostty-nex",
+    activity: "Working",
+    program_status: { app: "codex", title: "Audit inbox" },
+    context: remoteCtx,
+  });
+  const pOther = makePane(21, { program: "zsh", title: "zsh", cwd: "/Users/dev/oh-my-ghostty-nex", activity: "Idle" });
+
+  const modelSig = signal<Model>({
+    version: 1,
+    sessions: [
+      makeSession(1, "cloud-dev", [makeTab(200, [20])]),
+      makeSession(2, "local", [makeTab(201, [21])]),
+    ],
+    panes: [pAgent, pOther],
+  });
+  const focusedSig = signal<number | null>(21);
+
+  const store = createInboxStore({
+    model: modelSig,
+    focusedPaneId: focusedSig,
+    now: () => clock,
+    storage: null,
+  });
+
+  store.sync();
+  expect(store.items().find((i) => i.tabId === 200)).toMatchObject({
+    bucket: "working",
+    title: "Audit inbox",
+  });
+
+  // Remote agent exits back to remote shell prompt (`chengjisheng@cloud: ~/oh-my-ghostty-nex`).
+  clock += 3 * 60_000;
+  modelSig.set({
+    ...modelSig(),
+    version: 2,
+    panes: [
+      {
+        ...pAgent,
+        program: "omgd",
+        title: "chengjisheng@cloud: ~/oh-my-ghostty-nex",
+        activity: "Idle",
+        program_status: null,
+      },
+      pOther,
+    ],
+  });
+  store.sync();
+  expect(store.items().find((i) => i.tabId === 200)).toMatchObject({
+    bucket: "done",
+    title: "Audit inbox",
+    unread: true,
+  });
+
+  // Subsequent remote shell prompt / wrapper title updates while Idle never clobber Done snapshot.
+  for (const shellTitle of ["omgd", "chengjisheng@cloud: ~", "..ghostty-nex", "zsh"]) {
+    clock += 30_000;
+    modelSig.set({
+      ...modelSig(),
+      version: modelSig().version + 1,
+      panes: [
+        {
+          ...pAgent,
+          program: "omgd",
+          title: shellTitle,
+          cwd: shellTitle === "chengjisheng@cloud: ~" ? "/home/chengjisheng" : "/home/chengjisheng/oh-my-ghostty-nex",
+          activity: "Idle",
+          program_status: null,
+        },
+        pOther,
+      ],
+    });
+    store.sync();
+    expect(store.items().find((i) => i.tabId === 200)).toMatchObject({
+      bucket: "done",
+      title: "Audit inbox",
+    });
+  }
+
+  // Dismissing Done resets tab 200 to Idle showing clean folder title, and a new Working run starts fresh.
+  store.dismissTab(200);
+  expect(store.items().find((i) => i.tabId === 200)).toMatchObject({
+    bucket: "idle",
+    title: "oh-my-ghostty-nex",
+  });
+
+  clock += 60_000;
+  modelSig.set({
+    ...modelSig(),
+    version: modelSig().version + 1,
+    panes: [
+      {
+        ...pAgent,
+        program: "omgd",
+        title: "omgd",
+        activity: "Working",
+        program_status: { app: "codex", title: "" },
+      },
+      pOther,
+    ],
+  });
+  store.sync();
+  expect(store.items().find((i) => i.tabId === 200)).toMatchObject({
+    bucket: "working",
+    title: "Codex",
+  });
+});
+
+test("remote empty-session subtitle fallback uses shortRemotePath instead of local baseName", () => {
+  const remoteCtx: PaneInfo["context"] = {
+    location: { Ssh: { host: "cloud", session: "sess-1" } },
+    state: "Ready",
+    generation: "ssh-1",
+  };
+  const pHome = makePane(30, {
+    program: "omgd",
+    title: "omgd",
+    cwd: "/home/chengjisheng",
+    activity: "Idle",
+    context: remoteCtx,
+  });
+  const pRepo = makePane(31, {
+    program: "omgd",
+    title: "chengjisheng@cloud: ~/oh-my-ghostty-nex",
+    cwd: "/home/chengjisheng/oh-my-ghostty-nex",
+    activity: "Idle",
+    context: remoteCtx,
+  });
+  const pNoCwd = makePane(32, {
+    program: "omgd",
+    title: "omgd",
+    cwd: "",
+    activity: "Idle",
+    context: remoteCtx,
+  });
+
+  const modelSig = signal<Model>({
+    version: 1,
+    sessions: [makeSession(1, "", [makeTab(300, [30]), makeTab(301, [31]), makeTab(302, [32])])],
+    panes: [pHome, pRepo, pNoCwd],
+  });
+
+  const store = createInboxStore({ model: modelSig, focusedPaneId: () => null, storage: null });
+  store.sync();
+
+  // Single remote host (includeRemoteHost = false) with empty session name:
+  // uses shortRemotePath (never local baseName -> "chengjisheng").
+  expect(store.items().find((i) => i.tabId === 300)!.subtitle).toBe("~");
+  expect(store.items().find((i) => i.tabId === 301)!.subtitle).toBe("~/oh-my-ghostty-nex");
+  expect(store.items().find((i) => i.tabId === 302)!.subtitle).toBe("cloud");
+
+  // Same behavior holds in Host grouping view.
+  store.setGroupBy("host");
+  expect(store.items().find((i) => i.tabId === 300)!.subtitle).toBe("~");
+  expect(store.items().find((i) => i.tabId === 301)!.subtitle).toBe("~/oh-my-ghostty-nex");
+  expect(store.items().find((i) => i.tabId === 302)!.subtitle).toBe("cloud");
 });
 
 // ---------------------------------------------------------------------------

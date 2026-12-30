@@ -27,6 +27,7 @@ import {
   Star,
   Terminal,
 } from "nsh-icon-lucide";
+import { visibleView } from "../extensions/pane";
 import type { TabGroupIconName } from "../extensions/tab-groups/model";
 import { appearance } from "../state/appearance";
 import { sidebarSide, sidebarWidth } from "../state/sidebar";
@@ -413,6 +414,7 @@ function InboxRow(props: {
       <View class="w-[22px] h-[22px] shrink-0 items-center justify-center relative">
         <ProgramTile
           pane={props.item.pane}
+          kind={visibleView(props.item.pane.id)?.program()}
           size={22}
           radius={6}
           colored={

@@ -2,7 +2,7 @@
 // or locally with `nsh test scripts/cloud/agent-sessions.test.tsx --target macos --headless`.
 // Real application, PTY and process pipes, scripted agent.
 import { expect, open, test } from "nsh/test";
-import { agentSettings } from "../../tests/agent-sessions.fixture";
+import { agentSettings, fixtureCommand } from "../../tests/agent-sessions.fixture";
 
 const root = ".nsh/agent-sessions/";
 const input = "id:agent-input";
@@ -15,6 +15,8 @@ test("agent welcome, model/effort picker, conversation styles, approval, diff, h
       interfaceStyle: "classic",
       toolbarLayout: "left",
       sidebarVisible: true,
+      agentStatusEnabled: true,
+      inspectorWidth: 278,
       agentReviewMode: false,
       playSounds: false,
       systemNotifications: false,
@@ -35,8 +37,13 @@ test("agent welcome, model/effort picker, conversation styles, approval, diff, h
     await app.waitFor(input);
     await app.press("id:agent-connect");
     await app.waitFor("id:agent-model-chip");
+    const head = app.layout("id:agent-welcome-name")!;
+    const dock = app.layout("id:agent-composer")!;
+    await shot("01-welcome");
     await app.press("id:agent-model-chip");
     await app.waitFor("id:agent-model-picker");
+    expect(app.layout("id:agent-welcome-name")!.y).toBe(head.y);
+    expect(app.layout("id:agent-composer")!.y).toBe(dock.y);
     await shot("01-welcome-picker");
     await app.keyboard.press("escape");
     await app.waitUntil(() => app.count("id:agent-model-picker") === 0);
@@ -45,11 +52,16 @@ test("agent welcome, model/effort picker, conversation styles, approval, diff, h
     await app.type(input, "approve");
     await app.press("id:agent-send");
     await app.waitFor("id:agent-approval", { timeout: 8000 });
+    expect(app.texts("id:agent-work-fold").join("")).toContain("Waiting for approval");
+    expect(app.layout("id:agent-approval")!.x).toBe(dock.x);
+    expect(app.layout("id:agent-approval")!.width).toBe(dock.width);
     await shot("02-permission");
     await app.press("id:agent-permission-allow_once");
     await app.waitFor("id:agent-markdown");
     await app.waitUntil(() => app.count("id:agent-stop") === 0);
     await app.waitFor("id:agent-work-fold");
+    expect(app.layout("id:agent-transcript")!.x).toBe(dock.x);
+    expect(app.layout("id:agent-transcript")!.width).toBe(dock.width);
     await shot("03-reader-folded");
 
     // Expand work fold + diff
@@ -98,6 +110,15 @@ test("agent welcome, model/effort picker, conversation styles, approval, diff, h
     await app.waitFor("id:inbox-sidebar");
     await app.waitFor("id:inbox-section-attention", { timeout: 5000 });
     await shot("08-inbox-acp");
+    await app.keyboard.press(mac ? "cmd+shift+p" : "ctrl+shift+p");
+    await app.waitFor("id:palette-input");
+    await app.type("id:palette-input", "agent status");
+    await app.press("id:palette-row-view.toggleAgentStatus");
+    await app.waitFor("id:agent-status-list");
+    expect(app.texts("id:agent-status-list").join(" ")).toContain("Update retry limit");
+    await shot("08-agents");
+    await app.press("id:agent-status-close");
+    await app.waitUntil(() => !app.count("id:agent-status-list"));
     await app.press("id:toolbar-activity");
     await app.press("id:sidebar-tab-0");
     await app.waitFor("id:agent-approval");
@@ -107,6 +128,7 @@ test("agent welcome, model/effort picker, conversation styles, approval, diff, h
     // 5. History + split
     await app.press("id:agent-show-history");
     await app.waitFor("id:agent-resume-0");
+    expect(app.texts().join(" ")).not.toContain("Custom: Needs permission");
     await shot("09-history");
     await app.press("id:agent-resume-0");
     await app.waitFor("id:agent-markdown");
@@ -119,6 +141,78 @@ test("agent welcome, model/effort picker, conversation styles, approval, diff, h
     throw e;
   } finally { app.dispose(); }
 }, 90000);
+
+test("long names, many models, narrow viewports and approval controls stay reachable", async () => {
+  const provider = "Custom build agent for the 研发工具链 pre-release workspace";
+  const command = fixtureCommand
+    .replace("Fixture Agent", provider)
+    .replace("Claude Sonnet 4", "Research mode for cross-platform verification / extended preview")
+    .replace("name='Ask'", "name='Ask before changing local files and build settings'")
+    .replace("name='High'", "name='High reasoning effort'")
+    .replace("name='GPT-5 Codex',description='Agentic engineering')",
+      "name='GPT-5 Codex')]+[dict(value='e'+str(k),name='Model revision '+str(k)) for k in range(12)");
+  const app = await open("../../App.tsx", {
+    width: 520, height: 320,
+    storage: agentSettings({colorScheme:"light", interfaceStyle:"classic", revision:11, toolbarLayout:"left",
+      sidebarWidth:260, sidebarVisible:true, agentDefault:"design-test", agentCustomCommand:"",
+      agentCustomAgents:[{id:"design-test",name:provider,command,args:[],env:{}}]}),
+  });
+  const rect = (id: string) => app.layout("id:agent-" + id)!;
+  const check = (id: string) => {
+    const r = rect(id);
+    const pane = rect("pane");
+    expect(r.y).toBeGreaterThanOrEqual(pane.y - 1);
+    expect(r.x).toBeGreaterThanOrEqual(pane.x - 1);
+    expect(r.x + r.width).toBeLessThanOrEqual(pane.x + pane.width + 1);
+    expect(r.y + r.height).toBeLessThanOrEqual(pane.y + pane.height + 1);
+    expect(r.clipped).toBe(false);
+  };
+  const capture = async (name: string) => {
+    await app.hover("id:sidebar-footer");
+    await app.wait(180);
+    await app.screenshot(root + "narrow-" + name + ".png");
+  };
+  try {
+    await app.waitFor("id:pane-terminal", {timeout: 15000});
+    await app.press("id:agent-sessions-toggle");
+    await app.waitFor("id:agent-connect");
+    await capture("draft");
+    check("provider");
+    check("hide");
+    check("welcome-name");
+    await app.press("id:agent-connect");
+    await app.waitFor("id:agent-model-chip");
+    await capture("connected");
+    for (const id of ["welcome-name","model-chip","mode-chip","send","hide"]) check(id);
+    await app.press("id:agent-model-chip");
+    await app.waitFor("id:agent-model-search");
+    await capture("models");
+    expect(rect("model-picker").y).toBeGreaterThanOrEqual(0);
+    expect(rect("model-picker").y + rect("model-picker").height).toBeLessThanOrEqual(rect("composer").y + 1);
+    await app.keyboard.press("up");
+    await app.wait(230);
+    const last = rect("model-option-14");
+    const menu = rect("model-options");
+    expect(last.y).toBeGreaterThanOrEqual(menu.y - 1);
+    expect(last.y + last.height).toBeLessThanOrEqual(menu.y + menu.height + 1);
+    await app.screenshot(root + "narrow-last.png");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.texts("id:agent-model-chip").join("").includes("Model revision 11"));
+    await app.type(input, "approve");
+    await app.press("id:agent-send");
+    await app.waitFor("id:agent-approval");
+    await capture("approval");
+    check("permission-reject_once");
+    check("permission-allow_once");
+    await app.press("id:agent-permission-reject_once");
+    await app.waitFor("id:agent-markdown");
+    await capture("finished");
+    check("send");
+  } catch (e) {
+    await capture("failure");
+    throw e;
+  } finally { app.dispose(); }
+}, 60000);
 
 test("small light pane retains send, history and the approval choices", async () => {
   const app = await open("../../App.tsx", {
@@ -195,6 +289,17 @@ test("minimum 520 × 320 window with sidebar and a pinned Quick Input draft", as
     await app.waitFor("id:agent-mode-chip");
     await app.type("id:agent-input", "approve");
     await shot("draft");
+    const dock = app.layout("id:agent-composer")!;
+    await app.press("id:agent-model-chip");
+    await app.waitFor("id:agent-model-picker");
+    await shot("picker");
+    inside("agent-model-search");
+    inside("agent-effort-bar");
+    inside("agent-send");
+    expect(app.layout("id:agent-composer")!.y).toBe(dock.y);
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.count("id:agent-model-picker"));
+    expect(app.value("id:agent-input")).toBe("approve");
     await app.press("id:agent-send");
     await app.waitFor("id:agent-approval");
     await shot("permission");

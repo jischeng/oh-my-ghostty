@@ -32,7 +32,7 @@
 - **Chat style**：支持 **Reader**、**Spine**、**Console** 三种 Tern 风格视图。
 - **Fold work / Fold finished work**：将工具调用与思考过程收纳到 `Worked` 分组，或自动折叠已完成的步骤。
 - **Fold thinking / Thought lines**：以紧凑可展开行显示思考内容，可设置 1–5 行预览。
-- **Context bar**：在输入框顶部显示 1px 上下文用量条。
+- **Context bar** 在输入框顶部显示已用量、上下文总容量和占比。
 - **Diff layout**：支持 **Inline** 与 **Split** 文件差异视图。
 
 ## 操作
@@ -45,9 +45,13 @@
 | 换行 | Shift+Enter | Shift+Enter |
 | 停止本轮，空闲时回终端，查看历史时返回 | Esc | Esc |
 
+模型菜单在输入框上方打开，保留当前阅读位置。用 ↑ 和 ↓ 移动选项，回车选择，Esc 关闭。搜索框为空时可用 ← 和 → 调整推理强度。折叠的工具组显示增删行数，超出内联预览限制时省略统计。
+
 右键选中的本地终端文本可选择 **Add Selection to Agent Draft**。输入 `/` 可查看适配器公布的斜杠命令。
 
 终端图标隐藏聊天界面，进程继续运行，且状态（`Working` / `Blocked` / `Error` / `Done` / `Idle`）会与左侧栏、Inbox、Agent Status 面板、通知/提示音及 Dock 图标保持同步。**New Agent** 结束当前对话并新建，**×** 结束智能体并回到终端。
+
+从 Inbox、活动列表或右侧 Agents 点击智能体状态，可直接回到需要操作的对话。仅切回底层终端不会清除隐藏会话的未读状态。正常结束显示 Done，主动停止回到 Idle，拒绝请求或达到令牌、请求次数限制会提示本轮中断。智能体的 Inbox 活动记录只保存在当前进程，避免将用作标题的首条提示写入活动快照。历史仍由适配器管理。
 
 ## 权限和边界
 

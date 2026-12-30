@@ -19,6 +19,8 @@ export interface PaneView {
   activityMessage?: () => string;
   /** Optional hook to acknowledge unacknowledged status (e.g. Done / Error -> Idle). */
   markSeen?: () => void;
+  /** Reveal the existing view on explicit activity navigation. Never starts a process. */
+  reveal?: () => void;
   /** Whether this view represents a native ACP agent session. */
   isAgent?: () => boolean;
   render: () => JSX.Element;

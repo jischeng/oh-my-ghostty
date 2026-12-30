@@ -3,7 +3,7 @@ import { DiffView, TextView } from "nsh/base";
 import { appearance } from "../../state/appearance";
 import { settings, type AgentChatStyle } from "../../state/settings";
 import { showToast } from "../../state/toasts";
-import { color, Icon, IconButton, Pressable, translucent, type IconName } from "../../ui";
+import { color, Icon, IconButton, Pressable, tooltip, translucent, type IconName } from "../../ui";
 import { formatElapsed, rowDurationMs, type Edit, type Row, type Step, type Tool } from "./model";
 import { generating, type Phase, type Session } from "./session";
 import { AgentMark } from "./Welcome";
@@ -22,17 +22,23 @@ function formatClock(ms?: number): string {
   return `${h}:${m}`;
 }
 
-function editLineDelta(edits: readonly Edit[]): { added: number; removed: number } {
+// Share the renderer’s line semantics. Work summaries re-evaluate during
+// streaming, so use immutable edit identities to avoid re-diffing each frame.
+const inlineDiffLimit = 200_000;
+const changeStats = new WeakMap<Edit, { added: number; deleted: number }>();
+
+function editLineDelta(edits: readonly Edit[]) {
   let added = 0;
   let removed = 0;
-  for (const e of edits) {
-    const oldLines = e.before ? e.before.split("\n").length : 0;
-    const newLines = e.after ? e.after.split("\n").length : 0;
-    if (newLines >= oldLines) {
-      added += newLines - oldLines || (e.before !== e.after ? 1 : 0);
-    } else {
-      removed += oldLines - newLines;
+  for (const edit of edits) {
+    if (edit.before.length + edit.after.length > inlineDiffLimit) return null;
+    let stats = changeStats.get(edit);
+    if (!stats) {
+      stats = DiffView.stats(edit.before, edit.after);
+      changeStats.set(edit, stats);
     }
+    added += stats.added;
+    removed += stats.deleted;
   }
   return { added, removed };
 }
@@ -66,13 +72,20 @@ function Markdown(props: { text: string; live: boolean; mono?: boolean }) {
 }
 
 function Change(props: { edit: Edit }) {
-  const large = () => props.edit.before.length + props.edit.after.length > 200000;
+  const large = () => props.edit.before.length + props.edit.after.length > inlineDiffLimit;
   const layout = () => settings().agentDiffLayout === "split" ? "split" : "unified";
+  const diffHeight = () => {
+    const lines = (s: string) => s ? s.split("\n").length - Number(s.endsWith("\n")) : 0;
+    const old = lines(props.edit.before);
+    const next = lines(props.edit.after);
+    const rows = layout() === "split" ? Math.max(old, next) : old + next;
+    return Math.min(260, Math.max(46, rows * 18 + 10));
+  };
   return (
     <View class="border border-pane-border rounded-[8px] overflow-hidden">
       <View class="px-2.5 py-1.5 flex-row items-center gap-2 bg-pane">
         <Icon name="file" size={12} tone="fg-secondary" />
-        <Text class="flex-1 text-[11px] font-mono text-fg-secondary line-clamp-1" style={{ userSelect: "text" }}>
+        <Text class="flex-1 text-[11px] font-mono text-sidebar-control line-clamp-1" style={{ userSelect: "text", textOverflow: "ellipsis-middle" }} tooltip={tooltip(props.edit.path)}>
           {props.edit.path}
         </Text>
       </View>
@@ -88,16 +101,14 @@ function Change(props: { edit: Edit }) {
           softWrap
           oldValue={props.edit.before}
           newValue={props.edit.after}
-          style={{
-            height: Math.min(260, Math.max(72, (props.edit.before.split("\n").length + props.edit.after.split("\n").length) * 19 + 12)),
-          }}
+          style={{ height: diffHeight() }}
           fontSize={12}
           lineHeight={18}
           classes={{
             side: "bg-pane",
             gutter: "bg-pane",
             content: "bg-pane",
-            lineNumber: "text-fg-muted",
+            lineNumber: "text-sidebar-label",
             lineAdded: "bg-success/15",
             lineDeleted: "bg-destructive/15",
             wordAdded: "bg-success/35",
@@ -218,6 +229,7 @@ export function buildTranscriptBlocks(
         let minStart: number | undefined;
         let maxEnd: number | undefined;
         let hasError = false;
+        let completeDiff = true;
         let diffAdded = 0;
         let diffRemoved = 0;
         for (const it of items) {
@@ -229,8 +241,11 @@ export function buildTranscriptBlocks(
             if (it.tool.status === "failed") hasError = true;
             if (it.tool.edits.length) {
               const d = editLineDelta(it.tool.edits);
-              diffAdded += d.added;
-              diffRemoved += d.removed;
+              if (!d) completeDiff = false;
+              else {
+                diffAdded += d.added;
+                diffRemoved += d.removed;
+              }
             }
           }
         }
@@ -247,8 +262,8 @@ export function buildTranscriptBlocks(
           expanded,
           durationMs,
           hasError,
-          diffAdded,
-          diffRemoved,
+          diffAdded: completeDiff ? diffAdded : 0,
+          diffRemoved: completeDiff ? diffRemoved : 0,
         });
         if (expanded) {
           for (let k = 0; k < items.length; k++) {
@@ -353,21 +368,21 @@ function FramelessToolRow(props: {
 
   const rowContent = () => (
     <View class="flex-1 flex-row items-center gap-2 min-w-0">
-      {!isConsole() ? (
+      {props.style === "reader" ? (
         <Icon
           name={Object.hasOwn(toolIcons, t().kind) ? toolIcons[t().kind] : "hammer"}
           size={13}
           tone={t().status === "failed" ? "status-error" : t().status === "in_progress" ? "status-working" : "fg-muted"}
         />
       ) : null}
-      <Text class={`flex-1 ${isConsole() ? "font-mono text-[12px]" : "text-[12.5px]"} text-foreground line-clamp-1`}>
+      <Text class={`flex-1 min-w-0 ${isConsole() ? "font-mono text-[12px]" : "text-[12.5px]"} text-foreground line-clamp-1`} style={{ textOverflow: "ellipsis-middle" }}>
         {t().title}
       </Text>
       {t().edits.length ? (
         <Text class={`${isConsole() ? "font-mono" : ""} text-[11px] text-link shrink-0`}>Diff</Text>
       ) : null}
       {dur() ? (
-        <Text class={`${isConsole() ? "font-mono" : ""} text-[11px] text-fg-muted shrink-0`} style={{ fontVariant: ["tabular-nums"] }}>
+        <Text class={`${isConsole() ? "font-mono" : ""} text-[11px] text-sidebar-label shrink-0`} style={{ fontVariant: ["tabular-nums"] }}>
           {dur()}
         </Text>
       ) : null}
@@ -378,7 +393,9 @@ function FramelessToolRow(props: {
           tone={tone()}
         />
       ) : null}
-      <Text testID="agent-tool-status" class={`${isConsole() ? "font-mono" : ""} text-[11px] text-fg-muted shrink-0`}>
+      <Text testID="agent-tool-status" class={`${isConsole() ? "font-mono" : ""} text-[11px] shrink-0 ${
+        t().status === "failed" ? "text-status-error" : "text-sidebar-label"
+      }`}>
         {statusWord(t().status)}
       </Text>
       {hasDetail() ? (
@@ -394,7 +411,7 @@ function FramelessToolRow(props: {
           testID="agent-tool"
           label={t().title}
           onPress={props.toggle}
-          class="min-h-7 py-1 px-1.5 -mx-1.5 flex-row items-center rounded-[6px] hover:bg-tab-hover"
+          class="min-h-7 py-1 pl-1.5 -ml-1.5 flex-row items-center rounded-[6px] hover:bg-tab-hover"
         >
           {rowContent()}
         </Pressable>
@@ -429,10 +446,9 @@ function ThoughtBlock(props: {
   nested?: boolean;
 }) {
   const isConsole = () => props.style === "console";
-  const foldThinking = () => settings().agentFoldThinking;
   const maxLines = () => Math.max(1, Math.min(5, Math.round(settings().agentThoughtLines || 1)));
   const clampClass = () => `line-clamp-${maxLines()}`;
-  const isOpen = () => props.expanded || !foldThinking();
+  const isOpen = () => props.expanded;
   const dur = () => {
     if (props.startedAt == null || props.endedAt == null) return "";
     return formatElapsed(Math.max(0, props.endedAt - props.startedAt));
@@ -451,7 +467,7 @@ function ThoughtBlock(props: {
         class="flex-row min-h-6 items-center gap-1.5 px-1 -mx-1 self-start rounded-[6px] hover:bg-tab-hover"
       >
         <Text
-          class={`${isConsole() ? "font-mono text-[12px]" : "text-[12.5px]"} text-fg-muted`}
+          class={`${isConsole() ? "font-mono text-[12px]" : "text-[12.5px]"} text-sidebar-label`}
           style={isConsole() ? undefined : { fontStyle: "italic" }}
         >
           {label()}
@@ -474,7 +490,7 @@ function ThoughtBlock(props: {
         <View testID="agent-thought-preview" class={isConsole() ? "pl-3 border-l border-separator" : "pl-4"}>
           <Text
             style={{ ...(isConsole() ? {} : { fontStyle: "italic" }), lineHeight: 18 }}
-            class={`${isConsole() ? "font-mono text-[12px]" : "text-[12.5px]"} text-fg-muted ${clampClass()}`}
+            class={`${isConsole() ? "font-mono text-[12px]" : "text-[12.5px]"} text-sidebar-label ${clampClass()}`}
           >
             {props.text}
           </Text>
@@ -488,11 +504,13 @@ function WorkFoldHeader(props: {
   block: Extract<TranscriptBlock, { kind: "work" }>;
   toggle: () => void;
   style: AgentChatStyle;
+  waiting: boolean;
 }) {
   const b = () => props.block;
   const isConsole = () => props.style === "console";
   const toolNoun = () => `${b().toolCount} ${b().toolCount === 1 ? "tool" : "tools"}`;
   const heading = () => {
+    if (props.waiting) return `Waiting for approval · ${toolNoun()}`;
     if (b().live) return `Working… · ${toolNoun()}`;
     if (b().durationMs != null) return `Worked for ${formatElapsed(b().durationMs!)} · ${toolNoun()}`;
     return `Worked · ${toolNoun()}`;
@@ -503,23 +521,25 @@ function WorkFoldHeader(props: {
       testID="agent-work-fold"
       label={heading()}
       onPress={props.toggle}
-      class="flex-row items-center gap-1.5 min-h-6 px-1.5 -mx-1.5 self-start rounded-[6px] hover:bg-tab-hover"
+      class="flex-row items-center gap-1.5 min-h-6 max-w-full px-1.5 -mx-1.5 self-start rounded-[6px] hover:bg-tab-hover"
     >
       {!isConsole() ? (
         <Icon
-          name={b().hasError ? "warning" : b().live ? "spinner" : "layers"}
+          name={props.waiting ? "hand" : b().hasError ? "warning" : b().live ? "spinner" : "layers"}
           size={12}
-          tone={b().hasError ? "status-error" : b().live ? "status-working" : "fg-muted"}
+          tone={props.waiting ? "status-blocked" : b().hasError ? "status-error" : b().live ? "status-working" : "sidebar-label"}
         />
       ) : null}
       <Text
-        class={`${isConsole() ? "font-mono text-[12px]" : "text-[12.5px] font-medium"} text-fg-secondary`}
+        class={`${isConsole() ? "font-mono text-[12px]" : "text-[12.5px] font-medium"} shrink min-w-0 line-clamp-1 ${
+          props.waiting ? "text-status-blocked" : "text-sidebar-control"
+        }`}
         style={{ fontVariant: ["tabular-nums"] }}
       >
         {heading()}
       </Text>
       {b().diffAdded > 0 || b().diffRemoved > 0 ? (
-        <View class="flex-row items-center gap-1 pl-0.5">
+        <View class="flex-row items-center gap-1 pl-0.5 shrink-0">
           {b().diffAdded > 0 ? (
             <Text class="text-[11px] font-mono text-status-done" style={{ fontVariant: ["tabular-nums"] }}>
               {"+" + b().diffAdded}
@@ -599,9 +619,9 @@ function ConsoleGutter(props: { block: TranscriptBlock }) {
       const tool = (b() as Extract<TranscriptBlock, { kind: "tool" }>).row.tool;
       return { char: "●", cls: `text-${statusTone(tool.status)}` };
     }
-    if (kind === "thought" || kind === "work") return { char: "✻", cls: "text-fg-muted" };
+    if (kind === "thought" || kind === "work") return { char: "✻", cls: "text-sidebar-label" };
     if (kind === "plan") return { char: "▪", cls: "text-primary" };
-    if (kind === "notice") return { char: "·", cls: "text-fg-muted" };
+    if (kind === "notice") return { char: "·", cls: "text-sidebar-label" };
     return { char: "", cls: "" };
   };
   return (
@@ -635,18 +655,18 @@ function Entry(props: {
       if (isReader()) {
         return (
           <View
-            class="items-end my-2 gap-1"
+            class="items-end mt-1 mb-0.5 gap-0.5"
             onMouseEnter={() => hovered.set(true)}
             onMouseLeave={() => hovered.set(false)}
           >
             <View
-              class="px-4 py-2.5"
+              class="px-3.5 py-2 min-w-0"
               style={{
                 maxWidth: 560,
                 backgroundColor: userBubbleBg(),
-                borderTopLeftRadius: 18,
-                borderTopRightRadius: 18,
-                borderBottomLeftRadius: 18,
+                borderTopLeftRadius: 14,
+                borderTopRightRadius: 14,
+                borderBottomLeftRadius: 14,
                 borderBottomRightRadius: 6,
               }}
             >
@@ -654,7 +674,7 @@ function Entry(props: {
                 {blk.text}
               </Text>
             </View>
-            <View class="flex-row items-center gap-1.5 pr-1" style={{ opacity: hovered() ? 1 : 0.55 }}>
+            <View class="flex-row items-center gap-1.5 pr-1" style={{ opacity: hovered() ? 1 : 0.94 }}>
               <IconButton
                 icon="copy"
                 variant="plain"
@@ -664,7 +684,7 @@ function Entry(props: {
                 onPress={() => copy(blk.text)}
               />
               {time ? (
-                <Text class="text-[11px] text-fg-muted" style={{ fontVariant: ["tabular-nums"] }}>
+                <Text class="text-[11px] text-sidebar-label" style={{ fontVariant: ["tabular-nums"] }}>
                   {time}
                 </Text>
               ) : null}
@@ -681,9 +701,9 @@ function Entry(props: {
           >
             <View class="flex-row items-center gap-2">
               <Text class="text-[12px] font-semibold text-foreground">You</Text>
-              {time ? <Text class="text-[11px] text-fg-muted" style={{ fontVariant: ["tabular-nums"] }}>{time}</Text> : null}
+              {time ? <Text class="text-[11px] text-sidebar-label" style={{ fontVariant: ["tabular-nums"] }}>{time}</Text> : null}
               <View class="flex-1" />
-              <View style={{ opacity: hovered() ? 1 : 0.45 }}>
+              <View style={{ opacity: hovered() ? 1 : 0.94 }}>
                 <IconButton icon="copy" variant="plain" size={11} testID="agent-copy-user" label="Copy message" onPress={() => copy(blk.text)} />
               </View>
             </View>
@@ -705,8 +725,8 @@ function Entry(props: {
             <Text testID="agent-user" class="flex-1 font-mono text-[13px] text-foreground" style={{ userSelect: "text", lineHeight: 20 }}>
               {blk.text}
             </Text>
-            <View class="flex-row items-center gap-1 shrink-0" style={{ opacity: hovered() ? 1 : 0.45 }}>
-              {time ? <Text class="font-mono text-[10px] text-fg-muted">{time}</Text> : null}
+            <View class="flex-row items-center gap-1 shrink-0" style={{ opacity: hovered() ? 1 : 0.94 }}>
+              {time ? <Text class="font-mono text-[10px] text-sidebar-label">{time}</Text> : null}
               <IconButton icon="copy" variant="plain" size={11} testID="agent-copy-user" label="Copy message" onPress={() => copy(blk.text)} />
             </View>
           </View>
@@ -726,7 +746,7 @@ function Entry(props: {
           <View
             testID="agent-turn-footer"
             class="flex-row items-center gap-2 pt-0.5"
-            style={{ opacity: hovered() || blk.isTurnEnd ? 0.85 : 0.4 }}
+            style={{ opacity: hovered() || blk.isTurnEnd ? 1 : 0.9 }}
           >
             <IconButton
               icon="copy"
@@ -738,7 +758,7 @@ function Entry(props: {
             />
             {durText ? (
               <Text
-                class={`${isConsole() ? "font-mono" : ""} text-[11px] text-fg-muted`}
+                class={`${isConsole() ? "font-mono" : ""} text-[11px] text-sidebar-label`}
                 style={{ fontVariant: ["tabular-nums"] }}
               >
                 {durText}
@@ -754,6 +774,7 @@ function Entry(props: {
       return (
         <WorkFoldHeader
           block={blk}
+          waiting={blk.live && props.chat.state().permissions.length > 0}
           toggle={() => props.toggle(blk.id, defaultOpen)}
           style={style()}
         />
@@ -822,7 +843,7 @@ function Entry(props: {
 
     // Notice row
     return (
-      <Text class={`${isConsole() ? "font-mono text-[12px]" : "text-[12px]"} text-fg-muted py-0.5`}>
+      <Text class={`${isConsole() ? "font-mono text-[12px]" : "text-[12px]"} text-sidebar-label py-0.5`}>
         {blk.text}
       </Text>
     );
@@ -847,7 +868,7 @@ function Entry(props: {
   );
 }
 
-export function Transcript(props: { chat: Session }) {
+export function Transcript(props: { chat: Session; compact: boolean }) {
   const overrides = signal<Record<number, boolean>>({});
   const style = () => settings().agentChatStyle;
   const blocks = computed(() =>
@@ -883,16 +904,13 @@ export function Transcript(props: { chat: Session }) {
     cleanup(() => clearTimeout(timer));
   });
 
-  const measure = () =>
-    style() === "console" ? 1000 : style() === "spine" ? 920 : 880;
-
   return (
-    <View testID={`agent-style-${style()}`} class="flex-1 min-h-0 self-center w-full" style={{ maxWidth: measure() }}>
+    <View testID={`agent-style-${style()}`} class="flex-1 min-h-0 self-center w-full">
       <List
         testID="agent-transcript"
         ref={r => { list = r; }}
         class="flex-1"
-        contentClass="py-4 pr-1"
+        contentClass={props.compact ? "py-1 pr-2" : "py-2 pr-2"}
         each={blocks()}
         keyExtractor={blk => String(blk.id)}
         estimatedItemSize={76}

@@ -150,6 +150,12 @@ test("Built-in catalog, custom agents, PATH probe and MCP filtering follow Tern 
   expect(agentAvailable(BUILTIN_AGENTS[0], cache)).toBe(true);
   expect(agentResolvedPath(BUILTIN_AGENTS[1], cache)).toBe(null);
   expect(agentAvailable(BUILTIN_AGENTS[1], cache)).toBe(false);
+  const long = listAgents([], "python3 -I -c " + "private".repeat(300)).find(a => a.id === "custom")!;
+  const resolved = await probeAgents([long], async cmds => {
+    expect(cmds).toEqual(["python3"]);
+    return { python3: "/usr/bin/python3" };
+  });
+  expect(agentResolvedPath(long, resolved)).toBe("/usr/bin/python3");
 
   const servers: McpServerDef[] = [
     { name: "fs", enabled: true, agents: [], transport: "stdio", command: "npx", args: ["-y", "mcp-fs"], env: { ROOT: "/tmp" } },
@@ -200,6 +206,12 @@ test("Timing, Transcript work folds, token formatting and effort tiers work clea
   expect(collapsed.map(b => b.kind)).toEqual(["user", "work", "reply"]);
   const work = collapsed[1];
   expect(work).toMatchObject({ kind: "work", toolCount: 2, thoughtCount: 1, expanded: false, diffAdded: 2, diffRemoved: 0 });
+
+  // Replacements and mixed edits use the same line counts as the displayed diff.
+  const replaced = timeline(rows, {sessionUpdate: "tool_call_update", toolCallId: "t2", status: "completed",
+    content: [{type: "diff", path: "a.ts", oldText: "old\nkeep\n", newText: "new\nkeep\n"}]}, false, 5100);
+  expect(buildTranscriptBlocks(replaced, "ready", true, true, {})[1])
+    .toMatchObject({diffAdded: 1, diffRemoved: 1});
 
   // Expanding work flattens children into virtualized blocks
   const expanded = buildTranscriptBlocks(rows, "ready", true, true, { [work.id]: true });
@@ -320,6 +332,21 @@ test("Session activity state machine enforces Blocked > Error > Working > Done >
   expect(session.activity()).toBe("Idle");
   expect(session.state().error).toContain("Upstream failure");
 
+  // A declined/incomplete turn cannot be reported to Inbox as a success.
+  for (const reason of ["refusal", "max_tokens", "max_turn_requests"]) {
+    sent = [];
+    session.draft.set("One more turn");
+    const partial = session.start(true);
+    await Promise.resolve();
+    const request = sent.find(m => m.method === "session/prompt")!;
+    emit({ id: request.id, result: { stopReason: reason } });
+    await partial;
+    expect(session.activity()).toBe("Error");
+    expect(session.state().phase).toBe("ready");
+    expect(session.state().unseenDone).toBe(false);
+    session.markSeen();
+  }
+
   // Cancelled turn -> Idle (NOT Done)
   sent = [];
   session.draft.set("Cancel me");
@@ -374,4 +401,8 @@ test("AppIcon policy and Agent Status model merge ACP pane views cleanly", () =>
     [2, "Working", "Audit inbox", "Thinking…"],
   ]);
   expect(JSON.stringify(rows)).not.toContain("untrusted");
+  const mixed = {...m, panes: [{ ...pane(1, "Working"), progress: 75, activity_message: "Compilation" }]};
+  const blocked = agentStatusEntries(mixed, {state: "connected", generation: 1}, "host",
+    () => ({activity: "Blocked", title: "Review edit"}));
+  expect(blocked[0]).toMatchObject({activity: "Blocked", title: "Review edit", progress: null, message: ""});
 });

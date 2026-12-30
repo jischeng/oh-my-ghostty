@@ -2,12 +2,12 @@ import { computed, Scroll, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { focusedPaneId } from "../../nex/client";
 import { confirmClose } from "../../state/ui";
-import { Button, color, frosted, Icon, IconButton, shadow } from "../../ui";
-import type { Permission } from "./model";
+import { Button, color, Icon, IconButton, translucent } from "../../ui";
+import { caption, type Permission } from "./model";
 import type { Session } from "./session";
 import { ToolDetail } from "./Transcript";
 
-// Docked directly above the composer. Keep approvals outside the recycled
+// Replaces the composer during a request. Keep approvals outside the recycled
 // transcript. No keyboard binding or default option can grant permission on
 // the user's behalf, Reject stays first, and `allow_always` always requires
 // secondary confirmation.
@@ -19,8 +19,8 @@ export function Approval(props: { chat: Session; request: Permission; height: nu
     if (option.kind !== "allow_always") return run();
     confirmClose.set({
       title: "Remember this permission?",
-      body: option.name + ". The agent controls the scope and duration.",
-      valid: () => props.chat.state().permissions.includes(request) && props.chat.target.pane === focusedPaneId(),
+      body: caption(request.tool.title, 120) + "\n" + option.name + ". The agent controls the scope and duration.",
+      valid: () => props.chat.state().permissions[0] === request && props.chat.target.pane === focusedPaneId(),
       confirm: "Allow and Remember",
       run,
     });
@@ -41,7 +41,7 @@ export function Approval(props: { chat: Session; request: Permission; height: nu
     const options = props.request.options;
     // Standard one-time choices should remain a single click in narrow
     // splits. Longer labels and remembered grants have a full native menu.
-    const available = Math.min(736, props.width) - (props.width < 570 ? 44 : 68);
+    const available = props.width - 26;
     const total = options.reduce((n, o) => n + 30 + label(o).replace(/[^\x00-\x7f]/g, "xx").length * 8, 0);
     if (total <= available) return { shown: options, more: [] as Option[] };
     const once = options.filter(o => o.kind.endsWith("_once") && label(o) === badge(o.kind));
@@ -59,40 +59,36 @@ export function Approval(props: { chat: Session; request: Permission; height: nu
   return (
     <View
       testID="agent-approval"
-      class="self-center w-full rounded-[14px] border border-status-blocked overflow-hidden"
-      style={{
-        maxWidth: 736,
-        ...frosted(color("panel"), "popover"),
-        boxShadow: shadow.panel,
-      }}
+      class="self-center w-full rounded-[12px] border bg-card overflow-hidden shrink-0"
+      style={{ borderColor: translucent(color("status-blocked"), 0.5) }}
     >
-      <View class="p-3 gap-2.5">
+      <View class="p-3 gap-2">
         <View class="flex-row gap-2 items-center">
           <View class="w-5 h-5 rounded-full items-center justify-center bg-status-blocked/15">
             <Icon name="hand" tone="status-blocked" size={12} />
           </View>
           <Text class="flex-1 text-[13px] font-semibold text-foreground line-clamp-1">
             {pendingCount() > 1 ? `1 of ${pendingCount()} permissions` : "Permission needed"}
-            <Text class="font-normal text-fg-secondary">{" · " + props.request.tool.kind}</Text>
+            <Text class="font-normal text-sidebar-label">{" · " + props.request.tool.kind}</Text>
           </Text>
           <IconButton icon="stop" label="Stop response" testID="agent-stop" variant="pane" onPress={() => props.chat.cancel()} />
         </View>
         <Scroll testID="agent-permission-details" style={{ maxHeight: Math.min(220, Math.max(48, props.height - 172)) }}>
           <View class="gap-1.5 pr-1">
-            <Text class="text-[13px] text-foreground" style={{ userSelect: "text" }}>
+            <Text class="text-[13px] font-medium text-foreground" style={{ userSelect: "text" }}>
               {props.request.tool.title}
             </Text>
             <ToolDetail tool={props.request.tool} />
           </View>
         </Scroll>
-        <View class="flex-row items-center gap-1.5 pt-0.5">
+        <View class="flex-row items-center gap-1.5 pt-1 shrink-0">
           <Each of={actions().shown} key={o => o.id}>
             {option => (
               <Button
                 label={label(option())}
                 testID={"agent-permission-" + option().kind}
                 size="md"
-                variant={option().kind === "allow_once" ? "tinted" : "quiet"}
+                variant={option().kind === "allow_once" ? "tinted" : option().kind === "reject_once" ? "secondary" : "quiet"}
                 onPress={() => choose(option())}
               />
             )}

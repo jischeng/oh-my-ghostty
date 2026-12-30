@@ -81,13 +81,11 @@ export function entries(
       const title = viewWins
         ? (display(p.name) || display(vs?.title) || display(p.program_status?.title) || display(p.program_status?.app) || display(p.program) || "Pane " + id)
         : (display(p.name) || display(p.program_status?.title) || display(p.program_status?.app) || display(p.program) || "Pane " + id);
-      const message = viewWins
-        ? (display(vs?.message) || display(p.activity_message))
-        : display(p.activity_message);
+      const message = viewWins ? display(vs?.message) : display(p.activity_message);
       group.push({
         pane: id, tab: tab.id, session: session.id, generation: p.context.generation, server: status.generation,
         location: JSON.stringify(loc), host, project, activity,
-        title, message, progress, sessionName: display(session.name), heading: "",
+        title, message, progress: viewWins ? null : progress, sessionName: display(session.name), heading: "",
       });
       groups.set(key, group);
     }

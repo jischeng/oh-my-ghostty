@@ -1,9 +1,9 @@
-import { cleanup, computed, effect, signal, Text, View, type InputRef } from "nsh";
-import { Button as BaseButton, Input } from "nsh/base";
+import { cleanup, computed, effect, Scroll, signal, Text, View, type InputRef, type ViewRef } from "nsh";
+import { Button as BaseButton, Input, Popover } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { appearance } from "../../state/appearance";
 import { settings } from "../../state/settings";
-import { Button, color, colorTransition, Icon, IconButton, Keycap, Pressable, shadow, StatusDot, translucent } from "../../ui";
+import { Button, color, colorTransition, Icon, IconButton, Keycap, Pressable, shadow, StatusDot, tooltip, translucent } from "../../ui";
 import { agentFor } from "./catalog";
 import {
   caption, effortConfig, extraConfig, formatElapsed, modeConfig, modelConfig, selected,
@@ -49,21 +49,26 @@ function ContextMeter(props: { usage: ContextUsage }) {
   const labelClass = () =>
     level() === "error" ? "text-status-error"
     : level() === "warn" ? "text-status-blocked"
-    : "text-fg-muted";
+    : "text-sidebar-label";
 
   return (
     <View testID="agent-context-bar" class="px-3.5 pt-2 pb-0.5 gap-1">
-      <View class="flex-row items-center justify-between">
-        <Text testID="agent-context-pct" class={`text-[10px] ${labelClass()}`} style={{ fontVariant: ["tabular-nums"] }}>
+      <View class="flex-row items-center gap-1.5">
+        <Text class="text-[11px] text-sidebar-label">Context</Text>
+        <Text testID="agent-context-pct" class={`text-[11px] font-medium ${labelClass()}`} style={{ fontVariant: ["tabular-nums"] }}>
           {pctLabel()}
         </Text>
-        <Text testID="agent-context-window" class="text-[10px] text-fg-muted" style={{ fontVariant: ["tabular-nums"] }}>
+        <View class="flex-1" />
+        <Text testID="agent-context-used" class="text-[11px] text-sidebar-label" style={{ fontVariant: ["tabular-nums"] }}>
+          {(formatCompactTokens(props.usage.used) || "0") + " /"}
+        </Text>
+        <Text testID="agent-context-window" class="text-[11px] text-sidebar-label" style={{ fontVariant: ["tabular-nums"] }}>
           {formatCompactTokens(props.usage.size)}
         </Text>
       </View>
       <View
         class="w-full rounded-full overflow-hidden"
-        style={{ height: 1.5, backgroundColor: translucent(color("foreground"), appearance() === "dark" ? 0.1 : 0.09) }}
+        style={{ height: 2, backgroundColor: translucent(color("foreground"), appearance() === "dark" ? 0.1 : 0.09) }}
       >
         <View
           class="h-full rounded-full"
@@ -108,16 +113,7 @@ function WorkingRow(props: { chat: Session }) {
       <Text testID="agent-working-label" class="flex-1 min-w-0 text-[12px] text-fg-secondary line-clamp-1">
         {label()}
       </Text>
-      <Pressable
-        testID="agent-working-stop"
-        label="Stop generation"
-        tooltip="Stop (Esc)"
-        onPress={() => props.chat.cancel()}
-        class="flex-row items-center gap-1.5 h-6 px-2 rounded-full hover:bg-tab-hover active:bg-toolbar-pressed shrink-0"
-      >
-        <Keycap label="Esc" />
-        <Text class="text-[11px] font-medium text-fg-secondary">Stop</Text>
-      </Pressable>
+      {props.chat.state().phase === "working" ? <Keycap label="Esc" /> : null}
     </View>
   );
 }
@@ -125,6 +121,7 @@ function WorkingRow(props: { chat: Session }) {
 export interface ComposerProps {
   chat: Session;
   compact: boolean;
+  width: number;
   height: number;
   focused: boolean;
   branch: string;
@@ -158,19 +155,21 @@ export function Composer(props: ComposerProps) {
   const isConsole = () => settings().agentChatStyle === "console";
   const isGenerating = () => generating(state().phase);
   const ready = () => state().phase === "ready";
-  const pickerVisible = computed(() => props.pickerOpen && !!model());
+  const pickerVisible = computed(() => props.focused && props.pickerOpen && !!model());
+  const pickerSpace = signal(360);
+  const composer = signal<ViewRef | null>(null);
+  const pickerWidth = () => Math.min(412, Math.max(226, props.width));
 
   const modelLabel = () => {
     const m = model();
     if (!m) return "";
     const raw = selected(m)?.label ?? m.value;
-    return caption(raw.replace(/^default \(recommended\)$/i, "Default"), props.compact ? 18 : 28);
+    return raw.replace(/^default \(recommended\)$/i, "Default");
   };
 
   const modeLabel = () => {
     const m = mode();
-    if (!m) return "";
-    return caption(selected(m)?.label ?? m.value, props.compact ? 14 : 22);
+    return m ? selected(m)?.label ?? m.value : "";
   };
 
   const openModeMenu = () => {
@@ -209,56 +208,40 @@ export function Composer(props: ComposerProps) {
   };
 
   const chipBg = () => translucent(color("foreground"), appearance() === "dark" ? 0.06 : 0.05);
-  const cardShadow = () => isConsole() ? undefined : shadow.panel;
+  const cardShadow = () => isConsole() ? undefined : shadow.glass;
 
   return (
-    <View class="self-center w-full gap-1.5" style={{ maxWidth: isConsole() ? 1000 : 736 }}>
+    <View class="self-center w-full gap-1.5 shrink-0">
       {/* Live working row directly above composer */}
       <If when={isGenerating()}>{() => <WorkingRow chat={chat} />}</If>
 
-      {/* Floating Model + Effort picker above composer */}
-      <If when={pickerVisible() ? model() : null}>
-        {m => (
-          <View class="items-start pb-0.5">
-            <ModelPicker
-              model={m()}
-              effort={effort()}
-              disabled={!ready()}
-              onSelectModel={v => void chat.configure(m(), v)}
-              onSelectEffort={v => {
-                const eff = effort();
-                if (eff) void chat.configure(eff, v);
-              }}
-              onClose={() => props.setPickerOpen(false)}
-            />
-          </View>
-        )}
-      </If>
-
       {/* Slash command popup completion above composer */}
       {!pickerVisible() && props.suggestions.length ? (
-        <View
+        <Scroll
           testID="agent-slash-menu"
-          class="rounded-[10px] border border-panel-border bg-panel p-1.5 flex-row flex-wrap gap-1"
-          style={{ boxShadow: shadow.panel }}
+          class="rounded-[10px] border border-panel-border bg-panel"
+          contentClass="p-1.5 flex-row flex-wrap gap-1"
+          style={{ maxHeight: Math.min(140, Math.max(40, props.height - 226)), boxShadow: shadow.glass }}
         >
           <Each of={props.suggestions} key={c => c}>
             {c => (
               <Button
                 size="sm"
-                label={"/" + c()}
+                label={"/" + caption(c(), props.compact ? 22 : 54)}
+                tooltip={"/" + c()}
                 variant="quiet"
                 onPress={() => props.onSuggest("/" + c() + " ")}
               />
             )}
           </Each>
-        </View>
+        </Scroll>
       ) : null}
 
       {/* Floating Composer Card */}
       <View
         testID="agent-composer"
-        class={`${isConsole() ? "rounded-[10px]" : "rounded-[16px]"} border bg-card overflow-hidden`}
+        ref={r => composer.set(r)}
+        class={`${isConsole() ? "rounded-[8px]" : "rounded-[12px]"} border bg-card overflow-hidden`}
         style={{
           borderColor: color(props.focused ? "pane-border-active" : "pane-border"),
           boxShadow: cardShadow(),
@@ -279,7 +262,7 @@ export function Composer(props: ComposerProps) {
           autoCorrect={false}
           autoCapitalize="none"
           scrollbar
-          class={`${isConsole() ? "font-mono text-[13px]" : "text-[14px]"} text-foreground placeholder:text-fg-placeholder`}
+          class={`${isConsole() ? "font-mono text-[13px]" : "text-[14px]"} text-foreground placeholder:text-sidebar-label`}
           style={{
             height: Math.min(Math.max(44, props.height * 0.3), Math.max(44, inputHeight() + 18)),
             paddingHorizontal: 14,
@@ -290,7 +273,7 @@ export function Composer(props: ComposerProps) {
             lineHeight: 21,
             caretColor: color("link"),
           }}
-          placeholder={isGenerating() ? "Draft a follow-up…" : "Ask " + agentFor(chat.provider()).label + "…"}
+          placeholder={isGenerating() ? "Draft a follow-up…" : props.compact ? "Message agent…" : "Ask " + caption(agentFor(chat.provider()).label, 38) + "…"}
           value={chat.draft()}
           onChange={e => chat.draft.set(e.value)}
           onCompositionChange={e => props.onCompositionChange(e.composing)}
@@ -304,41 +287,69 @@ export function Composer(props: ComposerProps) {
         />
 
         {/* Bottom bar inside composer: Model/Effort chip, Mode chip, Extra gear, cwd/branch meta, Send/Stop */}
-        <View class="px-3 pb-2.5 pt-0.5 flex-row items-center gap-1.5 min-w-0">
+        <View testID="agent-composer-actions" class="px-2.5 pb-2.5 pt-0.5 flex-row items-center gap-1.5 min-w-0">
           {/* Model Chip (with effort indicator when available) */}
           {model() ? (
-            <Pressable
-              testID="agent-model-chip"
-              label={"Model: " + modelLabel()}
-              tooltip="Switch model and thinking level"
-              selected={props.pickerOpen}
-              onPress={() => { if (ready()) props.setPickerOpen(!props.pickerOpen); }}
-              class={`h-7 px-2.5 rounded-full flex-row items-center gap-1.5 max-w-[220px] shrink ${
-                !ready() ? "opacity-50" : "hover:bg-tab-hover active:bg-toolbar-pressed"
-              }`}
+            <Popover
+              open={pickerVisible()}
+              onOpenChange={e => {
+                if (!e.open || ready()) props.setPickerOpen(e.open);
+              }}
+              anchor={composer()}
+              placement="top"
+              align="start"
+              offset={8}
+              margin={8}
+              onPosition={e => pickerSpace.set(e.available.height)}
+              trigger={
+                <BaseButton
+                  testID="agent-model-chip"
+                  accessibilityLabel={"Model: " + modelLabel()}
+                  tooltip={props.pickerOpen ? undefined : tooltip(modelLabel(), "bottom", "start")}
+                  selected={props.pickerOpen}
+                  disabled={!ready()}
+                  class={`h-7 px-2 rounded-full flex-row items-center gap-1.5 max-w-[220px] min-w-0 shrink focus-visible:outline-2 focus-visible:outline-ring ${
+                    !ready() ? "opacity-50" : "hover:bg-tab-hover active:bg-toolbar-pressed"
+                  }`}
+                  style={{ backgroundColor: props.pickerOpen ? color("segment-selected") : chipBg() }}
+                >
+                  {effort() ? (
+                    <EffortRing value={effort()!.value} options={effort()!.options} size={13} />
+                  ) : (
+                    <Icon name="sparkles" size={12} tone="fg-secondary" />
+                  )}
+                  <Text class="text-[12px] font-medium text-foreground line-clamp-1 min-w-0 shrink" style={{ textOverflow: "ellipsis-middle" }}>{modelLabel()}</Text>
+                  <Icon name="chevronDown" size={11} tone="sidebar-control" />
+                </BaseButton>
+              }
             >
-              <View class="absolute inset-0 rounded-full" style={{ backgroundColor: chipBg() }} />
-              {effort() ? (
-                <EffortRing value={effort()!.value} options={effort()!.options} size={13} />
-              ) : (
-                <Icon name="sparkles" size={12} tone="fg-secondary" />
-              )}
-              <Text class="text-[12px] font-medium text-foreground line-clamp-1 shrink">{modelLabel()}</Text>
-              <Icon name="chevronDown" size={11} tone="fg-muted" />
-            </Pressable>
+              <ModelPicker
+                width={pickerWidth()}
+                height={pickerSpace()}
+                model={model()!}
+                effort={effort()}
+                disabled={!ready()}
+                onSelectModel={v => void chat.configure(model()!, v)}
+                onSelectEffort={v => {
+                  const eff = effort();
+                  if (eff) void chat.configure(eff, v);
+                }}
+                onClose={() => props.setPickerOpen(false)}
+              />
+            </Popover>
           ) : effort() ? (
             <Pressable
               testID="agent-effort-chip"
               label={"Thinking: " + (selected(effort()!)?.label ?? effort()!.value)}
               tooltip="Cycle thinking level"
               onPress={cycleEffort}
-              class={`h-7 px-2.5 rounded-full flex-row items-center gap-1.5 ${
+              class={`h-7 px-2 rounded-full flex-row items-center gap-1.5 max-w-[160px] min-w-0 shrink ${
                 !ready() ? "opacity-50" : "hover:bg-tab-hover active:bg-toolbar-pressed"
               }`}
             >
               <View class="absolute inset-0 rounded-full" style={{ backgroundColor: chipBg() }} />
               <EffortRing value={effort()!.value} options={effort()!.options} size={13} />
-              <Text class="text-[12px] font-medium text-foreground line-clamp-1">
+              <Text class="text-[12px] font-medium text-foreground line-clamp-1 shrink min-w-0">
                 {selected(effort()!)?.label ?? effort()!.value}
               </Text>
             </Pressable>
@@ -349,15 +360,15 @@ export function Composer(props: ComposerProps) {
             <Pressable
               testID="agent-mode-chip"
               label={"Mode: " + modeLabel()}
-              tooltip="Switch permission / work mode"
+              tooltip={[modeLabel(), selected(mode()!)?.description].filter(Boolean).join("\n")}
               onPress={openModeMenu}
-              class={`h-7 px-2.5 rounded-full flex-row items-center gap-1 max-w-[160px] shrink ${
+              class={`h-7 px-2 rounded-full flex-row items-center gap-1 max-w-[160px] min-w-0 shrink ${
                 !ready() ? "opacity-50" : "hover:bg-tab-hover active:bg-toolbar-pressed"
               }`}
             >
               <View class="absolute inset-0 rounded-full" style={{ backgroundColor: chipBg() }} />
-              <Text class="text-[12px] text-fg-secondary line-clamp-1 shrink">{modeLabel()}</Text>
-              <Icon name="chevronDown" size={11} tone="fg-muted" />
+              <Text class="text-[12px] font-medium text-sidebar-item line-clamp-1 min-w-0 shrink" style={{ textOverflow: "ellipsis-middle" }}>{modeLabel()}</Text>
+              <Icon name="chevronDown" size={11} tone="sidebar-control" />
             </Pressable>
           ) : null}
 
@@ -386,22 +397,22 @@ export function Composer(props: ComposerProps) {
             />
           ) : null}
 
-          {/* Quiet folder + git branch meta (NO quota) */}
+          {/* The welcome panel already names the folder and branch. */}
           <View class="flex-1 min-w-0 flex-row items-center gap-2 pl-1">
             {chat.draft().length > 128000 ? (
               <Text class="text-[11px] text-status-error line-clamp-1">Message too long</Text>
-            ) : !props.compact ? (
-              <View testID="agent-composer-meta" class="flex-row items-center gap-2 min-w-0">
+            ) : !props.compact && state().rows.length > 0 ? (
+              <View testID="agent-composer-meta" class="flex-row items-center gap-2 min-w-0 shrink" tooltip={tooltip([chat.target.cwd, props.branch].filter(Boolean).join("\n"))}>
                 <View class="flex-row items-center gap-1 min-w-0 shrink">
                   <Icon name="folder" size={11} tone="fg-muted" />
-                  <Text class="text-[11px] text-fg-muted line-clamp-1" accessibilityLabel={chat.target.cwd}>
+                  <Text class="text-[11px] text-sidebar-label line-clamp-1 min-w-0 shrink" style={{ textOverflow: "ellipsis-middle" }} accessibilityLabel={chat.target.cwd}>
                     {folderBasename(chat.target.cwd)}
                   </Text>
                 </View>
                 {props.branch ? (
                   <View testID="agent-composer-branch" class="flex-row items-center gap-1 min-w-0 shrink">
                     <Icon name="gitBranch" size={11} tone="fg-muted" />
-                    <Text class="text-[11px] text-fg-muted line-clamp-1">{props.branch}</Text>
+                    <Text class="text-[11px] text-sidebar-label line-clamp-1 min-w-0 shrink" style={{ textOverflow: "ellipsis-middle" }}>{props.branch}</Text>
                   </View>
                 ) : null}
               </View>
@@ -413,9 +424,10 @@ export function Composer(props: ComposerProps) {
             <BaseButton
               testID="agent-stop"
               accessibilityLabel="Stop response"
+              tooltip={tooltip("Stop response (Esc)")}
               disabled={state().phase === "stopping"}
               onPress={() => chat.cancel()}
-              class={`w-7 h-7 rounded-full items-center justify-center bg-destructive-bg ${
+              class={`w-7 h-7 shrink-0 rounded-full items-center justify-center bg-destructive-bg ${
                 state().phase === "stopping" ? "opacity-45" : "hover:opacity-90 active:opacity-80"
               }`}
               style={colorTransition()}
@@ -440,14 +452,14 @@ export function Composer(props: ComposerProps) {
               accessibilityLabel="Send message"
               disabled={!props.canSend}
               onPress={props.onSend}
-              class={`w-7 h-7 rounded-full items-center justify-center ${
+              class={`w-7 h-7 shrink-0 rounded-full items-center justify-center ${
                 props.canSend
                   ? "bg-primary hover:opacity-90 active:opacity-80"
-                  : "bg-button opacity-45"
+                  : "bg-button"
               }`}
               style={colorTransition()}
             >
-              <Icon name="arrowUp" size={14} tone={props.canSend ? "primary-foreground" : "fg-muted"} />
+              <Icon name="arrowUp" size={14} tone={props.canSend ? "primary-foreground" : "fg-secondary"} />
             </BaseButton>
           )}
         </View>

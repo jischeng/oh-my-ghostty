@@ -176,7 +176,7 @@ export function customAgentSpec(def: CustomAgentDef): AgentSpec {
     value: id,
     label: def.name.trim() || id || "Custom",
     source: "custom",
-    binary: extractBinary(def.command),
+    binary: extractBinary(command),
     command,
     ...(envEntries.length ? { env: Object.fromEntries(envEntries) } : {}),
     install: "",
@@ -223,11 +223,7 @@ export function resolveAgent(
   const norm = normalizeAgentId(id);
   const catalog = listAgents(customAgents, legacyCustomCommand);
   const exact = catalog.find(a => a.id === norm);
-  if (exact) {
-    // If legacy `agentCustomCommand` was explicitly updated while migrated `"custom"` has another command,
-    // prefer non-empty custom command on `"custom"` when `customAgents` doesn't override it.
-    return exact;
-  }
+  if (exact) return exact;
   if (norm === "custom") {
     const legacy = legacyCustomCommand.trim();
     return { ...LEGACY_CUSTOM_AGENT, binary: extractBinary(legacy), command: legacy };
@@ -246,6 +242,11 @@ export const agents: AgentSpec[] = [...BUILTIN_AGENTS, LEGACY_CUSTOM_AGENT];
 
 // --- PATH availability probing ---
 
+function probeCommand(spec: AgentSpec) {
+  const program = spec.binary;
+  return program && /\s/.test(program) ? `"${program}"` : program;
+}
+
 /** Cached resolved executable path per command string (`null` = not found on PATH). */
 export const agentProbeCache = signal<Record<string, string | null>>({});
 
@@ -256,7 +257,9 @@ export async function probeAgents(
   specs: readonly AgentSpec[] = allAgents(),
   prober?: ProbeFn,
 ): Promise<Record<string, string | null>> {
-  const commands = [...new Set(specs.map(s => s.command.trim()).filter(Boolean))];
+  // Probe just the executable. An adapter can have a very long argument list
+  // and arguments can contain private configuration.
+  const commands = [...new Set(specs.map(probeCommand).filter(Boolean))];
   if (!commands.length) return {};
   const fn: ProbeFn | undefined = prober ?? (typeof (Acp as unknown as { probe?: ProbeFn }).probe === "function"
     ? (cmds => (Acp as unknown as { probe: ProbeFn }).probe(cmds))
@@ -267,6 +270,7 @@ export async function probeAgents(
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
     const resolved: Record<string, string | null> = {};
     for (const cmd of commands) {
+      if (!Object.hasOwn(raw, cmd)) continue;
       const value = (raw as Record<string, unknown>)[cmd];
       resolved[cmd] = typeof value === "string" && value.length > 0 ? value : null;
     }
@@ -282,7 +286,7 @@ export function agentResolvedPath(
   spec: AgentSpec,
   cache: Record<string, string | null> = agentProbeCache(),
 ): string | null | undefined {
-  const cmd = spec.command.trim();
+  const cmd = probeCommand(spec);
   if (!cmd) return null;
   return Object.hasOwn(cache, cmd) ? cache[cmd] : undefined;
 }

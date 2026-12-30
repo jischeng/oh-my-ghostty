@@ -52,39 +52,47 @@ export function History(props: { chat: Session; query: string; change: (value: s
           </View>
         ) : undefined}
       />
-      {!items().length ? (
+      {!items().length && chat.state().phase !== "listing" ? (
         <Text testID="agent-history-empty" class="text-[12px] text-fg-secondary py-2">
           {hasQuery()
             ? (chat.state().cursor ? "No matches in the loaded sessions." : "No matching session.")
             : "No sessions in this folder."}
         </Text>
       ) : null}
-      <List class="flex-1" each={items()} keyExtractor={item => item.id} estimatedItemSize={42}>
+      <List
+        class="flex-1" each={items()} keyExtractor={item => item.id} estimatedItemSize={40}
+        footer={() => (
+          <If when={!!chat.state().cursor}>
+            <View class="self-center py-1">
+              <Button
+                testID="agent-history-more"
+                label={chat.state().phase === "listing" ? "Loading…" : "Load more"}
+                variant="link"
+                icon="chevronDown"
+                disabled={chat.state().phase === "listing"}
+                onPress={() => void more()}
+              />
+            </View>
+          </If>
+        )}
+      >
         {(item, i) => (
           <Pressable
             testID={"agent-resume-" + i()}
             label={item().title}
+            tooltip={[item().title, item().updated, item().id].filter(Boolean).join("\n")}
             onPress={() => void chat.load(item())}
             class="flex-row items-center h-10 gap-2.5 px-2.5 hover:bg-tab-hover rounded-[8px]"
           >
-            <Icon name="history" tone="fg-muted" size={13} />
-            <Text class="flex-1 line-clamp-1 text-[13px] text-foreground">{item().title}</Text>
-            <Text class="text-[11px] text-fg-muted" style={{ fontVariant: ["tabular-nums"] }}>
+            <Icon name="history" tone="sidebar-label" size={13} />
+            <Text class="flex-1 min-w-0 line-clamp-1 text-[13px] text-foreground" style={{ textOverflow: "ellipsis-middle" }}>{item().title}</Text>
+            <Text class="text-[11px] text-sidebar-label shrink-0" style={{ fontVariant: ["tabular-nums"] }}>
               {item().updated.slice(0, 10)}
             </Text>
-            <Icon name="chevronRight" size={12} tone="fg-muted" />
+            <Icon name="chevronRight" size={12} tone="sidebar-label" />
           </Pressable>
         )}
       </List>
-      {chat.state().cursor ? (
-        <Button
-          testID="agent-history-more"
-          label="Load more"
-          variant="quiet"
-          disabled={chat.state().phase === "listing"}
-          onPress={() => void more()}
-        />
-      ) : null}
     </View>
   );
 }

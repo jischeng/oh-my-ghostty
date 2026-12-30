@@ -27,19 +27,23 @@ test("A managed SSH pane cannot start a local adapter or restore the other pane'
     await app.waitFor("Connect to omg-ssh-test");
     await app.press("id:palette-row-omg-ssh-connect");
     await app.waitUntil(() => app.count("id:palette-input") === 0);
-    await app.waitUntil(() => app.texts("id:pane-title").join(" ").includes("/home/omgtest"), { timeout: 20000 });
+    const remoteHome = () => {
+      const title = app.texts("id:pane-title").join(" ").trimEnd();
+      return title.includes("omg-ssh-test") && title.endsWith("~");
+    };
+    await app.waitUntil(remoteHome, { timeout: 20000 });
     try {
       await app.press("id:agent-sessions-toggle");
-      await app.waitFor("Agent Sessions needs a verified local pane");
+      await app.waitFor("Agents needs a verified local pane");
       expect(app.count("id:agent-pane")).toBe(0);
       expect(app.texts().join(" ")).not.toContain("local only");
       await app.screenshot(root + "11-ssh-blocked.png");
     } finally {
       // Close this test's actual remote shell before disposing of the viewer.
-      if (app.texts("id:pane-title").join(" ").includes("/home/omgtest") && app.count("id:pane-terminal") === 1) {
+      if (remoteHome() && app.count("id:pane-terminal") === 1) {
         await app.type("id:pane-terminal", "exit 0");
         await app.keyboard.press("enter");
-        await app.waitUntil(() => !app.texts("id:pane-title").join(" ").includes("/home/omgtest"));
+        await app.waitUntil(() => !remoteHome());
       }
     }
   } finally { app.dispose(); }

@@ -2,12 +2,12 @@ import { batch, cleanup, effect, signal, untracked, type Signal } from "nsh";
 import { type MenuItem } from "nsh/desktop";
 import { Acp, Nex } from "nex-native";
 import { focusPane, selectTab } from "../../nex/actions";
-import { currentSession, currentSessionId, currentTab, focusedPaneId, focusedPaneTarget, model, paneInfo, status, tabOfPane } from "../../nex/client";
+import { currentSession, currentSessionId, currentTab, focusedPaneId, focusedPaneTarget, model, paneInfo, status, tabOfPane, tabView } from "../../nex/client";
 import { localDirectory, type Activity } from "../../nex/types";
 import { resolveTarget, type PaneTarget } from "../../nex/target";
 import { notifyPaneActivity } from "../../state/notify";
 import { settings } from "../../state/settings";
-import { showToast } from "../../state/toasts";
+import { dismissToast, showToast } from "../../state/toasts";
 import { confirmClose, find, openSettings, selectedPanes, terminalRef } from "../../state/ui";
 import type { BuiltIn } from "../builtins";
 import { setPaneView } from "../pane";
@@ -16,7 +16,14 @@ import { allAgents, agentFor } from "./catalog";
 import { Preferences } from "./Preferences";
 import { Session, type SessionActivityKind } from "./session";
 
-const entries = signal(new Map<number, { chat: Session; shown: Signal<boolean>; fresh: () => void }>());
+interface PaneSession {
+  chat: Session;
+  shown: Signal<boolean>;
+  fresh: () => void;
+  clearNotice: () => void;
+}
+
+const entries = signal(new Map<number, PaneSession>());
 const pendingOpens = signal(new Map<number, { provider: string; expiresAt: number }>());
 let serial = 0;
 const focused = () => entries().get(focusedPaneId() ?? -1);
@@ -31,6 +38,7 @@ const ACTIVITY_MAP: Record<SessionActivityKind, Activity> = {
 
 function remove(id: number) {
   const all = new Map(entries());
+  all.get(id)?.clearNotice();
   all.get(id)?.chat.dispose();
   all.delete(id);
   entries.set(all);
@@ -40,6 +48,18 @@ function remove(id: number) {
 function open(target: PaneTarget, provider = settings().agentDefault) {
   const id = target.pane;
   const shown = signal(true);
+  let notice: number | undefined;
+  const clearNotice = () => {
+    if (notice != null) dismissToast(notice);
+    notice = undefined;
+  };
+  const reveal = () => {
+    if (entries().get(id)?.chat !== chat || resolveTarget(target, paneInfo(id), status()) !== target) return false;
+    find.set(null);
+    shown.set(true);
+    chat.markSeen();
+    return true;
+  };
   const chat: Session = new Session(
     target,
     provider,
@@ -54,23 +74,24 @@ function open(target: PaneTarget, provider = settings().agentDefault) {
         : kind === "done" ? `${label}: Finished`
         : kind === "error" ? `${label}: Session interrupted`
         : undefined;
-      notifyPaneActivity(id, activity, message || undefined, {
+      clearNotice();
+      notice = notifyPaneActivity(id, activity, message || undefined, {
         title: noticeTitle,
         visible: shown() && focusedPaneId() === id,
         action: {
           label: "Show",
           run: () => {
             const where = tabOfPane(id);
-            if (!where || entries().get(id)?.chat !== chat) return;
-            shown.set(true);
+            if (!where || !reveal()) return;
+            tabView()?.reveal(where.tab.id);
             currentSessionId.set(where.session.id);
             void selectTab(where.tab.id);
             void focusPane(id);
-            chat.markSeen();
           },
         },
       });
     },
+    { onActivityChange: clearNotice },
   );
   const hide = () => shown.set(false);
   const title = () => chat.state().title || agentFor(chat.provider()).label + " · Agent";
@@ -94,7 +115,7 @@ function open(target: PaneTarget, provider = settings().agentDefault) {
       run,
     });
   };
-  entries.set(new Map(entries()).set(id, { chat, shown, fresh: () => change(true) }));
+  entries.set(new Map(entries()).set(id, { chat, shown, fresh: () => change(true), clearNotice }));
   setPaneView(id, {
     key: ++serial,
     name: "an agent session",
@@ -105,6 +126,7 @@ function open(target: PaneTarget, provider = settings().agentDefault) {
     activity: () => chat.activity(),
     activityMessage: () => chat.activityMessage(),
     markSeen: () => chat.markSeen(),
+    reveal,
     isAgent: () => true,
     render: () => <AgentPane chat={chat} hide={hide} settings={preferences} end={() => change(false)} fresh={() => change(true)} />,
   });

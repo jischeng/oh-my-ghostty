@@ -34,6 +34,7 @@ import {
   allAgents,
   BUILTIN_AGENTS,
   BUILTIN_AGENT_IDS,
+  customAgentSpec,
   formatCustomCommand,
   probeAgents,
   validateCustomAgentId,
@@ -164,11 +165,10 @@ function CustomAgentRow(props: {
     return dup ? `Duplicate ID "${clean}".` : null;
   };
   const statusBadge = () => {
-    const cmd = formatCustomCommand(props.agent());
-    if (!cmd) return null;
-    const cache = agentProbeCache();
-    if (!Object.hasOwn(cache, cmd)) return null;
-    return cache[cmd] ? <Badge label="Installed" tone="success" /> : <Badge label="Not found" tone="neutral" />;
+    if (!props.agent().command.trim()) return null;
+    const path = agentResolvedPath(customAgentSpec(props.agent()));
+    if (path === undefined) return null;
+    return path ? <Badge label="Installed" tone="success" /> : <Badge label="Not found" tone="neutral" />;
   };
   return (
     <View testID={`agent-custom-${props.index}`}>
@@ -354,7 +354,7 @@ function McpServerRow(props: {
           />
         )}
         <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-[11px] text-fg-muted">Target agents</Text>
+          <Text class="text-[11px] text-sidebar-label shrink-0">Target agents</Text>
           <PickerButton
             testID={`agent-mcp-agents-${props.index}`}
             label="Target agents"
@@ -432,10 +432,11 @@ export function Preferences() {
   };
 
   // Probe availability on mount and when the command set changes.
-  const commandSig = computed(() => catalog().map(a => a.command).join("\n"));
+  const commandSig = computed(() => catalog().map(a => a.binary).join("\n"));
   effect(() => {
     commandSig();
-    void untracked(runProbe);
+    const timer = setTimeout(() => void runProbe(), 150);
+    cleanup(() => clearTimeout(timer));
   });
 
   const copyInstall = async (spec: AgentSpec) => {
@@ -465,12 +466,13 @@ export function Preferences() {
   const updateCustomAgent = (index: number, patch: Partial<CustomAgentDef>) => {
     const cur = customList();
     if (index < 0 || index >= cur.length) return;
-    const prev = cur[index];
+    const isDefault = cur[index].id.trim().toLowerCase() === untracked(() => s().agentDefault);
     const next = cur.map((item, i) => (i === index ? { ...item, ...patch } : item));
     writeCustomAgents(next);
-    if (patch.id && prev.id === untracked(() => s().agentDefault)) {
+    if (patch.id && isDefault) {
       const nextId = patch.id.trim().toLowerCase();
-      if (nextId && !validateCustomAgentId(nextId)) setSetting("agentDefault", nextId);
+      const unique = !next.some((a, i) => i !== index && a.id.trim().toLowerCase() === nextId);
+      if (unique && !validateCustomAgentId(nextId)) setSetting("agentDefault", nextId);
     }
   };
 
@@ -507,25 +509,26 @@ export function Preferences() {
   const statusDescription = (spec: AgentSpec): string => {
     const path = agentResolvedPath(spec, agentProbeCache());
     if (typeof path === "string") return `${spec.command} · ${path}`;
-    if (path === null) return `${spec.command} · Not found on PATH`;
-    return `${spec.command} · Checking…`;
+    if (path === null) return spec.command;
+    return probing() ? `${spec.command} · Checking…` : spec.command;
   };
 
   return (
     <View testID="page-agent-sessions">
       <Section
-        title="Default"
-        footnote="Install and sign in to the agent first. Opening an Agent tab or view does not start a process."
+        title="Sessions"
+        footnote="A new tab starts the adapter only when you connect, send or open history."
       >
         <Card>
           <Row
             first
             label="Default agent"
-            description="Used by New Agent in the + menu and Toggle Agent."
+            description="Used for new agent tabs and panes."
             control={
               <PopupSelect
                 label="Default agent"
                 testID="agent-default"
+                maxLabelWidth={174}
                 value={agentFor(s().agentDefault).id}
                 options={defaultOptions()}
                 onChange={v => setSetting("agentDefault", v)}
@@ -540,7 +543,7 @@ export function Preferences() {
           <Row
             first
             label="Chat style"
-            description="How turns and agent work are arranged in the transcript."
+            description="Layout of messages and tool calls."
             control={
               <Segmented
                 testID="agent-chat-style"
@@ -557,7 +560,7 @@ export function Preferences() {
           />
           <Row
             label="Fold work"
-            description="Group tool calls and thoughts under a Worked header."
+            description="Group related tools and thoughts."
             control={
               <Switch
                 testID="agent-fold-work"
@@ -569,11 +572,13 @@ export function Preferences() {
           />
           <Row
             label="Fold finished work"
+            disabled={!s().agentFoldWork}
             description="Collapse completed tool steps automatically."
             control={
               <Switch
                 testID="agent-fold-finished"
                 label="Fold finished work"
+                disabled={!s().agentFoldWork}
                 checked={s().agentFoldFinished}
                 onChange={on => setSetting("agentFoldFinished", on)}
               />
@@ -593,10 +598,12 @@ export function Preferences() {
           />
           <Row
             label="Thought lines"
-            description="Preview lines shown when thinking is folded."
+            disabled={!s().agentFoldThinking}
+            description="Lines to preview during folded thinking."
             control={
               <Stepper
                 testID="agent-thought-lines"
+                disabled={!s().agentFoldThinking}
                 label="Thought lines"
                 min={1}
                 max={5}
@@ -609,7 +616,7 @@ export function Preferences() {
           />
           <Row
             label="Context bar"
-            description="Show context usage hairline above the composer."
+            description="Show context used and total capacity."
             control={
               <Switch
                 testID="agent-context-bar"

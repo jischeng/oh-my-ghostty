@@ -51,7 +51,7 @@ export function notifyPaneActivity(
   activity: Activity,
   message?: string | null,
   options?: NotifyActivityOptions,
-): void {
+): number | undefined {
   if (activity === "Idle") return;
   const where = tabOfPane(paneId);
   const muted = !!where?.tab.muted;
@@ -63,9 +63,10 @@ export function notifyPaneActivity(
   const title = paneTitle(paneInfo(paneId));
   const toastTitle = options?.title ?? `${title}: ${kind}`;
   const cleanMsg = message?.trim() || undefined;
-  if (kind !== "working" && !visible) {
-    showToast({
-      kind: kind as any,
+  let toastId: number | undefined;
+  if (activity !== "Working" && !visible) {
+    toastId = showToast({
+      kind,
       title: toastTitle,
       body: cleanMsg ?? where?.session.name,
       pane: paneId,
@@ -77,6 +78,7 @@ export function notifyPaneActivity(
     system(`${title} — ${kind}`, cleanMsg ?? "", chime);
   }
   if (chime) playSound(conf.sound);
+  return toastId;
 }
 
 export function startNotifications(showPane: (pane: number) => void) {

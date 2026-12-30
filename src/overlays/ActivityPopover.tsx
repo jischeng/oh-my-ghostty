@@ -47,9 +47,9 @@ function effectiveMessage(p: PaneInfo): string {
   const viewMsg = paneViewActivityMessage(p.id).trim();
   const termMsg = p.activity_message?.trim() ?? "";
   if (viewAct !== "Idle" && (p.activity === "Idle" || activityOrder.indexOf(viewAct) <= activityOrder.indexOf(p.activity))) {
-    return viewMsg || termMsg;
+    return viewMsg;
   }
-  return termMsg || viewMsg;
+  return termMsg;
 }
 
 export function ActivityPopover() {

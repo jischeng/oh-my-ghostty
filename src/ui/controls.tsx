@@ -54,6 +54,7 @@ export function PopupSelect<T extends string>(props: {
   options: Option<T>[];
   onChange: (v: T) => void;
   label: string;
+  maxLabelWidth?: number;
   disabled?: boolean;
   testID?: string;
 }) {
@@ -81,7 +82,10 @@ export function PopupSelect<T extends string>(props: {
       itemClass="flex-row items-center h-6 px-2 rounded-[5px] text-[13px] text-foreground hover:bg-menu-highlight focus:bg-menu-highlight hover:text-selection-row-foreground focus:text-selection-row-foreground"
       trigger={
         <View class={`flex-row items-center gap-2 h-6 ${props.disabled ? "opacity-45" : ""}`}>
-          <Text class="text-[13px] text-foreground">{current()?.label ?? props.value}</Text>
+          <Text class={props.maxLabelWidth ? "text-[13px] text-foreground shrink min-w-0 line-clamp-1" : "text-[13px] text-foreground"}
+            style={props.maxLabelWidth ? { maxWidth: props.maxLabelWidth, textOverflow: "ellipsis-middle" } : undefined}>
+            {current()?.label ?? props.value}
+          </Text>
           <View class="w-5 h-5 rounded-full bg-popup-badge items-center justify-center">
             <Icon name="chevronUpDown" size={10} tone="foreground" />
           </View>
@@ -132,6 +136,7 @@ export function Segmented<T extends string>(props: { value: T; options: Option<T
 
 /** A number field with steppers and an optional unit. */
 export function Stepper(props: {
+  disabled?: boolean;
   value: number;
   onChange: (v: number) => void;
   min?: number;
@@ -145,6 +150,7 @@ export function Stepper(props: {
   return (
     <View class="flex-row items-center gap-1.5">
       <NumberInput
+        disabled={props.disabled}
         testID={props.testID}
         accessibilityLabel={props.label}
         value={props.value}

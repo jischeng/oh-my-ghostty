@@ -19,8 +19,9 @@
 //   keeping live open tabs accessible; closed tabs are pruned cleanly.
 
 import { batch, cleanup, computed, effect, signal, Storage, untracked, type Accessor } from "nsh";
-import { focusPane, markSeen, selectTab } from "../nex/actions";
-import { currentSessionId, focusedPaneId, model, modelReceived, onPaneEvent, status, tabOfPane, tabView } from "../nex/client";
+import { markSeen } from "../nex/actions";
+import { showActivityPane } from "../nex/activity";
+import { focusedPaneId, model, modelReceived, onPaneEvent, status } from "../nex/client";
 import { sshTarget, tabPanes, type Activity, type Model, type PaneEvent, type PaneInfo, type SessionInfo, type Status, type TabInfo } from "../nex/types";
 import { markPaneViewSeen, paneView, paneViewActivityMessage } from "../extensions/pane";
 import { state as tabGroupsState } from "../extensions/tab-groups/controller";
@@ -84,6 +85,8 @@ export interface InboxRecord {
   unread: boolean;
   dismissed: boolean;
   reportSignature: string;
+  /** View reports are scoped to this UI process. A prompt may be the title. */
+  fromView?: boolean;
 }
 
 export interface InboxItem {
@@ -181,6 +184,7 @@ export interface InboxStoreOptions {
   paneViewActivity?: (paneId: number) => Activity | null | undefined;
   paneViewTitle?: (paneId: number) => string | null | undefined;
   paneViewMessage?: (paneId: number) => string | null | undefined;
+  paneViewVisible?: (paneId: number) => boolean | undefined;
   titleProvider?: () => ((pane: PaneInfo) => string | null) | null;
   onMarkSeen?: (paneId: number) => void;
   onJumpToPane?: (paneId: number, where: { session: SessionInfo; tab: TabInfo }) => void;
@@ -534,11 +538,11 @@ function activePaneView(id: number) {
   return v && (v.visible() || v.active() || v.activity() !== "Idle") ? v : undefined;
 }
 
-function makeReportSignature(state: InboxEffectiveState, pane: PaneInfo, viewMessage?: string | null): string {
+function makeReportSignature(state: InboxEffectiveState, pane: PaneInfo): string {
   const raw = [
     state,
     cleanText(pane.activity_message),
-    cleanText(viewMessage),
+    "", // Preserve the terminal signature format.
     cleanText(pane.program_status?.title),
     pane.bell ? "1" : "0",
     pane.context?.state === "Attention" ? "auth" : "",
@@ -790,6 +794,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
   const getViewActivity = options.paneViewActivity ?? ((id: number) => paneView(id)?.activity());
   const getViewTitle = options.paneViewTitle ?? ((id: number) => activePaneView(id)?.title());
   const getViewMessage = options.paneViewMessage ?? ((id: number) => paneViewActivityMessage(id));
+  const getViewVisible = options.paneViewVisible ?? ((id: number) => paneView(id)?.visible());
   const getTitleProvider = options.titleProvider ?? (() => titleProvider());
 
   const openSig = signal(false);
@@ -822,9 +827,10 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
   }
 
   function serializeRecords(map: Map<number, InboxRecord>): InboxRecord[] {
-    // Never persist ephemeral terminal/OSC activity messages or notification
-    // bodies to disk (privacy: agent briefs & terminal messages stay in memory).
-    return [...map.values()].slice(0, maxRecords).map((r) => ({ ...r, messageSnapshot: "" }));
+    // ACP rows have no surviving adapter after a UI restart. Their titles
+    // can be the opening prompt, so keep the whole activity record in memory.
+    return [...map.values()].filter(r => !r.fromView).slice(0, maxRecords)
+      .map(r => ({ ...r, messageSnapshot: "" }));
   }
 
   function serializeTabs(map: Map<number, InboxTabMeta>): InboxTabMeta[] {
@@ -1046,13 +1052,16 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         nativeActivity: viewAct,
         statusEnabled,
       });
-      const focused = focusedTabId !== null && focusedTabId === loc.tab.id;
-      const viewMessage = cleanText(getViewMessage(paneId));
-      const sig = makeReportSignature(live, pane, viewMessage);
-      const viewTitle = getViewTitle(paneId);
+      const viewWins = live !== "Idle" && live === viewAct;
+      const focused = focusedTabId !== null && focusedTabId === loc.tab.id &&
+        (!viewWins || getViewVisible(paneId) !== false);
+      const viewMessage = viewWins ? cleanText(getViewMessage(paneId)) : "";
+      const sig = viewWins ? `view\0${hashSignature(live + "\0" + viewMessage)}` : makeReportSignature(live, pane);
+      const viewTitle = viewWins || (live === "Idle" && prev?.fromView) ? getViewTitle(paneId) : null;
       const providedTitle = provider?.(pane) ?? null;
       const reuseSnapshot =
-        prev != null && !prev.dismissed && !(live === "Working" && prev.lastActivity === "Idle");
+        prev != null && !prev.dismissed && (live === "Idle" || !!prev.fromView === viewWins) &&
+        !(live === "Working" && prev.lastActivity === "Idle");
       const bestTitle = resolveBestLiveTitle(pane, loc.tab, {
         viewTitle,
         providedTitle,
@@ -1060,14 +1069,12 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         preferSnapshotOnShell: live === "Idle" || live === "Done",
         serverState: st.state,
       });
-      const liveMessage = viewAct && viewAct !== "Idle"
-        ? (viewMessage || cleanText(pane.activity_message))
-        : (cleanText(pane.activity_message) || viewMessage);
+      const liveMessage = viewWins ? viewMessage : cleanText(pane.activity_message);
       const programHint = cleanText(pane.program_status?.app) || cleanText(pane.program) || prev?.programHint || null;
 
       // On first discovery of an already-active pane, estimate when it became active
       // from `last_output_ms` so pre-existing runs reflect realistic ages (e.g. `6h`).
-      const discoveredAt = firstSight && pane.last_output_ms > 0 ? Math.max(0, ts - pane.last_output_ms) : ts;
+      const discoveredAt = !viewWins && firstSight && pane.last_output_ms > 0 ? Math.max(0, ts - pane.last_output_ms) : ts;
 
       if (live === "Working") {
         if (!prev) {
@@ -1086,6 +1093,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             unread: false,
             dismissed: false,
             reportSignature: sig,
+            fromView: viewWins,
           });
           bumpTabUpdated(loc.tab.id, discoveredAt);
           recordsChanged = true;
@@ -1103,6 +1111,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             unread: false,
             dismissed: false,
             reportSignature: sig,
+            fromView: viewWins,
           });
           bumpTabUpdated(loc.tab.id, ts);
           recordsChanged = true;
@@ -1124,6 +1133,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             programHint,
             dismissed: false,
             reportSignature: sig,
+            fromView: viewWins,
           });
           recordsChanged = true;
         }
@@ -1138,7 +1148,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             state: live,
             lastActivity: live,
             titleSnapshot: bestTitle,
-            messageSnapshot: liveMessage || prev?.messageSnapshot || "",
+            messageSnapshot: liveMessage || (reuseSnapshot ? prev.messageSnapshot : ""),
             programHint,
             startedAt: prev?.startedAt ?? stamp,
             lastActivityAt: stamp,
@@ -1147,6 +1157,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             unread: !focused,
             dismissed: false,
             reportSignature: sig,
+            fromView: viewWins,
           });
           bumpTabUpdated(loc.tab.id, stamp);
           recordsChanged = true;
@@ -1183,7 +1194,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             state: "Done",
             lastActivity: "Done",
             titleSnapshot: bestTitle,
-            messageSnapshot: liveMessage || prev?.messageSnapshot || "",
+            messageSnapshot: liveMessage || (reuseSnapshot ? prev.messageSnapshot : ""),
             programHint,
             startedAt: prev?.startedAt ?? stamp,
             lastActivityAt: stamp,
@@ -1192,6 +1203,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             unread: !focused,
             dismissed: false,
             reportSignature: sig,
+            fromView: viewWins,
           });
           bumpTabUpdated(loc.tab.id, stamp);
           recordsChanged = true;
@@ -1218,8 +1230,13 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
           }
         }
       } else if (prev) {
-        // `live === "Idle"` on a tracked pane.
-        if (prev.lastActivity === "Working") {
+        // Unlike shell prompts, a view has explicit success and failure.
+        // Going directly idle after stopping/closing or acknowledging an
+        // error must not manufacture a successful turn.
+        if (prev.fromView && prev.state !== "Done") {
+          nextMap.delete(paneId);
+          recordsChanged = true;
+        } else if (prev.lastActivity === "Working") {
           // Working -> Idle completion: capture into Done bucket with timestamp + preserved title.
           nextMap.set(paneId, {
             ...prev,
@@ -1318,13 +1335,17 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     const ts = now();
     const provider = untracked(getTitleProvider);
     const liveTitle = resolveBestLiveTitle(pane, loc.tab, {
-      viewTitle: getViewTitle(event.pane),
+      // This is a terminal event. Never use a hidden conversation prompt as its title.
+      viewTitle: null,
       providedTitle: provider?.(pane) ?? null,
-      snapshot: prev && !prev.dismissed ? prev.titleSnapshot : undefined,
+      snapshot: prev && !prev.fromView && !prev.dismissed ? prev.titleSnapshot : undefined,
       preferSnapshotOnShell: false,
       serverState: untracked(getStatus).state,
     });
     const programHint = cleanText(pane.program_status?.app) || cleanText(pane.program) || prev?.programHint || null;
+    // A shell bell or command completion must not replace a pending Agent decision.
+    if (prev?.fromView && (prev.state === "Blocked" || prev.state === "Error") &&
+        getViewActivity(event.pane) === prev.state) return;
 
     const updateTabMetaTimestamp = (stamp: number): Map<number, InboxTabMeta> => {
       const nextTabs = new Map(untracked(tabMetaSig));
@@ -1634,6 +1655,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         getViewActivity(p.id);
         getViewTitle(p.id);
         getViewMessage(p.id);
+        getViewVisible(p.id);
       }
       untracked(sync);
     });
@@ -1838,6 +1860,8 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
 
       if (rep) {
         const { record } = rep;
+        const viewAct = getViewActivity(pane.id);
+        const viewWins = viewAct != null && viewAct !== "Idle" && viewAct === record.state;
         const isExplicitNotification =
           record.bucket === "attention" &&
           record.state === "Bell" &&
@@ -1848,7 +1872,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
           cleanText(pane.name) ||
           (isExplicitNotification ? record.titleSnapshot : "") ||
           resolveBestLiveTitle(pane, tab, {
-            viewTitle: getViewTitle(pane.id),
+            viewTitle: viewWins || record.lastActivity === "Idle" ? getViewTitle(pane.id) : null,
             providedTitle: provider?.(pane) ?? null,
             snapshot: record.titleSnapshot,
             preferSnapshotOnShell: record.bucket === "done" || record.lastActivity === "Idle",
@@ -1868,22 +1892,18 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
               : record.lastActivityAt;
         const createdAt = meta ? meta.createdAt : Math.min(fallbackCreated, updatedAt);
 
-        const viewAct = getViewActivity(pane.id);
-        const viewMsg = cleanText(getViewMessage(pane.id));
-        const liveMsg = viewAct && viewAct !== "Idle"
-          ? (viewMsg || cleanText(pane.activity_message))
-          : (cleanText(pane.activity_message) || viewMsg);
+        const liveMsg = viewWins ? cleanText(getViewMessage(pane.id)) : cleanText(pane.activity_message);
         const message =
           record.bucket === "done"
             ? record.messageSnapshot
             : liveMsg || record.messageSnapshot;
 
         let progress: number | null = null;
-        if (record.bucket === "working") {
+        if (record.bucket === "working" && !viewWins) {
           progress = clampProgress(pane.progress);
           if (progress == null) {
             for (const c of candidates) {
-              if (c.record.bucket === "working") {
+              if (c.record.bucket === "working" && getViewActivity(c.pane.id) !== "Working") {
                 const p = clampProgress(c.pane.progress);
                 if (p != null) {
                   progress = p;
@@ -2312,16 +2332,6 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
 // Default Application Singleton
 // ---------------------------------------------------------------------------
 
-function jumpAcrossWorkspace(paneId: number, where?: { session: SessionInfo; tab: TabInfo }): void {
-  const target = where ?? tabOfPane(paneId);
-  if (!target) return;
-  // Reveal hidden tabs owned by another Tab Group before selecting.
-  tabView()?.reveal(target.tab.id);
-  currentSessionId.set(target.session.id);
-  void selectTab(target.tab.id);
-  void focusPane(paneId);
-}
-
 function readDefaultTabGroups(): Pick<Groups, "groups" | "membership" | "active"> {
   try {
     return tabGroupsState();
@@ -2348,7 +2358,7 @@ export const defaultInboxStore: InboxStore = createInboxStore({
     void markSeen(id);
     markPaneViewSeen(id);
   },
-  onJumpToPane: (id, where) => jumpAcrossWorkspace(id, where),
+  onJumpToPane: showActivityPane,
   storage: Storage,
 });
 

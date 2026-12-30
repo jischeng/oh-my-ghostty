@@ -1,6 +1,6 @@
-import { cleanup, computed, effect, keymap, linkedSignal, Scroll, signal, Text, View, type InputRef } from "nsh";
-import { Input } from "nsh/base";
-import { color, frosted, Icon, IconButton, Pressable, rowFill, shadow, translucent } from "../../ui";
+import { cleanup, computed, effect, keymap, linkedSignal, Scroll, signal, Text, View, type InputRef, type ViewRef } from "nsh";
+import { Button as BaseButton, Input } from "nsh/base";
+import { color, frosted, Icon, IconButton, Pressable, rowFill, shadow, tooltip, translucent } from "../../ui";
 import type { Choice, Config } from "./model";
 
 const EFFORT_LADDER = ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -65,6 +65,8 @@ export function EffortRing(props: { value: string; options?: readonly Choice[]; 
 
 export interface ModelPickerProps {
   model: Config;
+  width: number;
+  height: number;
   effort?: Config;
   disabled?: boolean;
   onSelectModel: (value: string) => void;
@@ -74,7 +76,11 @@ export interface ModelPickerProps {
 
 export function ModelPicker(props: ModelPickerProps) {
   const query = signal("");
-  const hovered = signal(-1);
+  const composing = signal(false);
+  const searchFocused = signal(false);
+  const compact = () => props.height < 245 || props.width < 340;
+  const listHeight = () => Math.min(240, Math.max(42, props.height - (props.effort ? 94 : 50)));
+  const optionRefs = new Map<string, ViewRef>();
   const filtered = computed(() => {
     const q = query().trim().toLowerCase();
     const list = props.model.options;
@@ -110,6 +116,7 @@ export function ModelPicker(props: ModelPickerProps) {
   };
 
   const commit = () => {
+    if (props.disabled || composing()) return;
     const list = filtered();
     const choice = list[activeIdx()] ?? list[0];
     if (!choice) return;
@@ -118,31 +125,34 @@ export function ModelPicker(props: ModelPickerProps) {
   };
 
   effect(() => {
-    cleanup(keymap.bind("arrowdown", () => {
-      const len = filtered().length;
-      if (len > 0) activeIdx.set((activeIdx() + 1) % len);
-    }, { when: "always", overFocused: true }));
-    cleanup(keymap.bind("arrowup", () => {
-      const len = filtered().length;
-      if (len > 0) activeIdx.set((activeIdx() - 1 + len) % len);
-    }, { when: "always", overFocused: true }));
-    cleanup(keymap.bind("enter", commit, { when: "always", overFocused: true }));
-    if (props.effort && props.effort.options.length > 1) {
-      cleanup(keymap.bind("arrowleft", () => {
-        if (!query()) stepEffort(-1);
-      }, { when: "always", overFocused: true }));
-      cleanup(keymap.bind("arrowright", () => {
-        if (!query()) stepEffort(1);
-      }, { when: "always", overFocused: true }));
+    const current = filtered()[activeIdx()];
+    if (!current) return;
+    const timer = setTimeout(() => optionRefs.get(current.value)?.reveal({ vertical: "nearest", animated: false }), 0);
+    cleanup(() => clearTimeout(timer));
+  });
+
+  // Let the native input handle Return, marked text and cursor movement.
+  // No global arrow bindings survive a click outside the search field.
+  effect(() => {
+    if (!searchFocused() || composing() || props.disabled) return;
+    const step = (delta: number) => {
+      const length = filtered().length;
+      if (length) activeIdx.set((activeIdx() + delta + length) % length);
+    };
+    cleanup(keymap.bind({ down: () => step(1), up: () => step(-1) },
+      { when: "always", overFocused: true, repeat: true }));
+    if (!query() && props.effort && props.effort.options.length > 1) {
+      cleanup(keymap.bind({ left: () => stepEffort(-1), right: () => stepEffort(1) },
+        { when: "always", overFocused: true }));
     }
   });
 
   return (
     <View
       testID="agent-model-picker"
-      class="w-full rounded-[12px] border border-panel-border overflow-hidden"
+      class="rounded-[12px] border border-panel-border overflow-hidden"
       style={{
-        maxWidth: 480,
+        width: props.width,
         ...frosted(color("panel"), "popover"),
         boxShadow: shadow.panel,
       }}
@@ -159,9 +169,12 @@ export function ModelPicker(props: ModelPickerProps) {
           autoCorrect={false}
           autoCapitalize="none"
           submitBehavior="submit"
-          class="flex-1 min-w-0 text-[13px] text-foreground placeholder:text-fg-placeholder"
+          class="flex-1 min-w-0 text-[13px] text-foreground placeholder:text-sidebar-label"
           style={{ backgroundColor: "transparent", borderWidth: 0, padding: 0 }}
           onChange={e => query.set(e.value)}
+          onFocus={() => searchFocused.set(true)}
+          onBlur={() => searchFocused.set(false)}
+          onCompositionChange={e => composing.set(e.composing)}
           onSubmit={commit}
         />
         {query() ? (
@@ -171,10 +184,10 @@ export function ModelPicker(props: ModelPickerProps) {
       </View>
 
       {/* Model options list */}
-      <Scroll style={{ maxHeight: 240 }} contentClass="p-1.5 gap-0.5">
+      <Scroll testID="agent-model-options" style={{ maxHeight: listHeight() }} contentClass="p-1.5 gap-0.5">
         {!filtered().length ? (
           <View class="px-3 py-4 items-center">
-            <Text class="text-[12px] text-fg-muted">No matching models</Text>
+            <Text class="text-[12px] text-sidebar-label">No matching models</Text>
           </View>
         ) : null}
         <Each of={filtered()} key={o => o.value}>
@@ -182,34 +195,38 @@ export function ModelPicker(props: ModelPickerProps) {
             const isCurrent = () => option().value === props.model.value;
             const isHighlighted = () => i() === activeIdx();
             return (
-              <Pressable
+              <BaseButton
                 testID={"agent-model-option-" + i()}
-                label={option().label}
+                accessibilityLabel={option().label}
+                disabled={props.disabled}
+                tooltip={tooltip(option().label.length > 26 ? option().label : undefined, "top", "start")}
                 selected={isCurrent()}
                 onPress={() => {
-                  if (!props.disabled && option().value !== props.model.value) {
+                  if (props.disabled) return;
+                  if (option().value !== props.model.value) {
                     props.onSelectModel(option().value);
                   }
                   props.onClose();
                 }}
-                class="flex-row items-center gap-2.5 px-2.5 py-2 rounded-[8px]"
+                class="flex-row items-center gap-2.5 px-2.5 py-2 rounded-[8px] focus-visible:outline-2 focus-visible:outline-ring"
+                style={{ backgroundColor: rowFill(isHighlighted()) }}
+                hoverStyle={isHighlighted() ? undefined : { backgroundColor: rowFill(false, true) }}
               >
                 <View
+                  ref={r => { if (r) optionRefs.set(option().value, r); else optionRefs.delete(option().value); }}
                   class="absolute inset-0 rounded-[8px]"
-                  style={{ backgroundColor: rowFill(isHighlighted(), hovered() === i()) }}
-                  onMouseEnter={() => hovered.set(i())}
-                  onMouseLeave={() => { if (hovered() === i()) hovered.set(-1); }}
+                  style={{ pointerEvents: "none" }}
                 />
                 <View class="flex-1 min-w-0 gap-0.5">
-                  <Text class={`text-[13px] line-clamp-1 ${isCurrent() ? "font-semibold text-foreground" : "text-foreground"}`}>
+                  <Text style={{ textOverflow: "ellipsis-middle" }} class={`text-[13px] line-clamp-1 ${isCurrent() ? "font-semibold text-foreground" : "text-foreground"}`}>
                     {option().label}
                   </Text>
-                  {option().description ? (
-                    <Text class="text-[11px] text-fg-muted line-clamp-1">{option().description}</Text>
+                  {option().description && !compact() ? (
+                    <Text class={`text-[11px] line-clamp-1 ${isHighlighted() ? "text-sidebar-label-selected" : "text-sidebar-label"}`}>{option().description}</Text>
                   ) : null}
                 </View>
                 {isCurrent() ? <Icon name="check" size={14} tone="primary" /> : null}
-              </Pressable>
+              </BaseButton>
             );
           }}
         </Each>
@@ -221,11 +238,11 @@ export function ModelPicker(props: ModelPickerProps) {
           testID="agent-effort-bar"
           class="px-3 py-2 border-t border-panel-separator flex-row items-center gap-2 flex-wrap"
         >
-          <View class="flex-row items-center gap-1.5 mr-1">
+          <View class="flex-row items-center gap-1.5 shrink-0">
             <EffortRing value={props.effort.value} options={props.effort.options} size={13} />
-            <Text class="text-[11px] font-medium text-fg-secondary">{props.effort.label || "Thinking"}</Text>
+            {!compact() ? <Text class="text-[11px] font-medium text-sidebar-control">{props.effort.label || "Thinking"}</Text> : null}
           </View>
-          <View class="flex-1 flex-row items-center justify-end gap-1 flex-wrap">
+          <Scroll horizontal scrollbar={false} class="flex-1 min-w-0 h-6" contentClass="flex-row items-center justify-end gap-1 grow">
             <Each of={props.effort.options} key={o => o.value}>
               {opt => {
                 const active = () => opt().value === props.effort?.value;
@@ -243,14 +260,14 @@ export function ModelPicker(props: ModelPickerProps) {
                       active() ? "bg-primary/15 border border-primary/40" : "hover:bg-tab-hover border border-transparent"
                     }`}
                   >
-                    <Text class={`text-[11px] ${active() ? "font-semibold text-primary" : "text-fg-secondary"}`}>
+                    <Text class={`text-[11px] ${active() ? "font-semibold text-foreground" : "text-sidebar-control"}`}>
                       {opt().label}
                     </Text>
                   </Pressable>
                 );
               }}
             </Each>
-          </View>
+          </Scroll>
         </View>
       ) : null}
     </View>

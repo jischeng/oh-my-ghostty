@@ -47,7 +47,10 @@ export function Toasts(props: { onShowPane: (pane: number) => void }) {
               testID="toast"
               style={popTransition()}
               onPress={() => {
-                if (t().pane != null) props.onShowPane(t().pane!);
+                if (t().pane != null) {
+                  if (t().action) t().action!.run();
+                  else props.onShowPane(t().pane!);
+                }
                 dismissToast(t().id);
               }}
             >

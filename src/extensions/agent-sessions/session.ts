@@ -374,20 +374,26 @@ export class Session {
       this.dismissPermissions();
       const reason = string(result.stopReason);
       const cancelled = reason === "cancelled" || this.state().phase === "stopping";
-      const message = cancelled ? "Stopped" : reason === "end_turn" ? "" :
-        reason === "refusal" ? "Request declined" : "Turn ended · " + (reason || "unknown reason");
+      const incomplete = !cancelled && reason !== "end_turn";
+      const error = !incomplete ? "" :
+        reason === "refusal" ? "Request declined" :
+        reason === "max_tokens" ? "The agent reached its token limit." :
+        reason === "max_turn_requests" ? "The agent reached its request limit." :
+        "Turn interrupted · " + (caption(reason, 100) || "unknown reason");
       const settledRows = finalizeTurnRows(this.state().rows, finishedAt);
-      const rows = message ? pushText(interrupt(settledRows, finishedAt), "notice", message, finishedAt) : settledRows;
+      const rows = cancelled
+        ? pushText(interrupt(settledRows, finishedAt), "notice", "Stopped", finishedAt)
+        : incomplete ? interrupt(settledRows, finishedAt) : settledRows;
       const turnStart = this.state().turnStartedAt;
       const durationMs = turnStart != null ? Math.max(0, finishedAt - turnStart) : null;
-      const succeeded = !cancelled && (reason === "end_turn" || reason === "");
       this.patch({
         phase: "ready",
         rows,
         turnStartedAt: null,
         lastTurnDurationMs: durationMs,
-        unseenDone: succeeded || !cancelled,
-        unseenError: false,
+        error,
+        unseenDone: !cancelled && !incomplete,
+        unseenError: incomplete,
       });
       this.syncActivity();
     } catch (e) {

@@ -32,6 +32,7 @@ test("ACP in an actual local pane streams tool updates, waits for a decision and
     await app.waitFor("id:agent-approval", { timeout: 6000 });
     expect(app.count("id:tab-0 >> id:pane-mark-agent")).toBe(1);
     expect(app.count("id:agent-tool")).toBe(2);
+    expect(app.texts("id:agent-work-fold").join(" ")).toContain("Waiting for approval");
     expect(app.count("id:agent-plan")).toBe(1);
     expect(app.texts().join(" ")).toContain("src/retry.ts");
     await app.press("id:agent-permission-allow_always");
@@ -45,6 +46,9 @@ test("ACP in an actual local pane streams tool updates, waits for a decision and
     await app.press("id:agent-copy");
     expect(app.clipboard()).toContain("**three attempts**");
     expect(app.clipboard()).toContain("timeout stays unchanged");
+    expect(app.texts("id:agent-work-fold").join(" ")).toContain("+1");
+    expect(app.texts("id:agent-work-fold").join(" ")).toContain("-1");
+    expect(app.layout("id:agent-composer")?.x).toBe(app.layout("id:agent-transcript")?.x);
     // Finished work is folded by default; expanding reveals the edit tool and diff.
     await app.waitFor("id:agent-work-fold");
     await app.press("id:agent-work-fold");
@@ -100,6 +104,51 @@ test("ACP history is scoped by cwd, replays messages and cancels a pending permi
     expect(app.count("id:agent-error")).toBe(0);
   } finally { app.dispose(); }
 }, 30000);
+
+test("the model picker keeps the transcript still, follows the highlighted model and releases split keys", async () => {
+  const app = await workspace();
+  try {
+    await app.type(input, "first message");
+    await app.press(send);
+    await app.waitFor("id:agent-markdown");
+    const before = app.layout("id:agent-transcript")!;
+    await app.press("id:agent-model-chip");
+    await app.waitFor("id:agent-model-search");
+    expect(app.layout("id:agent-transcript")!.height).toBe(before.height);
+    await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.texts("id:agent-model-chip").join("").includes("Claude Opus 4"));
+    await app.press("id:agent-model-chip");
+    await app.waitFor("id:agent-model-search");
+    await app.keyboard.press("cmd+d");
+    await app.waitFor(terminal);
+    await app.waitUntil(() => !app.count("id:agent-model-picker"));
+    await app.keyboard.press("cmd+alt+left");
+    await app.waitFor(input);
+    await app.type(input, "second message");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.texts().join(" ").includes("Round 2"));
+  } finally { app.dispose(); }
+}, 30000);
+
+test("a hidden permission reached from Inbox opens the existing Agent instead of its shell", async () => {
+  const app = await workspace({toolbarLayout: "left", sidebarVisible: true, playSounds: false, systemNotifications: false});
+  try {
+    await app.type(input, "approve");
+    await app.press(send);
+    await app.waitFor("id:agent-approval");
+    await app.press("id:agent-hide");
+    await app.waitFor(terminal);
+    await app.press("id:toolbar-activity");
+    await app.waitFor("id:inbox-section-attention");
+    await app.press("id:inbox-section-attention >> role:button >> nth=0");
+    await app.waitFor("id:agent-approval", {timeout: 2000});
+    expect(app.texts("id:agent-approval").join(" ")).toContain("Update retry limit");
+    await app.press("id:agent-permission-reject_once");
+    await app.waitFor("id:agent-markdown");
+    expect(app.texts().join(" ")).toContain("No changes made.");
+  } finally { app.dispose(); }
+}, 25000);
 
 test("A missing agent preserves a draft and never falls through to the shell", async () => {
   const app = await workspace({ agentCustomCommand: "omg-missing-acp-adapter-29c2" });
@@ -465,6 +514,10 @@ test("All 3 chat styles, fold options, context bar and Agents settings (custom a
     expect(app.texts("id:agent-context-window").join(" ")).toContain("1K");
     await app.press("id:agent-work-fold");
     await app.waitFor("id:agent-thought-body");
+    await app.press("id:agent-thought");
+    await app.waitUntil(() => !app.count("id:agent-thought-body"));
+    await app.press("id:agent-thought");
+    await app.waitFor("id:agent-thought-body");
     expect(app.texts("id:agent-thought-body").join(" ")).toContain("retry budget");
 
     // Switch style to Console and turn off context bar, verify live gutter + layout update!
@@ -570,6 +623,7 @@ test("ACP status parity: background Blocked, hidden Done, markSeen, Error, Inbox
     await app.waitFor("id:agent-markdown");
     await app.waitUntil(() => app.count("id:agent-stop") === 0);
 
+    expect(app.texts().join(" ")).not.toContain("Custom: Needs permission");
     // Start slow-done, immediately hide ACP view behind the shell, and stay on Tab 0 shell!
     await app.type(input, "slow-done");
     await app.keyboard.press("enter");

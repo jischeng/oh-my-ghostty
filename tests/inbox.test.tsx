@@ -1705,6 +1705,60 @@ test("InboxSidebar holds row order while pointer hovers the list and settles onc
   }
 }, 45000);
 
+test("cancelled and acknowledged failed Agent turns stay out of Done and never persist prompt titles", async () => {
+  const pane = makePane(7, {progress: null});
+  const storage = makeMemoryStorage();
+  const view = signal<PaneInfo["activity"]>("Working");
+  const model = signal<Model>({version:1, panes:[pane],sessions:[makeSession(6, "Console", [makeTab(5,[7])])]});
+  const store = createInboxStore({model, focusedPaneId: () => null, storage, persistDebounceMs: 0,
+    paneViewActivity: view, paneViewTitle: () => "PRIVATE_FIRST_PROMPT", paneViewMessage: () => "Pending edit"});
+  await store.load();
+  store.sync();
+  expect(store.items()[0].state).toBe("Working");
+  await store.flush();
+  expect(storage.data[INBOX_STORAGE_KEY] ?? "").not.toContain("PRIVATE_FIRST_PROMPT");
+  view.set("Idle");
+  store.sync();
+  expect(store.doneCount()).toBe(0);
+  expect(store.items()[0].state).toBe("Idle");
+  view.set("Error");
+  store.sync();
+  expect(store.items()[0].state).toBe("Error");
+  view.set("Idle");
+  store.sync();
+  expect(store.doneCount()).toBe(0);
+  view.set("Working");
+  model.set({...model(), version:2, panes:[{...pane, progress:72,activity:"Blocked", activity_message:"Confirm build"}]});
+  store.sync();
+  expect(store.items()[0]).toMatchObject({state:"Blocked",message:"Confirm build",progress:null});
+  expect(store.items()[0].title).not.toBe("PRIVATE_FIRST_PROMPT");
+  model.set({...model(), version:3, panes:[{...pane, progress:72,activity:"Working", activity_message:"Building"}]});
+  store.sync();
+  expect(store.items()[0]).toMatchObject({state:"Working", title:"PRIVATE_FIRST_PROMPT",message:"Pending edit",progress:null});
+});
+
+test("a hidden approval is unread even on the active shell and survives lower priority reports", async () => {
+  const storage = makeMemoryStorage();
+  const model = signal<Model>({ version: 1, panes: [makePane(1)], sessions: [makeSession(1, "local", [makeTab(2, [1])])] });
+  const visible = signal(false);
+  const store = createInboxStore({
+    model, storage, focusedPaneId: () => 1, windowFocused: () => true,
+    paneViewActivity: () => "Blocked", paneViewTitle: () => "PRIVATE_PROMPT",
+    paneViewVisible: visible, paneViewMessage: () => "Review change",
+  });
+  await store.load();
+  store.sync();
+  expect(store.unreadCount()).toBe(1);
+  store.handleEvent({ type: "bell", pane: 1 } as PaneEvent);
+  expect(store.items()[0]).toMatchObject({state: "Blocked", title: "PRIVATE_PROMPT", message: "Review change"});
+  await store.flush();
+  expect(storage.data[INBOX_STORAGE_KEY] ?? "").not.toContain("PRIVATE_PROMPT");
+  visible.set(true);
+  store.sync();
+  expect(store.unreadCount()).toBe(0);
+  expect(store.items()[0].state).toBe("Blocked");
+});
+
 test("Inbox tracks ACP paneView lifecycle (Working -> Blocked -> Done -> markSeen -> Error -> dismiss) without persisting secret messages", async () => {
   let clock = 1_700_000_000_000;
   const focused = signal<number | null>(2);

@@ -7,6 +7,8 @@
 
 import { computed, mount, Scroll, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
+import { buildQuotaWindow } from "../src/extensions/agent-quota/format";
+import { registerQuotaProvider } from "../src/extensions/agent-quota/registry";
 import type {
   AgentQuotaProviderId,
   AgentQuotaSnapshot,
@@ -19,13 +21,18 @@ import { applyAppearance } from "../src/state/appearance";
 import { loadSettings, setSetting } from "../src/state/settings";
 import { color, translucent } from "../src/ui";
 import {
+  ANTIGRAVITY_MOCK_MULTI_GROUP,
+  CLAUDE_STATUS_LINE_ABSENT,
+  CODEX_LIVE_HEALTHY,
   FIXTURE_NOW_MS,
+  PROVIDER_UNAVAILABLE,
   QUOTA_UI_SCENARIO_LIST,
   QUOTA_UI_SCENARIOS,
   type QuotaUiScenarioId,
 } from "./fixtures/agent-quota/snapshots";
 
-type ViewMode = "compact" | "inspector" | "detail";
+type ViewMode = "compact" | "inspector" | "inspector-stack" | "detail";
+type StackMode = "mixed" | "empty";
 type ThemeMode = "dark" | "light" | "transparent";
 type ProvenanceOverride = "snapshot" | QuotaProvenance;
 
@@ -81,6 +88,9 @@ function AgentQuotaHarness() {
   applyAppearance();
 
   const viewMode = signal<ViewMode>("inspector");
+  const stackMode = signal<StackMode>("mixed");
+  const pluginState = signal<"off" | "available" | "unavailable">("off");
+  let pluginDisposer: (() => void) | null = null;
   const scenarioId = signal<QuotaUiScenarioId>("healthy");
   const provenanceOverride = signal<ProvenanceOverride>("snapshot");
   const stageWidth = signal<number>(260);
@@ -117,6 +127,73 @@ function AgentQuotaHarness() {
       applyProvenanceOverride(snap, provenanceOverride()),
     ),
   );
+  const stackSnapshots = computed<readonly AgentQuotaSnapshot[]>(() => {
+    const base: AgentQuotaSnapshot[] =
+      stackMode() === "empty"
+        ? [PROVIDER_UNAVAILABLE, CLAUDE_STATUS_LINE_ABSENT]
+        : [CODEX_LIVE_HEALTHY, CLAUDE_STATUS_LINE_ABSENT, ANTIGRAVITY_MOCK_MULTI_GROUP];
+    const pState = pluginState();
+    if (pState !== "off") {
+      base.push(
+        pState === "available"
+          ? {
+              provider: "cursor",
+              hostKey: "local",
+              availability: "available",
+              provenance: "live",
+              source: "cli",
+              accountEmail: "dev@cursor.example",
+              accountId: "dev@cursor.example",
+              accountDisplayLabel: "dev@cursor.example",
+              identityConfidence: "verified",
+              planLabel: "Pro",
+              windows: [
+                buildQuotaWindow({
+                  id: "fast",
+                  label: "Fast Requests",
+                  shortLabel: "fast",
+                  kind: "other",
+                  usedPercent: 36,
+                  resetsAt: FIXTURE_NOW_MS + 3 * 3_600_000,
+                }),
+              ],
+              fetchedAt: FIXTURE_NOW_MS - 60_000,
+              lastSuccessAt: FIXTURE_NOW_MS - 60_000,
+              isStale: false,
+            }
+          : {
+              provider: "cursor",
+              hostKey: "local",
+              availability: "unavailable",
+              provenance: "live",
+              identityConfidence: "unconfirmed",
+              windows: [],
+              isStale: false,
+              reason: "Not configured",
+            },
+      );
+    }
+    return base.map((snap) => applyProvenanceOverride(snap, provenanceOverride()));
+  });
+
+  const setPlugin = (next: "off" | "available" | "unavailable") => {
+    if (next === "off") {
+      pluginDisposer?.();
+      pluginDisposer = null;
+      pluginState.set("off");
+      return;
+    }
+    if (!pluginDisposer) {
+      pluginDisposer = registerQuotaProvider({
+        id: "cursor",
+        title: "Cursor Pro",
+        icon: "globe",
+        order: 40,
+        fetch: () => null,
+      });
+    }
+    pluginState.set(next);
+  };
   const refreshingSet = computed<ReadonlySet<string>>(() => {
     if (!refreshing()) return new Set<string>();
     return new Set<string>([
@@ -168,7 +245,7 @@ function AgentQuotaHarness() {
         <View class="gap-1.5 pb-1.5 border-b border-separator">
           <View class="flex-row items-center flex-wrap gap-1.5">
             <Text class="text-[10px] font-semibold text-fg-muted">View:</Text>
-            {(["compact", "inspector", "detail"] as const).map((m) => (
+            {(["compact", "inspector", "inspector-stack", "detail"] as const).map((m) => (
               <HarnessPill
                 testID={`harness-mode-${m}`}
                 label={m}
@@ -176,6 +253,36 @@ function AgentQuotaHarness() {
                 onPress={() => viewMode.set(m)}
               />
             ))}
+            <HarnessPill
+              testID="harness-stack-mixed"
+              label="Stack:Mixed"
+              active={stackMode() === "mixed"}
+              onPress={() => stackMode.set("mixed")}
+            />
+            <HarnessPill
+              testID="harness-stack-empty"
+              label="Stack:Empty"
+              active={stackMode() === "empty"}
+              onPress={() => stackMode.set("empty")}
+            />
+            <HarnessPill
+              testID="harness-plugin-avail"
+              label="Plugin:On"
+              active={pluginState() === "available"}
+              onPress={() => setPlugin("available")}
+            />
+            <HarnessPill
+              testID="harness-plugin-unavail"
+              label="Plugin:Unavail"
+              active={pluginState() === "unavailable"}
+              onPress={() => setPlugin("unavailable")}
+            />
+            <HarnessPill
+              testID="harness-plugin-off"
+              label="Plugin:Dispose"
+              active={pluginState() === "off"}
+              onPress={() => setPlugin("off")}
+            />
 
             <Text class="text-[10px] font-semibold text-fg-muted ml-1">Width:</Text>
             {WIDTH_PRESETS.map((w) => (
@@ -278,6 +385,15 @@ function AgentQuotaHarness() {
                   width={stageWidth()}
                   onRefresh={() => handleRefresh(primarySnapshot().provider)}
                   onOpenDetail={handleOpenDetail}
+                />
+              </If>
+              <If when={viewMode() === "inspector-stack"}>
+                <InspectorQuotaView
+                  snapshots={stackSnapshots()}
+                  isRefreshing={refreshing()}
+                  nowMs={FIXTURE_NOW_MS}
+                  width={stageWidth()}
+                  onRefresh={handleRefreshAll}
                 />
               </If>
               <If when={viewMode() === "detail"}>

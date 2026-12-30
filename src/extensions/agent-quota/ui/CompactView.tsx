@@ -10,7 +10,6 @@ import {
   formatRemainingPercent,
   formatResetCountdown,
   isFiniteNumber,
-  providerDisplayName,
   sortProviderSnapshots,
   tightestQuotaWindow,
   TONE_SEVERITY,
@@ -26,6 +25,7 @@ import {
   QuotaFixedRefreshSlot,
   QuotaProvenanceBadge,
   QuotaProviderMark,
+  quotaProviderTitle,
   QuotaToneDot,
   quotaTooltip,
   shouldHideRefreshAction,
@@ -164,7 +164,7 @@ export function CompactQuotaView(props: CompactQuotaViewProps) {
   const summaryAria = () => {
     const s = snap();
     if (!s) return "Agent Quota: unavailable";
-    const name = providerDisplayName(s.provider);
+    const name = quotaProviderTitle(s.provider);
     const metric = primaryMetric().text;
     const cd = countdown();
     const prov = s.provenance;
@@ -211,7 +211,7 @@ export function CompactQuotaView(props: CompactQuotaViewProps) {
           class="text-[12px] font-medium text-foreground"
           style={{ flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
         >
-          {providerDisplayName(s.provider)}
+          {quotaProviderTitle(s.provider)}
         </Text>
         <If when={!ultraNarrow() && metric.shortWindow.length > 0}>
           <Text

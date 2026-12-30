@@ -403,7 +403,7 @@ test("in-flight dedup, tab-switch dedup, and out-of-order race protection", asyn
   expect(controller.isRefreshing("codex", LOCAL_TARGET)).toBe(false);
 });
 
-test("Antigravity manual-only default, passive verified sharing, and banner plan upgrades & downgrades", async () => {
+test("Antigravity auto-refresh default, optional manual-only opt-in, verified sharing, and banner plan upgrades & downgrades", async () => {
   const host = createFakeQuotaHost({
     nowMs: 1_800_000_000_000,
     accountHints: {
@@ -440,9 +440,27 @@ test("Antigravity manual-only default, passive verified sharing, and banner plan
     },
   );
 
-  const controller = createAgentQuotaController({ host, providers: [antigravity] });
+  // Default settings auto-refresh Antigravity automatically without manual trigger!
+  const autoController = createAgentQuotaController({ host, providers: [antigravity] });
+  const defaultAutoSnap = await autoController.inspect("antigravity", LOCAL_TARGET);
+  expect(defaultAutoSnap.availability).toBe("available");
+  expect(probes).toBe(1);
+  autoController.dispose();
 
-  // Manual-only default blocks automatic inspect (0 probes).
+  // Explicit manual-only opt-in blocks automatic inspect (0 additional probes) when enabled.
+  const host2 = createFakeQuotaHost({
+    nowMs: 1_800_000_000_000,
+    accountHints: {
+      local: [{ provider: "antigravity", email: "dev@example.com", confidence: "verified" }],
+    },
+  });
+  probes = 0;
+  const controller = createAgentQuotaController({
+    host: host2,
+    providers: [antigravity],
+    settings: { antigravityManualQuota: true },
+  });
+
   const autoSnap = await controller.inspect("antigravity", LOCAL_TARGET);
   expect(autoSnap.availability).toBe("awaiting_manual_trigger");
   expect(probes).toBe(0);
@@ -475,7 +493,7 @@ test("Antigravity manual-only default, passive verified sharing, and banner plan
   controller.setSettings({ antigravityManualQuota: false });
   await controller.inspect("antigravity", LOCAL_TARGET);
   expect(probes).toBe(1);
-  host.clock.advance(15 * 60 * 1000 + 1000);
+  host2.clock.advance(15 * 60 * 1000 + 1000);
   await controller.inspect("antigravity", LOCAL_TARGET);
   expect(probes).toBe(2);
 });

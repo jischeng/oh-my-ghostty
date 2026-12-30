@@ -7,6 +7,7 @@
 // - Fixed-box refresh slot so idle <-> refreshing <-> hidden never shifts layout.
 
 import { Text, View, type FontVariantName } from "nsh";
+import { appearance } from "../../../state/appearance";
 import {
   Button,
   color,
@@ -18,6 +19,7 @@ import {
   tooltip as quotaTooltip,
   translucent,
   type ColorToken,
+  type IconName,
   type IconTone,
   type ProgramKind,
 } from "../../../ui";
@@ -31,6 +33,7 @@ import {
   isFiniteNumber,
   providerDisplayName,
 } from "../format";
+import { quotaProviderMeta } from "../registry";
 import type {
   AgentQuotaProviderId,
   AgentQuotaSnapshot,
@@ -94,11 +97,15 @@ export function shouldHideRefreshAction(snapshot: Pick<AgentQuotaSnapshot, "avai
   );
 }
 
+export function quotaProviderTitle(provider: AgentQuotaProviderId): string {
+  return quotaProviderMeta(provider)?.title ?? providerDisplayName(provider);
+}
+
 export function formatRefreshTooltip(
   snapshot: Pick<AgentQuotaSnapshot, "provider" | "lastSuccessAt" | "fetchedAt">,
   nowMs: number,
 ): string {
-  const name = providerDisplayName(snapshot.provider);
+  const name = quotaProviderTitle(snapshot.provider);
   const ts = snapshot.lastSuccessAt ?? snapshot.fetchedAt;
   const rel = formatRelativeAge(ts, nowMs);
   const clock = formatClockTime(ts);
@@ -128,15 +135,18 @@ export function formatSourceCaption(source: AgentQuotaSnapshot["source"]): strin
   }
 }
 
-/** Monochrome provider mark reusing src/ui's ProgramGlyph for built-in agents. */
+/** Monochrome provider mark reusing src/ui's ProgramGlyph for built-in agents
+ * and optional Lucide icons for plugin-registered quota providers. */
 export interface QuotaProviderMarkProps {
   provider: AgentQuotaProviderId;
+  icon?: IconName;
   size?: number;
 }
 
 export function QuotaProviderMark(props: QuotaProviderMarkProps) {
-  const size = () => props.size ?? 14;
-  const kind = () => providerProgramKind(props.provider);
+  const size = () => props.size ?? 15;
+  const customIcon = () => props.icon ?? quotaProviderMeta(props.provider)?.icon;
+  const kind = () => (customIcon() ? null : providerProgramKind(props.provider));
   return (
     <View
       class="items-center justify-center shrink-0"
@@ -144,7 +154,7 @@ export function QuotaProviderMark(props: QuotaProviderMarkProps) {
     >
       <If
         when={kind()}
-        else={<Icon name="sparkles" size={size()} tone="foreground" />}
+        else={<Icon name={customIcon() ?? "sparkles"} size={size()} tone="foreground" />}
       >
         {(k) => <ProgramGlyph kind={k()} size={size()} />}
       </If>
@@ -200,6 +210,9 @@ export function QuotaBar(props: QuotaBarProps) {
       : 0;
   const hasVisibleFill = () => enabled() && isFiniteNumber(props.remainingPercent) && clamped() > 0;
 
+  const trackColor = () =>
+    translucent(color("foreground"), appearance() === "dark" ? 0.11 : 0.09);
+
   return (
     <View
       testID={props.testID}
@@ -213,14 +226,14 @@ export function QuotaBar(props: QuotaBarProps) {
       class="w-full rounded-full overflow-hidden"
       style={{
         height: height(),
-        backgroundColor: translucent(color("fg-muted"), 0.18),
+        backgroundColor: trackColor(),
       }}
     >
       <View
         class="h-full rounded-full"
         style={{
           width: hasVisibleFill() ? `${clamped()}%` : 0,
-          minWidth: hasVisibleFill() ? 4 : 0,
+          minWidth: hasVisibleFill() ? Math.max(4, height()) : 0,
           backgroundColor: color(toneColorToken(props.tone)),
           ...colorTransition(),
         }}
@@ -569,51 +582,94 @@ export function QuotaWindowRow(props: QuotaWindowRowProps) {
     return undefined;
   };
 
-  // The inspector has room for a clear numeric column. The detail dialog
-  // keeps its dense rows for comparing several providers at once.
+  // OMG 0.x Inspector craft: crisp single-baseline label + right-aligned
+  // tabular percentage (tinted only on warning/danger) + quiet countdown above
+  // a refined 5pt rounded progress meter. Stacks gracefully below 248px.
   if (props.inspector) {
-    const value = () => (
-      <Text testID={props.testID ? `${props.testID}-usage` : undefined}
-        class="text-[16px] font-semibold text-foreground shrink-0" style={TABULAR_NUMS_STYLE}>
-        {usageLabel()}
-      </Text>
-    );
+    const usageClass = () => {
+      if (!props.window.isEnabled || !isFiniteNumber(props.window.remainingPercent)) {
+        return "text-fg-muted";
+      }
+      if (props.window.tone === "danger") return "text-status-error";
+      if (props.window.tone === "warning") return "text-status-blocked";
+      return "text-foreground";
+    };
     const label = () => (
-      <Text testID={props.testID ? `${props.testID}-label` : undefined}
-        class="text-[13px] font-medium text-foreground line-clamp-1 flex-1"
-        tooltip={quotaTooltip(props.window.label, "bottom", "end")}>
+      <Text
+        testID={props.testID ? `${props.testID}-label` : undefined}
+        class="text-[12px] font-medium text-foreground line-clamp-1 flex-1"
+        style={{ flexShrink: 1, minWidth: 0, textOverflow: "ellipsis" }}
+        tooltip={quotaTooltip(props.window.label, "bottom", "end")}
+      >
         {props.window.label}
       </Text>
     );
-    const reset = () => (
-      <If when={countdown()} else={rolledOver() ? (
-        <Text class="text-[11px] text-status-blocked">Reset time passed</Text>
-      ) : null}>
+    const value = () => (
+      <Text
+        testID={props.testID ? `${props.testID}-usage` : undefined}
+        class={`text-[12px] font-semibold shrink-0 ${usageClass()}`}
+        style={{ ...TABULAR_NUMS_STYLE, flexShrink: 0, numberOfLines: 1 }}
+      >
+        {usageLabel()}
+      </Text>
+    );
+    const resetInline = () => (
+      <If
+        when={countdown()}
+        else={
+          rolledOver() ? (
+            <Text
+              class="text-[10.5px] text-status-blocked shrink-0"
+              style={{ flexShrink: 0, numberOfLines: 1 }}
+            >
+              Reset passed
+            </Text>
+          ) : null
+        }
+      >
         {(cd) => (
-          <Text testID={props.testID ? `${props.testID}-countdown` : undefined}
-            class="text-[11px] text-fg-secondary line-clamp-1" style={TABULAR_NUMS_STYLE}
-            tooltip={quotaTooltip(resetTooltip(), "bottom", "end")}>
-            {`Resets in ${cd()}`}
+          <Text
+            testID={props.testID ? `${props.testID}-countdown` : undefined}
+            class="text-[11px] text-fg-muted shrink-0"
+            style={{ ...TABULAR_NUMS_STYLE, flexShrink: 0, numberOfLines: 1 }}
+            tooltip={quotaTooltip(resetTooltip(), "bottom", "end")}
+          >
+            {props.narrow ? `Resets in ${cd()}` : cd()}
           </Text>
         )}
       </If>
     );
+
     return (
       <View testID={props.testID} class="w-full min-w-0 gap-1.5">
-        <View class="flex-row items-baseline gap-2">
-          {label()}
-          {!props.narrow ? value() : null}
-        </View>
-        {props.narrow ? (
-          <View class="flex-row items-baseline justify-between gap-1">
-            {value()}
-            {reset()}
+        <If
+          when={props.narrow}
+          else={
+            <View class="flex-row items-baseline justify-between gap-2 min-w-0">
+              {label()}
+              <View class="flex-row items-baseline gap-1.5 shrink-0" style={{ flexShrink: 0 }}>
+                {value()}
+                {resetInline()}
+              </View>
+            </View>
+          }
+        >
+          <View class="w-full min-w-0 gap-0.5">
+            {label()}
+            <View class="flex-row items-baseline justify-between gap-1.5 min-w-0">
+              {value()}
+              {resetInline()}
+            </View>
           </View>
-        ) : null}
-        <QuotaBar testID={props.testID ? `${props.testID}-bar` : undefined}
-          height={5} remainingPercent={props.window.remainingPercent} tone={props.window.tone}
-          isEnabled={props.window.isEnabled} label={`${props.window.label}: ${usageLabel()}`} />
-        {!props.narrow ? reset() : null}
+        </If>
+        <QuotaBar
+          testID={props.testID ? `${props.testID}-bar` : undefined}
+          height={5}
+          remainingPercent={props.window.remainingPercent}
+          tone={props.window.tone}
+          isEnabled={props.window.isEnabled}
+          label={`${props.window.label}: ${usageLabel()}`}
+        />
       </View>
     );
   }
@@ -724,7 +780,10 @@ export function QuotaExtrasRows(props: QuotaExtrasRowsProps) {
   return (
     <If when={hasCredits() || hasResetCards()}>
       <View class="w-full min-w-0 gap-1 pt-1">
-        <View class="h-px bg-separator mb-0.5" />
+        <View
+          class="h-px mb-0.5"
+          style={{ backgroundColor: translucent(color("foreground"), 0.065) }}
+        />
         <If when={props.snapshot.credits}>
           {(credits) => (
             <View

@@ -32,7 +32,7 @@ export const DEFAULT_FAILURE_BASE_BACKOFF_MS = 60 * 1000;
 export const DEFAULT_FAILURE_MAX_BACKOFF_MS = 15 * 60 * 1000;
 
 export const DEFAULT_AGENT_QUOTA_SETTINGS: AgentQuotaSettings = {
-  antigravityManualQuota: true,
+  antigravityManualQuota: false,
   cacheTtlMs: DEFAULT_QUOTA_TTL_MS,
   remoteClaudeTtlMs: DEFAULT_REMOTE_CLAUDE_TTL_MS,
   foregroundTickMs: DEFAULT_FOREGROUND_TICK_MS,
@@ -392,6 +392,24 @@ export function makeSlotKey(provider: AgentQuotaProviderId, target: QuotaTarget)
 
 export function makeAccountKey(provider: AgentQuotaProviderId, accountId: string): string {
   return `${provider}::${accountId.trim().toLowerCase()}`;
+}
+
+/**
+ * Determines whether a snapshot should appear in the unified vertical Quota
+ * column. Unconfigured / unavailable providers (such as Claude without an
+ * active statusLine or uninstalled CLIs) are auto-hidden so only active
+ * providers take vertical space.
+ */
+export function isQuotaSnapshotVisible(
+  snapshot: Pick<AgentQuotaSnapshot, "availability" | "windows" | "credits">,
+): boolean {
+  if (snapshot.availability === "available") {
+    return snapshot.windows.length > 0 || Boolean(snapshot.credits);
+  }
+  if (snapshot.availability === "awaiting_manual_trigger") {
+    return true;
+  }
+  return false;
 }
 
 /**

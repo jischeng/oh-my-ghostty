@@ -272,7 +272,7 @@ export interface AgentQuotaHost {
 // ---------------------------------------------------------------------------
 
 export interface AgentQuotaSettings {
-  /** When true (default), Antigravity never auto-invokes `agy usage`. */
+  /** Optional opt-in manual-only gate for providers marked `manualOnlySettingAware` (default false; `agy usage --json` auto-refreshes). */
   readonly antigravityManualQuota: boolean;
   /** Default snapshot freshness TTL in ms (default 15 minutes). */
   readonly cacheTtlMs: number;

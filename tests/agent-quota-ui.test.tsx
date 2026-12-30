@@ -427,3 +427,51 @@ test("adapts across dark, light, and transparent (glass) themes with transparent
     app.dispose();
   }
 }, 45000);
+
+test("unified vertical stack auto-hides unavailable providers, renders empty InspectorNote, and supports external plugin lifecycle", async () => {
+  const app = await openHarness("dark");
+  try {
+    await app.press("id:harness-width-340");
+    await app.press("id:harness-mode-inspector-stack");
+    await app.press("id:harness-stack-mixed");
+    await app.waitFor("id:quota-provider-card-codex");
+    await app.waitFor("id:quota-provider-card-antigravity");
+
+    // Horizontal provider switcher is gone; Codex stacks cleanly above Antigravity.
+    expect(app.count("id:quota-provider")).toBe(0);
+    expect(app.count("id:quota-provider-card-claude")).toBe(0);
+    const codexBox = app.layout("id:quota-provider-card-codex")!;
+    const agyBox = app.layout("id:quota-provider-card-antigravity")!;
+    expect(codexBox.y).toBeLessThan(agyBox.y);
+    assertNoHorizontalOverflow(app);
+
+    // External plugin registers and appears below Antigravity with custom title.
+    await app.press("id:harness-plugin-avail");
+    await app.waitFor("id:quota-provider-card-cursor");
+    const cursorBox = app.layout("id:quota-provider-card-cursor")!;
+    expect(agyBox.y).toBeLessThan(cursorBox.y);
+    const cursorTexts = app.texts("id:quota-provider-card-cursor").join(" ");
+    expect(cursorTexts).toContain("Cursor Pro");
+    expect(cursorTexts).toContain("64% left");
+    assertNoHorizontalOverflow(app);
+
+    // Unavailable external plugin auto-hides cleanly.
+    await app.press("id:harness-plugin-unavail");
+    await app.waitUntil(() => app.count("id:quota-provider-card-cursor") === 0);
+
+    // Disposing external plugin keeps built-ins intact.
+    await app.press("id:harness-plugin-off");
+    expect(app.count("id:quota-provider-card-cursor")).toBe(0);
+    expect(app.shows("id:quota-provider-card-codex")).toBe(true);
+
+    // All unavailable renders serene 2-tier InspectorNote with Refresh action.
+    await app.press("id:harness-stack-empty");
+    await app.waitFor("id:quota-inspector-empty");
+    const emptyText = app.texts("id:quota-inspector-empty").join(" ");
+    expect(emptyText).toContain("No active quotas detected");
+    await app.press("id:quota-inspector-empty-refresh");
+    await app.waitFor("text:refreshAll:1");
+  } finally {
+    app.dispose();
+  }
+}, 45000);

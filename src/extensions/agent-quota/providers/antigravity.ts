@@ -1,11 +1,10 @@
 // Antigravity subscription quota provider.
 //
-// Safety & manual-trigger guardrails:
-// - Respects `settings.antigravityManualQuota` (true by default): automatic inspect
-//   returns `awaiting_manual_trigger` without spawning `agy`.
-// - Explicit manual refresh (or auto when `antigravityManualQuota === false`) runs
-//   `agy usage --json` ONLY — NEVER runs `agy -p` or any paid model inference prompt,
-//   NEVER reads OAuth tokens, and NEVER calls vendor HTTP endpoints directly.
+// Read-only automated CLI probing:
+// - Runs `agy usage --json` automatically on panel open, window focus, and
+//   15-minute TTL refresh (matching Codex) — NEVER runs `agy -p` or any paid
+//   model inference prompt, NEVER reads OAuth tokens, and NEVER calls vendor
+//   HTTP endpoints directly.
 // - Passive identity from `cli.log` / `app_storage.json` is tagged `"inferred"`
 //   (strictly isolated per host); ONLY email returned directly by `agy usage --json`
 //   or observed from the active terminal startup banner is tagged `"verified"`.
@@ -448,7 +447,7 @@ export const antigravityQuotaProvider: QuotaProvider = {
   id: "antigravity",
   displayName: "Antigravity",
   defaultTtlMs: DEFAULT_QUOTA_TTL_MS,
-  manualOnlySettingAware: true,
+  manualOnlySettingAware: false,
 
   async resolvePassiveIdentity(
     ctx: ProviderPassiveContext,
@@ -472,10 +471,6 @@ export const antigravityQuotaProvider: QuotaProvider = {
   async probe(ctx: ProviderProbeContext): Promise<ProviderProbeResult> {
     const connGuard = checkRemoteTargetConnection(ctx.target);
     if (connGuard) return connGuard;
-
-    if (!ctx.manual && ctx.settings.antigravityManualQuota) {
-      return { availability: "awaiting_manual_trigger" };
-    }
 
     const isRemote = ctx.target.kind === "remote";
     const script = buildAntigravityProbeScript();

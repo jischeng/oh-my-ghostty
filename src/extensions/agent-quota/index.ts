@@ -5,6 +5,7 @@ export * from "./format";
 export * from "./persistence";
 export * from "./host";
 export * from "./store";
+export * from "./registry";
 
 export {
   codexQuotaProvider,

@@ -29,6 +29,14 @@ import {
   type TabIconRendererInfo,
 } from "../state/tabIcons";
 import { setSetting, settings, type Settings } from "../state/settings";
+import {
+  registerQuotaProvider,
+  registeredQuotaProviders,
+  type ExternalQuotaProvider,
+  type ExternalQuotaResult,
+  type QuotaFetchContext,
+  type RegisteredQuotaProvider,
+} from "./agent-quota/registry";
 
 export {
   activeProgramMarkProviders,
@@ -36,15 +44,21 @@ export {
   DEFAULT_TAB_ICON_RENDERER_ID,
   registerAgentIcons,
   registerProgramMarkProvider,
+  registerQuotaProvider,
+  registeredQuotaProviders,
   registerTabIconRenderer,
   resolveProgramMark,
   tabIconRendererOptions,
   tabIconRenderers,
   type AgentIconTheme,
   type AgentKind,
+  type ExternalQuotaProvider,
+  type ExternalQuotaResult,
   type ProgramMark,
   type ProgramMarkProvider,
   type ProgramTileRenderOptions,
+  type QuotaFetchContext,
+  type RegisteredQuotaProvider,
   type TabIconPreview,
   type TabIconRenderContext,
   type TabIconRenderer,
@@ -94,6 +108,7 @@ export interface ExtensionDescriptor {
   agentIcons?: readonly AgentIconTheme[];
   programMarkProviders?: readonly ProgramMarkProvider[];
   tabIconRenderers?: readonly TabIconRenderer[];
+  quotaProviders?: readonly ExternalQuotaProvider[];
   preferences?: () => JSX.Element;
   commands: Command[];
 }
@@ -199,11 +214,17 @@ export function registerBuiltinExtension(ext: ExtensionDescriptor): () => void {
 export function registerRuntimeExtension(ext: ExtensionDescriptor): () => void {
   const token = Symbol(`runtime:${ext.id}`);
   const disposers: (() => void)[] = [];
-  if (ext.agentIcons?.length || ext.programMarkProviders?.length || ext.tabIconRenderers?.length) {
+  if (
+    ext.agentIcons?.length ||
+    ext.programMarkProviders?.length ||
+    ext.tabIconRenderers?.length ||
+    ext.quotaProviders?.length
+  ) {
     const active = computed(() => extensionById(ext.id) === ext && isExtensionEnabled(ext));
     for (const theme of ext.agentIcons ?? []) disposers.push(registerAgentIcons(theme, active));
     for (const provider of ext.programMarkProviders ?? []) disposers.push(registerProgramMarkProvider(provider, active));
     for (const renderer of ext.tabIconRenderers ?? []) disposers.push(registerTabIconRenderer(renderer, active));
+    for (const quotaProvider of ext.quotaProviders ?? []) disposers.push(registerQuotaProvider(quotaProvider, active));
   }
   const teardown = () => {
     for (const stop of disposers.splice(0)) stop();

@@ -18,7 +18,6 @@ import {
 import {
   formatClockTime,
   formatRelativeAge,
-  providerDisplayName,
   sortProviderSnapshots,
   worstQuotaTone,
 } from "../format";
@@ -34,6 +33,7 @@ import {
   QuotaFixedRefreshSlot,
   QuotaProvenanceBadge,
   QuotaProviderMark,
+  quotaProviderTitle,
   QuotaStatusHint,
   QuotaToneDot,
   quotaTooltip,
@@ -260,7 +260,7 @@ function DetailProviderSection(props: DetailProviderSectionProps) {
           textOverflow: "ellipsis",
         }}
       >
-        {providerDisplayName(props.snapshot.provider)}
+        {quotaProviderTitle(props.snapshot.provider)}
       </Text>
       <If when={props.active}>
         <View
@@ -308,7 +308,7 @@ function DetailProviderSection(props: DetailProviderSectionProps) {
         <If when={props.onSelect} else={titleCluster()}>
           <Pressable
             testID={`quota-detail-select-${pid()}`}
-            label={`Focus ${providerDisplayName(props.snapshot.provider)}`}
+            label={`Focus ${quotaProviderTitle(props.snapshot.provider)}`}
             onPress={props.onSelect}
             class="flex-1 shrink flex-row items-center min-w-0 rounded-[5px]"
           >

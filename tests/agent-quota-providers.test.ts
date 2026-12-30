@@ -798,12 +798,14 @@ test("antigravity: passive email logs, app_storage.json, and startup banner pars
   });
 });
 
-test("antigravity: respects manual-only guardrail, never invokes agy -p, parses remote payloads, and isolates disconnects", async () => {
+test("antigravity: auto-refreshes via agy usage --json, never invokes agy -p, parses remote payloads, and isolates disconnects", async () => {
   const script = buildAntigravityProbeScript();
   const unescapedScript = script.replaceAll("'\\''", "'");
   expect(unescapedScript.includes("'usage', '--json'")).toBe(true);
   expect(unescapedScript.includes("agy -p")).toBe(false);
   expect(unescapedScript.includes("'-p'")).toBe(false);
+  expect(antigravityQuotaProvider.manualOnlySettingAware).toBe(false);
+  expect(DEFAULT_AGENT_QUOTA_SETTINGS.antigravityManualQuota).toBe(false);
 
   const { host, commands } = createFakeHost({
     runCommand: async () => ({
@@ -813,17 +815,19 @@ test("antigravity: respects manual-only guardrail, never invokes agy -p, parses 
     }),
   });
 
-  // Auto-inspect with antigravityManualQuota=true -> awaiting_manual_trigger, ZERO commands!
-  const manualGuard = await antigravityQuotaProvider.probe(
+  // Auto-inspect runs `agy usage --json` automatically (no manual-only gate!).
+  const autoRun = await antigravityQuotaProvider.probe(
     makeProbeCtx(host, {
+      target: REMOTE_CONNECTED,
       manual: false,
-      settings: { ...DEFAULT_AGENT_QUOTA_SETTINGS, antigravityManualQuota: true },
     }),
   );
-  expect(manualGuard.availability).toBe("awaiting_manual_trigger");
-  expect(commands.length).toBe(0);
+  expect(autoRun.availability).toBe("available");
+  expect(autoRun.accountEmail).toBe("remote-agy@example.com");
+  expect(autoRun.identityConfidence).toBe("inferred");
+  expect(commands.length).toBe(1);
 
-  // Explicit manual refresh runs `agy usage --json`
+  // Explicit manual refresh also runs `agy usage --json`.
   const manualRun = await antigravityQuotaProvider.probe(
     makeProbeCtx(host, {
       target: REMOTE_CONNECTED,
@@ -831,9 +835,7 @@ test("antigravity: respects manual-only guardrail, never invokes agy -p, parses 
     }),
   );
   expect(manualRun.availability).toBe("available");
-  expect(manualRun.accountEmail).toBe("remote-agy@example.com");
-  expect(manualRun.identityConfidence).toBe("inferred");
-  expect(commands.length).toBe(1);
+  expect(commands.length).toBe(2);
 
   // Wrapped error and raw fallback parsing
   expect(

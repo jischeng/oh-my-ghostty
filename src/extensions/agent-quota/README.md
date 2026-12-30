@@ -1,15 +1,15 @@
 # Agent Quota
 
-在 Inspector 中切换到 **Agent Quota** 查看当前窗格所在主机的额度。左上角可选择 Codex、Claude 或 Antigravity，右上角手动刷新当前服务。百分比和进度条均表示剩余额度。切换到其他窗格时跟随其前台程序，无法识别时默认选择 Codex。程序名和终端标题只用于建议服务，不能指定主机、账号或可执行命令。
+在 Inspector 中切换到 **Agent Quota** 查看当前窗格所在主机的所有已激活订阅额度。顶部固定显示 `Quota` 标题与右侧刷新全部按钮，下方以单一垂直滚动列表展示当前主机所有可用服务（Codex、Claude、Antigravity 及外部插件注册的额度源），未配置或不可用的服务会自动隐藏。百分比和进度条均表示剩余额度。
 
-## 宿主接入
+## 宿主接入与插件扩展
 
-[主应用入口](integration.tsx) 提供 `AgentQuotaInspector`、`canRefreshAgentQuota()` 和 `refreshAgentQuota()`。宿主仅在扩展已启用且此页可见时挂载组件，并传入 `antigravityManualQuota` 布尔偏好，默认值为 `true`。切换 Inspector、关闭或停用扩展都会释放计时器、取消订阅并使旧请求失效。已交给服务端的命令仍可能运行到结束或超时，旧结果不会进入 UI 或缓存。
+[主应用入口](integration.tsx) 提供 `AgentQuotaInspector`、`canRefreshAgentQuota()` 和 `refreshAgentQuota()`。[插件注册表](registry.ts)（并从 `src/extensions/registry.ts` 重新导出）提供 `registerQuotaProvider()`、`registeredQuotaProviders()` 以及 `ExtensionDescriptor.quotaProviders`，允许外部插件贡献自定义额度提供方并在卸载或返回 `null` / `"unavailable"` 时自动隐藏和清理。
 
 - 通过 [focusedPaneTarget](../../nex/client.ts) 取得一次性目标。仅由 [runPaneCommand](../../nex/actions.ts) 执行额度查询，通过现有 SSH relay 访问远端。检查目标对象、Pane、SSH 会话、目录和服务代次。无法确认目标时立即清空当前报告，等待重连。没有独立 SSH 连接或额外终端。
-- 面板只查询当前选中的服务。每个服务和主机分别使用独立的 [controller](store.ts) 与 NSH Storage 键。即使不同主机登录了同一邮箱，主应用也不会在主机间共享报告。旧的跨主机共享能力仅存在于可独立注入的 store，主应用不会导入其混合缓存。
-- 报告标明来源、更新时间与新鲜度。Codex 和 Antigravity 报告默认有效 15 分钟，远端 Claude 缓存为 60 秒。窗口处于前台时每分钟检查到期时间。自动失败时指数退避，手动刷新可立即重试。失败只保留同主机该服务上次成功的报告并显示提示。窗口重新获得焦点、打开面板和前台定时检查时，会核对 Codex 登录账号或重读 Claude 状态行报告。同一 Codex 账号命中缓存时只查询身份。确认换号或登出后清除该主机的旧报告，重新查询失败也不会显示前一个账号的额度。无法判断身份的临时错误不当作登出。
-- 主机身份来自受管 Pane，账号来自该主机非交互环境中的 CLI 或状态行报告。当前交互 Shell 临时设置的 alias、环境变量及目录内的工具均不会生效。手工输入 `ssh` 不能提供受管身份，请使用 **Connect via OMG SSH...**。
+- 每个已注册服务与主机分别使用独立的 [controller](store.ts) 与 NSH Storage 键，确保本地与不同远端主机彻底隔离。
+- 报告标明来源、更新时间与新鲜度。Codex 和 Antigravity 报告默认有效 15 分钟，远端 Claude 缓存为 60 秒。窗口处于前台时每分钟检查到期时间。自动失败时指数退避，手动刷新可立即重试。失败只保留同主机该服务上次成功的报告并显示提示。
+- 主机身份来自受管 Pane，账号来自该主机非交互环境中的 CLI 或状态行报告。
 
 ## 数据读取与隐私
 
@@ -17,9 +17,9 @@
 
 | 服务 | 行为 |
 | --- | --- |
-| [Codex](providers/codex.ts) | 使用 `codex app-server` 调用 `account/rateLimits/read`、`account/read`。账号核对使用只读的 `account/read`，明确关闭令牌刷新。核对阶段不读取会话日志、额度或重置点数。未安装 CLI 或自动查询失败时，可在目标机检查 `$CODEX_HOME/sessions` 中最新 20 份 JSONL 的最后 256 KiB，返回筛选后的额度字段。会话推断显示为缓存，不绑定账号。 |
-| [Claude](providers/claude.ts) | 只读 OMG 或 Rex 已生成的 `claude-usage.json`，取最近的有效报告。优先采用报告自带邮箱。若与当前 CLI 资料的邮箱不一致，隐藏旧报告并等待新状态行。报告缺失邮箱时仅显示推断的资料身份。无报告时仅判断已有 `statusLine` 配置状态，不回传命令、不修改设置、不安装脚本。 |
-| [Antigravity](providers/antigravity.ts) | 默认只在手动检查时运行 `agy usage --json`，可通过 Settings 开启自动检查。仅使用 CLI 返回的账号，主应用不扫描登录日志或桌面存储。手动模式下只有显式刷新才会发现账号变化。 |
+| [Codex](providers/codex.ts) | 使用 `codex app-server` 调用 `account/rateLimits/read`、`account/read`。账号核对使用只读的 `account/read`，明确关闭令牌刷新。未安装 CLI 或自动查询失败时，可在目标机检查 `$CODEX_HOME/sessions` 中最新 20 份 JSONL 的最后 256 KiB，返回筛选后的额度字段。 |
+| [Claude](providers/claude.ts) | 只读 OMG 或 Rex 已生成的 `claude-usage.json`，取最近的有效报告。未配置 `statusLine` 或无有效报告时自动从列表中隐藏，不修改设置、不安装脚本。 |
+| [Antigravity](providers/antigravity.ts) | 通过只读子命令 `agy usage --json` 自动查询额度（面板打开、窗口激活与 15 分钟 TTL 自动刷新，与 Codex 一致；永不调用 `agy -p` 推理命令）。未安装或未登录时自动隐藏。 |
 
 ## Cloud 验证
 

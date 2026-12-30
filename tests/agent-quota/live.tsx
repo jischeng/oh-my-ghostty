@@ -7,8 +7,8 @@ test("Nex pane-bound quota on local, SSH and a local split", async () => {
     await app.screenshot(".nsh/agent-quota/live-local.png");
     await app.press("id:open-remote");
     await app.waitFor("text:omg-ssh-test", { timeout: 18000 });
-    await app.waitFor("id:quota-inspector-unavailable-hint", { timeout: 15000 });
-    expect(app.texts("id:agent-quota-inspector").join(" ")).toContain("Codex is not installed on this host.");
+    await app.waitFor("id:quota-inspector-empty", { timeout: 15000 });
+    expect(app.texts("id:agent-quota-inspector").join(" ")).toContain("No active quotas detected");
     expect(app.count("text:83% left")).toBe(0);
     await app.wait(250);
     await app.screenshot(".nsh/agent-quota/live-remote.png");

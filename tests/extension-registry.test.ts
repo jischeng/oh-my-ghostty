@@ -354,3 +354,136 @@ test("runtime extensions declaratively contribute programMarkProviders and tabIc
   expect(tabIconRendererOptions().some((o) => o.value === "panes")).toBe(false);
   expect(currentTabIconRenderer().id).toBe("stacked");
 });
+
+test("runtime extensions declaratively contribute quotaProviders with reactive teardown and auto-hide semantics", async () => {
+  const {
+    registerQuotaProvider,
+    registeredQuotaProviders,
+  } = await import("../src/extensions/registry");
+  const { buildQuotaWindow } = await import("../src/extensions/agent-quota/format");
+  const { createFakeQuotaHost, LOCAL_TARGET } = await import("../src/extensions/agent-quota/host");
+
+  const initialIds = registeredQuotaProviders().map((p) => p.id);
+  expect(initialIds).toEqual(["codex", "claude", "antigravity"]);
+
+  let mode: "available" | "null" | "unavailable" = "available";
+  const customExt = makeExt({
+    id: "test-cursor-quota",
+    title: "Cursor Quota",
+    quotaProviders: [
+      {
+        id: "cursor",
+        title: "Cursor Pro",
+        icon: "sparkles",
+        order: 40,
+        async fetch(ctx) {
+          if (mode === "null") return null;
+          if (mode === "unavailable") return { status: "unavailable", reason: "Not signed in" };
+          return {
+            provider: "cursor",
+            hostKey: "local",
+            availability: "available",
+            provenance: "live",
+            source: "cli",
+            identityConfidence: "verified",
+            accountEmail: "dev@cursor.example",
+            accountId: "dev@cursor.example",
+            accountDisplayLabel: "dev@cursor.example",
+            planLabel: "Pro",
+            windows: [
+              buildQuotaWindow({
+                id: "fast",
+                label: "Fast Requests",
+                shortLabel: "fast",
+                kind: "other",
+                usedPercent: 32,
+                resetsAt: ctx.nowMs + 3_600_000,
+              }),
+            ],
+            fetchedAt: ctx.nowMs,
+            lastSuccessAt: ctx.nowMs,
+            isStale: false,
+          };
+        },
+      },
+    ],
+  });
+
+  const disposeExt = registerRuntimeExtension(customExt);
+  try {
+    expect(registeredQuotaProviders().map((p) => p.id)).toEqual([
+      "codex",
+      "claude",
+      "antigravity",
+      "cursor",
+    ]);
+    const entry = registeredQuotaProviders().find((p) => p.id === "cursor")!;
+    expect(entry.title).toBe("Cursor Pro");
+    expect(entry.icon).toBe("sparkles");
+    expect(entry.order).toBe(40);
+    expect(entry.source).toBe("external");
+
+    const fakeHost = createFakeQuotaHost({ nowMs: 1_800_000_000_000 });
+    const baseCtx = {
+      target: LOCAL_TARGET,
+      host: fakeHost,
+      manual: false,
+      nowMs: 1_800_000_000_000,
+      signal: new AbortController().signal,
+      settings: {
+        antigravityManualQuota: false,
+        cacheTtlMs: 900_000,
+        remoteClaudeTtlMs: 60_000,
+        foregroundTickMs: 60_000,
+        failureBaseBackoffMs: 60_000,
+        failureMaxBackoffMs: 900_000,
+      },
+    };
+
+    const avail = await entry.provider.probe(baseCtx);
+    expect(avail.availability).toBe("available");
+    expect(avail.windows?.[0]?.remainingPercent).toBe(68);
+
+    mode = "null";
+    expect((await entry.provider.probe(baseCtx)).availability).toBe("unavailable");
+
+    mode = "unavailable";
+    const unavail = await entry.provider.probe(baseCtx);
+    expect(unavail.availability).toBe("unavailable");
+    expect(unavail.reason).toBe("Not signed in");
+
+    // Disabling the extension immediately removes its quota provider.
+    setExtensionEnabled(customExt, false);
+    expect(registeredQuotaProviders().some((p) => p.id === "cursor")).toBe(false);
+
+    // Re-enabling restores it cleanly.
+    setExtensionEnabled(customExt, true);
+    expect(registeredQuotaProviders().some((p) => p.id === "cursor")).toBe(true);
+  } finally {
+    disposeExt();
+  }
+
+  // Disposing the runtime extension removes its quota provider automatically.
+  expect(registeredQuotaProviders().map((p) => p.id)).toEqual(["codex", "claude", "antigravity"]);
+
+  // Direct imperative registerQuotaProvider respects order and idempotent disposer.
+  const disposeDirect = registerQuotaProvider({
+    id: "copilot",
+    title: "GitHub Copilot",
+    icon: "globe",
+    order: 15,
+    fetch: () => null,
+  });
+  try {
+    expect(registeredQuotaProviders().map((p) => p.id)).toEqual([
+      "codex",
+      "copilot",
+      "claude",
+      "antigravity",
+    ]);
+  } finally {
+    disposeDirect();
+    disposeDirect();
+  }
+  expect(registeredQuotaProviders().map((p) => p.id)).toEqual(["codex", "claude", "antigravity"]);
+});

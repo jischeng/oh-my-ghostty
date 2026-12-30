@@ -100,7 +100,7 @@ function Changes(props: {
     return files.map((file, index) => ({ file, count: index === 0 ? files.length : 0 }));
   }));
   return (
-    <List class="flex-1" testID="git-changes" each={rows()} keyExtractor={(r) => r.file.id} estimatedItemSize={34}
+    <List class="flex-1" contentClass="py-1" testID="git-changes" each={rows()} keyExtractor={(r) => r.file.id} estimatedItemSize={34}
       ref={scroll.ref} onLayout={scroll.onLayout} onScroll={scroll.onScroll}>
       {(r, i) => {
         const f = () => r().file;
@@ -169,7 +169,7 @@ function History(props: {
 }) {
   const scroll = resumeList(props.position, props.onScrollSave);
   return (
-    <List class="flex-1" testID="git-history" each={props.commits} keyExtractor={(c) => c.id} estimatedItemSize={52}
+    <List class="flex-1" contentClass="py-1" testID="git-history" each={props.commits} keyExtractor={(c) => c.id} estimatedItemSize={52}
       ref={scroll.ref} onLayout={scroll.onLayout} onScroll={scroll.onScroll}>
       {(c, i) => {
         // Preserve Git order even when adjacent author dates aren't monotonic.
@@ -408,7 +408,6 @@ export function GitInspector(props: {
           testID="git-target"
           leading={
             <>
-              <Icon name={data().notGitRepo ? "folder" : "gitBranch"} size={14} tone="fg-secondary" />
               <Text
                 class="shrink text-[13px] font-medium text-foreground line-clamp-1"
                 style={{ textOverflow: "ellipsis-middle" }}

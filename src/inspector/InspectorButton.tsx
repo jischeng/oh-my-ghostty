@@ -3,11 +3,13 @@ import { preferredPanel, toggleRightSidebar, visiblePanel } from "../extensions/
 import { bindingsOf, commandsById } from "../state/commands";
 import { bottomPanelFocused } from "../state/ui";
 import { IconButton, shortcutLabel } from "../ui";
+import { InspectorIconButton } from "../ui/inspector";
 
 /** The part of the pane headers covered by the shared title bar controls. */
 export const WorkspaceButtonsInset = context<() => number>(() => 0);
 
-/** Same glyph and position regardless of which tool was used last. */
+/** Same glyph and position regardless of which tool was used last. Matches
+ * Row 1's uniform 28×28 borderless icon button geometry when docked/floating. */
 export function InspectorButton(props: { toolbar?: boolean; replacesClose?: boolean }) {
   const label = () => {
     const key = shortcutLabel(bindingsOf(commandsById.get("view.toggleInspector")!)[0]);
@@ -17,10 +19,17 @@ export function InspectorButton(props: { toolbar?: boolean; replacesClose?: bool
   return (
     <If when={preferredPanel()}>
       {ext => (
-        <IconButton variant={props.toolbar ? "toolbar" : "tab"} focusable={!bottomPanelFocused()}
-          icon="sidebarRight" hintSide="bottom" hintAlign="end" size={props.toolbar ? 16 : 14}
-          testID={`${ext().id}-${props.replacesClose ? "close" : "toggle"}`}
-          label={label()} pressed={!!visiblePanel()} onPress={toggleRightSidebar} />
+        props.toolbar ? (
+          <IconButton variant="toolbar" focusable={!bottomPanelFocused()}
+            icon="sidebarRight" hintSide="bottom" hintAlign="end" size={16}
+            testID={`${ext().id}-${props.replacesClose ? "close" : "toggle"}`}
+            label={label()} pressed={!!visiblePanel()} onPress={toggleRightSidebar} />
+        ) : (
+          <InspectorIconButton focusable={!bottomPanelFocused()}
+            icon="sidebarRight" hintSide="bottom" hintAlign="end" size={15}
+            testID={`${ext().id}-${props.replacesClose ? "close" : "toggle"}`}
+            label={label()} onPress={toggleRightSidebar} />
+        )
       )}
     </If>
   );

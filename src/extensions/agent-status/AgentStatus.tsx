@@ -60,7 +60,7 @@ export function AgentStatus() {
         }
       />
       {rows().length ? (
-        <List class="flex-1" testID="agent-status-list" each={rows()} keyExtractor={(row) => String(row.pane)} estimatedItemSize={80}>
+        <List class="flex-1" contentClass="py-1" testID="agent-status-list" each={rows()} keyExtractor={(row) => String(row.pane)} estimatedItemSize={80}>
           {(item) => {
             const hovered = signal(false);
             return (

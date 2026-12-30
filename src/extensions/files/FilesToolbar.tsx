@@ -4,7 +4,6 @@ import {
   colorTransition, Icon, IconButton, InspectorRefresh, Pressable, rowFill, SearchField, tooltip,
 } from "../../ui";
 import { InspectorRemoteBadge, InspectorSectionHeader } from "../../ui/inspector";
-import { FilesIcon } from "./FilesIcon";
 import { sanitizeDisplayName } from "./paths";
 import type { FilesState, PathBreadcrumb } from "./types";
 
@@ -135,11 +134,6 @@ export function FilesToolbar(props: FilesToolbarProps) {
             testID="files-tools"
             leading={
               <>
-                <FilesIcon
-                  name={hasTarget() ? "folderOpen" : isRemote() ? "cloudOff" : "folder"}
-                  size={14}
-                  tone="fg-secondary"
-                />
                 <Text
                   testID="files-root-name"
                   role="header"
@@ -164,7 +158,7 @@ export function FilesToolbar(props: FilesToolbarProps) {
                 {showInlineHidden() ? (
                   <IconButton
                     testID="files-action-hidden"
-                    variant="tab"
+                    variant="pane"
                     icon={props.state.showHidden ? "eye" : "eyeOff"}
                     size={13}
                     label={props.state.showHidden ? "Hide Hidden Files" : "Show Hidden Files"}
@@ -178,7 +172,7 @@ export function FilesToolbar(props: FilesToolbarProps) {
                 ) : null}
                 <IconButton
                   testID="files-action-search"
-                  variant="tab"
+                  variant="pane"
                   icon="search"
                   size={13}
                   label="Filter Files"
@@ -191,7 +185,7 @@ export function FilesToolbar(props: FilesToolbarProps) {
                 />
                 <IconButton
                   testID="files-action-more"
-                  variant="tab"
+                  variant="pane"
                   icon="dots"
                   size={13}
                   label="More File Actions"
@@ -213,7 +207,7 @@ export function FilesToolbar(props: FilesToolbarProps) {
                 {props.showClose ? (
                   <IconButton
                     testID="files-action-close"
-                    variant="tab"
+                    variant="pane"
                     icon="close"
                     size={13}
                     label="Close Files Inspector"

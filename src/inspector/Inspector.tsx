@@ -200,7 +200,7 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
       <View class={`absolute right-0 flex-row items-center ${props.windowControls && room() < 600 ? "bg-chrome rounded-(--radius-field)" : ""}`} testID="workspace-buttons"
         style={{ top: edge() }} onLayout={e => buttonsWidth.set(e.bounds.size.width)}>
         {showButton() ? (
-          <View class="justify-center pr-2" style={{ height: size.paneHeader }}>
+          <View class={`justify-center ${props.windowControls ? "pr-2" : "pr-3"}`} style={{ height: size.paneHeader }}>
             <InspectorButton replacesClose={docked()} />
           </View>
         ) : null}

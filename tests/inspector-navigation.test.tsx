@@ -110,26 +110,35 @@ test("dragging moves only the slot, updates the number keys and leaves the draft
   } finally { app.dispose(); }
 }, 35000);
 
+function tabOrder(app: Awaited<ReturnType<typeof workspace>>, ids: readonly string[]) {
+  return ids
+    .filter((id) => app.count(`id:inspector-tabs-${id}`) > 0)
+    .sort((a, b) => app.layout(`id:inspector-tabs-${a}`)!.x - app.layout(`id:inspector-tabs-${b}`)!.x)
+    .join(",");
+}
+
 test("releasing outside the capsule cancels, and a context menu can move or reset a panel", async () => {
   const app = await workspace({ inspectorVisible: true, inspectorTab: "files" });
+  const ids = ["git", "files", "agent-quota"] as const;
   try {
     await app.waitFor("id:files-action-search");
     await app.drag("id:inspector-tabs-files", { x: -70, y: 90 }, { hold: 100 });
     expect(app.shows("id:inspector-drop-line")).toBe(false);
-    expect(app.texts("id:inspector-tabs").join("")).toBe("GitFilesQuota");
+    expect(tabOrder(app, ids)).toBe("git,files,agent-quota");
     await app.rightClick("id:inspector-tabs-files");
     await app.chooseMenuItem("Move Right");
-    await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "GitQuotaFiles");
+    await app.waitUntil(() => tabOrder(app, ids) === "git,agent-quota,files");
     expect(app.shows("id:files-inspector")).toBe(true);
     await app.rightClick("id:inspector-tabs-git");
     await app.chooseMenuItem("Reset Panel Order");
-    await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "GitFilesQuota");
+    await app.waitUntil(() => tabOrder(app, ids) === "git,files,agent-quota");
     expect(app.shows("id:files-inspector")).toBe(true);
   } finally { app.dispose(); }
 });
 
 test("reordering skips disabled panels and keeps their saved positions on re-enable", async () => {
   const app = await workspace({ filesInspectorEnabled: false, inspectorOrder: ["missing", "git", "files", "files", "agent-quota"] });
+  const ids = ["git", "files", "agent-quota"] as const;
   try {
     await app.keyboard.press("alt+2");
     await app.waitFor("id:agent-quota-inspector");
@@ -142,7 +151,7 @@ test("reordering skips disabled panels and keeps their saved positions on re-ena
     await app.press("id:files-enabled");
     await app.keyboard.press("cmd+w");
     await app.waitUntil(() => !app.count("id:settings-window"));
-    await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "QuotaFilesGit");
+    await app.waitUntil(() => tabOrder(app, ids) === "agent-quota,files,git");
     await app.keyboard.press("alt+2");
     await app.waitFor("id:files-inspector");
     await app.keyboard.press("alt+2");
@@ -162,7 +171,7 @@ test("an optional agent panel keeps its saved slot without taking a disabled sho
     await app.press("id:agent-status-enabled");
     await app.keyboard.press("cmd+w");
     await app.waitUntil(() => !app.count("id:settings-window"));
-    await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "FilesAgentsGitQuota");
+    await app.waitUntil(() => tabOrder(app, order) === "files,agent-status,git,agent-quota");
     await app.keyboard.press("alt+2");
     await app.waitFor("id:agent-status-inspector");
     await app.keyboard.press("alt+3");

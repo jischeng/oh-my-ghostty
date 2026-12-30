@@ -1,5 +1,12 @@
 // Native GTK and AppKit acceptance without touching a real file or login.
-import { expect, open, test } from "nsh/test";
+import { expect, open, test, type App } from "nsh/test";
+
+function tabOrder(app: App) {
+  return (["git", "files", "agent-quota"] as const)
+    .slice()
+    .sort((a, b) => app.layout(`id:inspector-tabs-${a}`)!.x - app.layout(`id:inspector-tabs-${b}`)!.x)
+    .join(",");
+}
 
 for (const mode of ["light", "dark"] as const) {
   test(`Files shares the Inspector header and a stable filter field in ${mode} appearance`, async () => {
@@ -79,20 +86,20 @@ test("the panel capsule previews reordering without selecting the dragged tab", 
     } else {
       await app.drag("id:inspector-tabs-git", "id:inspector-tabs-agent-quota");
     }
-    await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "FilesQuotaGit");
+    await app.waitUntil(() => tabOrder(app) === "files,agent-quota,git");
     expect(app.accessibility("id:inspector-tabs-files")?.selected).toBe(true);
     await app.wait(340);
     await app.hover("id:files-tree-container");
     const selected = app.viewStyle("id:inspector-tabs-files")!;
     expect(selected.effectiveOpacity).toBe(1);
     expect(selected.backgroundColor).toBeDefined();
-    expect(selected.backgroundColor).not.toBe(app.viewStyle("id:inspector-tabs")!.backgroundColor);
+    expect(selected.backgroundColor).not.toBe(app.viewStyle("id:inspector-tabs-git")!.backgroundColor);
     await app.screenshot(".nsh/inspector-dropped.png");
     await app.press("id:files-action-search");
     await app.keyboard.press("r");
     await app.waitFor("id:files-search-count");
     await app.drag("id:inspector-tabs-files", "id:inspector-tabs-agent-quota");
-    await app.waitUntil(() => app.texts("id:inspector-tabs").join("") === "QuotaFilesGit");
+    await app.waitUntil(() => tabOrder(app) === "agent-quota,files,git");
     expect(app.value("id:files-search-input")).toBe("r");
     await app.wait(340);
     expect(app.viewStyle("id:inspector-tabs-files")!.backgroundColor).toBe(selected.backgroundColor);
@@ -100,7 +107,7 @@ test("the panel capsule previews reordering without selecting the dragged tab", 
   } finally { app.dispose(); }
 });
 
-test("glass retains panel names and the tree position in the compact toolbar", async () => {
+test("glass retains uniform icon tabs and the tree position in the compact toolbar", async () => {
   const app = await open("../inspector.harness.tsx", {
     width: 300, height: 460, colorScheme: "dark",
     storage: { "nex.settings.v1": JSON.stringify({
@@ -112,7 +119,7 @@ test("glass retains panel names and the tree position in the compact toolbar", a
     await app.press("id:inspector-tabs-files");
     await app.waitFor("id:files-action-search");
     await app.wait(420);
-    expect(app.viewStyle("id:inspector-tabs")?.backgroundColor).toBeDefined();
+    expect(app.viewStyle("id:inspector-tabs-files")?.backgroundColor).toBeDefined();
     await app.screenshot(".nsh/inspector-glass.png");
     const y = app.layout("id:files-tree-container")!.y;
     await app.press("id:files-action-search");
@@ -121,7 +128,7 @@ test("glass retains panel names and the tree position in the compact toolbar", a
     await app.keyboard.press("escape");
     await app.waitFor("id:files-action-search");
     expect(app.layout("id:files-tree-container")!.y).toBe(y);
-    expect(app.texts("id:inspector-tabs").join("")).toBe("GitFilesQuota");
+    expect(tabOrder(app)).toBe("git,files,agent-quota");
     expect(app.layout("id:inspector-tabs-agent-quota")!.clipped).toBe(false);
   } finally { app.dispose(); }
 });

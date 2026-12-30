@@ -1,6 +1,6 @@
 // The Inspector is the lifetime of a quota subscription. Follow the same
 // immutable PaneTarget as Git. Only the selected provider gets to run.
-import { cleanup, computed, effect, linkedSignal, Scroll, signal, Storage, untracked, View } from "nsh";
+import { cleanup, computed, effect, linkedSignal, signal, Storage, untracked, View } from "nsh";
 import { InspectorNote } from "../../ui";
 import { runPaneCommand } from "../../nex/actions";
 import { focusedPaneId, focusedPaneTarget, paneInfo, status } from "../../nex/client";
@@ -212,7 +212,7 @@ export function QuotaPanel(props: {
   });
 
   return (
-    <Scroll class="flex-1" testID="agent-quota-inspector">
+    <View class="flex-1 min-h-0" testID="agent-quota-inspector">
       <If
         when={props.current()}
         else={<InspectorNote testID="agent-quota-unavailable" icon="activity" text={props.unavailable} />}
@@ -220,6 +220,7 @@ export function QuotaPanel(props: {
         <If when={snapshot()} else={<View class="flex-1" />}>
           {(data) => (
             <InspectorQuotaView
+              scrollable
               snapshot={data()}
               nowMs={now()}
               isRefreshing={refreshing()}
@@ -232,6 +233,6 @@ export function QuotaPanel(props: {
           )}
         </If>
       </If>
-    </Scroll>
+    </View>
   );
 }

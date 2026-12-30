@@ -442,9 +442,10 @@ describe("FilesInspector UI", () => {
       // Transition to unmanaged remote
       await app.press("id:btn-unmanaged");
       await app.waitUntil(
-        () => app.texts("id:files-unavailable-state").join(" ").includes("Unmanaged SSH terminal"),
+        () => app.texts("id:files-unavailable-state").join(" ").includes("Unmanaged SSH host"),
         { timeout: 5000 },
       );
+      expect(app.shows("id:files-open-remote-hosts")).toBe(true);
     } finally {
       app.dispose();
     }

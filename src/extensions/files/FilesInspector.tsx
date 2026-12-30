@@ -25,8 +25,8 @@ import {
   type Point,
   type ViewRef,
 } from "nsh";
-import { Button, colorTransition, middleTruncate, rowFill, tooltip, type IconTone } from "../../ui";
-import { resumeAfterPopup } from "../../state/ui";
+import { Button, colorTransition, InspectorNote, middleTruncate, rowFill, tooltip, type IconTone } from "../../ui";
+import { openSettings, resumeAfterPopup } from "../../state/ui";
 import { createFilesController, filesTargetKey } from "./controller";
 import {
   buildContextMenuItems,
@@ -174,8 +174,8 @@ function unavailableMeta(status: TargetStatus): {
       return {
         icon: "cloudOff",
         tone: "fg-secondary",
-        title: "Unmanaged SSH terminal",
-        detail: status.message ?? "Use Connect via OMG SSH for a managed remote terminal.",
+        title: "Unmanaged SSH host",
+        detail: "Add this host in Remote Hosts to enable Files, Git, and Quota.",
       };
     case "server-disconnected":
       return {
@@ -281,13 +281,30 @@ function UnavailableState(props: { status: TargetStatus }) {
     return detail.startsWith(title) ? detail.slice(title.length).replace(/^[. …]+/, "") : detail;
   };
   return (
-    <CenterState
-      testID="files-unavailable-state"
-      icon={meta().icon}
-      tone={meta().tone}
-      title={meta().title}
-      detail={detail()}
-    />
+    <If
+      when={props.status.kind === "unmanaged-remote"}
+      else={
+        <CenterState
+          testID="files-unavailable-state"
+          icon={meta().icon}
+          tone={meta().tone}
+          title={meta().title}
+          detail={detail()}
+        />
+      }
+    >
+      <InspectorNote
+        testID="files-unavailable-state"
+        icon="cloud"
+        title="Unmanaged SSH host"
+        text="Add this host in Remote Hosts to enable Files, Git, and Quota."
+        action={{
+          label: "Open Remote Hosts",
+          testID: "files-open-remote-hosts",
+          onPress: () => openSettings("remote-hosts"),
+        }}
+      />
+    </If>
   );
 }
 

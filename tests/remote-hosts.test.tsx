@@ -132,3 +132,59 @@ test("a server is configured, cancelled, and revoked", async () => {
   await app.waitFor("text:Revoked Build");
   await app.waitUntil(() => savedHosts(app).length === 0, { timeout: 5000 });
 });
+
+test("managed SSH hosts can be added via dialog, persisted with metadata, and removed", async () => {
+  const app = await openHosts();
+  try {
+    await app.waitFor("id:managed-ssh-empty");
+    await app.press("id:ssh-add-host-btn");
+    await app.waitFor("id:ssh-add-host-dialog");
+
+    // Empty and flag-like inputs are rejected without saving.
+    await app.press("id:ssh-add-host-save");
+    await app.waitFor("id:ssh-add-host-error");
+    await app.type("id:ssh-add-host-input", "-o bad");
+    await app.press("id:ssh-add-host-save");
+    await app.waitFor("text:Enter one alias or user@host[:port] without spaces or SSH options.");
+
+    // Valid user@host:port with custom sidebar label saves to both sshFavorites and managed metadata.
+    await app.clear("id:ssh-add-host-input");
+    await app.type("id:ssh-add-host-input", "dev@cloud.internal:2222");
+    await app.type("id:ssh-add-host-label", "Cloud GPU");
+    await app.press("id:ssh-add-host-save");
+    await app.waitFor("id:ssh-add-host-dialog", { state: "gone" });
+    await app.waitFor("id:managed-ssh-row-dev@cloud.internal:2222");
+    expect(app.count("id:managed-ssh-empty")).toBe(0);
+    expect(app.shows("id:managed-ssh-install-dev@cloud.internal:2222")).toBe(true);
+    expect(app.shows("id:managed-ssh-new-tab-dev@cloud.internal:2222")).toBe(true);
+
+    await app.waitUntil(() => {
+      const settings = JSON.parse(app.storage()["nex.settings.v1"] ?? "{}");
+      const meta = JSON.parse(app.storage()["omg.managedSshHosts.v1"] ?? "{}");
+      return (
+        settings.sshFavorites?.[0] === "dev@cloud.internal:2222" &&
+        meta["dev@cloud.internal:2222"]?.label === "Cloud GPU"
+      );
+    }, { timeout: 5000 });
+
+    // Adding the same host again is rejected cleanly (case-insensitive hostname).
+    await app.press("id:ssh-add-host-btn");
+    await app.waitFor("id:ssh-add-host-dialog");
+    await app.type("id:ssh-add-host-input", "dev@CLOUD.INTERNAL:2222");
+    await app.press("id:ssh-add-host-save");
+    await app.waitFor("text:This host is already in Managed Remote Hosts.");
+    await app.press("id:ssh-add-host-cancel");
+    await app.waitFor("id:ssh-add-host-dialog", { state: "gone" });
+
+    // Removing the managed host clears both sshFavorites and persisted metadata.
+    await app.press("id:managed-ssh-remove-dev@cloud.internal:2222");
+    await app.waitFor("id:managed-ssh-empty");
+    await app.waitUntil(() => {
+      const settings = JSON.parse(app.storage()["nex.settings.v1"] ?? "{}");
+      const meta = JSON.parse(app.storage()["omg.managedSshHosts.v1"] ?? "{}");
+      return (settings.sshFavorites?.length ?? 0) === 0 && !meta["dev@cloud.internal:2222"];
+    }, { timeout: 5000 });
+  } finally {
+    app.dispose();
+  }
+});

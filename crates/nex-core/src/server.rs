@@ -1369,7 +1369,10 @@ impl State {
                 let base = path.unwrap_or(cwd);
                 Reply::Dir(list_dir(&base)?)
             }
-            Request::ExecPane { .. } | Request::RetrySsh { .. } | Request::SubmitPaneInput(_) => return Err("execution requires a connected client".into()),
+            Request::ExecPane { .. }
+            | Request::RetrySsh { .. }
+            | Request::SubmitPaneInput(_)
+            | Request::ProvisionSshHost { .. } => return Err("execution requires a connected client".into()),
             Request::StopServer => {
                 self.stopping = true;
                 Reply::Ok
@@ -2455,7 +2458,13 @@ fn serve_client(state: Arc<Mutex<State>>, stream: TcpStream) {
                     st.send_to(client, &ServerMsg::Reply { id, reply: Reply::PaneInput(reason) });
                 }
             }
-            ClientMsg::Request { id, request: job @ (Request::ExecPane { .. } | Request::RetrySsh { .. }) } => {
+            ClientMsg::Request {
+                id,
+                request:
+                    job @ (Request::ExecPane { .. }
+                    | Request::RetrySsh { .. }
+                    | Request::ProvisionSshHost { .. }),
+            } => {
                 if let Err(err) = st.execute(client, id, job) {
                     st.send_to(client, &ServerMsg::Reply { id, reply: Reply::Error(err) });
                 }

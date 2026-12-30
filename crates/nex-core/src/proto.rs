@@ -493,6 +493,9 @@ pub enum Request {
     SubmitPaneInput(PaneSubmission),
     /// Protocol 11. No hostname, command or arbitrary bind address comes from the client.
     PortForward { pane: PaneId, generation: String, action: PortAction },
+    /// Explicitly probe or install the bundled omgd runtime on a user-managed
+    /// SSH host without creating a PTY. Never auto-invoked for ad-hoc ssh.
+    ProvisionSshHost { host: String, install: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

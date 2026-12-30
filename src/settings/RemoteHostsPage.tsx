@@ -211,21 +211,23 @@ export function RemoteHostsPage() {
     <View testID="page-remote-hosts">
       <SSHHostsSection />
       {hosts().length === 0 ? (
-        <Section>
+        <Section title="HTTP Servers" subtitle="Optional Nex HTTP/HTTPS servers for multi-device session sync.">
           <View testID="remote-hosts-empty">
             <Card>
-              <View class="items-center gap-2 px-4 py-8">
-                <Icon name="globe" size={36} tone="fg-placeholder" />
-                <Text role="header" class="text-[15px] font-bold text-foreground">
+              <View class="items-center gap-1.5 px-4 py-6">
+                <Icon name="globe" size={24} tone="fg-placeholder" />
+                <Text role="header" class="text-[14px] font-semibold text-foreground">
                   No HTTP Servers
                 </Text>
-                <Text class="text-center text-[15px] text-foreground">Add a server's HTTP or HTTPS address to use its sessions in every window.</Text>
+                <Text class="text-center text-[12px] text-fg-secondary">
+                  Add a server's HTTP or HTTPS address to show its sessions in every window.
+                </Text>
               </View>
             </Card>
           </View>
         </Section>
       ) : (
-        <Section title="Servers" footnote="Changes save on this Mac.">
+        <Section title="HTTP Servers" footnote="Changes save on this Mac.">
           <Card>
             {hosts().map((h, i) => (
               <Row

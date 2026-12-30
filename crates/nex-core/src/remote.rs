@@ -52,18 +52,79 @@ impl Config {
     }
 }
 
-pub(crate) fn destination(text: &str) -> bool {
-    let mut parts = text.split('@');
+/// Parse `alias`, `user@host`, `alias:port`, or `user@host:port`.
+/// Rejects schemes (`ssh://`), options (`-F`), whitespace, and invalid ports.
+pub(crate) fn parse_destination(text: &str) -> Option<(&str, Option<u16>)> {
+    if text.len() > 255 {
+        return None;
+    }
+    let (base, port) = if let Some((head, tail)) = text.rsplit_once(':') {
+        if head.contains(':')
+            || tail.is_empty()
+            || tail.starts_with('0')
+            || !tail.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let parsed: u16 = tail.parse().ok()?;
+        if parsed == 0 {
+            return None;
+        }
+        (head, Some(parsed))
+    } else {
+        (text, None)
+    };
+    let mut parts = base.split('@');
     let name = |s: &str| {
         !s.is_empty()
             && !s.starts_with('-')
             && s.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
     };
-    text.len() <= 255
-        && name(parts.next().unwrap_or_default())
+    if name(parts.next().unwrap_or_default())
         && parts.next().is_none_or(name)
         && parts.next().is_none()
+    {
+        Some((base, port))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn destination(text: &str) -> bool {
+    parse_destination(text).is_some()
+}
+
+fn ssh_transport_args(
+    config: &Config,
+    host: &str,
+    batch: &str,
+    connect_timeout_secs: Option<u16>,
+) -> io::Result<Vec<String>> {
+    let (target, port) =
+        parse_destination(host).ok_or_else(|| io::Error::other("invalid OMG SSH target"))?;
+    let mut args = vec!["-T".to_owned(), "-o".to_owned(), batch.to_owned()];
+    if let Some(secs) = connect_timeout_secs {
+        args.extend(["-o".to_owned(), format!("ConnectTimeout={secs}")]);
+    }
+    if let Some(p) = port {
+        args.extend(["-p".to_owned(), p.to_string()]);
+    }
+    if let Some(path) = &config.ssh_config {
+        if !path.is_absolute() || !path.is_file() {
+            return Err(io::Error::other(
+                "OMG_SSH_CONFIG must be an absolute file path",
+            ));
+        }
+        args.extend([
+            "-F".to_owned(),
+            path.to_str()
+                .ok_or_else(|| io::Error::other("invalid SSH config path"))?
+                .to_owned(),
+        ]);
+    }
+    args.push(target.to_owned());
+    Ok(args)
 }
 
 pub(crate) fn valid_cwd(path: &str) -> bool {
@@ -157,21 +218,7 @@ impl Viewer {
             return Err(io::Error::other("invalid OMG runtime revision"));
         }
         let batch = if attach_only { "BatchMode=yes" } else { "BatchMode=no" };
-        let mut args = vec!["-T".to_owned(), "-o".to_owned(), batch.to_owned()];
-        if let Some(path) = &config.ssh_config {
-            if !path.is_absolute() || !path.is_file() {
-                return Err(io::Error::other(
-                    "OMG_SSH_CONFIG must be an absolute file path",
-                ));
-            }
-            args.extend([
-                "-F".to_owned(),
-                path.to_str()
-                    .ok_or_else(|| io::Error::other("invalid SSH config path"))?
-                    .to_owned(),
-            ]);
-        }
-        args.push(host.clone());
+        let args = ssh_transport_args(config, &host, batch, None)?;
         // Short enough for macOS Unix sockets. Never use the legacy GUI's
         // headless auto-install hierarchy.
         let dir = tempfile::Builder::new()
@@ -223,6 +270,15 @@ impl Viewer {
         self.dir.path().join("relay.sock")
     }
 
+    fn handoff_args(&self) -> Vec<String> {
+        match parse_destination(&self.host) {
+            Some((target, Some(port))) => {
+                vec!["-p".to_owned(), port.to_string(), target.to_owned()]
+            }
+            _ => vec![self.host.clone()],
+        }
+    }
+
     pub fn command(&self) -> io::Result<Vec<String>> {
         let helper = self
             .helper
@@ -234,7 +290,7 @@ impl Viewer {
         } else {
             command.extend(["handoff".into(), "/usr/bin/ssh".into()]);
         }
-        command.push(self.host.clone());
+        command.extend(self.handoff_args());
         Ok(command)
     }
 
@@ -282,7 +338,7 @@ impl Viewer {
         if request["pid"] != pid
             || request["token"] != self.token
             || request["ssh"] != "/usr/bin/ssh"
-            || request["args"] != json!([self.host])
+            || request["args"] != json!(self.handoff_args())
             || request["viewer"] != "inline/1"
             || request["remote_cwd"] != json!(self.cwd)
         {
@@ -388,6 +444,73 @@ impl Viewer {
             .arg(limit.to_string())
             .arg(shell_command(cwd, argv));
         cmd
+    }
+}
+
+/// Explicit, user-initiated omgd status probe or runtime installation for
+/// a managed SSH host. Never invoked automatically for ad-hoc `ssh` sessions.
+pub(crate) struct Provisioner {
+    dir: TempDir,
+    revision: String,
+    install: bool,
+    command: Command,
+}
+
+impl Provisioner {
+    pub fn new(config: &Config, host: &str, install: bool, local: &Path) -> io::Result<Self> {
+        let args = ssh_transport_args(config, host, "BatchMode=yes", Some(10))?;
+        let bundle = config.runtime()?;
+        let version = fs::read_to_string(bundle.join("revision"))?;
+        let revision = version.trim().to_owned();
+        if !hosts::valid_revision(&revision) {
+            return Err(io::Error::other("invalid OMG runtime revision"));
+        }
+        let dir = tempfile::Builder::new()
+            .prefix("omg-prov-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")?;
+        let command = if install {
+            let conn_path = dir.path().join("connection.json");
+            write_private(
+                &conn_path,
+                json!({
+                    "transport": "ssh",
+                    "executable": "/usr/bin/ssh",
+                    "arguments": args,
+                    "cwd": local,
+                    "bundle": bundle,
+                    "policy": {},
+                    "revision": revision,
+                    "auto_install": true,
+                    "tty_authentication": false
+                }),
+            )?;
+            let mut cmd = Command::new(bundle.join("omgd"));
+            cmd.arg("install-runtime").arg(conn_path);
+            cmd
+        } else {
+            let script = format!(
+                "file=\"$HOME/.local/share/oh-my-ghostty/session-runtime/versions/{revision}/omgd\"; \
+                 if test -f \"$file\" && test -x \"$file\"; then \
+                   printf 'OMG_PROVISION_READY %s\\n' '{revision}'; \
+                 else \
+                   printf 'OMG_PROVISION_MISSING %s\\n' '{revision}'; exit 10; \
+                 fi"
+            );
+            let mut cmd = Command::new("/usr/bin/ssh");
+            cmd.args(&args).arg(script);
+            cmd
+        };
+        Ok(Self {
+            dir,
+            revision,
+            install,
+            command,
+        })
+    }
+
+    pub fn into_parts(self) -> (TempDir, String, bool, Command) {
+        (self.dir, self.revision, self.install, self.command)
     }
 }
 
@@ -510,9 +633,21 @@ mod tests {
 
     #[test]
     fn accepts_only_one_destination() {
-        for host in ["cloud", "alice@build-01.internal", "127.0.0.1"] {
-            assert!(destination(host));
+        for host in [
+            "cloud",
+            "alice@build-01.internal",
+            "127.0.0.1",
+            "cloud:2222",
+            "alice@build-01.internal:22",
+            "127.0.0.1:65535",
+        ] {
+            assert!(destination(host), "{host:?}");
         }
+        assert_eq!(
+            parse_destination("alice@build-01.internal:2222"),
+            Some(("alice@build-01.internal", Some(2222)))
+        );
+        assert_eq!(parse_destination("cloud"), Some(("cloud", None)));
         for arg in [
             "",
             "-o",
@@ -525,9 +660,80 @@ mod tests {
             "host;id",
             "a\nb",
             "ssh://host",
+            "host:",
+            "host:0",
+            "host:022",
+            "host:65536",
+            "host:abc",
+            "host:22:33",
+            ":22",
+            "user@:22",
         ] {
             assert!(!destination(arg), "{arg:?}");
         }
+    }
+
+    #[test]
+    fn provisioner_prepares_explicit_install_and_probe_commands() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("omgd"), []).unwrap();
+        fs::write(root.path().join("revision"), "deadbeef1234\n").unwrap();
+        let cfg = Config {
+            bundle: Some(root.path().into()),
+            ssh_config: None,
+        };
+        assert!(Provisioner::new(&cfg, "-o bad", true, root.path()).is_err());
+
+        let install = Provisioner::new(&cfg, "alice@cloud.internal:2222", true, root.path()).unwrap();
+        let (dir, rev, is_install, cmd) = install.into_parts();
+        assert_eq!(rev, "deadbeef1234");
+        assert!(is_install);
+        assert_eq!(cmd.get_program(), root.path().canonicalize().unwrap().join("omgd").as_os_str());
+        let conn = read_private(&dir.path().join("connection.json")).unwrap();
+        assert_eq!(conn["auto_install"], true);
+        assert_eq!(conn["tty_authentication"], false);
+        assert_eq!(
+            conn["arguments"],
+            json!(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-p", "2222", "alice@cloud.internal"])
+        );
+
+        let probe = Provisioner::new(&cfg, "cloud", false, root.path()).unwrap();
+        let (_dir, rev, is_install, cmd) = probe.into_parts();
+        assert_eq!(rev, "deadbeef1234");
+        assert!(!is_install);
+        assert_eq!(cmd.get_program(), "/usr/bin/ssh");
+        let argv: Vec<String> = cmd.get_args().map(|s| s.to_string_lossy().into_owned()).collect();
+        assert!(argv.contains(&"BatchMode=yes".to_owned()));
+        assert!(argv.contains(&"cloud".to_owned()));
+        assert!(argv.last().unwrap().contains("OMG_PROVISION_READY"));
+        assert!(argv.last().unwrap().contains("deadbeef1234"));
+    }
+
+    #[test]
+    fn viewer_supports_optional_port_in_destination() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("omgd"), []).unwrap();
+        fs::write(root.path().join("revision"), "123abc").unwrap();
+        let cfg = Config {
+            bundle: Some(root.path().into()),
+            ssh_config: None,
+        };
+        let viewer = Viewer::new(&cfg, "dev@box.internal:2222".into(), None, root.path()).unwrap();
+        assert_eq!(
+            viewer.location(),
+            PaneLocation::Ssh {
+                host: "dev@box.internal:2222".into(),
+                session: viewer.session.clone(),
+            }
+        );
+        let cmd = viewer.command().unwrap();
+        assert_eq!(&cmd[cmd.len() - 3..], &["-p", "2222", "dev@box.internal"]);
+        let conn = read_private(&viewer.dir.path().join("connection.json")).unwrap();
+        assert_eq!(conn["auto_install"], false);
+        assert_eq!(
+            conn["arguments"],
+            json!(["-T", "-o", "BatchMode=no", "-p", "2222", "dev@box.internal"])
+        );
     }
 
     fn fixture() -> (TempDir, Viewer) {

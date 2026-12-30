@@ -1,11 +1,11 @@
 // The Inspector is the lifetime of a quota subscription. Follow the same
 // immutable PaneTarget as Git. Only the selected provider gets to run.
 import { cleanup, computed, effect, linkedSignal, signal, Storage, untracked, View } from "nsh";
-import { InspectorNote } from "../../ui";
+import { InspectorNote, type IconName } from "../../ui";
 import { runPaneCommand } from "../../nex/actions";
 import { focusedPaneId, focusedPaneTarget, paneInfo, status } from "../../nex/client";
 import { sshTarget } from "../../nex/types";
-import { windowFocused } from "../../state/ui";
+import { openSettings, windowFocused } from "../../state/ui";
 import { makeHostKey } from "./format";
 import { createNshStorageAdapter, createRemoteRuntimeHostAdapter, inferProviderFromPane, targetFromRemoteRuntime } from "./host";
 import { createBuiltInQuotaProviders } from "./providers/index";
@@ -92,17 +92,34 @@ export function refreshAgentQuota() {
   refreshAction()?.();
 }
 
-function unavailableReason() {
-  if (status().state !== "connected") return "Waiting for the session server…";
+function unavailableState(): {
+  icon: IconName;
+  title?: string;
+  text: string;
+  action?: { label: string; onPress: () => void; testID?: string };
+} {
+  if (status().state !== "connected") return { icon: "activity", text: "Waiting for the session server…" };
   const pane = paneInfo(focusedPaneId());
-  if (!pane || pane.exited != null) return "Select a running terminal.";
+  if (!pane || pane.exited != null) return { icon: "activity", text: "Select a running terminal." };
   const ssh = sshTarget(pane);
-  if (ssh) return `Waiting for a verified connection to ${ssh.host}…`;
-  if (pane.context.location === "Unknown") return "Use Connect via OMG SSH to check remote quota.";
-  return "Waiting for a verified working directory…";
+  if (ssh) return { icon: "cloud", text: `Waiting for a verified connection to ${ssh.host}…` };
+  if (pane.context.location === "Unknown") {
+    return {
+      icon: "cloud",
+      title: "Unmanaged SSH host",
+      text: "Add this host in Remote Hosts to enable Files, Git, and Quota.",
+      action: {
+        label: "Open Remote Hosts",
+        testID: "agent-quota-open-remote-hosts",
+        onPress: () => openSettings("remote-hosts"),
+      },
+    };
+  }
+  return { icon: "activity", text: "Waiting for a verified working directory…" };
 }
 
 export function AgentQuotaInspector(props: { antigravityManualQuota?: boolean }) {
+  const unavailable = () => unavailableState();
   return (
     <QuotaPanel
       current={focusedPaneTarget}
@@ -110,7 +127,10 @@ export function AgentQuotaInspector(props: { antigravityManualQuota?: boolean })
       activeProvider={inferProviderFromPane(paneInfo(focusedPaneId()))}
       focused={windowFocused()}
       antigravityManualQuota={props.antigravityManualQuota ?? true}
-      unavailable={unavailableReason()}
+      unavailable={unavailable().text}
+      unavailableIcon={unavailable().icon}
+      unavailableTitle={unavailable().title}
+      unavailableAction={unavailable().action}
     />
   );
 }
@@ -122,6 +142,9 @@ export function QuotaPanel(props: {
   focused: boolean;
   antigravityManualQuota: boolean;
   unavailable: string;
+  unavailableIcon?: IconName;
+  unavailableTitle?: string;
+  unavailableAction?: { label: string; onPress: () => void; testID?: string };
 }) {
   const currentPane = computed(() => props.current()?.pane);
   const active = computed(() => props.activeProvider);
@@ -215,7 +238,15 @@ export function QuotaPanel(props: {
     <View class="flex-1 min-h-0" testID="agent-quota-inspector">
       <If
         when={props.current()}
-        else={<InspectorNote testID="agent-quota-unavailable" icon="activity" text={props.unavailable} />}
+        else={
+          <InspectorNote
+            testID="agent-quota-unavailable"
+            icon={props.unavailableIcon ?? "activity"}
+            title={props.unavailableTitle}
+            text={props.unavailable}
+            action={props.unavailableAction}
+          />
+        }
       >
         <If when={snapshot()} else={<View class="flex-1" />}>
           {(data) => (

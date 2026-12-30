@@ -40,6 +40,9 @@ impl State {
         if self.executions >= MAX_EXECUTIONS {
             return Err("Too many active pane commands".into());
         }
+        if let Request::ProvisionSshHost { host, install } = job {
+            return self.provision_ssh_host(client, id, host, install);
+        }
         let retry = matches!(job, Request::RetrySsh { .. });
         let (pane, generation, command, timeout_ms) = match job {
             Request::ExecPane {
@@ -133,6 +136,72 @@ impl State {
             .map_err(|e| e.to_string())?;
         self.executions += 1;
         Ok(())
+    }
+
+    fn provision_ssh_host(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        host: String,
+        install: bool,
+    ) -> Result<(), String> {
+        #[cfg(not(unix))]
+        {
+            let _ = (client, id, host, install);
+            return Err("Managed SSH is unavailable on this platform".into());
+        }
+        #[cfg(unix)]
+        {
+            let local = home_dir();
+            let provisioner = crate::remote::Provisioner::new(
+                &self.config.remote,
+                &host,
+                install,
+                Path::new(&local),
+            )
+            .map_err(|e| e.to_string())?;
+            let (dir, revision, is_install, command) = provisioner.into_parts();
+            let timeout = if is_install {
+                Duration::from_secs(120)
+            } else {
+                Duration::from_secs(12)
+            };
+            let weak = self.weak.clone().expect("server state");
+            thread::Builder::new()
+                .name("ssh-provision".into())
+                .spawn(move || {
+                    let _keep_dir = dir;
+                    let connected = || {
+                        weak.upgrade()
+                            .is_some_and(|state| state.lock().clients.contains_key(&client))
+                    };
+                    let result = run(command, false, timeout, connected);
+                    let Some(state) = weak.upgrade() else { return };
+                    let mut st = state.lock();
+                    st.executions -= 1;
+                    if !st.clients.contains_key(&client) {
+                        return;
+                    }
+                    let reply = match result {
+                        Ok(Reply::Executed { code: 0, stdout, stderr }) if is_install => {
+                            let mut out = stdout;
+                            if !out.is_empty() && !out.ends_with(b"\n") {
+                                out.push(b'\n');
+                            }
+                            out.extend_from_slice(
+                                format!("OMG_PROVISION_READY {revision}\n").as_bytes(),
+                            );
+                            Reply::Executed { code: 0, stdout: out, stderr }
+                        }
+                        Ok(reply) => reply,
+                        Err(e) => Reply::Error(e),
+                    };
+                    st.send_to(client, &ServerMsg::Reply { id, reply });
+                })
+                .map_err(|e| e.to_string())?;
+            self.executions += 1;
+            Ok(())
+        }
     }
 }
 

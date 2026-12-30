@@ -99,6 +99,13 @@ test("the sidebar switches sets with live splits, local tab order, safe removal 
     await app.waitFor(terminal, { timeout: 25000 });
     await app.waitFor(picker);
     const edge = app.layout("id:pane-area")!.x;
+    // Tab group switcher lives directly on Row 1 beside the sidebar toggle (no Row 2 strip).
+    const hideBox = app.layout("id:hide-sidebar")!;
+    const pickerBox = app.layout(picker)!;
+    const newTabBox = app.layout("id:toolbar-new-tab")!;
+    expect(Math.abs((pickerBox.y + pickerBox.height / 2) - (hideBox.y + hideBox.height / 2))).toBeLessThanOrEqual(2);
+    expect(pickerBox.x).toBeGreaterThanOrEqual(hideBox.x + hideBox.width - 4);
+    expect(pickerBox.x + pickerBox.width).toBeLessThanOrEqual(newTabBox.x);
     expect(app.count("id:tab-group-last")).toBe(0);
     await nameTab(app, "Build");
     await app.keyboard.press("cmd+t");
@@ -146,7 +153,9 @@ test("the sidebar switches sets with live splits, local tab order, safe removal 
     expect(app.layout("id:pane-area")!.x).toBe(edge);
     expect(app.count("role:tab")).toBe(2);
     expect(app.accessibility(picker)?.name).toBe("Tab group: Work");
-    await app.press("id:tab-group-last");
+    // The redundant [⇄] sidebar button is removed while ⇧⌘J still toggles to the last group.
+    expect(app.count("id:tab-group-last")).toBe(0);
+    await app.keyboard.press("cmd+shift+j");
     await app.waitUntil(() => selected(app, "Reading") && app.count(terminal) === 1);
     expect(app.layout("id:pane-area")!.x).toBe(edge);
     await app.keyboard.press("cmd+alt+k");

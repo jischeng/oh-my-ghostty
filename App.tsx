@@ -27,6 +27,7 @@ import { demoMode, startDemo } from "./src/state/demo";
 import { toasts } from "./src/state/toasts";
 import { mainWindow, overlay, ownWindowControls, windowFocused } from "./src/state/ui";
 import { color, duration, glassBackdrop, glassGround, glassOn, motion, size, windowMaterial } from "./src/ui";
+import { markDrawerSettingsReady } from "./src/ui/sidebar-drawer";
 import { Toolbar } from "./src/workspace/Toolbar";
 import { EmptyState, PaneArea } from "./src/workspace/Panes";
 import { barHeight, SessionSidebar, SidebarButton, sidebarOpen, sidebarRoom, sidebarSliding, sidebarResizeEnd, sidebarResizeMove, sidebarSide } from "./src/workspace/Sidebar";
@@ -342,6 +343,7 @@ function App() {
     else open.set(true);
   });
   const settingsLoaded = loadSettings();
+  markDrawerSettingsReady(settingsLoaded);
   startBuiltins(settingsLoaded);
   void loadCustomThemes();
   followOmarchyTheme();

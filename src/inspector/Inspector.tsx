@@ -1,9 +1,10 @@
-import { cleanup, computed, signal, View, type JSX } from "nsh";
+import { cleanup, computed, signal, untracked, View, type JSX } from "nsh";
 import { inPaneView } from "../extensions/pane";
-import { panePanels, bottomPanels, builtins, enabled, movePanel, panels, preferredPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
+import { panePanels, bottomPanels, builtins, enabled, movePanel, panels, preferredPanel, selectedPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
 import { InspectorButton, WorkspaceButtonsInset } from "./InspectorButton";
 import { bottomPanelFocused, editorOpen, find, windowMaximized } from "../state/ui";
 import { color, frosted, glassOn, IconButton, InspectorGrip, InspectorHeader, paneGlassEdge, PreserveInputFocus, shadow, shortcutLabel, sidebarBevel, size, WindowControls } from "../ui";
+import { createDrawerMotion, drawerAnimationsReady, SidebarDrawer } from "../ui/sidebar-drawer";
 import { EditorHost } from "../extensions/editor";
 import { inspectorNumbers } from "../state/commands";
 import { settings, setSetting } from "../state/settings";
@@ -51,15 +52,39 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
   const top = () => titleBar() ? size.paneHeader + edge() : 0;
   const room = signal(0);
   const bottomHeight = signal(0);
+  const resizing = signal(false);
   // Leave space for the terminal and its title bar. Overlay in narrow windows.
   const overlay = computed(() => room() < 600);
   // Pin the controls to the workspace, even when the inspector opens.
   // Reserve their actual width on whichever side is underneath them.
   const buttonsWidth = signal(0);
-  const docked = () => !!visiblePanel() && !overlay();
-  const paneInset = () => docked() ? 0 : buttonsWidth();
   const maxWidth = () => Math.max(0, room() - (overlay() ? 0 : 320));
   const width = computed(() => Math.min(inspectorWidth(), maxWidth()));
+  const drawer = createDrawerMotion({
+    open: () => !!visiblePanel(),
+    targetWidth: width,
+    resizing,
+    animate: () => room() > 0 && drawerAnimationsReady() && !!selectedPanel(),
+  });
+  // Keep the closing panel's content visible until its exit slide finishes
+  // (unless its extension was disabled), then unmount cleanly so zero
+  // background polling survives closure.
+  let lastPanel: BuiltIn | undefined = untracked(visiblePanel);
+  const activePanel = computed(() => {
+    const current = visiblePanel();
+    if (current) {
+      lastPanel = current;
+      return current;
+    }
+    if (!drawer.mounted()) {
+      lastPanel = undefined;
+      return undefined;
+    }
+    return lastPanel && enabled(lastPanel) ? lastPanel : undefined;
+  });
+  const docked = () => !!visiblePanel() && !overlay();
+  const dockedMounted = () => drawer.mounted() && !overlay();
+  const paneInset = () => (drawer.expanded() && !overlay() ? 0 : buttonsWidth());
   const compact = computed(() => settings().paneStyle === "compact");
   const surfaceWidthHint = computed(() => Math.max(0, width() - (compact() || overlay() ? 0 : size.paneInset)));
   // Mirror the left sidebar's material when docked (transparent over the
@@ -86,14 +111,20 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
     }
     return compact() ? undefined : { paddingTop: edge() };
   });
-  cleanup(() => endInspectorResize(undefined, true));
+  cleanup(() => {
+    resizing.set(false);
+    endInspectorResize(undefined, true);
+  });
   return (
     <View
       class="flex-1 flex-row overflow-hidden"
       testID="inspector-host"
       onLayout={(e) => room.set(e.bounds.size.width)}
       onMouseMove={(e) => moveInspectorResize(e.pagePosition.x)}
-      onMouseUp={() => endInspectorResize()}
+      onMouseUp={() => {
+        resizing.set(false);
+        endInspectorResize();
+      }}
     >
       <View class="flex-1" testID="inspector-content">
         <WorkspaceButtonsInset.Provider value={paneInset}>{props.children}</WorkspaceButtonsInset.Provider>
@@ -103,22 +134,28 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
           ))}
         </View>
       </View>
-      <If when={!!visiblePanel()}>
-        <View
+      <If when={drawer.mounted()}>
+        <SidebarDrawer
+          edge="right"
           testID="inspector"
-          class={`overflow-hidden ${overlay() ? "absolute right-0" : ""}`}
+          width={drawer.width()}
+          contentWidth={width()}
+          class={overlay() ? "absolute right-0" : undefined}
           style={{
             // Temporarily uncover terminal Find without destroying a tree,
             // filter or scroll position. Docked panels can stay in place.
             display: overlay() && find() ? "none" : "flex",
-            width: width(), top: overlay() ? top() : undefined, bottom: overlay() ? bottomHeight() : undefined,
+            top: overlay() ? top() : undefined,
+            bottom: overlay() ? bottomHeight() : undefined,
+          }}
+          contentStyle={{
             paddingLeft: compact() || overlay() ? 0 : size.paneInset,
           }}
         >
           <PreserveInputFocus.Provider value={bottomPanelFocused}>
             <View testID="inspector-surface" class={surfaceClass()} style={surfaceStyle()}>
               <InspectorHeader
-                inset={docked() ? buttonsWidth() : 0}
+                inset={dockedMounted() ? buttonsWidth() : 0}
                 widthHint={surfaceWidthHint()}
                 options={options()}
                 value={settings().inspectorTab}
@@ -129,10 +166,10 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
               />
               <View class="flex-1 min-h-0">
                 {builtins.filter(ext => ext.inspector).map(ext => (
-                  <If when={visiblePanel() === ext}>{() => ext.inspector!.render()}</If>
+                  <If when={activePanel() === ext}>{() => ext.inspector!.render()}</If>
                 ))}
               </View>
-              {compact() && docked() && glassOn() ? (
+              {compact() && dockedMounted() && glassOn() ? (
                 <View class="absolute top-0 bottom-0 left-0 w-[2px] flex-row" style={{ pointerEvents: "none" }}>
                   <View class="w-px h-full" style={{ backgroundColor: sidebarBevel().outer }} />
                   <View class="w-px h-full" style={{ backgroundColor: sidebarBevel().inner }} />
@@ -145,13 +182,19 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
             focusable={false}
             class="group absolute top-0 bottom-0 left-0 w-2 items-center justify-center"
             style={{ cursor: "col-resize" }}
-            onPressDown={(e) => beginInspectorResize(e.pagePosition.x, width(), maxWidth())}
-            onPanEnd={(e) => endInspectorResize(e.translation.x, e.cancelled)}
+            onPressDown={(e) => {
+              resizing.set(true);
+              beginInspectorResize(e.pagePosition.x, width(), maxWidth());
+            }}
+            onPanEnd={(e) => {
+              resizing.set(false);
+              endInspectorResize(e.translation.x, e.cancelled);
+            }}
             onPress={(e) => { if (e.clickCount === 2) setSetting("inspectorWidth", defaultInspectorWidth); }}
           >
             <InspectorGrip testID="inspector-grip" />
           </View>
-        </View>
+        </SidebarDrawer>
       </If>
       <EditorHost top={top()} />
       <View class={`absolute right-0 flex-row items-center ${props.windowControls && room() < 600 ? "bg-chrome rounded-(--radius-field)" : ""}`} testID="workspace-buttons"

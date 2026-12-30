@@ -106,6 +106,8 @@ export function Button(props: {
 export type IconButtonVariant =
   /** Toolbar glyph: 32 pt circle on hover, pressed fill while its popover is open. */
   | "toolbar"
+  /** Compact sidebar titlebar glyph: 26 pt circle matching Rex pills without crowding Row 1. */
+  | "sidebar"
   /** Pane header action: 24 pt, low-contrast until hovered. */
   | "pane"
   /** A tab's own (close, menu): as `pane`, a circle in the round tab. */
@@ -125,6 +127,7 @@ export type IconButtonVariant =
 // pitch; `live` is the feedback a disabled button drops.
 const ICON_VARIANT: Record<IconButtonVariant, { box: string; live: string; size: number; tone: IconTone; pressedTone: IconTone }> = {
   toolbar: { box: "w-8 h-8 rounded-full", live: "hover:bg-tab-hover active:bg-toolbar-pressed", size: 16, tone: "toolbar-icon", pressedTone: "foreground" },
+  sidebar: { box: "w-[26px] h-[26px] rounded-full", live: "hover:bg-tab-hover active:bg-toolbar-pressed", size: 15, tone: "toolbar-icon", pressedTone: "foreground" },
   pane: { box: "w-6 h-6 rounded-[6px]", live: "hover:bg-tab-hover active:bg-toolbar-pressed", size: 14, tone: "pane-icon", pressedTone: "pane-icon-hover" },
   tab: { box: "w-6 h-6 rounded-full", live: "hover:bg-tab-hover active:bg-toolbar-pressed", size: 14, tone: "pane-icon", pressedTone: "pane-icon-hover" },
   compactTab: { box: "w-4 h-5 rounded-[5px]", live: "hover:bg-panel-field active:bg-toolbar-pressed", size: 12, tone: "pane-icon", pressedTone: "pane-icon-hover" },
@@ -178,15 +181,17 @@ export function IconButton(props: {
   );
 }
 
-/** A compact hugging menu trigger. Keeps the chevron immediately beside the
- * label and lets only the name truncate when the sidebar narrows. */
+/** A compact hugging Rex-native pill menu trigger. Keeps the chevron
+ * immediately beside the label and lets only the name truncate when the
+ * sidebar narrows; collapses to a circular icon pill in ultra-narrow space. */
 export function PickerButton(props: {
-  icon: IconName;
+  icon?: IconName;
   value: string;
   label: string;
   hint: string;
   align: "start" | "end";
   expanded?: boolean;
+  iconOnly?: boolean;
   testID?: string;
   onPress?: () => void;
 }) {
@@ -207,15 +212,21 @@ export function PickerButton(props: {
           )
       }
       class={liveFills(
-        `h-[28px] max-w-full min-w-0 shrink flex-row items-center pl-1 pr-1.5 gap-1 rounded-[7px] hover:bg-tab-hover active:bg-toolbar-pressed ${
+        `h-7 max-w-full min-w-0 shrink flex-row items-center justify-center rounded-full ${
+          props.iconOnly ? "w-6 px-0" : props.icon ? "pl-2 pr-1.5 gap-1" : "pl-1.5 pr-1 gap-0.5"
+        } hover:bg-tab-hover active:bg-toolbar-pressed ${
           props.expanded ? "bg-toolbar-pressed" : ""
         }`,
       )}
       style={colorTransition()}
     >
-      <Icon name={props.icon} size={14} tone={props.expanded ? "foreground" : "toolbar-icon"} />
-      <Text class="shrink line-clamp-1 text-[13px] font-semibold text-foreground ml-0.5">{props.value}</Text>
-      <Icon name="chevronDown" size={11} tone={props.expanded ? "foreground" : "toolbar-icon"} />
+      {props.icon ? <Icon name={props.icon} size={13} tone={props.expanded ? "foreground" : "toolbar-icon"} /> : null}
+      {!props.iconOnly ? (
+        <>
+          <Text class="shrink line-clamp-1 text-[13px] font-semibold text-foreground">{props.value}</Text>
+          <Icon name="chevronDown" size={10} tone={props.expanded ? "foreground" : "toolbar-icon"} />
+        </>
+      ) : null}
     </BaseButton>
   );
 }

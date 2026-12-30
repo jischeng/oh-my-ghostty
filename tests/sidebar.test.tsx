@@ -68,3 +68,34 @@ test("numbered tabs follow selection in a scrolling sidebar and a crowded tab ba
     expect(app.count("id:pane-terminal")).toBe(1);
   } finally { app.dispose(); }
 }, 45000);
+
+test("shared drawer motion slides the right inspector cleanly and unmounts on close", async () => {
+  const app = await open("../App.tsx", {
+    platform: "macos",
+    width: 1200,
+    height: 720,
+    storage: {
+      "nex.settings.v1": JSON.stringify({
+        onboarded: true,
+        askFullDiskAccess: false,
+        revision: 9,
+        animationStyle: "snappy",
+        inspectorVisible: false,
+      }),
+    },
+  });
+  try {
+    await app.waitFor("id:sidebar-tab-0", { timeout: 20000 });
+    expect(app.count("id:inspector")).toBe(0);
+    // Open right sidebar via shortcut and confirm it reaches full width.
+    await app.keyboard.press("cmd+shift+b");
+    await app.waitFor("id:inspector-header", { timeout: 5000 });
+    await app.waitUntil(() => (app.layout("id:inspector")?.width ?? 0) === 348, { timeout: 5000 });
+    // Close right sidebar and confirm it unmounts cleanly after its exit slide.
+    await app.keyboard.press("cmd+shift+b");
+    await app.waitUntil(() => app.count("id:inspector") === 0, { timeout: 5000 });
+    expect(app.count("id:git-inspector")).toBe(0);
+  } finally {
+    app.dispose();
+  }
+}, 45000);

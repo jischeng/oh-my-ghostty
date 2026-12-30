@@ -5,6 +5,7 @@ import type { BuiltIn } from "../builtins";
 import { currentTab } from "../../nex/client";
 import { fuzzyFilter } from "../../state/fuzzy";
 import { settings } from "../../state/settings";
+import { SidebarHeaderRoom } from "../../state/sidebar";
 import { closeOverlay, confirmClose, dialogsOpen, openPalette, type PaletteItem } from "../../state/ui";
 import {
   Button,
@@ -449,9 +450,15 @@ function GroupHeader(props: { hint: (id: string) => string }) {
     if (!sidebarShowing() && untracked(popoverMode) !== null) closeAnchored();
   });
   const align = () => (settings().toolbarLayout === "right" ? "end" : "start") as "start" | "end";
+  const room = SidebarHeaderRoom();
+  // Drop the folder glyph before truncating the group name; in ultra-narrow
+  // macOS titlebars collapse cleanly to a circular folder pill instead of "M…".
+  const iconOnly = () => room() < 44;
+  const showIcon = () => iconOnly() || room() >= 88;
   return (
-    <View class="flex-row h-8 items-center px-2 gap-1" testID="tab-group-header">
+    <View class="min-w-0 shrink flex-row items-center" testID="tab-group-header">
       <Popover
+        class="min-w-0 shrink"
         open={popoverMode() !== null}
         onOpenChange={(e) => {
           if (e.open) openAnchored("list", false);
@@ -467,7 +474,8 @@ function GroupHeader(props: { hint: (id: string) => string }) {
         trigger={
           <PickerButton
             testID="tab-group-picker"
-            icon="folder"
+            icon={showIcon() ? "folder" : undefined}
+            iconOnly={iconOnly()}
             value={activeGroup().name}
             align={align()}
             expanded={popoverMode() !== null}
@@ -478,17 +486,6 @@ function GroupHeader(props: { hint: (id: string) => string }) {
       >
         <GroupPopoverContent />
       </Popover>
-      <View class="flex-1" />
-      {previousGroup() ? (
-        <IconButton
-          testID="tab-group-last"
-          variant="pane"
-          icon="switchGroup"
-          size={13}
-          label={props.hint("tabGroups.last")}
-          onPress={switchBack}
-        />
-      ) : null}
     </View>
   );
 }

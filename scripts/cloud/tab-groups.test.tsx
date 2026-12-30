@@ -15,7 +15,9 @@ test("switch groups in the native sidebar without moving the terminal", async ()
     expect(png.length).toBeGreaterThan(1024);
   };
   const rename = async (name: string) => {
-    await app.press("id:toolbar-palette");
+    await app.keyboard.press("mod+shift+p");
+    await app.waitFor("id:palette-input");
+    await app.type("id:palette-input", "rename tab");
     await app.waitFor("id:palette-row-tab.rename");
     await app.press("id:palette-row-tab.rename");
     await app.type("id:palette-input", name);
@@ -59,8 +61,9 @@ test("switch groups in the native sidebar without moving the terminal", async ()
     await shot("04-picker");
     await app.press("id:tab-group-row-0");
     await app.waitFor("role:tab[Build]");
+    expect(app.count("id:tab-group-last")).toBe(0);
     for (let i = 0; i < 8; i++) {
-      await app.press("id:tab-group-last");
+      await app.keyboard.press("mod+shift+j");
       const expected = i % 2 === 0 ? "Reading" : "Build";
       await app.waitUntil(() => app.accessibility(`role:tab[${expected}]`)?.selected === true);
       expect(app.count("role:tab")).toBe(i % 2 === 0 ? 1 : 2);
@@ -76,9 +79,10 @@ test("switch groups in the native sidebar without moving the terminal", async ()
     await app.press("id:tab-group-rename");
     await enter("Workspace with a very long folder name");
     const picker = app.layout("id:tab-group-picker")!;
-    const quick = app.layout("id:tab-group-last")!;
-    expect(picker.x + picker.width <= quick.x).toBe(true);
-    expect(quick.x + quick.width <= 180).toBe(true);
+    const newTab = app.layout("id:toolbar-new-tab")!;
+    expect(app.count("id:tab-group-last")).toBe(0);
+    expect(picker.x + picker.width <= newTab.x).toBe(true);
+    expect(newTab.x + newTab.width <= 180).toBe(true);
     await shot("06-narrow");
     await app.hover("id:tab-group-picker");
     await app.wait(650);

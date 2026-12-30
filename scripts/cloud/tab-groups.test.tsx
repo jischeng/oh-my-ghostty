@@ -23,10 +23,11 @@ test("switch groups in the native sidebar without moving the terminal", async ()
     await app.waitFor(`role:tab[${name}]`);
   };
   const enter = async (name: string) => {
-    await app.waitFor("id:palette-input");
-    await app.type("id:palette-input", name);
-    await app.press("id:palette-row-group-save");
-    await app.waitUntil(() => app.count("id:palette-input") === 0);
+    await app.waitFor("id:tab-group-inline-input");
+    await app.clear("id:tab-group-inline-input");
+    await app.type("id:tab-group-inline-input", name);
+    await app.press("id:tab-group-save");
+    await app.waitUntil(() => app.count("id:tab-group-popover") === 0);
   };
   try {
     await app.waitFor("id:pane-terminal", { timeout: 25000 });
@@ -39,9 +40,12 @@ test("switch groups in the native sidebar without moving the terminal", async ()
     await app.type("id:pane-terminal", "project=sidebar; echo ready");
     await app.keyboard.press("enter");
     await app.press("id:tab-group-picker");
-    await app.press("id:palette-row-group-rename");
+    await app.waitFor("id:tab-group-popover");
+    await app.press("id:tab-group-rename");
     await enter("Work");
     await shot("01-work");
+    await app.press("id:tab-group-picker");
+    await app.waitFor("id:tab-group-new");
     await app.press("id:tab-group-new");
     await enter("Personal");
     await app.waitFor("id:empty-session-new-tab");
@@ -51,9 +55,9 @@ test("switch groups in the native sidebar without moving the terminal", async ()
     await rename("Reading");
     await shot("03-personal");
     await app.press("id:tab-group-picker");
-    await app.waitFor("id:palette-row-group-0");
+    await app.waitFor("id:tab-group-row-0");
     await shot("04-picker");
-    await app.press("id:palette-row-group-0");
+    await app.press("id:tab-group-row-0");
     await app.waitFor("role:tab[Build]");
     for (let i = 0; i < 8; i++) {
       await app.press("id:tab-group-last");
@@ -68,13 +72,13 @@ test("switch groups in the native sidebar without moving the terminal", async ()
     await app.drag("id:sidebar-resize", { x: -120, y: 0 });
     await app.waitUntil(() => app.layout("id:session-sidebar")?.width === 180);
     await app.press("id:tab-group-picker");
-    await app.press("id:palette-row-group-rename");
+    await app.waitFor("id:tab-group-rename");
+    await app.press("id:tab-group-rename");
     await enter("Workspace with a very long folder name");
     const picker = app.layout("id:tab-group-picker")!;
     const quick = app.layout("id:tab-group-last")!;
-    const add = app.layout("id:tab-group-new")!;
     expect(picker.x + picker.width <= quick.x).toBe(true);
-    expect(quick.x + quick.width <= add.x && add.x + add.width <= 180).toBe(true);
+    expect(quick.x + quick.width <= 180).toBe(true);
     await shot("06-narrow");
     await app.hover("id:tab-group-picker");
     await app.wait(650);

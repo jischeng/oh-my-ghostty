@@ -16,10 +16,10 @@ import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, lifted, lift
 import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { mainWindow, openPalette, overlay, ownWindowControls, toggleActivity, windowMaximized } from "../state/ui";
-import { color, colorTransition, Count, duration, glassOn, Icon, IconButton, InspectorGrip, motion, selectedGlass, sidebarBevel, tooltip, translucent, WindowControls, shortcutLabel, size, StatusDot, TabIcon, tabIconTooltip } from "../ui";
+import { color, colorTransition, Count, duration, glassOn, Icon, IconButton, InspectorGrip, motion, sidebarBevel, tooltip, translucent, WindowControls, shortcutLabel, size, StatusDot, TabIcon, tabIconTooltip } from "../ui";
 import { sessionTitle, tabActivity, tabTitle, tabTitleParts, tabPaneSummary, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
-import { moveToSessionItem, registerActivityTrigger, selectedEdge, selectedFill, subtleHoverFill } from "./tabMove";
+import { moveToSessionItem, registerActivityTrigger, selectedGlassSurface, subtleHoverFill } from "./tabMove";
 
 /** The sidebar's default width, and how narrow and wide its edge drags it. */
 export const SIDEBAR_WIDTH = 260;
@@ -258,7 +258,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
     }
     if (lit()) {
       return glassOn()
-        ? { ...shift(), ...selectedGlass(), backgroundColor: selectedFill(), borderColor: selectedEdge() }
+        ? { ...shift(), ...selectedGlassSurface() }
         : { ...shift(), backgroundColor: color("tab"), borderColor: color("tab-border") };
     }
     return {

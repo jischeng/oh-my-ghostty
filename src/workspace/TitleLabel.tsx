@@ -25,7 +25,7 @@ export function TitleLabel(props: {
     <View class={`flex-row items-baseline gap-1.5 min-w-0 overflow-hidden ${props.class ?? ""}`}>
       <Text
         class={`line-clamp-1 text-[13px] ${mainColor()} ${props.strong ? "font-medium" : ""}`}
-        style={{ flexShrink: props.fit ? 1 : 0, maxWidth: detail().length <= 1 ? "100%" : props.sidebar ? "82%" : "70%" }}
+        style={{ flexShrink: props.fit ? 1 : 0, maxWidth: props.sidebar || detail().length <= 1 ? "100%" : "70%" }}
       >
         {props.parts.main}
       </Text>

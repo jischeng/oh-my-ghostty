@@ -54,10 +54,11 @@ test("a pane's own name, or a shell with no folder, is shown as before", () => {
 });
 
 test("sidebarDetail shortens parent paths to the immediate folder without mangling non-path status", () => {
-  expect(sidebarDetail("~/code/test/", "oh-my-ghostty-nex")).toBe("test");
+  expect(sidebarDetail("~/code/test/", "ghostty-nex")).toBe("test");
   expect(sidebarDetail("/tmp/work/", "nex")).toBe("work");
   expect(sidebarDetail("~/", "projects")).toBe("~");
   expect(sidebarDetail("/", "Users")).toBe("/");
+  expect(sidebarDetail("~/code/test/", "oh-my-ghostty-nex")).toBe("");
   expect(sidebarDetail("~/code/test/", "a-very-long-repository-name")).toBe("");
   expect(sidebarDetail("Reconnecting", "prod-box")).toBe("Reconnecting");
   expect(sidebarDetail("", "nex")).toBe("");

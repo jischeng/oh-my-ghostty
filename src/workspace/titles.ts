@@ -69,7 +69,7 @@ export function baseName(path: string): string {
 export function sidebarDetail(detail: string, main = ""): string {
   if (!detail) return "";
   if (!/[/\\]/.test(detail)) return detail;
-  if (main.length >= 22) return "";
+  if (main.length >= 16) return "";
   const trimmed = detail.replace(/[/\\]+$/, "");
   if (!trimmed) return "/";
   if (trimmed === "~") return "~";

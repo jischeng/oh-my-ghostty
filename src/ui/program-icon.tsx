@@ -318,7 +318,7 @@ export function ProgramTile(props: {
   };
 
   return (
-    <View testID={depth() === 0 ? `pane-mark-${kind()}` : undefined} class="items-center justify-center overflow-hidden" style={boxStyle()}>
+    <View testID={`pane-mark-${kind()}`} class="items-center justify-center overflow-hidden" style={boxStyle()}>
       {glyph()}
     </View>
   );

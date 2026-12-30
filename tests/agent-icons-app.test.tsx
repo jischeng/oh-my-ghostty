@@ -16,6 +16,7 @@ test("changing or unloading the selected icon pack refreshes both open panes and
     await app.waitFor("id:pane-terminal", { timeout: 20000 });
     await app.type("id:pane-terminal", "printf '\\033]2;Codex\\007'; exec cat");
     await app.keyboard.press("enter");
+    await app.waitFor("id:sidebar-tab-0 >> id:tab-icon-stack");
     await app.waitFor("id:sidebar-tab-0 >> id:agent-logo-codex");
     await app.keyboard.press("cmd+d");
     await app.waitUntil(() => app.count("id:pane-terminal") === 2);
@@ -23,11 +24,15 @@ test("changing or unloading the selected icon pack refreshes both open panes and
     const label = app.accessibility("id:sidebar-tab-0")!.description;
     expect(label).toContain("2 panes");
     expect(label).toContain("Codex");
-    const before = app.layout("id:sidebar-tab-0 >> id:pane-mark-codex")!;
-    const right = app.layout("id:sidebar-tab-0 >> id:tab-icon-focus")!;
+    // Restored "stacked" default: focusing the new shell pane pushes Codex to the
+    // narrower background layer; returning focus promotes Codex back to the front card.
+    const codexBack = app.layout("id:sidebar-tab-0 >> id:pane-mark-codex")!;
+    const shellFront = app.layout("id:sidebar-tab-0 >> id:pane-mark-shell")!;
+    expect(codexBack.width).toBeLessThan(shellFront.width);
+    expect(codexBack.y).toBeLessThan(shellFront.y);
     await app.keyboard.press("cmd+alt+left");
-    await app.waitUntil(() => app.layout("id:sidebar-tab-0 >> id:tab-icon-focus")!.x < right.x);
-    expect(app.layout("id:sidebar-tab-0 >> id:pane-mark-codex")!.x).toBe(before.x);
+    await app.waitFor("id:sidebar-tab-0 >> id:agent-logo-codex");
+    expect(app.layout("id:sidebar-tab-0 >> id:pane-mark-codex")!.width).toBeGreaterThan(codexBack.width);
 
     await app.keyboard.press("cmd+,");
     await app.waitFor("id:settings-nav-interface");
@@ -35,19 +40,17 @@ test("changing or unloading the selected icon pack refreshes both open panes and
     await app.press("text:Customize tabs");
     await app.waitFor("id:agent-icon-theme");
     expect(app.texts("id:agent-icon-theme").join("")).toContain("OMG Classic");
-    expect(app.count("id:page-tabs >> id:tab-icon-map")).toBe(2);
-    expect(app.count("id:tab-icon-count")).toBe(0);
+    expect(app.count("id:page-tabs >> id:tab-icon-stack")).toBe(2);
+    expect(app.count("id:tab-icon-count")).toBe(1);
     await app.press("id:agent-icon-theme");
     await app.press("text:Nex");
     await app.waitUntil(() => saved().agentIconTheme === "nex");
     expect(app.count("id:agent-logo-codex")).toBe(0);
     expect(app.count("id:page-tabs >> id:program-glyph-codex")).toBe(1);
-    await app.press("label:Stacked");
-    await app.waitFor("id:tab-icon-count");
-    await app.waitUntil(() => saved().tabIconLayout === "stacked");
-    expect(app.count("id:page-tabs >> id:tab-icon-stack")).toBe(2);
     await app.press("label:Pane layout");
     await app.waitUntil(() => saved().tabIconLayout === "panes");
+    expect(app.count("id:tab-icon-count")).toBe(0);
+    expect(app.count("id:page-tabs >> id:tab-icon-map")).toBe(2);
 
     await app.press("id:settings-nav-plugins");
     await app.press("id:classic-agent-icons-settings");
@@ -65,10 +68,18 @@ test("changing or unloading the selected icon pack refreshes both open panes and
     await app.waitUntil(() => saved().classicAgentIconsEnabled === true);
     expect(saved().agentIconTheme).toBe("omg-classic");
     await app.keyboard.press("cmd+w");
-    await app.waitFor("id:sidebar-tab-0 >> id:agent-logo-codex");
+    await app.waitFor("id:pane-header >> id:agent-logo-codex");
+    await app.waitFor("id:sidebar-tab-0 >> id:tab-icon-map");
     expect(app.count("id:pane-terminal")).toBe(2);
+    // Redesigned "panes" wireframe moves the focused cell highlight across splits.
+    const leftFocus = app.layout("id:sidebar-tab-0 >> id:tab-icon-focus")!;
+    await app.keyboard.press("cmd+alt+right");
+    await app.waitUntil(() => app.layout("id:sidebar-tab-0 >> id:tab-icon-focus")!.x > leftFocus.x);
+    await app.keyboard.press("cmd+alt+left");
+    await app.waitUntil(() => app.layout("id:sidebar-tab-0 >> id:tab-icon-focus")!.x === leftFocus.x);
     await app.press("id:hide-sidebar");
-    await app.waitFor("id:tab-0 >> id:agent-logo-codex");
+    await app.waitFor("id:tab-0 >> id:tab-icon-map");
+    await app.waitFor("id:tab-0 >> id:tab-icon-focus");
   } finally {
     app.dispose();
   }

@@ -20,6 +20,17 @@ export const selectedEdge = () => (appearance() === "dark" ? "rgba(255,255,255,0
 /** Quiet hover wash for inactive tabs (half the strength of an active row). */
 export const subtleHoverFill = () => (appearance() === "dark" ? "rgba(255,255,255,0.045)" : "rgba(0,0,0,0.04)");
 
+/** Quiet, crisp active tab surface safe inside AppKit `NSScrollView`:
+ * avoids `glassEffect` / `backdropFilter` (which paints macOS scroll views
+ * solid white) while matching the right sidebar's active tab luminance and rim. */
+export const selectedGlassSurface = () => ({
+  backgroundColor: selectedFill(),
+  borderColor: selectedEdge(),
+  boxShadow: appearance() === "dark"
+    ? "inset 0 0.5px 0 rgba(255,255,255,0.14)"
+    : "0 1px 2px rgba(0,0,0,0.05)",
+});
+
 type TriggerGetter = () => ViewRef | undefined;
 const activityTriggers = new Set<TriggerGetter>();
 const sessionTriggers = new Set<TriggerGetter>();

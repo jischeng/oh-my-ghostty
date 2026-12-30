@@ -2,7 +2,7 @@ import { expect, test } from "nsh/test";
 import { parseChoices } from "../src/nex/directories";
 import { executeTarget, resolveTarget, type PaneTarget } from "../src/nex/target";
 import { localDirectory, sshTarget, type PaneInfo } from "../src/nex/types";
-import { tabPaneTitleParts } from "../src/workspace/titles";
+import { paneTitleParts, tabPaneTitleParts } from "../src/workspace/titles";
 import { identifyProgram } from "../src/ui/program-icon";
 
 const connected = { state: "connected", generation: 1 } as const;
@@ -25,8 +25,12 @@ test("equal local and remote directories keep separate identities and never shar
   expect(localDirectory(remote)).toBe(null);
   expect(sshTarget(local)).toBe(null);
   expect(sshTarget(remote)?.host).toBe("alice@build");
-  expect(tabPaneTitleParts(remote)).toEqual({ main: "alice@build", detail: "/tmp/work" });
+  expect(paneTitleParts(remote)).toEqual({ main: "ssh untrusted-host · alice@build", detail: "/tmp/work" });
+  expect(tabPaneTitleParts(remote)).toEqual({ main: "ssh untrusted-host", detail: "/tmp/work" });
   expect(identifyProgram(remote)).toBe("ssh");
+  const remoteShell = { ...remote, title: "omgd", cwd: "/home/alice" };
+  expect(tabPaneTitleParts(remoteShell)).toEqual({ main: "~", detail: "" });
+  expect(identifyProgram(remoteShell)).toBe("shell");
   expect(resolveTarget(next, { ...remote, title: "changed" }, connected) === next).toBe(true);
   expect(resolveTarget(next, remote, { ...connected, generation: 2 }) === next).toBe(false);
 });

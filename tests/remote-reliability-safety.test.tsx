@@ -356,7 +356,7 @@ describe("Identical Local & Remote Paths Isolation (Real omg-ssh-test + Unit)", 
         await app.waitFor("id:tab-1", { timeout: 15_000 });
         await waitForPaneHeaderContaining(
           app,
-          (headers) => headers.some((h) => h.includes(SSH_TEST_HOST) && h.includes("/home/omgtest")),
+          (headers) => headers.some((h) => h.includes(SSH_TEST_HOST) && (h.includes("/home/omgtest") || h.includes("~"))),
           25_000,
         );
         await app.type(
@@ -737,9 +737,9 @@ describe("Protocol 10 (nex/main) & Legacy Protocol 8/9 Compatibility Audit", () 
     expect(target!.location).toEqual({ Ssh: { host: SSH_TEST_HOST, session: "pty-p10-1" } });
     expect(localDirectory(p10Remote)).toBeNull();
     expect(sshTarget(p10Remote)).toEqual({ host: SSH_TEST_HOST, session: "pty-p10-1" });
-    expect(paneTitleParts(p10Remote)).toEqual({ main: SSH_TEST_HOST, detail: "/home/omgtest/repos/demo-repo" });
-    expect(tabPaneTitleParts(p10Remote)).toEqual({ main: SSH_TEST_HOST, detail: "/home/omgtest/repos/demo-repo" });
-    expect(identifyProgram(p10Remote)).toBe("ssh");
+    expect(paneTitleParts(p10Remote)).toEqual({ main: `Implementing tests · ${SSH_TEST_HOST}`, detail: "~/repos/demo-repo" });
+    expect(tabPaneTitleParts(p10Remote)).toEqual({ main: "Implementing tests", detail: "~/repos/demo-repo" });
+    expect(identifyProgram(p10Remote)).toBe("codex");
   });
 
   test("Protocol 10 Quick Input hostAdapter fails CLOSED when context is missing, password_input is unknown, or server is legacy Protocol 9 (regression for RR-P1-01 / TS-BUG-8)", async () => {

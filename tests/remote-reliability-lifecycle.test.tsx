@@ -14,7 +14,7 @@ import { cloudSshTest } from "./cloud-ssh";
 import { describe, expect, open, test } from "nsh/test";
 import { resolveTarget, executeTarget, type PaneTarget } from "../src/nex/target";
 import { localDirectory, sshTarget, type PaneInfo } from "../src/nex/types";
-import { paneTitleParts, paneTitle } from "../src/workspace/titles";
+import { paneTitleParts, paneTitle, paneTooltip } from "../src/workspace/titles";
 import { gitModel, type GitSource, type GitState } from "../src/extensions/git/model";
 import { closeScope, programName } from "../src/state/closing";
 import {
@@ -71,7 +71,7 @@ describe("Remote Runtime Lifecycle (Real omg-ssh-test + omgd)", () => {
         await app.waitFor(tab1, { timeout: 15_000 });
         await waitForPaneHeaderContaining(
           app,
-          (headers) => headers.some((h) => h.includes(SSH_TEST_HOST) && h.includes("/home/omgtest")),
+          (headers) => headers.some((h) => h.includes(SSH_TEST_HOST) && (h.includes("/home/omgtest") || h.includes("~"))),
           25_000,
         );
 
@@ -92,7 +92,7 @@ describe("Remote Runtime Lifecycle (Real omg-ssh-test + omgd)", () => {
         await app.waitFor(tab2, { timeout: 15_000 });
         await waitForPaneHeaderContaining(
           app,
-          (headers) => headers.some((h) => h.includes(SSH_TEST_HOST) && h.includes("/home/omgtest")),
+          (headers) => headers.some((h) => h.includes(SSH_TEST_HOST) && (h.includes("/home/omgtest") || h.includes("~"))),
           25_000,
         );
         await app.type("id:pane-terminal", "cd /home/omgtest/repos/demo-repo");
@@ -356,7 +356,7 @@ describe("Remote Runtime Lifecycle (Real omg-ssh-test + omgd)", () => {
         await app.waitFor(createdTab, { timeout: 15_000 });
         await waitForPaneHeaderContaining(
           app,
-          (headers) => headers.some((h) => h.includes(SSH_TEST_HOST) && h.includes("/home/omgtest")),
+          (headers) => headers.some((h) => h.includes(SSH_TEST_HOST) && (h.includes("/home/omgtest") || h.includes("~"))),
           25_000,
         );
 
@@ -440,7 +440,8 @@ describe("Client Disconnect/Reconnect & Daemon Restart Recovery (State & Contrac
       expect(paneTitleParts(remote, state)).toEqual({ main: SSH_TEST_HOST, detail: "Server disconnected" });
       expect(paneTitle(remote, state)).toBe(`${SSH_TEST_HOST} · Server disconnected`);
     }
-    expect(paneTitleParts(remote, "connected").detail).toBe(remote.cwd);
+    expect(paneTitleParts(remote, "connected").detail).toBe("~");
+    expect(paneTooltip(remote, "connected")).toBe(`${SSH_TEST_HOST} · ${remote.cwd}`);
   });
 
   test("daemon restart recovery clears stale remote Git state and transitions cleanly to fresh server generation", async () => {

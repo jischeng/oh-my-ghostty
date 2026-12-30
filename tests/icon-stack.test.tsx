@@ -58,6 +58,46 @@ test("identifyProgram matches agents, editors, tools and falls back to shell", (
   expect(identifyProgram(undefined)).toBe("shell");
 });
 
+test("identifyProgram gives managed remote panes local program parity while keeping unmanaged ssh as ssh", () => {
+  const remoteCtx = (state: PaneInfo["context"]["state"] = "Ready", host = "cloud") => ({
+    location: { Ssh: { host, session: "sess-1" } } as const,
+    state,
+    generation: "ssh-1",
+  });
+
+  // Managed remote shell (omgd local wrapper, shell prompt OSC titles, even when hostname contains `ssh`).
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "omgd", cwd: "/home/chengjisheng", context: remoteCtx() }))).toBe("shell");
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "~", cwd: "/home/chengjisheng", context: remoteCtx() }))).toBe("shell");
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "chengjisheng@cloud: ~", cwd: "/home/chengjisheng", context: remoteCtx() }))).toBe("shell");
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "omgtest@omg-ssh-test: ~/repos/omg-ssh", cwd: "/home/omgtest/repos/omg-ssh", context: remoteCtx("Ready", "omg-ssh-test") }))).toBe("shell");
+  expect(identifyProgram(fakePane(2, { program: "ssh", title: "chengjisheng@cloud: ~", cwd: "/home/chengjisheng", context: remoteCtx() }))).toBe("shell");
+
+  // Managed remote AI agents & tools resolve identically to local panes.
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "✳ Claude Code", cwd: "/home/chengjisheng/code/nex", context: remoteCtx() }))).toBe("claude");
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "omgd", program_status: { app: "claude-code", title: "Reviewing" }, context: remoteCtx() }))).toBe("claude");
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "omgd", program_status: { app: "codex", title: "Implementing tests" }, context: remoteCtx() }))).toBe("codex");
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "Antigravity", context: remoteCtx() }))).toBe("antigravity");
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "OpenCode", context: remoteCtx() }))).toBe("opencode");
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "nvim src/App.tsx", context: remoteCtx() }))).toBe("editor");
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "lazygit", context: remoteCtx() }))).toBe("git");
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "docker compose logs", context: remoteCtx() }))).toBe("docker");
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "cargo test", context: remoteCtx() }))).toBe("build");
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "python3 train.py", context: remoteCtx() }))).toBe("runtime");
+
+  // Reconnecting/disconnected managed remote pane retains its real program icon rather than flipping to ssh.
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "✳ Claude Code", context: remoteCtx("Reconnecting") }))).toBe("claude");
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "omgd", context: remoteCtx("Disconnected") }))).toBe("shell");
+
+  // Nested ssh inside a managed remote pane or unmanaged ad-hoc ssh under This Mac keeps the ssh icon.
+  expect(identifyProgram(fakePane(2, { program: "omgd", title: "ssh bastion", context: remoteCtx() }))).toBe("ssh");
+  expect(identifyProgram(fakePane(3, {
+    program: "ssh",
+    title: "ssh prod",
+    cwd: "",
+    context: { location: "Unknown", state: "Unknown", generation: "" },
+  }))).toBe("ssh");
+});
+
 test("tabStackPanes places the focused pane in front followed by remaining panes in layout order", () => {
   const panes = new Map<number, PaneInfo>([
     [1, fakePane(1, { title: "Antigravity", program: "agy" })],

@@ -4,7 +4,7 @@ import type { PaneInfo } from "../nex/types";
 import { agentNames, type AgentKind } from "../state/agentIcons";
 
 export type ProgramPane = Pick<PaneInfo, "name" | "title" | "program">
-  & Partial<Pick<PaneInfo, "id" | "context" | "program_status" | "activity">>;
+  & Partial<Pick<PaneInfo, "id" | "cwd" | "context" | "program_status" | "activity">>;
 
 const toolNames = {
   agent: "Agent", editor: "Editor", git: "Git", docker: "Containers", ssh: "SSH",
@@ -46,16 +46,48 @@ const MATCHERS: [keyof typeof toolNames, RegExp][] = [
   ["runtime", /(?:^|[\s/\\:_.-])(node|bun|deno|npm|pnpm|yarn|python|python3|ipython|uv|ruby|irb)(?:$|[\s/\\:_.-])/i],
 ];
 
+const REMOTE_WRAPPERS = /^(?:omgd|ssh|ssh\.exe|nexd)$/i;
+
+/** Local transport binaries wrapping a managed `omgd` remote pane's PTY.
+ * Never a signal of what is running on the remote machine. */
+export function isRemoteWrapper(program: string): boolean {
+  const exe = program.trim().split(/[/\\]/).pop() ?? "";
+  return REMOTE_WRAPPERS.test(exe);
+}
+
+/** Shell prompt OSC titles like `user@host: ~/repo` or `~/projects/omg-ssh`
+ * describe the current shell location, not a running foreground tool. */
+export function isShellPromptTitle(title: string, cwd?: string): boolean {
+  const t = title.trim();
+  if (!t) return false;
+  if (/^~(?:\/|$)/.test(t)) return true;
+  if (/^[^\s@:]+@[^\s:]+:\s*(?:~|\/|\.{2})/.test(t)) return true;
+  if (/^[^\s@:]+@[^\s:]+$/.test(t)) return true;
+  if (cwd) {
+    const normCwd = cwd.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+    const normTitle = t.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+    if (normTitle === normCwd) return true;
+    const base = normCwd === "/" ? "/" : normCwd.split("/").filter(Boolean).pop() ?? "";
+    const hostPrompt = /^[^\s@:]+@[^\s:]+:\s*(.+)$/.exec(t);
+    if (hostPrompt && base && hostPrompt[1].trim() === base) return true;
+  }
+  return false;
+}
+
 export function identifyProgram(pane?: ProgramPane): ProgramKind {
   if (!pane) return "shell";
-  if (typeof pane.context?.location === "object") return "ssh";
+  const remote = typeof pane.context?.location === "object";
   const exe = pane.program.split(/[/\\]/).pop() ?? "";
-  const known = /^ta(?:\.exe)?$/i.test(exe) ? "trae" : agent(exe);
+  const effectiveExe = remote && REMOTE_WRAPPERS.test(exe) ? "" : exe;
+  const effectiveProgram = remote && REMOTE_WRAPPERS.test(exe) ? "" : pane.program;
+  const known = effectiveExe ? (/^ta(?:\.exe)?$/i.test(effectiveExe) ? "trae" : agent(effectiveExe)) : undefined;
   if (known) return known;
-  const hint = agent(pane.program_status?.app ?? "") ?? titleAgent(pane.title) ?? titleAgent(pane.name ?? "");
+  const promptTitle = isShellPromptTitle(pane.title, pane.cwd);
+  const hint = agent(pane.program_status?.app ?? "") ?? (promptTitle ? undefined : titleAgent(pane.title)) ?? titleAgent(pane.name ?? "");
   if (hint) return hint;
+  const matchTitle = promptTitle ? "" : pane.title;
   for (const [kind, re] of MATCHERS) {
-    if (re.test(pane.title) || re.test(pane.program) || (pane.name && re.test(pane.name))) return kind;
+    if (re.test(matchTitle) || (effectiveProgram && re.test(effectiveProgram)) || (pane.name && re.test(pane.name))) return kind;
   }
   return "shell";
 }

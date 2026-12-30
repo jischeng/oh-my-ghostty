@@ -35,7 +35,11 @@ test("the classic pack covers the old agent roster and aliases while Gemini keep
   expect(identifyProgram(pane("codex", "Claude Code"))).toBe("codex");
   const report = { ...pane("node", "Code review"), program_status: { app: "claude-code", title: "Title" } };
   expect(identifyProgram(report)).toBe("claude");
-  expect(identifyProgram({ ...report, context: { location: { Ssh: { host: "test", session: "id" } }, state: "Ready", generation: "1" } })).toBe("ssh");
+  // Managed remote panes resolve their actual remote program (parity with local panes).
+  expect(identifyProgram({ ...report, program: "omgd", context: { location: { Ssh: { host: "test", session: "id" } }, state: "Ready", generation: "1" } })).toBe("claude");
+  expect(identifyProgram({ ...pane("omgd", "omgd"), context: { location: { Ssh: { host: "test", session: "id" } }, state: "Ready", generation: "1" } })).toBe("shell");
+  // Unmanaged ad-hoc ssh under This Mac keeps the ssh icon.
+  expect(identifyProgram({ ...pane("ssh", "ssh prod"), context: { location: "Unknown", state: "Unknown", generation: "" } })).toBe("ssh");
 });
 
 test("enabled packs have independent IDs, partial overrides, reversible unload and no duplicate entries", () => {

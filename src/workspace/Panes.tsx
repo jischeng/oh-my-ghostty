@@ -23,7 +23,7 @@ import { visibleView } from "../extensions/pane";
 import { FindBar } from "../overlays/FindBar";
 import { computeRects, dragShares, withShares, type DividerRect } from "./layout";
 import { panesSliding, sidebarRoom, sidebarRoomTakes } from "./Sidebar";
-import { paneTitle, paneTitleParts } from "./titles";
+import { paneTitle, paneTitleParts, paneTooltip } from "./titles";
 import { terminalFileLinks } from "./fileLinks";
 import { TitleLabel } from "./TitleLabel";
 
@@ -288,7 +288,7 @@ function PaneCard(props: {
               its title drags the window as the rest of the header does. */}
           <View
             testID="pane-title"
-            tooltip={tooltip([title().main, title().detail].filter(Boolean).join(" · "), "bottom")}
+            tooltip={tooltip(paneTooltip(info()), "bottom")}
             class={`flex-row items-center gap-1.5 h-6 px-1.5 -ml-1.5 rounded-[6px] overflow-hidden shrink ${multi() ? (glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover") : ""}`}
             style={colorTransition()}
             desktop={{ windowDrag: multi() ? false : props.titleBar ? true : undefined }}

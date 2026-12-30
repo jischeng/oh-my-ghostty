@@ -6,7 +6,7 @@ import { homedir } from "os";
 import { paneTabActivity, visibleView } from "../extensions/pane";
 import { paneInfo, status } from "../nex/client";
 import type { Activity, PaneInfo, SessionInfo, Status, TabInfo } from "../nex/types";
-import { identifyProgram, programNames } from "../ui/program";
+import { identifyProgram, isRemoteWrapper, isShellPromptTitle, programNames } from "../ui/program";
 import { sshTarget, tabPanes } from "../nex/types";
 
 /** A built-in can supply display-only names. A manual rename stays on the
@@ -55,11 +55,51 @@ export function shortPath(path: string): string {
   return norm;
 }
 
+function pathBaseName(shortened: string): string {
+  if (shortened === "~" || shortened === "/") return shortened;
+  const parts = shortened.split("/").filter(Boolean);
+  return parts[parts.length - 1] ?? shortened;
+}
+
 export function baseName(path: string): string {
-  const s = shortPath(path);
-  if (s === "~" || s === "/") return s;
-  const parts = s.split("/").filter(Boolean);
-  return parts[parts.length - 1] ?? s;
+  return pathBaseName(shortPath(path));
+}
+
+function sshHostUser(host: string): string | null {
+  const at = host.indexOf("@");
+  if (at <= 0) return null;
+  const user = host.slice(0, at).trim();
+  return user || null;
+}
+
+function titlePromptUser(title: string): string | null {
+  const m = /^([^\s@:]+)@[^\s:]+:\s*(?:~|\/|\.{2})/.exec(title.trim());
+  return m?.[1] || null;
+}
+
+/** Presentation-only home abbreviation for remote Unix paths. Never reads the
+ * local machine's home directory, so local and remote paths stay isolated. */
+export function shortRemotePath(path: string, host?: string, title?: string): string {
+  if (!path) return "";
+  const norm = path.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+  const explicitUser = (host ? sshHostUser(host) : null) ?? (title ? titlePromptUser(title) : null);
+  if (explicitUser) {
+    const homes = explicitUser === "root"
+      ? ["/root"]
+      : [`/home/${explicitUser}`, `/Users/${explicitUser}`];
+    for (const h of homes) {
+      if (norm === h || norm.startsWith(h + "/")) return "~" + norm.slice(h.length);
+    }
+    return norm;
+  }
+  if (norm === "/root" || norm.startsWith("/root/")) {
+    return "~" + norm.slice("/root".length);
+  }
+  const m = /^\/(?:home|Users)\/([^/]+)(\/.*)?$/.exec(norm);
+  if (m && m[1].toLowerCase() !== "shared") {
+    return "~" + (m[2] ?? "");
+  }
+  return norm;
 }
 
 /** Compact parent context for narrow sidebar rows: turns `~/code/test/`
@@ -78,6 +118,7 @@ export function sidebarDetail(detail: string, main = ""): string {
 }
 
 const SHELLS = /^-?(zsh|bash|fish|nu|sh|dash|ksh|tcsh|csh|pwsh|powershell|cmd)$/i;
+const SHELL_PATH_TITLE = /^-?(?:zsh|bash|fish|nu|sh|dash|ksh|tcsh|csh)\s*[:—-]\s*(?:~|\/|\.{2})/i;
 
 /** Whether `program` (a pane's foreground process) is a shell. */
 export function isShell(program: string): boolean {
@@ -93,26 +134,101 @@ function meaningful(p: PaneInfo): boolean {
   return true;
 }
 
-function sshTitle(p: PaneInfo, serverState?: Status["state"]): TitleParts | null {
+function remoteOfflineDetail(p: PaneInfo, serverState?: Status["state"]): string | null {
+  const connection = serverState ?? status().state;
+  if (connection === "disconnected" || connection === "connecting") {
+    return "Server disconnected";
+  }
+  const state = p.context.state;
+  if (state === "Ready") return null;
+  return state === "SessionGone" ? "Session ended" : state === "Attention" ? "Authentication required" : state;
+}
+
+function isRemoteShellTitle(p: PaneInfo, shortCwd: string): boolean {
+  const t = p.title.trim();
+  if (!t) return true;
+  if (t === p.program || isRemoteWrapper(t) || isShell(t)) return true;
+  if (isShellPromptTitle(t, p.cwd) || SHELL_PATH_TITLE.test(t)) return true;
+  if (shortCwd) {
+    const normTitle = t.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+    if (normTitle === shortCwd) return true;
+    const base = pathBaseName(shortCwd);
+    if (base && t === base && identifyProgram({ name: null, title: t, program: "" }) === "shell") return true;
+    // Oh-my-zsh `%15<..<%~%<<` truncated idle directory titles (`..ghostty-nex`, `…ghostty-nex`).
+    if (/^(?:\.{2,3}|…)/.test(t)) {
+      const suffix = t.replace(/^(?:\.{2,3}|…)/, "");
+      if (suffix && (shortCwd.endsWith(suffix) || p.cwd.endsWith(suffix))) return true;
+    }
+  }
+  return false;
+}
+
+/** Active non-shell program title for a managed remote pane (OSC title,
+ * OSC 7501 `program_status`, or non-wrapper foreground executable). */
+function remoteProgramTitle(p: PaneInfo, shortCwd: string): string | null {
+  const t = p.title.trim();
+  if (meaningful(p) && !isRemoteShellTitle(p, shortCwd)) return t;
+  const statusTitle = p.program_status?.title?.trim();
+  if (statusTitle) return statusTitle;
+  const statusApp = p.program_status?.app?.trim();
+  if (statusApp) return programNames[identifyProgram(p)] ?? statusApp;
+  if (p.program && !isRemoteWrapper(p.program) && !isShell(p.program)) return p.program;
+  return null;
+}
+
+function folderTitlePartsFor(path: string, fallback: string): TitleParts {
+  const display = path || fallback;
+  const name = pathBaseName(display) || display;
+  return { main: name, detail: display.endsWith(name) ? display.slice(0, display.length - name.length) : "" };
+}
+
+function remotePaneTitleParts(p: PaneInfo, serverState?: Status["state"]): TitleParts | null {
   const ssh = sshTarget(p);
   if (!ssh) return null;
   const name = displayName(p);
-  const label = name ? `${name} · ${ssh.host}` : ssh.host;
-  const connection = serverState ?? status().state;
-  if (connection === "disconnected" || connection === "connecting") {
-    return { main: label, detail: "Server disconnected" };
+  const offline = remoteOfflineDetail(p, serverState);
+  if (offline) {
+    const prog = name ? null : remoteProgramTitle(p, "");
+    const label = name ? `${name} · ${ssh.host}` : prog ? `${prog} · ${ssh.host}` : ssh.host;
+    return { main: label, detail: offline };
   }
-  const state = p.context.state;
-  // Do not shorten remote paths using the local home folder.
-  if (state === "Ready") return { main: label, detail: p.cwd || "SSH" };
-  const detail = state === "SessionGone" ? "Session ended" : state === "Attention" ? "Authentication required" : state;
-  return { main: label, detail };
+  const shortCwd = p.cwd ? shortRemotePath(p.cwd, ssh.host, p.title) : "";
+  if (name) {
+    return { main: `${name} · ${ssh.host}`, detail: p.name ? "" : shortCwd };
+  }
+  const prog = remoteProgramTitle(p, shortCwd);
+  if (prog) {
+    const hasPath = /[\\/~]/.test(prog);
+    return { main: `${prog} · ${ssh.host}`, detail: !hasPath && shortCwd ? shortCwd : "" };
+  }
+  return { main: ssh.host, detail: shortCwd || "SSH" };
+}
+
+function remoteTabTitleParts(p: PaneInfo, serverState?: Status["state"]): TitleParts | null {
+  const ssh = sshTarget(p);
+  if (!ssh) return null;
+  const name = displayName(p);
+  const offline = remoteOfflineDetail(p, serverState);
+  if (offline) {
+    return { main: name || remoteProgramTitle(p, "") || ssh.host, detail: offline };
+  }
+  const shortCwd = p.cwd ? shortRemotePath(p.cwd, ssh.host, p.title) : "";
+  if (name) {
+    return { main: name, detail: p.name ? "" : shortCwd };
+  }
+  const prog = remoteProgramTitle(p, shortCwd);
+  if (prog) {
+    const hasPath = /[\\/~]/.test(prog);
+    return { main: prog, detail: !hasPath && shortCwd ? shortCwd : "" };
+  }
+  if (shortCwd) return folderTitlePartsFor(shortCwd, p.cwd);
+  return { main: !isRemoteWrapper(p.program) && p.program ? p.program : ssh.host, detail: "" };
 }
 
 export function paneTitle(p: PaneInfo | undefined, serverState?: Status["state"]): string {
   if (!p) return "";
-  const ssh = sshTitle(p, serverState);
-  if (ssh) return [ssh.main, ssh.detail].join(" · ");
+  const ssh = remotePaneTitleParts(p, serverState);
+  if (ssh) return [ssh.main, ssh.detail].filter(Boolean).join(" · ");
   const name = displayName(p);
   if (name) return name;
   if (meaningful(p)) return p.title;
@@ -130,7 +246,7 @@ export interface TitleParts {
 
 export function paneTitleParts(p: PaneInfo | undefined, serverState?: Status["state"]): TitleParts {
   if (!p) return { main: "", detail: "" };
-  const ssh = sshTitle(p, serverState);
+  const ssh = remotePaneTitleParts(p, serverState);
   if (ssh) return ssh;
   const name = displayName(p);
   if (name) return { main: name, detail: p.name ? "" : shortPath(p.cwd) };
@@ -142,6 +258,25 @@ export function paneTitleParts(p: PaneInfo | undefined, serverState?: Status["st
   return { main: p.program, detail: p.cwd ? shortPath(p.cwd) : "" };
 }
 
+/** Full pane header tooltip: keeps the full remote host and absolute path on
+ * hover even when the pane header abbreviates remote `$HOME` to `~`. */
+export function paneTooltip(p: PaneInfo | undefined, serverState?: Status["state"]): string {
+  if (!p) return "";
+  const ssh = sshTarget(p);
+  if (ssh) {
+    const offline = remoteOfflineDetail(p, serverState);
+    if (offline) {
+      const name = displayName(p) || remoteProgramTitle(p, "");
+      return name && name !== ssh.host ? `${name} · ${ssh.host} · ${offline}` : `${ssh.host} · ${offline}`;
+    }
+    const shortCwd = p.cwd ? shortRemotePath(p.cwd, ssh.host, p.title) : "";
+    const label = displayName(p) || remoteProgramTitle(p, shortCwd);
+    return [label, ssh.host, p.cwd || "SSH"].filter(Boolean).join(" · ");
+  }
+  const parts = paneTitleParts(p, serverState);
+  return [parts.main, parts.detail].filter(Boolean).join(" · ");
+}
+
 /** A shell at its prompt, unnamed, in a known folder: its tab is named
  * after that folder rather than the shell's own title. */
 function atPrompt(p: PaneInfo | undefined): p is PaneInfo {
@@ -151,15 +286,18 @@ function atPrompt(p: PaneInfo | undefined): p is PaneInfo {
 /** A folder as a tab names it: its name, then the folder it is in
  * ("nex" "~/work/"); the home folder and the root have no parent. */
 function folderTitleParts(cwd: string): TitleParts {
-  const path = shortPath(cwd) || cwd;
-  const name = baseName(cwd) || path;
-  return { main: name, detail: path.endsWith(name) ? path.slice(0, path.length - name.length) : "" };
+  return folderTitlePartsFor(shortPath(cwd), cwd);
 }
 
 /** What a pane names its tab: at a shell prompt its folder, else as the
- * pane names itself (a program's title, with its folder beside it). */
-export function tabPaneTitleParts(p: PaneInfo | undefined): TitleParts {
-  return atPrompt(p) ? folderTitleParts(p.cwd) : paneTitleParts(p);
+ * pane names itself (a program's title, with its folder beside it). Managed
+ * remote panes follow the same local presentation since the sidebar already
+ * groups them under their host section. */
+export function tabPaneTitleParts(p: PaneInfo | undefined, serverState?: Status["state"]): TitleParts {
+  if (!p) return { main: "", detail: "" };
+  const remote = remoteTabTitleParts(p, serverState);
+  if (remote) return remote;
+  return atPrompt(p) ? folderTitleParts(p.cwd) : paneTitleParts(p, serverState);
 }
 
 export function tabTitleParts(tab: TabInfo): TitleParts {
@@ -169,10 +307,16 @@ export function tabTitleParts(tab: TabInfo): TitleParts {
 
 /** A tab's name: the one a person gave it, its folder at a shell prompt,
  * else its pane's title. */
-export function tabTitle(tab: TabInfo): string {
+export function tabTitle(tab: TabInfo, lookup = paneInfo, serverState?: Status["state"]): string {
   if (tab.name) return tab.name;
-  const p = paneInfo(tab.focused);
-  return atPrompt(p) ? baseName(p.cwd) : paneTitle(p);
+  const p = lookup(tab.focused);
+  if (p && sshTarget(p)) {
+    const parts = remoteTabTitleParts(p, serverState)!;
+    return remoteOfflineDetail(p, serverState)
+      ? [parts.main, parts.detail].filter(Boolean).join(" · ")
+      : parts.main;
+  }
+  return atPrompt(p) ? baseName(p.cwd) : paneTitle(p, serverState);
 }
 
 /** Keep every program discoverable, including those too small for the map.
@@ -189,11 +333,23 @@ export function tabPaneSummary(tab: TabInfo, lookup = paneInfo): string | undefi
   return [ids.length + " panes", ...rows].join("\n");
 }
 
-/** A tab's tooltip: the folder's whole path at a shell prompt, else its
- * name, so a title cut off at the tab's edge can still be read. */
-export function tabTooltip(tab: TabInfo): string {
-  const p = paneInfo(tab.focused);
-  return !tab.name && atPrompt(p) ? shortPath(p.cwd) || p.cwd : tabTitle(tab);
+/** A tab's tooltip: full remote host + path for managed remote tabs, the
+ * folder's whole path at a local shell prompt, else its name, so a title cut
+ * off at the tab's edge can still be read. */
+export function tabTooltip(tab: TabInfo, lookup = paneInfo, serverState?: Status["state"]): string {
+  const p = lookup(tab.focused);
+  const ssh = sshTarget(p);
+  if (p && ssh) {
+    const offline = remoteOfflineDetail(p, serverState);
+    if (offline) {
+      const label = tab.name || displayName(p) || remoteProgramTitle(p, "");
+      return label && label !== ssh.host ? `${label} · ${ssh.host} · ${offline}` : `${ssh.host} · ${offline}`;
+    }
+    const shortCwd = p.cwd ? shortRemotePath(p.cwd, ssh.host, p.title) : "";
+    const label = tab.name || displayName(p) || remoteProgramTitle(p, shortCwd);
+    return [label, ssh.host, p.cwd || "SSH"].filter(Boolean).join(" · ");
+  }
+  return !tab.name && atPrompt(p) ? shortPath(p.cwd) || p.cwd : tabTitle(tab, lookup, serverState);
 }
 
 /** The most urgent activity among a tab's panes. */

@@ -2,8 +2,9 @@
 // Built on `nsh/base`'s virtualized Rust `Editor` (`ropey::Rope` + off-thread `syntect`),
 // `src/ui` controls, `theme.json` semantic tokens, and target-bound chunked I/O.
 
-import { cleanup, Clipboard, colorScheme, computed, effect, keymap, platform, signal, Text, untracked, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, keymap, platform, signal, Text, untracked, View } from "nsh";
 import { Editor, type EditorRef, type EditorSearch, type EditorSearchResult, type EditorSelection } from "nsh/base";
+import { appearance } from "../../state/appearance";
 import { tooltip } from "../../ui";
 import { decideHighlight, detectLanguage } from "./diffModel";
 import { loadFileBounded, resolveViewerSource } from "./source";
@@ -584,7 +585,7 @@ export function CodeViewer(props: CodeViewerProps) {
   const lineHeight = () => Math.round(fontSize() * 1.54);
 
   const editorClasses = computed(() => {
-    const dark = colorScheme() === "dark";
+    const dark = appearance() === "dark";
     return {
       gutter: "bg-pane border-r border-pane-border",
       lineNumber: "text-fg-muted",

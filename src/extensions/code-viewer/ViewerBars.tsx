@@ -4,9 +4,10 @@
 
 import { cleanup, keymap, signal, Scroll, Text, View, type InputRef, type JSX } from "nsh";
 import {
-  Button, Icon, IconButton, InspectorHostLabel, InspectorRefresh, Pressable, PreserveInputFocus, ProgressBar, SearchField, TextField,
+  Button, Icon, IconButton, InspectorHostLabel, InspectorRefresh, Pressable, PreserveInputFocus, ProgressBar, SearchField, size, TextField,
   ToolbarToggle, tooltip, type ColorToken, type IconName,
 } from "../../ui";
+import { liveFills } from "../../ui/button";
 import { resumeAfterPopup } from "../../state/ui";
 import type {
   GoToLineBarProps,
@@ -66,8 +67,8 @@ export function ViewerToolbar(props: {
   onClose?: () => void;
 }) {
   return (
-    <View testID={`${props.id}-toolbar`} class="bg-sidebar border-b border-separator px-3">
-      <View class="h-[39px] flex-row items-center min-w-0 gap-2">
+    <View testID={`${props.id}-toolbar`} class="bg-pane border-b border-separator/70 px-3">
+      <View class="flex-row items-center min-w-0 gap-2" style={{ height: size.paneHeader }}>
         <Icon name={props.icon} size={14} tone="fg-secondary" />
         <View class="flex-1 min-w-0 flex-row items-center gap-1.5 overflow-hidden">
           <Text testID={`${props.id}-title`} role="header" class="shrink min-w-0 text-[13px] font-semibold text-foreground line-clamp-1"
@@ -161,7 +162,7 @@ export function ViewerFindBar(props: ViewerFindBarProps) {
   const noMatch = () => !hasQuery() || props.matchCount === 0 || !!props.error;
   return (
     <View testID={props.testID ?? "viewer-find-bar"} onLayout={e => stacked.set(e.bounds.size.width < 420)}
-      class={`px-3 py-1 gap-1.5 bg-sidebar border-b border-separator ${stacked() ? "" : "flex-row items-center"}`}>
+      class={`px-3 py-1 gap-1.5 bg-pane border-b border-separator/70 ${stacked() ? "" : "flex-row items-center"}`}>
       <View class={stacked() ? "min-w-0" : "flex-1 min-w-0"}>
         <SearchField variant="toolbar" inputRef={r => { inputRef = r; }} autoFocus invalid={!!props.error}
           testID="viewer-find-input" label={props.placeholder ?? "Find in file"} placeholder={props.placeholder ?? "Find…"}
@@ -244,7 +245,7 @@ export function GoToLineBar(props: GoToLineBarProps) {
 
   const compact = signal(false);
   return (
-    <View testID={props.testID ?? "viewer-goto-bar"} class="px-3 py-1 bg-sidebar border-b border-separator"
+    <View testID={props.testID ?? "viewer-goto-bar"} class="px-3 py-1 bg-pane border-b border-separator/70"
       onLayout={e => compact.set(e.bounds.size.width < 500)}>
       <View class="h-7 flex-row items-center gap-2">
         {compact() ? null : <Text class="text-[12px] font-medium text-fg-secondary">Go to Line</Text>}
@@ -424,7 +425,7 @@ function StatusChip(props: { item: ViewerStatusItem }) {
         tooltip={props.item.label}
         hintAlign="end"
         onPress={props.item.onPress}
-        class="h-5 px-1.5 rounded-[4px] justify-center hover:bg-tab-hover active:bg-toolbar-pressed"
+        class={liveFills("h-5 px-1.5 rounded-[4px] justify-center hover:bg-tab-hover active:bg-toolbar-pressed")}
       >
         {content()}
       </Pressable>
@@ -443,7 +444,7 @@ export function ViewerStatusBar(props: ViewerStatusBarProps) {
   return (
     <If when={!!props.host || props.left.length > 0 || props.right.length > 0}>
       <View testID={props.testID ?? "viewer-status-bar"}
-        class="h-6 px-2 flex-row items-center gap-1.5 bg-sidebar border-t border-separator min-w-0">
+        class="h-6 px-2 flex-row items-center gap-1.5 bg-pane border-t border-separator/70 min-w-0">
         {props.host ? <InspectorHostLabel testID={props.hostTestID} host={props.host.host} remote={props.host.remote} /> : null}
         <Scroll horizontal scrollbar={false} class="flex-1 min-w-0" contentClass="grow flex-row items-center gap-1">
           {props.left.map(item => <StatusChip item={item} />)}

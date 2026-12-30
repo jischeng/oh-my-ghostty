@@ -3,7 +3,7 @@
 
 import { signal } from "nsh";
 import { homedir } from "os";
-import { paneTabActivity, visibleView } from "../extensions/pane";
+import { paneTabActivity, paneView } from "../extensions/pane";
 import { paneInfo, status } from "../nex/client";
 import type { Activity, PaneInfo, SessionInfo, Status, TabInfo } from "../nex/types";
 import { identifyProgram, isRemoteWrapper, isShellPromptTitle, programNames } from "../ui/program";
@@ -13,8 +13,13 @@ import { sshTarget, tabPanes } from "../nex/types";
  * server, independent of an extension's lifetime or a late async result. */
 export const titleProvider = signal<((pane: PaneInfo) => string | null) | null>(null);
 
+function activePaneView(id: number) {
+  const v = paneView(id);
+  return v && (v.visible() || v.active() || v.activity() !== "Idle") ? v : undefined;
+}
+
 function displayName(p: PaneInfo): string | null {
-  return p.name || visibleView(p.id)?.title() || titleProvider()?.(p) || null;
+  return p.name || activePaneView(p.id)?.title() || titleProvider()?.(p) || null;
 }
 
 /** Never infer an automatic session name from its spelling. Older servers
@@ -326,7 +331,7 @@ export function tabPaneSummary(tab: TabInfo, lookup = paneInfo): string | undefi
   if (ids.length < 2) return undefined;
   const rows = ids.map(id => {
     const pane = lookup(id);
-    const name = pane ? programNames[visibleView(id)?.program() ?? identifyProgram(pane)] : "Pane";
+    const name = pane ? programNames[activePaneView(id)?.program() ?? identifyProgram(pane)] : "Pane";
     const status = paneTabActivity(id, pane?.activity);
     return name + (id === tab.focused ? " (focused)" : "") + (status === "Idle" ? "" : " · " + status);
   });

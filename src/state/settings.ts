@@ -35,6 +35,45 @@ export const inspectorModifiers = ["alt", "ctrl", "alt+shift", "ctrl+shift", "cm
 export type InspectorModifier = typeof inspectorModifiers[number];
 export type SuperKey = "super" | "alt" | "ctrl" | "shift" | "ctrl+shift";
 export type RenderBoldItalic = "both" | "boldOnly" | "italicOnly" | "neither";
+export type AgentChatStyle = "reader" | "spine" | "console";
+export type AgentDiffLayout = "inline" | "split";
+export type McpTransportKind = "stdio" | "http" | "sse";
+
+/** A user-defined ACP agent (Settings ▸ Agents ▸ Custom agents). */
+export interface CustomAgentDef {
+  /** Stable id: lowercase letters, digits, `.`, `_`, `-` (up to 64 chars), not a built-in id. */
+  id: string;
+  /** Display name shown in pickers and headers. */
+  name: string;
+  /** Executable name or absolute path (or full command line when `args` is empty). */
+  command: string;
+  /** Command arguments passed to `command`. */
+  args: string[];
+  /** Extra environment variables added when launching this agent. */
+  env: Record<string, string>;
+}
+
+/** An MCP server passed to ACP `session/new` and `session/load`. */
+export interface McpServerDef {
+  /** Unique server name. */
+  name: string;
+  /** Whether enabled for matching agents. */
+  enabled: boolean;
+  /** Agent ids that receive this server; empty means every agent. */
+  agents: string[];
+  /** Transport kind: `stdio`, `http`, or `sse`. */
+  transport: McpTransportKind;
+  /** Stdio executable (when `transport === "stdio"`). */
+  command?: string;
+  /** Stdio arguments (when `transport === "stdio"`). */
+  args?: string[];
+  /** Stdio environment variables (when `transport === "stdio"`). */
+  env?: Record<string, string>;
+  /** HTTP/SSE endpoint URL (when `transport === "http" | "sse"`). */
+  url?: string;
+  /** HTTP/SSE request headers (when `transport === "http" | "sse"`). */
+  headers?: Record<string, string>;
+}
 
 /** A shell added by hand (Settings ▸ Terminal ▸ Custom shells): its name
  * and the command line that starts it, split as Windows splits one. */
@@ -187,6 +226,15 @@ export interface Settings {
   agentCustomCommand: string;
   agentExpandTools: boolean;
   agentReviewMode: boolean;
+  agentChatStyle: AgentChatStyle;
+  agentFoldWork: boolean;
+  agentFoldFinished: boolean;
+  agentFoldThinking: boolean;
+  agentThoughtLines: number;
+  agentContextBar: boolean;
+  agentDiffLayout: AgentDiffLayout;
+  agentCustomAgents: CustomAgentDef[];
+  agentMcpServers: McpServerDef[];
   inspectorTab: string;
   inspectorVisible: boolean;
   inspectorWidth: number;
@@ -329,6 +377,15 @@ export const defaultSettings: Settings = {
   agentCustomCommand: "",
   agentExpandTools: false,
   agentReviewMode: true,
+  agentChatStyle: "reader",
+  agentFoldWork: true,
+  agentFoldFinished: true,
+  agentFoldThinking: true,
+  agentThoughtLines: 1,
+  agentContextBar: true,
+  agentDiffLayout: "inline",
+  agentCustomAgents: [],
+  agentMcpServers: [],
   inspectorTab: "git",
   inspectorVisible: false,
   inspectorWidth: 348,
@@ -342,7 +399,7 @@ export const defaultSettings: Settings = {
   autoDownloadUpdates: true,
   autoInstallUpdates: true,
   lastUpdateCheck: null,
-  revision: 10,
+  revision: 11,
 };
 
 const KEY = "nex.settings.v1";
@@ -365,6 +422,67 @@ function merge(base: any, over: any): any {
   if (kindOf(base) !== "object") return over;
   const out: any = { ...base };
   for (const k of Object.keys(over)) out[k] = merge(base[k], over[k]);
+  return out;
+}
+
+function sanitizeStringMap(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim();
+    if (key && typeof v === "string") out[key] = v;
+  }
+  return out;
+}
+
+export function sanitizeCustomAgents(raw: unknown): CustomAgentDef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CustomAgentDef[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const item = entry as Record<string, unknown>;
+    const id = typeof item.id === "string" ? item.id.trim().toLowerCase() : "";
+    const name = typeof item.name === "string" ? item.name.trim() : "";
+    const command = typeof item.command === "string" ? item.command.trim() : "";
+    if (id && seen.has(id)) continue;
+    if (id) seen.add(id);
+    const args = Array.isArray(item.args) ? item.args.filter((a): a is string => typeof a === "string") : [];
+    const env = sanitizeStringMap(item.env);
+    out.push({ id, name: name || id, command, args, env });
+  }
+  return out;
+}
+
+export function sanitizeMcpServers(raw: unknown): McpServerDef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: McpServerDef[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const item = entry as Record<string, unknown>;
+    const name = typeof item.name === "string" ? item.name.trim() : "";
+    if (name && seen.has(name)) continue;
+    if (name) seen.add(name);
+    const enabled = typeof item.enabled === "boolean" ? item.enabled : true;
+    const agents = Array.isArray(item.agents)
+      ? [...new Set(item.agents.filter((a): a is string => typeof a === "string").map(a => a.trim().toLowerCase()).filter(Boolean))]
+      : [];
+    const command = typeof item.command === "string" ? item.command.trim() : "";
+    const url = typeof item.url === "string" ? item.url.trim() : "";
+    const transport: McpTransportKind =
+      item.transport === "stdio" || item.transport === "http" || item.transport === "sse"
+        ? item.transport
+        : !command && url ? "http" : "stdio";
+    if (transport === "stdio") {
+      const args = Array.isArray(item.args) ? item.args.filter((a): a is string => typeof a === "string") : [];
+      const env = sanitizeStringMap(item.env);
+      out.push({ name, enabled, agents, transport, command, args, env });
+    } else {
+      const headers = sanitizeStringMap(item.headers);
+      out.push({ name, enabled, agents, transport, url, headers });
+    }
+  }
   return out;
 }
 
@@ -427,7 +545,36 @@ export async function loadSettings(): Promise<void> {
         stored.tabIconLayout = "stacked";
       }
       if (stored.tabIconLayout !== "stacked" && stored.tabIconLayout !== "panes") delete stored.tabIconLayout;
-      stored.revision = 10;
+      if (stored.agentChatStyle !== "reader" && stored.agentChatStyle !== "spine" && stored.agentChatStyle !== "console") {
+        delete stored.agentChatStyle;
+      }
+      if (stored.agentDiffLayout !== "inline" && stored.agentDiffLayout !== "split") {
+        delete stored.agentDiffLayout;
+      }
+      if (typeof stored.agentThoughtLines === "number" && Number.isFinite(stored.agentThoughtLines)) {
+        stored.agentThoughtLines = Math.min(5, Math.max(1, Math.round(stored.agentThoughtLines)));
+      } else {
+        delete stored.agentThoughtLines;
+      }
+      if (stored.agentCustomAgents !== undefined) {
+        stored.agentCustomAgents = sanitizeCustomAgents(stored.agentCustomAgents);
+      }
+      // Migrate legacy single custom command into `agentCustomAgents` once, while
+      // keeping `agentCustomCommand` intact for backward compatibility.
+      if (
+        (stored.revision ?? 1) < 11 &&
+        (!Array.isArray(stored.agentCustomAgents) || stored.agentCustomAgents.length === 0) &&
+        typeof stored.agentCustomCommand === "string" &&
+        stored.agentCustomCommand.trim().length > 0
+      ) {
+        stored.agentCustomAgents = [
+          { id: "custom", name: "Custom", command: stored.agentCustomCommand.trim(), args: [], env: {} },
+        ];
+      }
+      if (stored.agentMcpServers !== undefined) {
+        stored.agentMcpServers = sanitizeMcpServers(stored.agentMcpServers);
+      }
+      stored.revision = 11;
       settings.set(merge(defaultSettings, stored));
     }
   } catch {

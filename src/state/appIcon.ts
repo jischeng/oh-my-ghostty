@@ -2,6 +2,7 @@
 // when a choice or an unacknowledged activity requires it.
 import { cleanup, computed, effect, platform } from "nsh";
 import { Nex } from "nex-native";
+import { paneView } from "../extensions/pane";
 import { focusedPaneId, model, status } from "../nex/client";
 import { createActivityIcon, type AppIconId } from "./appIconPolicy";
 import { settings, type StatusKind } from "./settings";
@@ -36,8 +37,20 @@ export function startAppIcon(): void {
   const current = computed(() => {
     const s = settings();
     if (!s.activityAppIcon || status().state !== "connected") return s.appIcon;
-    return activityIcon(model(), windowFocused() ? focusedPaneId() : null,
-      activity => s.status[activity.toLowerCase() as StatusKind].enabled) ?? s.appIcon;
+    return activityIcon(
+      model(),
+      windowFocused() ? focusedPaneId() : null,
+      activity => s.status[activity.toLowerCase() as StatusKind].enabled,
+      (paneId) => {
+        const v = paneView(paneId);
+        if (!v) return null;
+        return {
+          activity: v.activity(),
+          message: v.activityMessage?.() ?? null,
+          visible: v.visible(),
+        };
+      },
+    ) ?? s.appIcon;
   });
   let changed = false;
   effect(() => {

@@ -1,11 +1,16 @@
 import type { PaneTarget } from "../../nex/target";
-import { object, string, type Id, type ObjectValue } from "./model";
+import { object, string, type AgentInfo, type Id, type ObjectValue } from "./model";
 
 export interface Pipes {
-  open(target: PaneTarget, command: string): Promise<string>;
+  open(target: PaneTarget, command: string, env?: Record<string, string> | null): Promise<string>;
   read(key: string): Promise<string[]>;
   write(key: string, line: string): boolean;
   close(key: string): void;
+}
+
+export interface ConnectResult {
+  capabilities: ObjectValue;
+  agentInfo: AgentInfo | null;
 }
 
 export interface Events {
@@ -34,9 +39,12 @@ export class Protocol {
 
   constructor(private pipes: Pipes, private events: Events) {}
 
-  async connect(target: PaneTarget, command: string) {
+  async connect(target: PaneTarget, command: string, env?: Record<string, string>): Promise<ConnectResult> {
     if (target.location !== "Local" || !target.generation || !target.cwd) throw new Error("A verified local pane is required.");
-    const key = await this.pipes.open(target, command);
+    const hasEnv = !!env && Object.keys(env).length > 0;
+    const key = hasEnv
+      ? await this.pipes.open(target, command, env)
+      : await this.pipes.open(target, command);
     if (this.stopped) {
       this.pipes.close(key);
       throw new Error("Connection closed.");
@@ -48,7 +56,14 @@ export class Protocol {
       clientInfo: { name: "omg", title: "Oh My Ghostty", version: "1.0.0-alpha.2" },
     });
     if (hello.protocolVersion !== 1) throw new Error("This adapter did not negotiate ACP v1.");
-    return object(hello.agentCapabilities);
+    const rawInfo = object(hello.agentInfo);
+    const name = string(rawInfo.name);
+    const title = string(rawInfo.title);
+    const version = string(rawInfo.version);
+    const agentInfo: AgentInfo | null = name || title || version
+      ? { name: name || title, ...(title ? { title } : {}), version }
+      : null;
+    return { capabilities: object(hello.agentCapabilities), agentInfo };
   }
 
   close() {

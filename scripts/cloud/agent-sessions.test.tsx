@@ -1,5 +1,5 @@
-// Run with omg-dev test-gui scripts/cloud/agent-sessions.test.tsx.
-// GTK4/Xvfb on Cloud or AppKit in an isolated Mac acceptance worktree.
+// Run with omg-dev test-gui scripts/cloud/agent-sessions.test.tsx
+// or locally with `nsh test scripts/cloud/agent-sessions.test.tsx --target macos --headless`.
 // Real application, PTY and process pipes, scripted agent.
 import { expect, open, test } from "nsh/test";
 import { agentSettings } from "../../tests/agent-sessions.fixture";
@@ -7,10 +7,18 @@ import { agentSettings } from "../../tests/agent-sessions.fixture";
 const root = ".nsh/agent-sessions/";
 const input = "id:agent-input";
 
-test("agent conversation, approval, diff, history and a narrow window", async () => {
+test("agent welcome, model/effort picker, conversation styles, approval, diff, history, settings and inbox", async () => {
   const app = await open("../../App.tsx", {
-    width: 1140, height: 790,
-    storage: agentSettings({ colorScheme: "dark", interfaceStyle: "classic" }),
+    width: 1180, height: 790,
+    storage: agentSettings({
+      colorScheme: "dark",
+      interfaceStyle: "classic",
+      toolbarLayout: "left",
+      sidebarVisible: true,
+      agentReviewMode: false,
+      playSounds: false,
+      systemNotifications: false,
+    }),
   });
   const shot = async (name: string) => {
     await app.wait(220);
@@ -19,51 +27,98 @@ test("agent conversation, approval, diff, history and a narrow window", async ()
   };
   try {
     await app.waitFor("id:pane-terminal", { timeout: 25000 });
-    await app.wait(500);
+    await app.wait(400);
     await shot("00-terminal");
+
+    // 1. Welcome lockup + Composer + Model/Effort picker
     await app.press("id:agent-sessions-toggle");
     await app.waitFor(input);
-    await shot("01-welcome");
-    await app.press("id:agent-starter-0");
     await app.press("id:agent-connect");
-    await app.waitFor("id:agent-options");
-    expect(app.count("id:agent-user")).toBe(0);
+    await app.waitFor("id:agent-model-chip");
+    await app.press("id:agent-model-chip");
+    await app.waitFor("id:agent-model-picker");
+    await shot("01-welcome-picker");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => app.count("id:agent-model-picker") === 0);
+
+    // 2. Active conversation: approval -> Reader style with folded work -> expanded diff
+    await app.type(input, "approve");
     await app.press("id:agent-send");
     await app.waitFor("id:agent-approval", { timeout: 8000 });
     await shot("02-permission");
     await app.press("id:agent-permission-allow_once");
     await app.waitFor("id:agent-markdown");
     await app.waitUntil(() => app.count("id:agent-stop") === 0);
+    await app.waitFor("id:agent-work-fold");
+    await shot("03-reader-folded");
+
+    // Expand work fold + diff
+    await app.press("id:agent-work-fold");
+    await app.waitFor("role:button[Update retry limit]");
     await app.press("role:button[Update retry limit]");
     await app.waitFor("id:agent-diff");
-    await shot("03-diff");
-    await app.press("id:agent-show-history");
-    await app.waitFor("id:agent-resume-0");
-    await shot("04-history");
-    await app.press("id:agent-resume-0");
-    await app.waitFor("id:agent-markdown");
-    await app.type(input, "Check the commands for Linux.");
-    await app.press("id:agent-send");
-    await app.waitUntil(() => app.texts().join(" ").includes("Round 2"));
-    await shot("05-resumed");
-    const mac = app.count("id:window-controls") === 0;
-    await app.keyboard.press(mac ? "cmd+d" : "ctrl+shift+d");
-    await app.waitFor("id:pane-terminal");
-    await shot("06-split");
-    await app.keyboard.press(mac ? "cmd+alt+left" : "ctrl+alt+left");
-    await app.wait(250);
+    await shot("04-diff");
+
+    // 3. Agents Settings page + switch to Spine & Console
     await app.press("id:agent-settings");
-    await app.wait(500);
+    await app.waitFor("id:page-agent-sessions");
+    await app.wait(350);
     const prefs = app.window("settings");
-    await prefs.screenshot(root + "07-settings.png");
+    await prefs.screenshot(root + "05-settings.png");
     await app.press("id:agent-install-codex");
     expect(app.clipboard()).toBe("npm install -g @agentclientprotocol/codex-acp");
+
+    await app.press("id:agent-chat-style >> text:Spine");
+    await app.wait(250);
+    await app.waitFor("id:agent-style-spine");
+    await app.window("main").screenshot(root + "06-spine.png");
+
+    await app.press("id:agent-chat-style >> text:Console");
+    await app.wait(250);
+    await app.waitFor("id:agent-style-console");
+    await app.window("main").screenshot(root + "07-console.png");
+    await app.press("id:agent-chat-style >> text:Reader");
+    await app.wait(150);
+    await app.keyboard.press(app.count("id:window-controls") === 0 ? "cmd+w" : "ctrl+w");
+    await app.waitUntil(() => app.count("id:settings-window") === 0);
+
+    // 4. Left Sidebar / Inbox showing ACP agent states
+    const mac = app.count("id:window-controls") === 0;
+    await app.press("id:toolbar-new-tab");
+    await app.chooseMenuItem("New Tab");
+    await app.waitFor("id:sidebar-tab-1", { timeout: 8000 });
+    await app.press("id:sidebar-tab-0");
+    await app.waitFor(input);
+    await app.type(input, "slow-block");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:agent-working", { timeout: 5000 });
+    await app.press("id:sidebar-tab-1");
+    await app.waitFor("id:toolbar-activity-dot", { timeout: 6000 });
+    await app.press("id:toolbar-activity");
+    await app.waitFor("id:inbox-sidebar");
+    await app.waitFor("id:inbox-section-attention", { timeout: 5000 });
+    await shot("08-inbox-acp");
+    await app.press("id:toolbar-activity");
+    await app.press("id:sidebar-tab-0");
+    await app.waitFor("id:agent-approval");
+    await app.press("id:agent-permission-allow_once");
+    await app.waitFor("id:agent-markdown");
+
+    // 5. History + split
+    await app.press("id:agent-show-history");
+    await app.waitFor("id:agent-resume-0");
+    await shot("09-history");
+    await app.press("id:agent-resume-0");
+    await app.waitFor("id:agent-markdown");
+    await app.keyboard.press(mac ? "cmd+d" : "ctrl+shift+d");
+    await app.waitFor("id:pane-terminal");
+    await shot("10-split");
   } catch (e) {
     console.log(app.texts().join(" · ").slice(-1300));
     await shot("failed");
     throw e;
   } finally { app.dispose(); }
-}, 60000);
+}, 90000);
 
 test("small light pane retains send, history and the approval choices", async () => {
   const app = await open("../../App.tsx", {
@@ -72,15 +127,15 @@ test("small light pane retains send, history and the approval choices", async ()
   });
   try {
     await app.waitFor("id:pane-terminal", { timeout: 25000 });
-    await app.wait(500);
+    await app.wait(400);
     await app.keyboard.press(app.count("id:window-controls") ? "ctrl+alt+a" : "cmd+shift+a");
     await app.waitFor(input);
-    await app.screenshot(root + "08-small.png");
+    await app.screenshot(root + "11-small.png");
     await app.type(input, "approve");
     await app.press("id:agent-connect");
-    await app.waitFor("id:agent-options");
+    await app.waitFor("id:agent-mode-chip");
     expect(app.value(input)).toBe("approve");
-    await app.screenshot(root + "08-small-ready.png");
+    await app.screenshot(root + "11-small-ready.png");
     await app.keyboard.press("enter");
     await app.waitFor("id:agent-approval");
     await app.wait(180);
@@ -90,17 +145,17 @@ test("small light pane retains send, history and the approval choices", async ()
       expect(bounds.y + bounds.height).toBeLessThanOrEqual(pane.y + pane.height);
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(pane.x + pane.width);
     }
-    await app.screenshot(root + "09-small-permission.png");
+    await app.screenshot(root + "12-small-permission.png");
     await app.press("id:agent-permission-reject_once");
     await app.waitFor("id:agent-markdown");
-    await app.wait(450);
-    await app.screenshot(root + "10-small-reply.png");
+    await app.wait(350);
+    await app.screenshot(root + "13-small-reply.png");
   } catch (e) {
     console.log(app.texts().join(" · ").slice(-1300));
     await app.screenshot(root + "small-failed.png");
     throw e;
   } finally { app.dispose(); }
-}, 40000);
+}, 45000);
 
 test("minimum 520 × 320 window with sidebar and a pinned Quick Input draft", async () => {
   const app = await open("../../App.tsx", {
@@ -109,7 +164,7 @@ test("minimum 520 × 320 window with sidebar and a pinned Quick Input draft", as
     }),
   });
   const shot = async (name: string) => {
-    await app.wait(350);
+    await app.wait(300);
     await app.screenshot(root + "min-" + name + ".png");
   };
   const inside = (id: string) => {
@@ -137,7 +192,7 @@ test("minimum 520 × 320 window with sidebar and a pinned Quick Input draft", as
     inside("agent-connect");
     expect(app.count("id:quick-input-editor")).toBe(0);
     await app.press("id:agent-connect");
-    await app.waitFor("id:agent-options");
+    await app.waitFor("id:agent-mode-chip");
     await app.type("id:agent-input", "approve");
     await shot("draft");
     await app.press("id:agent-send");

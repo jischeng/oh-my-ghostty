@@ -19,7 +19,7 @@ import { showToast } from "../state/toasts";
 import { dialogsOpen, find, openPalette, overlay, paneInputCovered, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, hoveredPane } from "../state/ui";
 import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, AppMark, Button, popTransition, paneGlassEdge, radius, paneGlassOutline, paneGlassGlow, glassGlow, GLOW_DEPTH, ProgramGlyph, shadow, tooltip } from "../ui";
 import { WorkspaceButtonsInset } from "../inspector/InspectorButton";
-import { visibleView } from "../extensions/pane";
+import { markPaneViewSeen, visibleView } from "../extensions/pane";
 import { FindBar } from "../overlays/FindBar";
 import { computeRects, dragShares, withShares, type DividerRect } from "./layout";
 import { panesSliding, sidebarRoom, sidebarRoomTakes } from "./Sidebar";
@@ -695,6 +695,26 @@ export function PaneArea(props: { leadingInset?: number; titleBar?: boolean }) {
       setTimeout(() => { if (p === focusedPaneId() && !dialogsOpen() && !panesCovered()) terminalRef(p)?.focus(); }, 0);
       const info = paneInfo(p);
       if (info && (info.bell || info.activity === "Done")) A.markSeen(p);
+      const pvAct = visibleView(p)?.activity();
+      if (pvAct === "Done" || pvAct === "Error") markPaneViewSeen(p);
+    });
+  });
+
+  // Also acknowledge unacknowledged terminal/view reports when the window
+  // regains focus or a hidden in-pane view is revealed on the focused pane,
+  // without subscribing to `activity()` directly so live reports aren't
+  // swallowed before Inbox/Sidebar observe them.
+  effect(() => {
+    const win = windowFocused();
+    const p = focusedPaneId();
+    const shownView = p != null ? visibleView(p) : undefined;
+    if (p == null || !win || paneInputCovered()) return;
+    untracked(() => {
+      if (panesCovered()) return;
+      const info = paneInfo(p);
+      if (info && (info.bell || info.activity === "Done")) A.markSeen(p);
+      const pvAct = shownView?.activity();
+      if (pvAct === "Done" || pvAct === "Error") markPaneViewSeen(p);
     });
   });
 

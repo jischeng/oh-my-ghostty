@@ -6,7 +6,12 @@ const input = "id:agent-input";
 const send = "id:agent-send";
 const terminal = "id:pane-terminal";
 async function workspace(extra: object = {}) {
-  const app = await open("../App.tsx", { width: 1120, height: 760, platform: "macos", storage: agentSettings({ agentReviewMode: false, ...extra }) });
+  const app = await open("../App.tsx", {
+    width: 1120,
+    height: 760,
+    platform: "macos",
+    storage: agentSettings({ agentReviewMode: false, ...extra }),
+  });
   await app.waitFor(terminal, { timeout: 20000 });
   if (app.count(terminal) > 1) {
     await app.keyboard.press("cmd+shift+n");
@@ -40,6 +45,10 @@ test("ACP in an actual local pane streams tool updates, waits for a decision and
     await app.press("id:agent-copy");
     expect(app.clipboard()).toContain("**three attempts**");
     expect(app.clipboard()).toContain("timeout stays unchanged");
+    // Finished work is folded by default; expanding reveals the edit tool and diff.
+    await app.waitFor("id:agent-work-fold");
+    await app.press("id:agent-work-fold");
+    await app.waitFor("role:button[Update retry limit]");
     await app.press("role:button[Update retry limit]");
     await app.waitFor("id:agent-diff");
     await app.type(input, "你好");
@@ -106,14 +115,37 @@ test("A missing agent preserves a draft and never falls through to the shell", a
   } finally { app.dispose(); }
 }, 30000);
 
-test("The composer respects marked text, routes shortcuts and accepts an adapter config change", async () => {
+test("The composer respects marked text, routes shortcuts and accepts adapter mode/model/effort changes", async () => {
   const app = await workspace();
   try {
     await app.press("id:agent-connect");
-    await app.waitFor("id:agent-options");
-    await app.press("id:agent-options");
-    await app.chooseMenuItem("Mode > Review");
-    await app.waitUntil(() => app.texts().includes("Review"));
+    await app.waitFor("id:agent-mode-chip");
+    await app.waitFor("id:agent-model-chip");
+    // Welcome lockup shows adapter agentInfo name & version, NO What's New and NO quota.
+    expect(app.texts("id:agent-welcome-name").join(" ")).toContain("Fixture Agent");
+    expect(app.texts("id:agent-welcome-version").join(" ")).toContain("v2.4.0");
+    const welcomeText = app.texts().join(" ");
+    expect(welcomeText).not.toContain("What's New");
+    expect(welcomeText.toLowerCase()).not.toContain("quota");
+
+    // Independent Mode chip changes permission/work mode.
+    await app.press("id:agent-mode-chip");
+    await app.chooseMenuItem("Review");
+    await app.waitUntil(() => app.texts("id:agent-mode-chip").join(" ").includes("Review"));
+
+    // Model + Effort picker filters models and switches effort level.
+    await app.press("id:agent-model-chip");
+    await app.waitFor("id:agent-model-picker");
+    await app.waitFor("id:agent-effort-bar");
+    await app.press("id:agent-effort-option-high");
+    await app.waitUntil(() => app.accessibility("id:agent-effort-option-high")?.selected === true);
+    await app.type("id:agent-model-search", "opus");
+    await app.waitUntil(() => app.count("id:agent-model-option-1") === 0 && app.count("id:agent-model-option-0") === 1);
+    await app.press("id:agent-model-option-0");
+    await app.waitUntil(() => app.count("id:agent-model-picker") === 0);
+    await app.waitUntil(() => app.texts("id:agent-model-chip").join(" ").includes("Claude Opus 4"));
+
+    // Slash command completion + IME composition guard.
     await app.type(input, "/re");
     await app.press("/review");
     expect(app.value(input)).toBe("/review ");
@@ -150,12 +182,12 @@ test("Connect before sending keeps the first draft local until the mode is visib
     await app.type(input, "only after review");
     expect(app.count(send)).toBe(0);
     await app.keyboard.press("enter");
-    await app.waitFor("id:agent-options");
+    await app.waitFor("id:agent-mode-chip");
     expect(app.texts("id:agent-mode-hint").join(" ")).toContain("Ask");
     expect(app.value(input)).toBe("only after review");
     expect(app.count("id:agent-user")).toBe(0);
-    await app.press("id:agent-options");
-    await app.chooseMenuItem("Mode > Review");
+    await app.press("id:agent-mode-chip");
+    await app.chooseMenuItem("Review");
     await app.waitUntil(() => app.texts("id:agent-mode-hint").join(" ").includes("Review"));
     await app.press(send);
     await app.waitFor("id:agent-markdown");
@@ -194,7 +226,7 @@ test("Quoting a selection is explicit, does not prompt the agent and survives a 
     expect(app.value(input)).toContain("> ");
     expect(app.value(input)).toContain("SOURCE_SELECTED_29");
     expect(app.count("id:agent-user")).toBe(0);
-    expect(app.count("id:agent-options")).toBe(0);
+    expect(app.count("id:agent-mode-chip")).toBe(0);
     await app.type(input, "unsubmitted");
     await app.press("id:agent-hide");
     await app.waitFor(terminal);
@@ -212,6 +244,7 @@ test("A working adapter can be hidden, cancelled with Escape, disabled and re-en
     await app.type(input, "hold");
     await app.press(send);
     await app.waitFor("id:agent-markdown");
+    await app.waitFor("id:agent-working");
     await app.press("id:agent-hide");
     await app.waitFor(terminal);
     await app.keyboard.press("cmd+shift+a");
@@ -315,10 +348,10 @@ test("A large burst keeps row rendering bounded and preserves the complete reply
     expect(app.clipboard()).toContain("word898 word899 ");
     await app.wait(130);
     await app.scroll("id:agent-transcript", -20000);
-    await app.waitFor("id:agent-tool-group");
-    expect(app.texts().join(" ")).toContain("100 reads");
+    await app.waitFor("id:agent-work-fold");
+    expect(app.texts("id:agent-work-fold").join(" ")).toContain("100 tools");
     expect(app.count("id:agent-tool-status")).toBe(0);
-    await app.press("id:agent-tool-group");
+    await app.press("id:agent-work-fold");
     await app.waitUntil(() => app.count("id:agent-tool-status") > 0);
     expect(app.count("id:agent-tool-status")).toBeLessThan(100);
   } finally { app.dispose(); }
@@ -343,3 +376,280 @@ test("The adapter is dropped on a directory change while hidden", async () => {
     expect(app.count("id:agent-stop")).toBe(0);
   } finally { app.dispose(); }
 }, 30000);
+
+test("All 3 chat styles, fold options, context bar and Agents settings (custom agents + MCP + New Agent menu) work end-to-end", async () => {
+  const app = await open("../App.tsx", {
+    width: 1180,
+    height: 780,
+    platform: "macos",
+    storage: agentSettings({
+      toolbarLayout: "left",
+      sidebarVisible: true,
+      agentReviewMode: false,
+      playSounds: false,
+      systemNotifications: false,
+    }),
+  });
+  try {
+    await app.waitFor("id:session-sidebar", { timeout: 20000 });
+    await app.waitFor("id:toolbar-new-tab");
+
+    // 1. Open Agents Settings via command palette and verify renamed "Agents" page,
+    // legacy migration of agentCustomCommand -> agentCustomAgents, built-in catalog,
+    // custom agents, MCP servers, and chat style/fold controls.
+    await app.keyboard.press("cmd+shift+p");
+    await app.type("id:palette-input", "agents settings");
+    await app.press("id:palette-row-agent.settings");
+    await app.waitFor("id:page-agent-sessions");
+
+    for (const id of ["claude", "codex", "antigravity", "opencode", "copilot", "vibe"]) {
+      expect(app.count(`id:agent-builtin-${id}`)).toBe(1);
+    }
+    // Legacy agentCustomCommand migrated to custom agent row 0.
+    await app.waitFor("id:agent-custom-0");
+    expect(app.value("id:agent-custom-id-0")).toBe("custom");
+
+    // Add a second custom agent, verify reserved ID error, then remove it.
+    await app.press("id:agent-custom-add");
+    await app.waitFor("id:agent-custom-1");
+    await app.clear("id:agent-custom-id-1");
+    await app.type("id:agent-custom-id-1", "claude");
+    await app.waitFor("id:agent-custom-error-1");
+    await app.press("id:agent-custom-remove-1");
+    await app.waitUntil(() => app.count("id:agent-custom-1") === 0);
+
+    // Add an enabled stdio MCP server so the next New Agent session receives it in session/new.
+    await app.press("id:agent-mcp-add");
+    await app.waitFor("id:agent-mcp-0");
+    await app.clear("id:agent-mcp-name-0");
+    await app.type("id:agent-mcp-name-0", "local-mcp");
+    await app.type("id:agent-mcp-command-0", "npx");
+    await app.type("id:agent-mcp-args-0", "-y demo-mcp");
+
+    // Switch chat style to Spine and back to Reader via Settings, toggle context bar & fold options.
+    await app.press("id:agent-chat-style >> text:Spine");
+    const saved = () => JSON.parse(app.storage()["nex.settings.v1"] ?? "{}");
+    await app.waitUntil(() => saved().agentChatStyle === "spine");
+    await app.press("id:agent-diff-layout >> text:Split");
+    await app.waitUntil(() => saved().agentDiffLayout === "split");
+    await app.press("id:agent-fold-thinking");
+    await app.waitUntil(() => saved().agentFoldThinking === false);
+
+    // Close settings window.
+    await app.keyboard.press("cmd+w");
+    await app.waitUntil(() => app.count("id:settings-window") === 0);
+
+    // 2. Use the Sidebar `+` creation menu "New Agent (Custom)" to open a new Agent tab!
+    const initialTabs = app.count("role:tab");
+    await app.press("id:toolbar-new-tab");
+    await app.chooseMenuItem("New Agent (Custom)");
+    await app.waitUntil(() => app.count("role:tab") === initialTabs + 1, { timeout: 10000 });
+    await app.waitFor(input, { timeout: 10000 });
+
+    // Verify MCP server was passed to session/new!
+    await app.type(input, "mcp");
+    await app.press(send);
+    await app.waitUntil(() => app.texts().join(" ").includes('MCP:["local-mcp"]'), { timeout: 8000 });
+
+    // Verify Spine style container and vertical timeline gutter are active.
+    expect(app.count("id:agent-style-spine")).toBe(1);
+    expect(app.count("id:agent-spine-gutter")).toBeGreaterThan(0);
+
+    // Run approve -> verify ContextMeter (`4%`, `1K`), expanded thought (`agentFoldThinking: false`), and work fold.
+    await app.type(input, "approve");
+    await app.press(send);
+    await app.waitFor("id:agent-approval", { timeout: 8000 });
+    await app.press("id:agent-permission-allow_once");
+    await app.waitFor("id:agent-context-bar", { timeout: 8000 });
+    expect(app.texts("id:agent-context-pct").join(" ")).toContain("4%");
+    expect(app.texts("id:agent-context-window").join(" ")).toContain("1K");
+    await app.press("id:agent-work-fold");
+    await app.waitFor("id:agent-thought-body");
+    expect(app.texts("id:agent-thought-body").join(" ")).toContain("retry budget");
+
+    // Switch style to Console and turn off context bar, verify live gutter + layout update!
+    await app.press("id:agent-settings");
+    await app.waitFor("id:page-agent-sessions");
+    await app.press("id:agent-chat-style >> text:Console");
+    await app.press("id:agent-context-bar");
+    await app.waitUntil(() => saved().agentChatStyle === "console" && saved().agentContextBar === false);
+    await app.keyboard.press("cmd+w");
+    await app.waitUntil(() => app.count("id:settings-window") === 0);
+    await app.waitFor("id:agent-style-console");
+    expect(app.count("id:agent-console-gutter")).toBeGreaterThan(0);
+    expect(app.count("id:agent-context-bar")).toBe(0);
+  } finally {
+    app.dispose();
+  }
+}, 45000);
+
+test("ACP status parity: background Blocked, hidden Done, markSeen, Error, Inbox, Agent Status and Dock AppIcon", async () => {
+  const appliedIcons: number[] = [];
+  const app = await open("../App.tsx", {
+    width: 1200,
+    height: 760,
+    platform: "macos",
+    storage: agentSettings({
+      toolbarLayout: "left",
+      sidebarVisible: true,
+      agentReviewMode: false,
+      agentStatusEnabled: true,
+      playSounds: false,
+      systemNotifications: false,
+      appIcon: "omg-success",
+      status: {
+        blocked: { enabled: true, playSound: false, systemNotification: false },
+        done: { enabled: true, playSound: false, systemNotification: false },
+        error: { enabled: true, playSound: false, systemNotification: false },
+      },
+    }),
+    modules: {
+      "nex-native": {
+        "Nex.setAppIcon": (png: Uint8Array) => {
+          if (png[0] === 137 && png[1] === 80 && png[2] === 78 && png[3] === 71) {
+            appliedIcons.push(Object.keys(png).length);
+          }
+        },
+      },
+    },
+  });
+  try {
+    await app.waitFor("id:session-sidebar", { timeout: 20000 });
+    await app.waitUntil(() => appliedIcons.length > 0, { timeout: 6000 });
+    const chosenIcon = appliedIcons[0];
+
+    // Start from a clean fresh session with 2 tabs; anchor selectors on the newly created session.
+    const priorTab0 = app.count("id:sidebar-tab-0");
+    await app.press("id:toolbar-new-tab");
+    await app.chooseMenuItem("New Session");
+    await app.waitUntil(() => app.count("id:sidebar-tab-0") === priorTab0 + 1, { timeout: 8000 });
+    const priorTab1 = app.count("id:sidebar-tab-1");
+    await app.press("id:toolbar-new-tab");
+    await app.chooseMenuItem("New Tab");
+    await app.waitUntil(() => app.count("id:sidebar-tab-1") === priorTab1 + 1, { timeout: 8000 });
+    const tab0 = `id:sidebar-tab-0 >> nth=${priorTab0}`;
+    const tab1 = `id:sidebar-tab-1 >> nth=${priorTab1}`;
+    await app.press(tab0);
+    await app.wait(150);
+
+    // Open ACP Agent in Tab 0, trigger slow-block, and switch to Tab 1 BEFORE Blocked arrives.
+    await app.keyboard.press("cmd+shift+a");
+    await app.waitFor(input);
+    await app.type(input, "slow-block");
+    await app.press(send);
+    await app.waitFor("id:agent-working", { timeout: 6000 });
+    await app.press(tab1);
+
+    // Dock AppIcon switches to Blocked icon; Left Sidebar dot & Inbox Attention show Tab 0.
+    await app.waitUntil(() => appliedIcons[appliedIcons.length - 1] !== chosenIcon, { timeout: 8000 });
+    await app.press("id:toolbar-activity");
+    await app.waitFor("id:inbox-sidebar");
+    await app.waitFor("id:inbox-section-attention", { timeout: 5000 });
+    expect(app.texts("id:inbox-section-attention").join(" ")).toContain("Review the retry policy");
+
+    // Agent Status right panel also shows the ACP Blocked entry!
+    await app.keyboard.press("cmd+shift+p");
+    await app.waitFor("id:palette-input");
+    await app.type("id:palette-input", "agent status");
+    await app.press("id:palette-row-view.toggleAgentStatus");
+    await app.waitFor("id:agent-status-list");
+    expect(app.texts("id:agent-status-list").join(" ")).toContain("Review the retry policy");
+    await app.keyboard.press("cmd+shift+p");
+    await app.waitFor("id:palette-input");
+    await app.type("id:palette-input", "agent status");
+    await app.press("id:palette-row-view.toggleAgentStatus");
+    await app.waitUntil(() => app.count("id:agent-status-list") === 0);
+
+    // Close Inbox, return to Tab 0, approve permission so turn completes, then start slow-done and HIDE to shell.
+    await app.press("id:toolbar-activity");
+    await app.waitFor("id:sidebar-list");
+    await app.press(tab0);
+    await app.waitFor("id:agent-approval");
+    await app.waitUntil(() => appliedIcons[appliedIcons.length - 1] === chosenIcon, { timeout: 5000 });
+    await app.press("id:agent-permission-allow_once");
+    await app.waitFor("id:agent-markdown");
+    await app.waitUntil(() => app.count("id:agent-stop") === 0);
+
+    // Start slow-done, immediately hide ACP view behind the shell, and stay on Tab 0 shell!
+    await app.type(input, "slow-done");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:agent-working", { timeout: 5000 });
+    await app.press("id:agent-hide");
+    await app.waitFor(terminal);
+
+    // Even while hidden on Tab 0 shell, Tab 0 preserves Agent title & fires Finished toast when slow-done completes!
+    await app.waitUntil(() => app.texts(tab0).join(" ").includes("Background audit"), { timeout: 6000 });
+    await app.waitUntil(() => app.texts().join(" ").includes("Custom: Finished"), { timeout: 6000 });
+
+    // Switching to Tab 1 reveals the Left Sidebar Done dot on Tab 0; returning to Tab 0's shell
+    // (while ACP view is STILL hidden!) must NOT clear the hidden Done status!
+    await app.press(tab1);
+    await app.waitFor(`${tab0} >> id:sidebar-tab-activity-0`, { timeout: 5000 });
+    await app.press(tab0);
+    await app.wait(200);
+    await app.press(tab1);
+    await app.wait(150);
+    expect(app.count(`${tab0} >> id:sidebar-tab-activity-0`)).toBe(1);
+
+    // Revealing the ACP view on Tab 0 acknowledges Done (markSeen -> Idle) and clears the Left Sidebar Done dot!
+    await app.press(tab0);
+    await app.press(toggle);
+    await app.waitFor(input);
+    await app.press(tab1);
+    await app.waitUntil(() => app.count(`${tab0} >> id:sidebar-tab-activity-0`) === 0, { timeout: 5000 });
+
+    // Trigger Error in background -> verify Inbox Attention + Dock AppIcon change + markSeen without erasing error banner.
+    await app.press(tab0);
+    await app.waitFor(input);
+    await app.type(input, "slow-fail");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:agent-working", { timeout: 5000 });
+    await app.press(tab1);
+    await app.waitUntil(() => appliedIcons[appliedIcons.length - 1] !== chosenIcon, { timeout: 6000 });
+    await app.press("id:toolbar-activity");
+    await app.waitFor("id:inbox-section-attention", { timeout: 5000 });
+    expect(app.texts("id:inbox-section-attention").join(" ")).toContain("Rate limit exceeded");
+    await app.press("id:toolbar-activity");
+    await app.press(tab0);
+    await app.waitFor("id:agent-error");
+    expect(app.texts("id:agent-error").join(" ")).toContain("Rate limit exceeded");
+    await app.waitUntil(() => appliedIcons[appliedIcons.length - 1] === chosenIcon, { timeout: 5000 });
+  } finally {
+    app.dispose();
+  }
+}, 50000);
+
+test("ActivityPopover and Toolbar + menu show ACP agent status and New Agent entry in above-toolbar layout", async () => {
+  const app = await open("../App.tsx", {
+    width: 1120,
+    height: 740,
+    platform: "macos",
+    storage: agentSettings({
+      toolbarLayout: "above",
+      sidebarVisible: false,
+      agentReviewMode: false,
+      playSounds: false,
+      systemNotifications: false,
+    }),
+  });
+  try {
+    await app.waitFor("id:toolbar-new-tab-shell", { timeout: 20000 });
+    const initialTabs = app.count("role:tab");
+    await app.press("id:toolbar-new-tab-shell");
+    await app.chooseMenuItem("New Agent (Custom)");
+    await app.waitUntil(() => app.count("role:tab") === initialTabs + 1, { timeout: 10000 });
+    await app.waitFor(input, { timeout: 10000 });
+
+    await app.type(input, "approve");
+    await app.press(send);
+    await app.waitFor("id:agent-approval", { timeout: 8000 });
+
+    await app.press("id:toolbar-activity");
+    await app.waitFor("id:activity-popover", { timeout: 5000 });
+    const popText = app.texts("id:activity-popover").join(" ");
+    expect(popText).toContain("Review the retry policy");
+    expect(popText).toContain("Update retry limit");
+  } finally {
+    app.dispose();
+  }
+}, 40000);

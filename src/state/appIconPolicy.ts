@@ -13,9 +13,21 @@ export function validIconId(id: unknown): AppIconId {
 const priority: Record<Activity, number> = { Idle: 0, Working: 0, Done: 1, Error: 2, Blocked: 3 };
 type Report = Pick<PaneInfo, "activity" | "activity_message">;
 
+export interface ViewActivityReport {
+  activity: Activity;
+  message?: string | null;
+  /** Whether the in-pane view itself is currently visible (defaults to true). */
+  visible?: boolean;
+}
+
 export function createActivityIcon() {
   let seen = new Map<number, Report>();
-  return (model: Model, focused: number | null, enabled: (activity: Activity) => boolean) => {
+  return (
+    model: Model,
+    focused: number | null,
+    enabled: (activity: Activity) => boolean,
+    viewReport?: (paneId: number) => ViewActivityReport | null | undefined,
+  ) => {
     const unmuted = new Set<number>();
     for (const session of model.sessions) {
       for (const tab of session.tabs) {
@@ -25,12 +37,23 @@ export function createActivityIcon() {
     const next = new Map<number, Report>();
     let highest = 0;
     for (const pane of model.panes) {
-      const rank = priority[pane.activity];
-      if (!rank || pane.exited != null || !unmuted.has(pane.id)) continue;
+      if (pane.exited != null || !unmuted.has(pane.id)) continue;
+      const vr = viewReport?.(pane.id);
+      const termRank = priority[pane.activity];
+      const viewAct = vr?.activity ?? "Idle";
+      const viewRank = priority[viewAct];
+      const rank = Math.max(termRank, viewRank);
+      if (!rank) continue;
+      const viewWins = viewRank > 0 && viewRank >= termRank;
+      const activity = viewWins ? viewAct : pane.activity;
+      const activity_message = viewWins
+        ? (vr?.message ?? pane.activity_message)
+        : pane.activity_message;
+      const inFocus = pane.id === focused && (!viewWins || (vr?.visible ?? true));
       const old = seen.get(pane.id);
-      if (pane.id === focused || (old?.activity === pane.activity && old.activity_message === pane.activity_message)) {
-        next.set(pane.id, { activity: pane.activity, activity_message: pane.activity_message });
-      } else if (enabled(pane.activity)) {
+      if (inFocus || (old?.activity === activity && old.activity_message === activity_message)) {
+        next.set(pane.id, { activity, activity_message });
+      } else if (enabled(activity)) {
         highest = Math.max(rank, highest);
       }
     }

@@ -92,10 +92,9 @@ export function PopupSelect<T extends string>(props: {
 }
 
 /** The same track frames value selectors and the Inspector's native tab list. */
-export const segmentTrack = () => `flex-row items-center h-7 rounded-full ${
-  glassOn() ? "p-px border border-glass-highlight" : "p-0.5 bg-segment-track"
+export const segmentTrack = (glass = glassOn()) => `flex-row items-center h-7 rounded-full ${
+  glass ? "p-px border border-glass-highlight" : "p-0.5 bg-segment-track"
 }`;
-export const segmentSurface = () => glassOn() ? { backgroundColor: translucent(color("segment-track"), 0.5) } : undefined;
 
 /** A pill-shaped segmented control (Toolbar layout, Pane style, Animation). */
 export function Segmented<T extends string>(props: { value: T; options: Option<T>[]; onChange: (v: T) => void; label: string; testID?: string; fullWidth?: boolean }) {
@@ -104,7 +103,7 @@ export function Segmented<T extends string>(props: { value: T; options: Option<T
       accessibilityLabel={props.label}
       testID={props.testID}
       class={`${segmentTrack()} gap-0.5 ${props.fullWidth ? "w-full" : ""}`}
-      style={segmentSurface()}
+      style={glassOn() ? { backgroundColor: translucent(color("segment-track"), 0.5) } : undefined}
     >
       {props.options.map((o) => {
         const active = () => o.value === props.value;

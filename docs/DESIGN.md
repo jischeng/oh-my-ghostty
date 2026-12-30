@@ -20,7 +20,7 @@ OMG uses NSH controls, shared components in `src/ui` and the semantic tokens in 
 1. 在 [builtins.tsx](../src/extensions/builtins.tsx) 登记稳定的 `id`、启用设置、`inspector` 和命令。只在面板可见时需要的资源随渲染创建，在 NSH `cleanup` 中释放。顺序和启用状态由宿主解析，不在插件里写死数字键。
 2. [InspectorHost](../src/inspector/Inspector.tsx) 负责停靠、窄窗覆盖、拖动、窗口按钮避让、切换和关闭。使用 [src/ui](../src/ui/index.ts) 导出的 [Inspector 组件](../src/ui/inspector.tsx)，避免在每个扩展里重复创建插件标签、关闭按钮和拖动条。
 3. 内容首行使用 `InspectorContext`，标题放左侧，主机用 `InspectorHostLabel`，刷新用固定 24 点的 `InspectorRefresh`。根据剩余空间将主机、路径或账号放到下一行。分组使用 `InspectorHeading`，通用行用 `InspectorRow`，空态和错误用 `InspectorNote`。文件树等专用行也要保留图标列和状态列。
-4. 宿主的 `InspectorHeader` 和插件内的 `InspectorTabs` 都使用 `nsh/base` 的 `Tabs` 和 `Tab`。第一层用浅底区分当前插件，内部视图设 `level="view"` 用短下划线。支持 Tab 进入、方向键导航，选中项移入可视区。给图标按钮提供可访问名称，完整路径通过 `tooltip()` 传入 NSH 提示组件。
+4. 宿主的 `InspectorHeader` 和插件内的 `InspectorTabs` 都使用 `nsh/base` 的 `Tabs` 和 `Tab`。顶层标签共用胶囊，选中背景绘制在标签自身，避免拖动后盖住文字。插件内的视图用短下划线。支持 Tab 进入、方向键导航，选中项移入可视区。给图标按钮提供可访问名称，完整路径通过 `tooltip()` 传入 NSH 提示组件。
 5. 工作区可用宽度小于 600 点时，面板覆盖在终端一侧。常规宽度在 268 至 720 点间调节，默认 348 点。舒适模式保留 8 点间隔和独立圆角。拖动热区宽 8 点，悬停或拖动时只在中央显示 2 × 32 点的 `InspectorGrip`，双击恢复默认宽度。单组件布局额外测到 220 点。
 6. 通过 [只读编辑区](../src/extensions/editor.tsx) 打开文件或 Diff，绑定捕获时的目标。目标变更或扩展卸载后关闭预览。键盘操作仅在当前层生效。预览打开时暂停底层文件树的快捷键，逐次按 Esc 依次关闭命令面板、查找和预览，文件筛选保持原样。
 

@@ -1,5 +1,5 @@
 // Real NSH views, isolated from the user's filesystem and provider accounts.
-import { mount, signal, View } from "nsh";
+import { mount, platform, signal, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { InspectorHeader } from "../src/ui";
 import { applyAppearance } from "../src/state/appearance";
@@ -45,7 +45,7 @@ function Harness() {
   const adapter = { ...files, onClose: undefined };
   return (
     <Window id="main" title="Inspector">
-      <View class="flex-1 bg-sidebar" testID="inspector-stage">
+      <View class="flex-1 bg-sidebar" testID={`inspector-stage-${platform.os}`}>
         <If when={!closed()}>
           <InspectorHeader options={ordered()} value={panel()} onChange={panel.set} onClose={() => closed.set(true)}
             onMove={(from, to) => {

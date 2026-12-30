@@ -1,6 +1,6 @@
 // The Inspector is the lifetime of a quota subscription. Follow the same
 // immutable PaneTarget as Git. Only the selected provider gets to run.
-import { cleanup, computed, effect, linkedSignal, Scroll, signal, Storage, untracked } from "nsh";
+import { cleanup, computed, effect, linkedSignal, Scroll, signal, Storage, untracked, View } from "nsh";
 import { InspectorNote } from "../../ui";
 import { runPaneCommand } from "../../nex/actions";
 import { focusedPaneId, focusedPaneTarget, paneInfo, status } from "../../nex/client";
@@ -14,6 +14,71 @@ import type { AgentQuotaProviderId, AgentQuotaSnapshot, RemoteRuntimePaneTarget 
 import { InspectorQuotaView } from "./ui/InspectorView";
 
 const providers = createBuiltInQuotaProviders();
+
+const MAX_QUOTA_CACHE_ENTRIES = 16;
+const MAX_CHOICE_CACHE_ENTRIES = 8;
+
+/** Target-keyed pure-data snapshot cache for zero-flash Inspector tab switching.
+ * Keyed strictly by serverGeneration:pane:generation:location::provider so hosts
+ * and sessions can never bleed into each other. */
+const quotaSnapshotCache = new Map<string, AgentQuotaSnapshot>();
+const quotaChoiceCache = new Map<string, AgentQuotaProviderId>();
+
+function targetIdentityKey(target: RemoteRuntimePaneTarget): string {
+  const loc =
+    target.location === "Local"
+      ? "local"
+      : `ssh:${target.location.Ssh.host}:${target.location.Ssh.session}`;
+  return `${target.serverGeneration}:${target.pane}:${target.generation}:${loc}`;
+}
+
+function quotaCacheKey(target: RemoteRuntimePaneTarget, providerId: AgentQuotaProviderId): string {
+  return `${targetIdentityKey(target)}::${providerId}`;
+}
+
+function readQuotaCache(
+  target: RemoteRuntimePaneTarget | null,
+  providerId: AgentQuotaProviderId,
+): AgentQuotaSnapshot | null {
+  if (!target) return null;
+  const key = quotaCacheKey(target, providerId);
+  const hit = quotaSnapshotCache.get(key);
+  if (!hit) return null;
+  quotaSnapshotCache.delete(key);
+  quotaSnapshotCache.set(key, hit);
+  return hit.provenance === "mock" ? hit : { ...hit, provenance: "cached" };
+}
+
+function writeQuotaCache(
+  target: RemoteRuntimePaneTarget,
+  providerId: AgentQuotaProviderId,
+  snap: AgentQuotaSnapshot,
+) {
+  const key = quotaCacheKey(target, providerId);
+  if (snap.availability === "unavailable" && snap.windows.length === 0) {
+    quotaSnapshotCache.delete(key);
+    return;
+  }
+  quotaSnapshotCache.delete(key);
+  quotaSnapshotCache.set(key, snap);
+  while (quotaSnapshotCache.size > MAX_QUOTA_CACHE_ENTRIES) {
+    const oldest = quotaSnapshotCache.keys().next().value;
+    if (oldest === undefined) break;
+    quotaSnapshotCache.delete(oldest);
+  }
+}
+
+function rememberChoice(target: RemoteRuntimePaneTarget | null, providerId: AgentQuotaProviderId) {
+  if (!target) return;
+  const key = targetIdentityKey(target);
+  quotaChoiceCache.delete(key);
+  quotaChoiceCache.set(key, providerId);
+  while (quotaChoiceCache.size > MAX_CHOICE_CACHE_ENTRIES) {
+    const oldest = quotaChoiceCache.keys().next().value;
+    if (oldest === undefined) break;
+    quotaChoiceCache.delete(oldest);
+  }
+}
 
 // Commands can never refresh a provider left behind by a focus change or
 // start probes while this panel is unmounted.
@@ -62,13 +127,16 @@ export function QuotaPanel(props: {
   const active = computed(() => props.activeProvider);
   const choice = linkedSignal(() => {
     currentPane();
-    return active();
+    const detected = active();
+    if (detected) return detected;
+    const t = untracked(props.current);
+    return t ? (quotaChoiceCache.get(targetIdentityKey(t)) ?? null) : null;
   });
   const provider = computed(() => providers.find((p) => p.id === choice()) ?? providers[0]!);
   const snapshot = linkedSignal<AgentQuotaSnapshot | null>(() => {
-    props.current();
-    provider();
-    return null;
+    const target = props.current();
+    const selected = provider();
+    return readQuotaCache(target, selected.id);
   });
   const refreshing = signal(false);
   const now = signal(Date.now());
@@ -78,6 +146,8 @@ export function QuotaPanel(props: {
     const target = props.current();
     const scope = targetFromRemoteRuntime(target);
     if (!target || !scope) return;
+
+    const seededWarm = readQuotaCache(target, selected.id);
 
     // The previous standalone store can share reports for matching verified
     // emails. Real hosts must never substitute local quota for a remote CLI,
@@ -103,8 +173,21 @@ export function QuotaPanel(props: {
     };
     const unsubscribe = controller.subscribe((state) => {
       if (props.current() !== target) return;
-      const busy = !state.visible || state.refreshingProviders.has(selected.id);
-      snapshot.set(state.snapshots[selected.id]!);
+      const actuallyRefreshing = state.refreshingProviders.has(selected.id);
+      const busy = seededWarm ? actuallyRefreshing : (!state.visible || actuallyRefreshing);
+      const incoming = state.snapshots[selected.id]!;
+      const isHydratingPlaceholder =
+        !state.visible && incoming.availability === "unavailable" && incoming.windows.length === 0;
+      const isAccountCheckPlaceholder =
+        actuallyRefreshing &&
+        incoming.availability === "unavailable" &&
+        incoming.reason === "Checking the signed-in account…";
+      if (!seededWarm || (!isHydratingPlaceholder && !isAccountCheckPlaceholder)) {
+        snapshot.set(incoming);
+        if (state.visible && !isAccountCheckPlaceholder) {
+          writeQuotaCache(target, selected.id, incoming);
+        }
+      }
       refreshing.set(busy);
       now.set(Date.now());
       refreshAction.set(state.enabled && !busy ? refresh : null);
@@ -130,18 +213,24 @@ export function QuotaPanel(props: {
 
   return (
     <Scroll class="flex-1" testID="agent-quota-inspector">
-      <If when={snapshot()} else={
-        <InspectorNote testID="agent-quota-unavailable" icon="activity" text={props.unavailable} />
-      }>
-        {(data) => (
-          <InspectorQuotaView
-            snapshot={data()}
-            nowMs={now()}
-            isRefreshing={refreshing()}
-            onRefresh={refreshAgentQuota}
-            onSelectProvider={(id) => choice.set(id)}
-          />
-        )}
+      <If
+        when={props.current()}
+        else={<InspectorNote testID="agent-quota-unavailable" icon="activity" text={props.unavailable} />}
+      >
+        <If when={snapshot()} else={<View class="flex-1" />}>
+          {(data) => (
+            <InspectorQuotaView
+              snapshot={data()}
+              nowMs={now()}
+              isRefreshing={refreshing()}
+              onRefresh={refreshAgentQuota}
+              onSelectProvider={(id) => {
+                rememberChoice(props.current(), id);
+                choice.set(id);
+              }}
+            />
+          )}
+        </If>
       </If>
     </Scroll>
   );

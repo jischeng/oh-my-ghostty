@@ -21,6 +21,7 @@ export interface Entry {
   progress: number | null;
   sessionName: string;
   heading: string;
+  groupCount?: number;
 }
 
 function display(value?: string | null) {
@@ -63,7 +64,8 @@ export function entries(model: Model, status: Connection, by: GroupBy): Entry[] 
   const sorted = Array.from(groups.values(), (group) => group.sort(compare)).sort((a, b) => compare(a[0]!, b[0]!));
   return sorted.flatMap((group) => {
     const first = group[0]!;
-    first.heading = (by === "project" ? first.project + " · " + first.host : first.host) + "  (" + group.length + ")";
+    first.heading = by === "project" ? first.project + " · " + first.host : first.host;
+    first.groupCount = group.length;
     return group;
   });
 }

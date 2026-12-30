@@ -252,17 +252,10 @@ export function QuotaProvenanceBadge(props: QuotaProvenanceBadgeProps) {
   };
 
   const bgAlpha = () => {
-    if (props.provenance === "mock") return 0.14;
-    if (props.stale) return 0.14;
-    if (props.provenance === "live") return 0.12;
-    return 0.1;
-  };
-
-  const borderAlpha = () => {
-    if (props.provenance === "mock") return 0.32;
-    if (props.stale) return 0.3;
-    if (props.provenance === "live") return 0.28;
-    return 0.22;
+    if (props.provenance === "mock") return 0.11;
+    if (props.stale) return 0.1;
+    if (props.provenance === "live") return 0.09;
+    return 0.06;
   };
 
   const textClass = () => {
@@ -284,25 +277,22 @@ export function QuotaProvenanceBadge(props: QuotaProvenanceBadgeProps) {
       testID={props.testID}
       accessibilityLabel={`Provenance: ${label()}`}
       tooltip={quotaTooltip(tooltipText())}
-      class="flex-row items-center gap-1 rounded-[5px] border px-1.5 shrink-0"
+      class="flex-row items-center gap-1 rounded-full px-1.5 shrink-0"
       style={{
         height: 18,
         flexShrink: 0,
         backgroundColor: translucent(color(accentToken()), bgAlpha()),
-        borderColor: translucent(color(accentToken()), borderAlpha()),
       }}
     >
-      <If when={props.provenance === "live" && !props.stale}>
-        <View
-          class="rounded-full shrink-0"
-          style={{
-            width: 5,
-            height: 5,
-            flexShrink: 0,
-            backgroundColor: color("status-done"),
-          }}
-        />
-      </If>
+      <View
+        class="rounded-full shrink-0"
+        style={{
+          width: 5,
+          height: 5,
+          flexShrink: 0,
+          backgroundColor: color(accentToken()),
+        }}
+      />
       <Text
         class={`text-[10px] font-medium ${textClass()}`}
         style={{ numberOfLines: 1 }}

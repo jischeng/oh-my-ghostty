@@ -6,7 +6,7 @@
 // numerals throughout.
 
 import { signal, Text, View } from "nsh";
-import { IconButton, InspectorContext, InspectorHeading, InspectorHostLabel, PopupSelect } from "../../../ui";
+import { IconButton, InspectorContext, InspectorHeading, InspectorHostLabel, InspectorTabs } from "../../../ui";
 import {
   CANONICAL_PROVIDER_ORDER,
   formatClockTime,
@@ -42,6 +42,10 @@ export interface InspectorQuotaViewProps {
 }
 
 const INSPECTOR_NARROW_BREAKPOINT = 280;
+const PROVIDER_TABS = CANONICAL_PROVIDER_ORDER.map((value) => ({
+  value,
+  label: providerDisplayName(value),
+}));
 
 export function InspectorQuotaView(props: InspectorQuotaViewProps) {
   const measuredWidth = signal<number | null>(null);
@@ -61,12 +65,12 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
   const sourceCaption = () => formatSourceCaption(props.snapshot.source);
 
   const host = () => (
-    <InspectorHostLabel testID="quota-inspector-host" ownLine={narrow()}
+    <InspectorHostLabel testID="quota-inspector-host" ownLine={!props.snapshot.accountDisplayLabel && !hasWindows()}
       remote={!!props.snapshot.hostLabel || props.snapshot.hostKey.startsWith("remote:")}
       host={props.snapshot.hostLabel || (props.snapshot.hostKey.startsWith("remote:") ? "Remote" : "Local")} />
   );
   const plan = () => props.snapshot.planLabel ? (
-    <Text testID="quota-inspector-plan" class="text-[11px] text-fg-secondary line-clamp-1 shrink"
+    <Text testID="quota-inspector-plan" class="text-[11px] text-fg-muted line-clamp-1 shrink"
       tooltip={quotaTooltip(props.snapshot.planLabel, "bottom", "end")}>{props.snapshot.planLabel}</Text>
   ) : null;
   const accountTooltip = () => {
@@ -91,24 +95,13 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
     >
       <InspectorContext
         title={<>
-          <QuotaProviderMark provider={props.snapshot.provider} size={16} />
-          {props.onSelectProvider ? (
-            <PopupSelect
-              label="Agent"
-              testID="quota-provider"
-              options={CANONICAL_PROVIDER_ORDER.map((value) => ({ value, label: providerDisplayName(value) }))}
-              value={props.snapshot.provider}
-              onChange={props.onSelectProvider}
-            />
-          ) : (
-            <Text testID="quota-inspector-title" role="header" class="text-[13px] font-semibold text-foreground line-clamp-1 shrink">
-              {providerDisplayName(props.snapshot.provider)}
-            </Text>
-          )}
-          {!narrow() ? plan() : null}
+          <QuotaProviderMark provider={props.snapshot.provider} size={15} />
+          <Text testID="quota-inspector-title" role="header" class="text-[13px] font-semibold text-foreground line-clamp-1 shrink">
+            {providerDisplayName(props.snapshot.provider)}
+          </Text>
+          {plan()}
         </>}
         actions={<>
-          {!narrow() ? host() : null}
           <If when={props.onOpenDetail}>
             <IconButton testID="quota-inspector-open-detail" variant="pane" icon="externalLink"
               label="Open all providers" hintAlign="end" onPress={props.onOpenDetail} />
@@ -124,35 +117,50 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
           />
         </>}
       >
-        <If when={narrow()}>
-          <View class="flex-row items-center gap-2 min-w-0">
-            {host()}
-            {plan()}
-          </View>
-        </If>
-        <If when={props.snapshot.accountDisplayLabel} else={
-          hasWindows() ? <Text class="text-[11px] text-fg-secondary">Account unconfirmed</Text> : null
-        }>
-          {(account) => (
-            <View class="flex-row items-center gap-1.5 min-w-0">
-              <Text
-                testID="quota-inspector-account"
-                class="flex-1 text-[11px] text-fg-secondary line-clamp-1"
-                style={{ textOverflow: "ellipsis-middle" }}
-                tooltip={quotaTooltip(accountTooltip(), "bottom", "end")}
-              >
-                {account()}
-              </Text>
-              <If when={props.snapshot.identityConfidence !== "verified"}>
-                <Text class="text-[11px] text-fg-secondary shrink-0">
-                  {props.snapshot.identityConfidence === "inferred" ? "inferred" : "unconfirmed"}
+        <View class="flex-row items-center gap-1.5 min-w-0">
+          {host()}
+          <If when={props.snapshot.accountDisplayLabel} else={
+            hasWindows() ? (
+              <>
+                <Text class="text-[11px] text-fg-muted shrink-0">·</Text>
+                <Text class="flex-1 text-[11px] text-fg-muted line-clamp-1">Account unconfirmed</Text>
+              </>
+            ) : null
+          }>
+            {(account) => (
+              <>
+                <Text class="text-[11px] text-fg-muted shrink-0">·</Text>
+                <Text
+                  testID="quota-inspector-account"
+                  class="flex-1 text-[11px] text-fg-muted line-clamp-1"
+                  style={{ textOverflow: "ellipsis-middle" }}
+                  tooltip={quotaTooltip(accountTooltip(), "bottom", "end")}
+                >
+                  {account()}
                 </Text>
-              </If>
-            </View>
-          )}
-        </If>
+                <If when={!narrow() && props.snapshot.identityConfidence !== "verified"}>
+                  <Text class="text-[10px] text-fg-muted shrink-0">
+                    {props.snapshot.identityConfidence === "inferred" ? "inferred" : "unconfirmed"}
+                  </Text>
+                </If>
+              </>
+            )}
+          </If>
+        </View>
       </InspectorContext>
-      <View class="h-px bg-separator" />
+      <If when={props.onSelectProvider} else={<View class="h-px bg-separator" />}>
+        {(select) => (
+          <View class="px-3 border-b border-separator flex-row">
+            <InspectorTabs
+              testID="quota-provider"
+              label="Agent"
+              options={PROVIDER_TABS}
+              value={props.snapshot.provider}
+              onChange={select()}
+            />
+          </View>
+        )}
+      </If>
       <If when={hasWindows()}>
         <InspectorHeading title="Usage limits" trailing={
           <QuotaProvenanceBadge
@@ -162,8 +170,8 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
           />
         } />
       </If>
-      <View class="px-3 gap-2.5 min-w-0" style={{ paddingTop: hasWindows() ? 0 : 12 }}>
-        {/* Body: quota windows (preserving cached data on disconnect/error) or passive state */}
+      <View class="px-3 gap-2.5 min-w-0" style={{ paddingTop: hasWindows() ? 2 : 12 }}>
+        {/* Body: quota windows rendered directly on the shared surface (no nested bordered card) */}
         <If
           when={showWindowList()}
           else={
@@ -175,7 +183,7 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
             />
           }
         >
-          <View class="w-full min-w-0 gap-2.5">
+          <View class="w-full min-w-0 gap-3">
             <If when={props.snapshot.connectionState === "disconnected"}>
               <QuotaStatusHint
                 testID="quota-inspector-disconnected-banner"
@@ -193,15 +201,17 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
                 </Text>
               }
             >
-              <View class="w-full min-w-0 gap-4 rounded-(--radius-card) bg-pane border border-pane-border p-2.5">
+              <View class="w-full min-w-0">
                 <Each of={props.snapshot.windows} key={(w) => w.id}>
-                  {(w) => (
-                    <QuotaWindowRow inspector
-                      testID={`quota-window-${w().id}`}
-                      window={w()}
-                      nowMs={now()}
-                      narrow={narrow()}
-                    />
+                  {(w, idx) => (
+                    <View class={idx() > 0 ? "pt-3.5 mt-3.5 border-t border-separator/60" : ""}>
+                      <QuotaWindowRow inspector
+                        testID={`quota-window-${w().id}`}
+                        window={w()}
+                        nowMs={now()}
+                        narrow={narrow()}
+                      />
+                    </View>
                   )}
                 </Each>
               </View>
@@ -224,10 +234,10 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
 
         {/* Footer: refreshed age, clock time, and source */}
         <If when={relativeAge() || sourceCaption()}>
-          <View class="flex-row items-center justify-between gap-2 pt-0.5 min-w-0">
+          <View class="flex-row items-center justify-between gap-2 pt-1 min-w-0">
             <Text
               testID="quota-inspector-updated"
-              class="flex-1 text-[11px] text-fg-secondary"
+              class="flex-1 text-[11px] text-fg-muted"
               style={{
                 ...TABULAR_NUMS_STYLE,
                 flexShrink: 1,
@@ -242,7 +252,7 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
               <If when={!narrow() ? sourceCaption() : null}>
                 {(src) => (
                   <Text
-                    class="text-[11px] text-fg-secondary shrink-0"
+                    class="text-[11px] text-fg-muted shrink-0"
                     style={{ flexShrink: 0, numberOfLines: 1 }}
                   >
                     {src()}
@@ -252,7 +262,7 @@ export function InspectorQuotaView(props: InspectorQuotaViewProps) {
               <If when={clockTime()}>
                 {(clock) => (
                   <Text
-                    class="text-[11px] text-fg-secondary shrink-0"
+                    class="text-[11px] text-fg-muted shrink-0"
                     style={{ ...TABULAR_NUMS_STYLE, flexShrink: 0, numberOfLines: 1 }}
                   >
                     {clock()}

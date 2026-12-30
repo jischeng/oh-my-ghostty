@@ -14,10 +14,7 @@ test("GTK Inspector provider picker and quota states at both panel widths", asyn
   await app.waitFor("text:24% left");
   await app.press("id:choose-Narrow");
   await shot("remote");
-  await app.press("id:quota-provider");
-  await shot("picker");
-  await app.keyboard.press("down");
-  await app.keyboard.press("enter");
+  await app.press("id:quota-provider-claude");
   await app.waitFor("id:quota-inspector-claude-statusline-hint");
   await shot("claude");
   await app.press("id:choose-Dark");

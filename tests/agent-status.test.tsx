@@ -86,7 +86,7 @@ test("real OSC reports, original pane focus, Quota and Activity survive enabling
     expect(app.texts("id:agent-status-list").join(" ")).not.toContain("Private screen text");
     await app.waitFor("text:43%");
     await app.press("Host");
-    await app.waitFor("text:Local  (1)");
+    await app.waitFor("text:Local");
     await app.press("label:Go to Review cache · Local");
     await app.waitUntil(() => app.count("id:inspector") === 0);
     await app.waitUntil(() => app.texts("id:pane-title").join(" ").includes("/tmp"));

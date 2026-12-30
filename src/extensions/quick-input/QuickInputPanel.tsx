@@ -55,13 +55,13 @@ export function QuickInputPanel(props: QuickInputPanelProps) {
     if (props.compact) {
       return `${base} bg-pane border-t border-pane-border`;
     }
-    return `${base} bg-panel border border-pane-border rounded-(--radius-pane)`;
+    return `${base} bg-sidebar border border-pane-border rounded-(--radius-pane)`;
   });
 
   const surfaceStyle = computed(() => {
     const active = props.controller.focused() && !props.controller.historyOpen();
     const focus = active ? `inset 0 0 0 1px ${translucent(color("ring"), 0.55)}` : undefined;
-    if (!glassOn()) return { borderColor: active ? color("ring") : color("pane-border") };
+    if (!glassOn()) return { borderColor: active ? translucent(color("ring"), 0.7) : color("pane-border") };
     return {
       ...frosted(color("panel"), "popover"),
       boxShadow: focus ?? paneGlassOutline(),

@@ -278,7 +278,7 @@ export function AgentPane(props: Props) {
     <View testID="agent-pane" class="flex-1 min-w-0 min-h-0 bg-pane overflow-hidden"
       onPressDown={() => { if (!focused()) void focusPane(chat.target.pane); }}
       onLayout={e => { width.set(e.bounds.size.width); height.set(e.bounds.size.height); }}>
-      <View class="h-10 px-2 flex-row items-center gap-1.5 border-b border-pane-border">
+      <View class="h-8 px-2.5 flex-row items-center gap-1.5 border-b border-separator">
         <AgentMark provider={provider()} size={15} />
         {canChoose()
           ? <PopupSelect label="Choose agent" testID="agent-provider" value={provider()} options={agents} onChange={v => chat.changeProvider(v)} />
@@ -325,8 +325,8 @@ export function AgentPane(props: Props) {
                 </Each>
               </View>
             ) : null}
-            <View testID="agent-composer" class="rounded-[13px] border bg-card overflow-hidden"
-              style={{ borderColor: color(focused() ? "panel-border" : "pane-border") }}>
+            <View testID="agent-composer" class="rounded-[12px] border bg-card overflow-hidden"
+              style={{ borderColor: color(focused() ? "pane-border-active" : "separator") }}>
               <Input ref={r => { input = r; }} testID="agent-input" accessibilityLabel="Message agent"
                 multiline submitBehavior="submit" autoCorrect={false} autoCapitalize="none" scrollbar
                 class="text-[14px] text-foreground placeholder:text-fg-placeholder"

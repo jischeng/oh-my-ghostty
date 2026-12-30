@@ -20,8 +20,8 @@ OMG uses NSH controls, shared components in `src/ui` and the semantic tokens in 
 1. 在 [builtins.tsx](../src/extensions/builtins.tsx) 登记稳定的 `id`、启用设置、`inspector` 和命令。只在面板可见时需要的资源随渲染创建，在 NSH `cleanup` 中释放。顺序和启用状态由宿主解析，不在插件里写死数字键。
 2. [InspectorHost](../src/inspector/Inspector.tsx) 负责停靠、窄窗覆盖、拖动、窗口按钮避让、切换和关闭。使用 [src/ui](../src/ui/index.ts) 导出的 [Inspector 组件](../src/ui/inspector.tsx)，避免在每个扩展里重复创建插件标签、关闭按钮和拖动条。
 3. 内容首行使用 `InspectorContext`，标题放左侧，主机用 `InspectorHostLabel`，刷新用固定 24 点的 `InspectorRefresh`。根据剩余空间将主机、路径或账号放到下一行。分组使用 `InspectorHeading`，通用行用 `InspectorRow`，空态和错误用 `InspectorNote`。文件树等专用行也要保留图标列和状态列。
-4. 宿主的 `InspectorHeader` 和插件内的 `InspectorTabs` 都使用 `nsh/base` 的 `Tabs` 和 `Tab`。顶层标签共用胶囊，选中背景绘制在标签自身，避免拖动后盖住文字。插件内的视图用短下划线。支持 Tab 进入、方向键导航，选中项移入可视区。给图标按钮提供可访问名称，完整路径通过 `tooltip()` 传入 NSH 提示组件。
-5. 工作区可用宽度小于 600 点时，面板覆盖在终端一侧。常规宽度在 268 至 720 点间调节，默认 348 点。舒适模式保留 8 点间隔和独立圆角。拖动热区宽 8 点，悬停或拖动时只在中央显示 2 × 32 点的 `InspectorGrip`，双击恢复默认宽度。单组件布局额外测到 220 点。
+4. 宿主的 `InspectorHeader` 和插件内的 `InspectorTabs` 都使用 `nsh/base` 的 `Tabs` 和 `Tab`。顶层标签固定在单行 32 点高度并与窗格标题栏齐平，选中背景绘制在标签自身，避免拖动后盖住文字；窄宽下自动降级为当前项显示图标+文字、其余项收缩为图标（`active-label`），永不换行。插件内的视图用底边短下划线并支持右侧统计或状态槽。支持 Tab 进入、方向键导航，选中项移入可视区。给图标按钮提供可访问名称，完整路径通过 `tooltip()` 传入 NSH 提示组件。
+5. 工作区可用宽度小于 600 点时，面板以磨砂浮层覆盖在终端一侧。常规宽度在 268 至 720 点间调节，默认 348 点，停靠时复用左侧栏同材质的无外框玻璃/Classic 基底。拖动热区宽 8 点，悬停或拖动时只在中央显示 2 × 32 点的 `InspectorGrip`，双击恢复默认宽度。单组件布局额外测到 220 点。
 6. 通过 [只读编辑区](../src/extensions/editor.tsx) 打开文件或 Diff，绑定捕获时的目标。目标变更或扩展卸载后关闭预览。键盘操作仅在当前层生效。预览打开时暂停底层文件树的快捷键，逐次按 Esc 依次关闭命令面板、查找和预览，文件筛选保持原样。
 
 ### 焦点和验收
@@ -86,7 +86,7 @@ Native context menus (tab, pane, terminal) use `Menu.popup` from `nsh/desktop`, 
 
 ## Inspector
 
-The top-level panel tabs share the 28 pt segmented track. The 24 pt selection follows the active panel. Narrow layouts remove the icons before shortening a label. View selectors inside a plugin keep their underline. Dragging reorders enabled panels without activating them. Keep disabled IDs in their stored slots and resolve shortcuts from the visible order.
+Docked on the right, the Inspector mirrors the left sidebar's frameless ground (transparent over the window's Liquid Glass material or clean Classic chrome with no outer card border) and switches to a frosted panel surface only when overlaying narrow viewports (< 600 pt). `InspectorHeader` stays on a single 32 pt row aligned with pane headers: wide widths show icon + label for every panel, narrow widths keep icon + label for the active panel while collapsing inactive panels to 28 pt icon tabs (`active-label`), and ultra-narrow widths scroll icon-only tabs without wrapping to a second row. The quiet active surface draws on the tab itself so dragging to reorder never covers labels; view selectors inside a plugin use baseline underline `InspectorTabs` with optional trailing status/count. Keep disabled IDs in their stored slots and resolve shortcuts from the visible order.
 
 Files reserves a single 28 pt row for the directory actions or an expanded filter. Never let the search count change the field width or push the tree down. Keep the host visible in a remote filter. The magnifier and Escape must both work with reduced motion.
 
@@ -103,13 +103,16 @@ OMG has four icon families. Each has one job; don't borrow one for another.
 
 ### Program marks
 
-The icon theme and the presentation of split panes are independent. Pane layout
-uses up to 40 × 26 pt within the 30 pt row, with a smaller budget in crowded
-horizontal bars. Keep the mark order stable on focus changes and distinguish
-focus by its backing even when activity colors or all colors are disabled.
-Overfull maps show the focused program and a count. The tab tooltip and
-accessibility description list programs and focus without exposing other
-panes' titles. Stacked mode keeps the original 22 pt footprint and card limit.
+The icon theme and the presentation of split panes are independent, and every
+tab keeps a fixed 22 × 22 pt icon column so splits never shift titles
+horizontally. `stacked` is the default split presentation: up to 3 layered
+tiles (focused front card carrying the program glyph, background layers peeking
+above with depth sheen, and a trailing pane count for multi-pane tabs). Opt-in
+`panes` mode renders a fixed 22 × 20 pt miniature wireframe window preserving
+split axes, nesting, and focus/activity contrast without crowding micro-glyphs
+into multi-pane tabs. Single-pane tabs show one 20 × 16 pt program tile. The
+tab tooltip and accessibility description list programs and focus without
+exposing other panes' titles.
 
 ### Settings tiles
 

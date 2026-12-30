@@ -287,7 +287,7 @@ function PaneCard(props: {
           <View
             testID="pane-title"
             tooltip={tooltip([title().main, title().detail].filter(Boolean).join(" · "), "bottom")}
-            class={`flex-row items-center gap-1.5 h-6 px-1.5 -ml-1.5 rounded-[6px] shrink ${multi() ? (glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover") : ""}`}
+            class={`flex-row items-center gap-1.5 h-6 px-1.5 -ml-1.5 rounded-[6px] overflow-hidden shrink ${multi() ? (glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover") : ""}`}
             style={colorTransition()}
             desktop={{ windowDrag: multi() ? false : props.titleBar ? true : undefined }}
             onPress={() => A.focusPane(props.id)}
@@ -313,8 +313,8 @@ function PaneCard(props: {
           {headerRoom() >= ACTIONS_WIDTH && (focused() || hovered()) ? (
             // No gap: the 24 pt buttons are 24 pt apart (Rex).
             <View class="flex-row items-center">
-              <IconButton variant="pane" hintSide="bottom" hintAlign="end" icon="splitRight" label={labelWith("Split Right", "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
-              <IconButton variant="pane" hintSide="bottom" hintAlign="end" icon="splitDown" label={labelWith("Split Down", "pane.splitDown")} onPress={() => A.split(props.id, "Down")} />
+              <IconButton testID="pane-split-right" variant="pane" hintSide="bottom" hintAlign="end" icon="splitRight" label={labelWith("Split Right", "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
+              <IconButton testID="pane-split-down" variant="pane" hintSide="bottom" hintAlign="end" icon="splitDown" label={labelWith("Split Down", "pane.splitDown")} onPress={() => A.split(props.id, "Down")} />
               <IconButton
                 variant="pane"
                 hintSide="bottom"

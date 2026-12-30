@@ -1,6 +1,7 @@
 // Settings ▸ Interface, and its Tabs and Panes pages.
 
 import { View } from "nsh";
+import { agentIconThemes, currentAgentIcons } from "../state/agentIcons";
 import {
   setSetting,
   settings,
@@ -15,7 +16,7 @@ import {
   type ToolbarLayout,
   type Visibility,
 } from "../state/settings";
-import { Caption, Card, DisclosureRow, InterfaceStyleArt, PopupSelect, Row, SchemeArt, Section, Segmented, Stepper, Switch, TabIconStack, Tile, Value } from "../ui";
+import { Caption, Card, DisclosureRow, InterfaceStyleArt, PopupSelect, Row, SchemeArt, Section, Segmented, Stepper, Switch, TabIcon, Tile, Value } from "../ui";
 import { goTo } from "./SettingsWindow";
 
 const VISIBILITY = [
@@ -181,47 +182,54 @@ export function TabsPage() {
       <Section title="Tab icons">
         <Card class="py-2">
           <View class="h-[52px] rounded-[8px] border border-preview-border bg-preview-well flex-row items-center gap-2 px-2 my-1">
-            <View class="h-[30px] w-[200px] rounded-full bg-tab border border-tab-border flex-row items-center gap-2 pl-1.5">
-              <TabIconStack
-                active
-                size={22}
-                panes={[
+            <View class="h-[30px] flex-1 rounded-full bg-tab border border-tab-border flex-row items-center gap-2 pl-1.5">
+              <TabIcon active preview={{
+                layout: { Split: { axis: "Horizontal", children: [[1/3, { Pane: 0 }], [1/3, { Pane: 1 }], [1/3, { Pane: 2 }]] } },
+                panes: [
+                  { name: null, title: "Codex", program: "codex" },
+                  { name: null, title: "Claude", program: "claude", activity: "Blocked" },
                   { name: null, title: "Antigravity", program: "agy" },
-                  { name: null, title: "zsh", program: "zsh" },
-                  { name: null, title: "nvim", program: "nvim" },
-                ]}
-              />
+                ],
+              }} />
               <Value text="Feature work" />
             </View>
-            <View class="h-[30px] w-[200px] rounded-full flex-row items-center gap-2 pl-1.5">
-              <TabIconStack
-                active={false}
-                size={22}
-                panes={[
+            <View class="h-[30px] flex-1 rounded-full flex-row items-center gap-2 pl-1.5">
+              <TabIcon active={false} preview={{
+                layout: { Split: { axis: "Vertical", children: [
+                  [0.5, { Split: { axis: "Horizontal", children: [[0.5, { Pane: 0 }], [0.5, { Pane: 1 }]] } }],
+                  [0.5, { Split: { axis: "Horizontal", children: [[0.5, { Pane: 2 }], [0.5, { Pane: 3 }]] } }],
+                ] } },
+                panes: [
+                  { name: null, title: "Claude", program: "claude" },
+                  { name: null, title: "Cursor", program: "cursor-agent", activity: "Working" },
                   { name: null, title: "zsh", program: "zsh" },
-                  { name: null, title: "git", program: "git" },
-                ]}
-              />
+                  { name: null, title: "Pi", program: "pi", activity: "Done" },
+                ],
+              }} />
               <Value text="Code review" />
             </View>
           </View>
-          <Row
-            first
-            label="Stacked icons per tab"
-            description="How many split pane icons stack in a tab."
-            control={
-              <Segmented
-                label="Stacked icons per tab"
-                value={String(s().tabIconCount)}
-                options={[
-                  { value: "1", label: "1" },
-                  { value: "2", label: "2" },
-                  { value: "3", label: "3" },
-                ]}
-                onChange={(v) => setSetting("tabIconCount", Number(v))}
-              />
-            }
-          />
+          {agentIconThemes().length > 1 ? (
+            <Row first label="Agent icons" control={
+              <PopupSelect testID="agent-icon-theme" label="Agent icons" value={currentAgentIcons().id}
+                options={agentIconThemes()} onChange={v => setSetting("agentIconTheme", v)} />
+            } />
+          ) : (
+            <DisclosureRow first label="Agent icons" testID="agent-icon-plugins" value="Nex"
+              description="Enable an icon pack in Plugins." onPress={() => goTo("plugins")} />
+          )}
+          <Row label="Split icons" control={
+            <Segmented testID="tab-icon-layout" label="Split icons" value={s().tabIconLayout}
+              options={[{ value: "panes" as const, label: "Pane layout" }, { value: "stacked" as const, label: "Stacked" }]}
+              onChange={v => setSetting("tabIconLayout", v)} />
+          } />
+          {s().tabIconLayout === "stacked" ? (
+            <Row label="Stacked icons per tab" control={
+              <Segmented label="Stacked icons per tab" testID="tab-icon-count" value={String(s().tabIconCount)}
+                options={[{ value: "1", label: "1" }, { value: "2", label: "2" }, { value: "3", label: "3" }]}
+                onChange={v => setSetting("tabIconCount", Number(v))} />
+            } />
+          ) : null}
           <Row
             label="Icon color"
             control={

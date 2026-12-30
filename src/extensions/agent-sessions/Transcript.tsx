@@ -11,7 +11,7 @@ function copy(text: string) {
 }
 
 export function AgentMark(props: { provider: string; size: number }) {
-  return props.provider === "codex" || props.provider === "claude"
+  return props.provider === "codex" || props.provider === "claude" || props.provider === "opencode"
     ? <ProgramGlyph kind={props.provider} size={props.size} />
     : <Icon name={props.provider === "custom" ? "plug" : "terminal"} size={props.size} tone="foreground" />;
 }

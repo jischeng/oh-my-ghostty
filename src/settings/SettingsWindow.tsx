@@ -36,7 +36,7 @@ interface PageDef {
 export const PAGES: PageDef[] = [
   { id: "general", title: "General", icon: "gear", tone: "general", keywords: "update version check install automatic about github nsh app icon dock status agent activity" },
   { id: "interface", title: "Interface", icon: "window", tone: "interface", keywords: "appearance color scheme toolbar panes animation" },
-  { id: "tabs", title: "Tabs", icon: "window", tone: "interface", parent: "interface", keywords: "tab icons fill numbers" },
+  { id: "tabs", title: "Tabs", icon: "window", tone: "interface", parent: "interface", keywords: "tab icons agent logos theme omg classic pane layout stacked split fill numbers" },
   { id: "panes", title: "Panes", icon: "window", tone: "interface", parent: "interface", keywords: "padding fade focus follows mouse closing" },
   { id: "themes", title: "Themes", icon: "palette", tone: "themes", keywords: "color theme dark light tint" },
   { id: "terminal", title: "Terminal", icon: "terminal", tone: "terminal", keywords: "font cursor blink thickness rounded smooth force contrast palette bold option alt keyboard scrolling selection links" },

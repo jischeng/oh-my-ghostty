@@ -64,7 +64,7 @@ function open(target: PaneTarget, provider = settings().agentDefault) {
   entries.set(new Map(entries()).set(id, { chat, shown, fresh: () => change(true) }));
   setPaneView(id, {
     key: ++serial, name: "an agent session", title, visible: shown, active,
-    program: () => chat.provider() === "codex" ? "codex" : chat.provider() === "claude" ? "claude" : "agent",
+    program: () => chat.provider() === "codex" ? "codex" : chat.provider() === "claude" ? "claude" : chat.provider() === "opencode" ? "opencode" : "agent",
     activity: () => {
       const s = chat.state();
       return s.permissions.length ? "Blocked" : s.error ? "Error" : !idle(s.phase) ? "Working" : "Idle";

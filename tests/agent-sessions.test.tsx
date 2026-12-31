@@ -17,7 +17,7 @@ async function workspace(extra: object = {}) {
     await app.keyboard.press("cmd+shift+n");
     await app.waitUntil(() => app.count(terminal) === 1);
   }
-  await app.keyboard.press("cmd+shift+a");
+  await app.keyboard.press(app.count("id:window-controls") ? "ctrl+alt+a" : "cmd+shift+a");
   await app.waitFor(input);
   await app.waitUntil(() => app.count("id:agent-model-chip") > 0 || app.count("id:agent-error") > 0);
   return app;
@@ -168,6 +168,18 @@ test("A missing agent preserves a draft and never falls through to the shell", a
   } finally { app.dispose(); }
 }, 30000);
 
+// The native drivers do not all support pausing a drag (AppKit) or
+// composing marked text (GTK). NSH 0.11 reports these with no error code.
+async function driverStep(name: "dragAndHold" | "compose", run: () => Promise<void>) {
+  try {
+    await run();
+    return true;
+  } catch (error) {
+    if (!String(error).includes("`" + name + "` runs headless")) throw error;
+    return false;
+  }
+}
+
 test("Effort previews during a drag and only sends the released step to the adapter", async () => {
   const command = fixtureCommand
     .replace("waiting=set()", "waiting=set(); changes=[]")
@@ -186,16 +198,12 @@ test("Effort previews during a drag and only sends the released step to the adap
     expect(Math.abs(app.layout(slider + "-fill")!.width - width / 3)).toBeLessThan(1);
     const thumb = slider + " >> role:adjustable";
     expect(app.accessibility(thumb)?.label).toContain("Thinking");
-    // AppKit can only complete a drag. Verify the adapter log on all
-    // platforms, and inspect the preview where the driver can pause.
     const by = { x: width * .65 };
-    try {
-      await app.dragAndHold(thumb, by);
+    if (await driverStep("dragAndHold", () => app.dragAndHold(thumb, by))) {
       expect(app.texts(slider + "-label")).toEqual(["xhigh"]);
       expect(app.accessibility(model)?.label).toContain("Medium");
       await app.drop();
-    } catch (error) {
-      if (!String(error).includes("`dragAndHold` runs headless")) throw error;
+    } else {
       await app.drag(thumb, by);
     }
     await app.waitUntil(() => !!app.accessibility(model)?.label?.includes("XHigh"));
@@ -228,12 +236,13 @@ test("Effort rolls back after a failed change and search input owns its arrow ke
     expect(app.value(search)).toBe("op");
     expect(app.count("id:agent-error")).toBe(0);
     await app.clear(search);
-    await app.compose(search, "zhong");
-    expect(app.enabled("id:agent-model-option-0")).toBe(false);
-    expect(app.accessibility("id:agent-effort-slider >> role:adjustable")?.disabled).toBe(true);
-    await app.keyboard.press("right");
-    expect(app.count("id:agent-error")).toBe(0);
-    await app.compose(search, "");
+    if (await driverStep("compose", () => app.compose(search, "zhong"))) {
+      expect(app.enabled("id:agent-model-option-0")).toBe(false);
+      expect(app.accessibility("id:agent-effort-slider >> role:adjustable")?.disabled).toBe(true);
+      await app.keyboard.press("right");
+      expect(app.count("id:agent-error")).toBe(0);
+      await app.compose(search, "");
+    }
     const slider = "id:agent-effort-slider";
     const thumb = slider + " >> role:adjustable";
     expect(app.accessibility(thumb)?.disabled).toBe(false);

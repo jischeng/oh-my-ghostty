@@ -2,16 +2,23 @@
 // harness cannot catch shortcuts still owned by the filter behind it.
 import { expect, open, test } from "nsh/test";
 
-test("a filtered file hands Find and Escape to the preview without losing its filter", async () => {
+for (const language of ["en", "zh-CN"]) test("a filtered file hands Find and Escape to the preview without losing its filter in " + language, async () => {
   const app = await open("../App.tsx", {
     width: 1160, height: 760,
     storage: { "nex.settings.v1": JSON.stringify({
-      revision: 9, onboarded: true, askFullDiskAccess: false, keymap: "default", inspectorVisible: false,
+      language, revision: 9, onboarded: true, askFullDiskAccess: false, keymap: "default", inspectorVisible: false,
     }) },
   });
   const filter = "id:files-search-input";
   const search = "id:viewer-find-input";
   const file = "label:File preview.md";
+  const matches = (total: number) => {
+    const label = app.texts("id:viewer-find-count").join("");
+    const unit = language === "zh-CN" ? "个匹配" : total === 1 ? "match" : "matches";
+    if (label === total + " " + unit) return true;
+    const index = Number(label.split("/")[0]);
+    return Number.isInteger(index) && index >= 1 && index <= total && label === index + "/" + total;
+  };
   try {
     await app.waitFor("id:pane-terminal", { timeout: 20000 });
     // NEX_HOME is the test runner's temporary directory.
@@ -53,12 +60,12 @@ test("a filtered file hands Find and Escape to the preview without losing its fi
       await app.keyboard.press("a");
       await cancelPalette();
       for (const key of "lpha") await app.keyboard.press(key);
-      await app.waitUntil(() => /^(2 matches|[12]\/2)$/.test(app.texts("id:viewer-find-count").join("")));
+      await app.waitUntil(() => matches(2));
       expect(app.value(search)).toBe("alpha");
       await app.keyboard.press("mod+f");
       for (const key of "beta") await app.keyboard.press(key);
       expect(app.value(search)).toBe("beta");
-      await app.waitUntil(() => /^(1 match|1\/1)$/.test(app.texts("id:viewer-find-count").join("")));
+      await app.waitUntil(() => matches(1));
       expect(app.count("id:find-input")).toBe(0);
       const frame = app.layout("id:extension-editor")!;
       const content = app.layout("id:inspector-content")!;

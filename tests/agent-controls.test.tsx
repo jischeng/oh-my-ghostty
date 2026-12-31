@@ -164,7 +164,7 @@ test("default permission selection persists and only takes effect for new sessio
   } finally { app.dispose(); }
 }, 30000);
 
-test("a dedicated tab returns to its own shell on Escape and closes normally with Cmd+W", async () => {
+test("Escape keeps a dedicated Agent tab visible, while Cmd+W still closes it normally", async () => {
   const app = await workspace({}, false);
   try {
     const tabs = app.count("role:tab");
@@ -177,13 +177,12 @@ test("a dedicated tab returns to its own shell on Escape and closes normally wit
     expect(app.count(tab + " >> id:pane-mark-agent")).toBe(1);
     await app.type(input, "private draft");
     await app.keyboard.press("escape");
-    await app.waitFor(terminal);
-    expect(app.count("role:tab")).toBe(tabs + 1);
-    expect(app.texts(tab).join(" ")).not.toContain("Custom");
-    expect(app.count(tab + " >> id:pane-mark-agent")).toBe(0);
-    await app.press(toggle);
-    await app.waitFor(input);
+    await app.wait(150);
+    expect(app.shows(input)).toBe(true);
     expect(app.value(input)).toBe("private draft");
+    expect(app.count(tab + " >> id:pane-mark-agent")).toBe(1);
+    expect(app.texts(tab).join(" ")).toContain("Custom");
+    expect(app.count(terminal)).toBe(0);
     await app.keyboard.press("cmd+w");
     await app.waitFor("id:confirm-close");
     await app.press("id:confirm-close-action");
@@ -192,7 +191,7 @@ test("a dedicated tab returns to its own shell on Escape and closes normally wit
   } finally { app.dispose(); }
 }, 30000);
 
-test("Cmd+W dismisses local controls before a dedicated pane and Escape restores the terminal", async () => {
+test("Cmd+W dismisses local controls before a dedicated pane and Escape keeps it visible", async () => {
   const app = await workspace({}, false);
   try {
     const tabs = app.count("role:tab");
@@ -217,7 +216,18 @@ test("Cmd+W dismisses local controls before a dedicated pane and Escape restores
     expect(app.count("id:confirm-close")).toBe(0);
     expect(app.count("role:tab")).toBe(tabs + 1);
     await app.keyboard.press("escape");
-    await app.waitFor(terminal);
+    await app.wait(150);
+    expect(app.shows(input)).toBe(true);
+    expect(app.value(input)).toBe("/");
+    expect(app.count("id:agent-model-picker")).toBe(0);
+    expect(app.count("id:agent-slash-menu")).toBe(0);
+    expect(app.count("id:agent-history-search")).toBe(0);
+    expect(app.count(terminal)).toBe(0);
+    await app.keyboard.press("cmd+w");
+    await app.waitFor("id:confirm-close");
+    await app.press("id:confirm-keep");
+    await app.waitFor(input);
+    expect(app.count("role:tab")).toBe(tabs + 1);
   } finally { app.dispose(); }
 }, 30000);
 

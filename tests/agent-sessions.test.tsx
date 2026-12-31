@@ -161,7 +161,10 @@ test("A missing agent preserves a draft and never falls through to the shell", a
     expect(app.count("id:agent-user")).toBe(0);
     expect(app.count(terminal)).toBe(0);
     await app.keyboard.press("escape");
-    await app.waitFor(terminal);
+    await app.wait(150);
+    expect(app.shows(input)).toBe(true);
+    expect(app.value(input)).toBe("keep this draft");
+    expect(app.count(terminal)).toBe(0);
   } finally { app.dispose(); }
 }, 30000);
 
@@ -307,6 +310,7 @@ test("A working adapter can be hidden, cancelled with Escape, disabled and re-en
     await app.waitFor("id:agent-stop");
     await app.keyboard.press("escape");
     await app.waitFor("Stopped");
+    expect(app.shows(input)).toBe(true);
     await app.type(input, "do not persist this");
     await app.keyboard.press("cmd+,");
     await app.waitFor("id:settings-nav-plugins");
@@ -368,6 +372,10 @@ test("A new split gets its own agent and switching focus does not copy drafts or
     const all = app.texts().join(" ");
     expect(all).toContain("Round 1 · left draft");
     expect(all).toContain("Round 1 · right draft");
+    await app.keyboard.press("escape");
+    await app.wait(120);
+    expect(app.count(input)).toBe(2);
+    expect(app.count(terminal)).toBe(0);
     await app.keyboard.press("cmd+w");
     await app.waitFor(terminal);
     expect(app.count(input)).toBe(1);

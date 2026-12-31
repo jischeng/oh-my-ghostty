@@ -220,6 +220,12 @@ export function AgentPane(props: Props) {
           <View class="self-center w-full py-1.5 px-2.5 gap-1.5 rounded-[8px] bg-destructive-bg" testID="agent-error">
             <Scroll style={{ maxHeight: 72 }}>
               <Text class="text-[12px] text-status-error" style={{ userSelect: "text" }}>{state().error}</Text>
+              {locked() && draft() ? (
+                <View class="pt-1.5 gap-0.5">
+                  <Text class="text-[11px] font-medium text-fg-secondary">{t("ext.agentSessions.unsentDraft")}</Text>
+                  <Text testID="agent-unsent-draft" class="text-[13px] text-foreground" style={{ userSelect: "text" }}>{draft()}</Text>
+                </View>
+              ) : null}
             </Scroll>
             <View class="flex-row gap-2 items-center">
               {state().phase === "failed" && !locked() && !needsCommand() ? (

@@ -303,6 +303,101 @@ test("leaving Sandbox restores only an explicitly negotiated option and preserve
   } finally { app.dispose(); }
 }, 30000);
 
+test("Sandbox remembers the adapter's original mode across history without applying it to another session", async () => {
+  const command = fixtureCommand.replace("value='review'", "value='read-only'")
+    .replace("name='Review'", "name='Read Only'")
+    .replace("mcp=[]", "mcp=[]; modes={}")
+    .replace("sid=p['sessionId']", "modes[sid]=mv; sid=p['sessionId']; mv=modes.get(sid,'ask')");
+  const app = await workspace({ agentPermissionMode: "ask", agentCustomCommand: command });
+  const resume = async (index: number) => {
+    await app.press("id:agent-show-history");
+    await app.waitFor("id:agent-resume-0");
+    if (index) await app.press("id:agent-history-more");
+    await app.waitFor("id:agent-resume-" + index);
+    await app.press("id:agent-resume-" + index);
+    await app.waitUntil(() => app.shows(model) && app.enabled(permissions));
+  };
+  try {
+    await app.waitFor(model);
+    await resume(0);
+    await app.type(input, "original draft");
+    await app.press(permissions);
+    await app.press(choice("sandbox"));
+    await app.waitUntil(() => app.texts(permissions).includes("Sandbox"));
+    await resume(1);
+    expect(app.texts(permissions)).toContain("Ask");
+    expect(app.value(input)).toBe("");
+    await resume(0);
+    expect(app.value(input)).toBe("original draft");
+    expect(app.texts(permissions)).toContain("Sandbox");
+    await app.press(permissions);
+    await app.press(choice("auto"));
+    await app.waitUntil(() => app.texts(permissions).includes("Auto"));
+    expect(app.texts("id:agent-mode-chip").join(" ")).toContain("Ask");
+  } finally { app.dispose(); }
+}, 30000);
+
+// The second read-only setting refuses a change after the first succeeds.
+function partialSandboxCommand(entering: boolean) {
+  return fixtureCommand.replace("value='review'", "value='read-only'")
+    .replace("name='Review'", "name='Read Only'")
+    .replace("mcp=[]", "mcp=[]; sb='write'")
+    .replace("dict(id='model'", "dict(id='sandbox',type='select',currentValue=sb,options=[dict(value='write',name='Write'),dict(value='readonly',name='Read Only')]),dict(id='model'")
+    .replace("elif cid=='model'", "elif cid=='sandbox': sb='" + (entering ? "write" : "readonly") + "'\\n  elif cid=='model'");
+}
+
+for (const entering of [true, false]) test("Sandbox rolls back partial changes when " + (entering ? "entering" : "leaving"), async () => {
+  const command = partialSandboxCommand(entering);
+  const app = await workspace({ agentPermissionMode: entering ? "ask" : "sandbox", agentCustomCommand: command });
+  try {
+    await app.waitFor(model);
+    await app.waitUntil(() => app.enabled(permissions));
+    await app.type(input, "private draft");
+    await app.press(permissions);
+    await app.press(choice(entering ? "sandbox" : "yolo"));
+    await app.waitFor("id:agent-error");
+    expect(app.texts(permissions)).toContain(entering ? "Ask" : "Sandbox");
+    expect(app.texts("id:agent-mode-chip").join(" ")).toContain(entering ? "Ask" : "Read Only");
+    expect(app.value(input)).toBe("private draft");
+    expect(app.count("id:agent-user")).toBe(0);
+  } finally { app.dispose(); }
+}, 30000);
+
+test("Sandbox disconnects an adapter that also refuses rollback without sending the draft", async () => {
+  const command = partialSandboxCommand(true).replace("if cid=='mode': mv=val", "if cid=='mode': mv='read-only'");
+  const app = await workspace({ agentPermissionMode: "ask", agentCustomCommand: command });
+  try {
+    await app.waitFor(model);
+    await app.type(input, "keep this draft");
+    await app.press(permissions);
+    await app.press(choice("sandbox"));
+    await app.waitFor("id:agent-retry");
+    expect(app.texts(permissions)).toContain("Ask");
+    expect(app.value(input)).toBe("keep this draft");
+    expect(app.count("id:agent-user")).toBe(0);
+  } finally { app.dispose(); }
+}, 30000);
+
+test("a failed Sandbox rollback leaves the draft selectable after earlier turns", async () => {
+  const command = partialSandboxCommand(true).replace("if cid=='mode': mv=val", "if cid=='mode': mv='read-only'");
+  const app = await workspace({ agentPermissionMode: "ask", agentCustomCommand: command });
+  try {
+    await app.waitFor(model);
+    await app.type(input, "first");
+    await app.press("id:agent-send");
+    await app.waitUntil(() => app.texts().join(" ").includes("Round 1") && app.enabled(permissions));
+    await app.type(input, "do not send");
+    await app.press(permissions);
+    await app.press(choice("sandbox"));
+    await app.waitFor("id:agent-error");
+    expect(app.texts("id:agent-unsent-draft")).toContain("do not send");
+    expect(app.count("id:agent-send")).toBe(0);
+    expect(app.count("id:agent-user")).toBe(1);
+    await app.keyboard.press("escape");
+    expect(app.shows("id:agent-unsent-draft")).toBe(true);
+  } finally { app.dispose(); }
+}, 30000);
+
 test("a refused read-only negotiation keeps the last confirmed policy and draft", async () => {
   const command = fixtureCommand.replace("value='review'", "value='read-only'").replace("if cid=='mode': mv=val", "if cid=='mode': mv='ask'");
   const app = await workspace({ agentPermissionMode: "ask", agentCustomCommand: command });
@@ -336,6 +431,25 @@ test("an unconfirmed Sandbox exit keeps the draft, original read-only choice and
   } finally { app.dispose(); }
 }, 30000);
 
+test("an empty reply after a Sandbox exit must not leave the adapter writable", async () => {
+  const command = fixtureCommand.replace("value='review'", "value='read-only'")
+    .replace("if cid=='mode': mv=val", "if cid=='mode' and val=='ask': mv=val; emit(id=i,result={}); continue\\n  if cid=='mode': mv=val")
+    .replace("if q=='exit'", "if q=='check-mode': txt('Adapter mode '+mv); done(); continue\\n  if q=='exit'");
+  const app = await workspace({ agentPermissionMode: "sandbox", agentCustomCommand: command });
+  try {
+    await app.waitUntil(() => app.enabled(permissions));
+    await app.type(input, "check-mode");
+    await app.press(permissions);
+    await app.press(choice("yolo"));
+    await app.waitFor("id:agent-error");
+    expect(app.texts(permissions)).toContain("Sandbox");
+    expect(app.value(input)).toBe("check-mode");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.texts().join(" ").includes("Adapter mode "));
+    expect(app.texts().join(" ")).toContain("Adapter mode read-only");
+  } finally { app.dispose(); }
+}, 30000);
+
 test("an incomplete adapter reply cannot erase the previously advertised read-only requirement", async () => {
   const command = fixtureCommand.replace("value='review'", "value='read-only'")
     .replace("if cid=='mode': mv=val", "if cid=='mode': emit(id=i,result={}); continue");
@@ -349,6 +463,10 @@ test("an incomplete adapter reply cannot erase the previously advertised read-on
       expect(app.texts(permissions)).toContain("Ask");
       expect(app.shows("id:agent-mode-chip")).toBe(true);
       expect(app.shows(model)).toBe(true);
+      await app.waitFor("id:agent-retry");
+      await app.press("id:agent-retry");
+      await app.waitUntil(() => app.enabled(permissions) && !app.count("id:agent-error"));
+      expect(app.enabled("id:agent-mode-chip")).toBe(true);
     }
   } finally { app.dispose(); }
 }, 30000);
@@ -484,6 +602,12 @@ test("real terminal OSC and ACP reports in one pane route Activity and approvals
     // OSC 7501, with the base64 brief 'CLI work'. No external CLI or login.
     await app.type(terminal, "printf '\\033]7501;state=working:app=claude-code:msg=Q0xJIHdvcms=\\007'; sleep 20");
     await app.keyboard.press("enter");
+    // Establish the CLI report while its terminal is still in front, so a
+    // late initial report cannot race the approval toast under test.
+    await app.press("id:toolbar-activity");
+    await app.waitUntil(() => app.texts("id:activity-popover").join(" ").includes("CLI work"));
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.count("id:activity-popover"));
     await app.press(toggle);
     await app.waitFor(model);
     await app.type(input, "slow-block");

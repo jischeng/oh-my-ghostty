@@ -1187,6 +1187,7 @@
       "allowAndRemember": "允许并记住",
       "reviewOptions": "查看选项",
       "askPlaceholder": "向 %{name} 提问…",
+      "unsentDraft": "未发送的草稿",
       "draftFollowUp": "起草追问…",
       "setCommand": "配置命令",
       "messageTooLong": "消息过长",

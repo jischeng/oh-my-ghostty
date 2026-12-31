@@ -274,30 +274,12 @@ test("SidebarHostList renders Rex-style persistent hosts, status transitions, co
     expect(app.count("id:sidebar-host-empty-cloud")).toBe(0);
     expect(app.texts("id:sidebar-host-count-cloud").join("")).toBe("1");
 
-    // Every host header reveals the same round 24 pt creation button as a
-    // session row: circular hit container and lightweight `circlePlus` glyph.
     await app.hover("id:sidebar-host-local");
     await app.waitFor("id:sidebar-host-local-new");
-    const localCreate = app.layout("id:sidebar-host-local-new")!;
-    const localStyle = app.viewStyle("id:sidebar-host-local-new");
     expect(app.accessibility("id:sidebar-host-local-new")?.label).toBe("New Local Tab");
     await app.hover("id:sidebar-host-cloud");
     await app.waitFor("id:sidebar-host-new-cloud");
-    const remoteCreate = app.layout("id:sidebar-host-new-cloud")!;
-    const remoteStyle = app.viewStyle("id:sidebar-host-new-cloud");
     expect(app.accessibility("id:sidebar-host-new-cloud")?.label).toBe("New Tab on cloud");
-    for (const box of [localCreate, remoteCreate]) {
-      expect(box.width).toBe(24);
-      expect(box.height).toBe(24);
-    }
-    for (const style of [localStyle, remoteStyle]) {
-      const radii = style?.cornerRadii ?? [];
-      expect(radii).toHaveLength(4);
-      expect(radii.every((r) => r >= 12)).toBe(true);
-    }
-    expect(localStyle?.backgroundColor).toBe(remoteStyle?.backgroundColor);
-    await app.hover("id:sidebar-host-new-cloud");
-    expect(app.viewStyle("id:sidebar-host-new-cloud")?.backgroundColor).toBeDefined();
     await app.press("id:sidebar-host-new-cloud");
     await app.waitFor("text:action:new-remote:cloud");
 

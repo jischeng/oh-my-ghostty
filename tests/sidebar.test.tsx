@@ -23,12 +23,6 @@ test("workspace actions collapse and reopen a group without changing the termina
     await app.waitFor("id:sidebar-session-new-0");
     expect(app.layout(title)!.width).toBe(before.width);
     expect(app.layout(title)!.x).toBe(before.x);
-    const sessionCreate = app.layout("id:sidebar-session-new-0")!;
-    const sessionStyle = app.viewStyle("id:sidebar-session-new-0");
-    expect(sessionCreate.width).toBe(24);
-    expect(sessionCreate.height).toBe(24);
-    expect(sessionStyle?.cornerRadii).toHaveLength(4);
-    expect(sessionStyle?.cornerRadii?.every((r) => r >= 12)).toBe(true);
     expect(app.accessibility("id:sidebar-session-new-0")?.label).toBe("在此会话新建标签页");
     await app.press("id:sidebar-session-0-fold");
     await app.waitUntil(() => !app.count("id:sidebar-tab-0"));
@@ -272,42 +266,23 @@ test("sidebar shows persistent managed remote hosts beside This Mac and cleanly 
     expect(app.count("id:tab-group-dock")).toBe(0);
     expect(app.count("id:sidebar-new-session")).toBe(0);
 
-    // Local host, remote host, and session creation share the same round 24 pt
-    // hover container geometry.
-    await app.hover("id:sidebar-host-local");
-    await app.waitFor("id:sidebar-host-local-new");
-    const localHostStyle = app.viewStyle("id:sidebar-host-local-new")!;
-    const localHostBox = app.layout("id:sidebar-host-local-new")!;
-    await app.hover("id:sidebar-host-cloud");
-    await app.waitFor("id:sidebar-host-new-cloud");
-    const remoteHostStyle = app.viewStyle("id:sidebar-host-new-cloud")!;
-    const remoteHostBox = app.layout("id:sidebar-host-new-cloud")!;
-    await app.hover("id:sidebar-session-0");
-    await app.waitFor("id:sidebar-session-new-0");
-    const sessionStyle = app.viewStyle("id:sidebar-session-new-0")!;
-    const sessionBox = app.layout("id:sidebar-session-new-0")!;
-    for (const box of [localHostBox, remoteHostBox, sessionBox]) {
-      expect(box.width).toBe(24);
-      expect(box.height).toBe(24);
-    }
-    for (const style of [localHostStyle, remoteHostStyle, sessionStyle]) {
-      expect(style.cornerRadii).toHaveLength(4);
-      expect(style.cornerRadii!.every((r) => r >= 12)).toBe(true);
-    }
-    expect(localHostStyle.backgroundColor).toBe(sessionStyle.backgroundColor);
-    expect(remoteHostStyle.backgroundColor).toBe(sessionStyle.backgroundColor);
-    const hoverCreate = async (row: string, button: string) => {
-      await app.hover(row);
-      await app.waitFor(button);
-      await app.hover(button);
-      return app.viewStyle(button)?.backgroundColor;
+    // Compare the hover targets, including their hit area and highlight.
+    const createStyle = async (row: string, button: string) => {
+      await app.hover("id:" + row);
+      const target = "id:" + button;
+      await app.waitFor(target);
+      await app.hover(target);
+      const { width, height } = app.layout(target)!;
+      const { cornerRadii, backgroundColor } = app.viewStyle(target)!;
+      expect(width).toBe(24);
+      expect(height).toBe(24);
+      expect(cornerRadii).toHaveLength(4);
+      expect(cornerRadii!.every(radius => radius >= 12)).toBe(true);
+      return backgroundColor;
     };
-    const localHover = await hoverCreate("id:sidebar-host-local", "id:sidebar-host-local-new");
-    const remoteHover = await hoverCreate("id:sidebar-host-cloud", "id:sidebar-host-new-cloud");
-    const sessionHover = await hoverCreate("id:sidebar-session-0", "id:sidebar-session-new-0");
-    expect(localHover).toBeDefined();
-    expect(remoteHover).toBe(localHover);
-    expect(sessionHover).toBe(localHover);
+    const session = await createStyle("sidebar-session-0", "sidebar-session-new-0");
+    expect(await createStyle("sidebar-host-local", "sidebar-host-local-new")).toBe(session);
+    expect(await createStyle("sidebar-host-cloud", "sidebar-host-new-cloud")).toBe(session);
 
     // Toggling Inbox swaps sidebar body to InboxSidebar and hides host sections cleanly.
     await app.press("id:toolbar-activity");

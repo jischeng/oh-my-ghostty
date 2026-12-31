@@ -50,7 +50,7 @@ export function SessionSwitcher() {
     });
   });
 
-  type Item = { key: string; label: string; matches?: number[]; check?: boolean; shortcut?: string | null; icon?: "stackPlus"; run: () => void };
+  type Item = { key: string; label: string; matches?: number[]; check?: boolean; shortcut?: string | null; run: () => void };
 
   const items = computed<Item[]>(() => {
     const q = query().trim();
@@ -70,7 +70,6 @@ export function SessionSwitcher() {
     out.push({
       key: "new",
       label: q && !exact ? t("switcher.newSessionNamed", { name: q }) : t("switcher.newSession"),
-      icon: "stackPlus",
       shortcut: shortcutLabel(bindingsOf(commandsById.get("session.new")!)[0]),
       run: () => {
         closeOverlay();
@@ -155,7 +154,7 @@ export function SessionSwitcher() {
               </View>
             </If>
             <PanelSeparator />
-            <PanelRow testID="switcher-new" label={create().label} checkColumn icon={create().icon}
+            <PanelRow testID="switcher-new" label={create().label} checkColumn icon="circlePlus"
               shortcut={create().shortcut} selected={index() === matches().length} onPress={() => create().run()} />
           </View>
         </PanelFrame>

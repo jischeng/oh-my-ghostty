@@ -81,7 +81,6 @@ import {
   Settings,
   Sparkles,
   Square,
-  SquarePlus,
   Sun,
   Terminal,
   Trash2,
@@ -106,7 +105,6 @@ const CURSOR_UNDERLINE =
 export const icons = {
   terminal: Terminal,
   stack: Layers,
-  stackPlus: SquarePlus,
   eye: Eye,
   eyeOff: EyeOff,
   collapseAll: ListCollapse,

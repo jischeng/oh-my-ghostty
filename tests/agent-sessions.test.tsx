@@ -186,10 +186,18 @@ test("Effort previews during a drag and only sends the released step to the adap
     expect(Math.abs(app.layout(slider + "-fill")!.width - width / 3)).toBeLessThan(1);
     const thumb = slider + " >> role:adjustable";
     expect(app.accessibility(thumb)?.label).toContain("Thinking");
-    await app.dragAndHold(thumb, { x: width * .65 });
-    expect(app.texts(slider + "-label")).toEqual(["xhigh"]);
-    expect(app.accessibility(model)?.label).toContain("Medium");
-    await app.drop();
+    // AppKit can only complete a drag. Verify the adapter log on all
+    // platforms, and inspect the preview where the driver can pause.
+    const by = { x: width * .65 };
+    try {
+      await app.dragAndHold(thumb, by);
+      expect(app.texts(slider + "-label")).toEqual(["xhigh"]);
+      expect(app.accessibility(model)?.label).toContain("Medium");
+      await app.drop();
+    } catch (error) {
+      if (!String(error).includes("`dragAndHold` runs headless")) throw error;
+      await app.drag(thumb, by);
+    }
     await app.waitUntil(() => !!app.accessibility(model)?.label?.includes("XHigh"));
     expect(app.texts(slider + "-label")).toEqual(["xhigh"]);
     await app.press(thumb);

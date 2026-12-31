@@ -30,6 +30,7 @@ export { Dialog, type DialogAction } from "./dialog";
 export { HeroIcon, StepCard, TileCaption, CardRule, StepButton, BackButton, KeyCombo, keyParts, type HeroTone } from "./onboarding";
 export { SchemeArt, InterfaceStyleArt, PaneStyleArt, AnimationArt, ThemeArt } from "./art";
 export { ColorSwatchButton, IconBadge } from "./swatch";
+export { SidebarSectionHeader } from "./sidebar-section";
 export { SectionHeader } from "./section-header";
 export { KeyValue, StatusCard, Metric, LegendItem, JsonBlock, TextArea, CheckboxField, NavItem, ToolbarPill, PillDivider, CardHeader, EmptyState, InspectorCard, InspectorSection, middleTruncate } from "./data";
 export { DataGrid, SkeletonRows, type GridColumn } from "./table";

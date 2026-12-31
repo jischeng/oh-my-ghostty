@@ -38,10 +38,9 @@ import { showToast } from "../state/toasts";
 import {
   color,
   colorTransition,
-  Count,
+  SidebarSectionHeader,
   duration,
   Icon,
-  IconButton,
   motion,
   tooltip,
   translucent,
@@ -370,86 +369,66 @@ function HostStatusMark(props: { indicator: SidebarHostIndicator; testID?: strin
   );
 }
 
-/** Quiet Rex-style `💻 This Mac` header rendered above local sessions whenever
- * >= 1 managed remote host exists. */
-export function SidebarLocalHostHeader(props: {
+/** A session may have separate projections on several hosts. Fold only the
+ * projection the user clicked, and use the same state for drag geometry. */
+export function createSidebarFolds() {
+  const folded = signal(new Set<string>());
+  const key = (host = "local", session?: number) => JSON.stringify([host, session]);
+  return {
+    has: (host?: string, session?: number) => folded().has(key(host, session)),
+    toggle(host?: string, session?: number) {
+      const k = key(host, session);
+      const next = new Set(folded());
+      if (!next.delete(k)) next.add(k);
+      folded.set(next);
+    },
+  };
+}
+
+type Folds = ReturnType<typeof createSidebarFolds>;
+export type SectionSession = { session: SessionInfo; index: number; host?: SidebarHostSectionData; folds: Folds };
+
+function SidebarLocalHostHeader(props: {
+  folds: Folds;
   onNewTab?: () => void;
   onOpenSettings?: () => void;
 }) {
-  const hovered = signal(false);
-  const name = () => localHostName();
-  const handleNewTab = () => {
+  const create = () => {
+    if (props.folds.has()) props.folds.toggle();
     if (props.onNewTab) props.onNewTab();
     else void A.newTab();
   };
-  const handleSettings = () => {
-    if (props.onOpenSettings) props.onOpenSettings();
-    else openSettings("remote-hosts");
-  };
-  const openMenu = () =>
-    Menu.popup([
-      { label: t("workspace.newLocalTab"), onSelect: handleNewTab },
-      { type: "separator" },
-      { label: t("workspace.remoteHostSettings"), onSelect: handleSettings },
-    ]);
-
   return (
-    <View
-      testID="sidebar-host-local"
-      role="header"
-      accessibilityLabel={name()}
-      class="h-7 flex-row items-center pl-1 gap-1.5 rounded-(--radius-row)"
-      style={{
-        paddingRight: 5,
-        backgroundColor: hovered() ? subtleHoverFill() : "transparent",
-        ...colorTransition(),
-      }}
-      onMouseEnter={() => hovered.set(true)}
-      onMouseLeave={() => hovered.set(false)}
-      onContextMenu={() => void openMenu()}
-    >
-      <Icon name="laptop" size={13} tone={hovered() ? "foreground" : "fg-muted"} />
-      <Text
-        class={`flex-1 line-clamp-1 text-[12px] font-medium ${
-          hovered() ? "text-foreground" : "text-fg-secondary"
-        }`}
-      >
-        {name()}
-      </Text>
-      <View class="w-6 h-6 items-center justify-center shrink-0">
-        {hovered() ? (
-          <IconButton
-            testID="sidebar-host-local-new"
-            variant="pane"
-            icon="plus"
-            label={t("workspace.newTabOn", { name: name() })}
-            onPress={handleNewTab}
-          />
-        ) : null}
-      </View>
-    </View>
+    <SidebarSectionHeader testID="sidebar-host-local" icon="laptop"
+      title={localHostName()} label={localHostName()} collapsed={props.folds.has()}
+      create={{ id: "sidebar-host-local-new", icon: "stackPlus", label: t("workspace.newLocalTab"), run: create }}
+      onToggle={() => props.folds.toggle()}
+      onMenu={() => void Menu.popup([
+        { label: t("workspace.newLocalTab"), onSelect: create },
+        { type: "separator" },
+        { label: t("workspace.remoteHostSettings"), onSelect: props.onOpenSettings ?? (() => openSettings("remote-hosts")) },
+      ])} />
   );
 }
 
-function SessionSlot(props: {
-  session: SessionInfo;
-  index: number;
-  component?: (props: { session: SessionInfo; index: number }) => JSX.Element;
+function SessionSlot(props: SectionSession & {
+  component?: (props: SectionSession) => JSX.Element;
   render?: (session: SessionInfo, index: number) => JSX.Element;
 }) {
   if (props.component) {
     const Comp = props.component;
-    return <Comp session={props.session} index={props.index} />;
+    return <Comp session={props.session} index={props.index} folds={props.folds} host={props.host} />;
   }
   return <>{props.render?.(props.session, props.index)}</>;
 }
 
 export interface SidebarRemoteHostSectionProps {
+  readonly folds?: Folds;
   readonly section: SidebarHostSectionData;
   readonly panes: readonly PaneInfo[];
   readonly inflight?: "installing" | "checking" | null;
   readonly renderSession?: (session: SessionInfo, index: number) => JSX.Element;
-  readonly sessionComponent?: (props: { session: SessionInfo; index: number }) => JSX.Element;
+  readonly sessionComponent?: (props: SectionSession) => JSX.Element;
   readonly onNewTab?: (host: string) => void;
   readonly onProvision?: (host: string) => void;
   readonly onCheckStatus?: (host: string) => void;
@@ -461,9 +440,10 @@ export interface SidebarRemoteHostSectionProps {
  * hover-revealed `+`, right-click management menu, grouped sessions, and calm
  * empty-host affordance when 0 sessions are open. */
 export function SidebarRemoteHostSection(props: SidebarRemoteHostSectionProps) {
-  const hovered = signal(false);
   const emptyHovered = signal(false);
-  const collapsed = signal(false);
+  const folds = props.folds ?? createSidebarFolds();
+  const collapsed = () => folds.has(props.section.key);
+  const toggle = () => folds.toggle(props.section.key);
 
   const slug = computed(() => hostSlug(props.section.host));
   const indicator = computed(() =>
@@ -476,9 +456,9 @@ export function SidebarRemoteHostSection(props: SidebarRemoteHostSectionProps) {
     ),
   );
   const busy = computed(() => indicator().spinning);
-  const connected = computed(() => indicator().kind === "connected");
 
   const handleNewTab = () => {
+    if (collapsed()) toggle();
     if (props.section.kind === "http") {
       if (props.onOpenSettings) props.onOpenSettings();
       else openSettings("remote-hosts");
@@ -570,57 +550,15 @@ export function SidebarRemoteHostSection(props: SidebarRemoteHostSectionProps) {
 
   return (
     <View testID={`sidebar-host-section-${slug()}`} class="mt-3">
-      <View
-        testID={`sidebar-host-${slug()}`}
-        role="button"
-        accessibilityLabel={`${props.section.label}, ${indicator().label}`}
-        accessibilityState={{ expanded: !collapsed() }}
-        tooltip={tooltip(headerTooltip(), "top", sidebarSide() === "left" ? "start" : "end")}
-        class="h-7 flex-row items-center pl-1 gap-1.5 rounded-(--radius-row)"
-        style={{
-          paddingRight: 5,
-          backgroundColor: hovered() ? subtleHoverFill() : "transparent",
-          ...colorTransition(),
-        }}
-        onMouseEnter={() => hovered.set(true)}
-        onMouseLeave={() => hovered.set(false)}
-        onPress={() => {
-          if (props.section.sessions.length > 0) collapsed.update((v) => !v);
-          else handleNewTab();
-        }}
-        onContextMenu={() => void openMenu()}
-      >
-        <Icon
-          name={props.section.icon}
-          size={13}
-          tone={hovered() ? "foreground" : connected() ? "fg-secondary" : "fg-muted"}
-        />
-        <Text
-          class={`flex-1 line-clamp-1 text-[12px] font-medium ${
-            hovered()
-              ? "text-foreground"
-              : connected()
-                ? "text-foreground"
-                : "text-fg-secondary"
-          }`}
-        >
-          {props.section.label}
-        </Text>
-        <HostStatusMark indicator={indicator()} testID={`sidebar-host-status-${slug()}`} />
-        <View class="w-6 h-6 items-center justify-center shrink-0">
-          {hovered() && props.section.kind === "ssh" ? (
-            <IconButton
-              testID={`sidebar-host-new-${slug()}`}
-              variant="pane"
-              icon="plus"
-              label={t("workspace.newTabOn", { name: props.section.label })}
-              onPress={handleNewTab}
-            />
-          ) : props.section.tabCount > 0 ? (
-            <Count testID={`sidebar-host-count-${slug()}`} value={props.section.tabCount} />
-          ) : null}
-        </View>
-      </View>
+      <SidebarSectionHeader testID={`sidebar-host-${slug()}`} icon={props.section.icon}
+        label={headerTooltip()} title={props.section.label} collapsed={collapsed()}
+        count={props.section.tabCount || undefined} countID={`sidebar-host-count-${slug()}`}
+        status={<HostStatusMark indicator={indicator()} testID={`sidebar-host-status-${slug()}`} />}
+        create={props.section.kind === "ssh" ? {
+          id: `sidebar-host-new-${slug()}`, icon: "stackPlus",
+          label: t("workspace.newTabOn", { name: props.section.label }), run: handleNewTab,
+        } : undefined}
+        onToggle={toggle} onMenu={() => void openMenu()} />
 
       {!collapsed() ? (
         props.section.sessions.length > 0 ? (
@@ -630,6 +568,7 @@ export function SidebarRemoteHostSection(props: SidebarRemoteHostSectionProps) {
                 <SessionSlot
                   session={s()}
                   index={i()}
+                  folds={folds} host={props.section}
                   component={props.sessionComponent}
                   render={props.renderSession}
                 />
@@ -673,13 +612,14 @@ export function SidebarRemoteHostSection(props: SidebarRemoteHostSectionProps) {
 }
 
 export interface SidebarHostListProps {
+  readonly folds?: Folds;
   /** Visible sessions from `Sidebar.tsx` (already projected by Tab Groups). */
   readonly sessions: readonly SessionInfo[];
   /** Renders one session group (`<SessionGroup session={s} index={i} />`). */
   readonly renderSession?: (session: SessionInfo, index: number) => JSX.Element;
   /** Fine-grained reactive component form (`SessionGroup` in `Sidebar.tsx`) so
    * existing sessions update in place without remounting on tab changes. */
-  readonly sessionComponent?: (props: { session: SessionInfo; index: number }) => JSX.Element;
+  readonly sessionComponent?: (props: SectionSession) => JSX.Element;
   /** Optional overrides for deterministic testing; defaults to live Nex/OMG reactive state. */
   readonly panes?: readonly PaneInfo[];
   readonly managedHosts?: readonly ManagedSSHHost[];
@@ -698,6 +638,7 @@ export interface SidebarHostListProps {
  * - Multi-host mode (>= 1 remote host): renders `💻 This Mac` + local sessions, followed by
  *   each persistent `☁️ <host>` section and its grouped sessions. */
 export function SidebarHostList(props: SidebarHostListProps) {
+  const folds = props.folds ?? createSidebarFolds();
   const panes = computed(() => props.panes ?? model().panes);
   const managed = computed(() => props.managedHosts ?? managedSSHHosts());
   const http = computed(() => props.httpHosts ?? settings().remoteHosts);
@@ -713,7 +654,7 @@ export function SidebarHostList(props: SidebarHostListProps) {
       else={
         <Each of={props.sessions} key={(s) => s.id}>
           {(s, i) => (
-            <SessionSlot
+            <SessionSlot folds={folds}
               session={s()}
               index={i()}
               component={props.sessionComponent}
@@ -724,14 +665,15 @@ export function SidebarHostList(props: SidebarHostListProps) {
       }
     >
       <View testID="sidebar-hosts">
-        <SidebarLocalHostHeader
+        <SidebarLocalHostHeader folds={folds}
           onNewTab={props.onNewLocalTab}
           onOpenSettings={props.onOpenSettings}
         />
+        <If when={!folds.has()}>
         <View class="mt-0.5">
           <Each of={partition().localSessions} key={(s) => s.id}>
             {(s, i) => (
-              <SessionSlot
+              <SessionSlot folds={folds}
                 session={s()}
                 index={i()}
                 component={props.sessionComponent}
@@ -740,9 +682,10 @@ export function SidebarHostList(props: SidebarHostListProps) {
             )}
           </Each>
         </View>
+        </If>
         <Each of={partition().remoteSections} key={(sec) => sec.key}>
           {(sec) => (
-            <SidebarRemoteHostSection
+            <SidebarRemoteHostSection folds={folds}
               section={sec()}
               panes={panes()}
               inflight={sec().kind === "ssh" ? (inflight()[hostKey(sec().host)] ?? null) : null}

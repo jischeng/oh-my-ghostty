@@ -875,6 +875,8 @@
     "automaticShell": "自动 (%{name})",
     "shellWithDefault": "%{name}（默认）",
     "moveToSession": "移动到会话",
+    "expandSection": "展开%{name}",
+    "collapseSection": "折叠%{name}",
     "sessionLabel": "会话 %{name}",
     "newTabInSession": "在此会话新建标签页",
     "renameSession": "重命名会话…",

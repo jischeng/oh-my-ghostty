@@ -124,13 +124,18 @@ export type IconButtonVariant =
   /** A toolbar button's menu (the ⌄ beside +). */
   | "menu";
 
+// Share the circle and interaction colours across sidebar glyphs at all
+// three densities. Changing the hit area never changes the hover shape.
+const roundIcon = (box: string, size: number, tone: IconTone = "toolbar-icon", pressedTone: IconTone = "foreground") =>
+  ({ box: box + " rounded-full", live: "hover:bg-tab-hover active:bg-toolbar-pressed", size, tone, pressedTone });
+
 // `box` is the frame, kept when disabled so rows of buttons keep their
 // pitch; `live` is the feedback a disabled button drops.
 const ICON_VARIANT: Record<IconButtonVariant, { box: string; live: string; size: number; tone: IconTone; pressedTone: IconTone }> = {
-  toolbar: { box: "w-8 h-8 rounded-full", live: "hover:bg-tab-hover active:bg-toolbar-pressed", size: 16, tone: "toolbar-icon", pressedTone: "foreground" },
-  sidebar: { box: "w-[26px] h-[26px] rounded-full", live: "hover:bg-tab-hover active:bg-toolbar-pressed", size: 15, tone: "toolbar-icon", pressedTone: "foreground" },
+  toolbar: roundIcon("w-8 h-8", 16),
+  sidebar: roundIcon("w-[26px] h-[26px]", 15),
   pane: { box: "w-6 h-6 rounded-[6px]", live: "hover:bg-tab-hover active:bg-toolbar-pressed", size: 14, tone: "pane-icon", pressedTone: "pane-icon-hover" },
-  tab: { box: "w-6 h-6 rounded-full", live: "hover:bg-tab-hover active:bg-toolbar-pressed", size: 14, tone: "pane-icon", pressedTone: "pane-icon-hover" },
+  tab: roundIcon("w-6 h-6", 14, "pane-icon", "pane-icon-hover"),
   compactTab: { box: "w-4 h-5 rounded-[5px]", live: "hover:bg-panel-field active:bg-toolbar-pressed", size: 12, tone: "pane-icon", pressedTone: "pane-icon-hover" },
   plain: { box: "w-6 h-6 rounded-full", live: "hover:bg-panel-field active:bg-panel-border", size: 14, tone: "fg-muted", pressedTone: "foreground" },
   filled: { box: "w-6 h-6 rounded-full bg-toolbar-pressed", live: "hover:opacity-80", size: 13, tone: "foreground", pressedTone: "foreground" },

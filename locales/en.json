@@ -875,6 +875,8 @@
     "automaticShell": "Automatic (%{name})",
     "shellWithDefault": "%{name} (Default)",
     "moveToSession": "Move to Session",
+    "expandSection": "Expand %{name}",
+    "collapseSection": "Collapse %{name}",
     "sessionLabel": "Session %{name}",
     "newTabInSession": "New Tab in Session",
     "renameSession": "Rename Session…",

@@ -359,7 +359,7 @@ function InboxRow(props: {
         {hovered() && props.item.dismissible ? (
           <IconButton
             testID={`inbox-dismiss-${props.item.tabId}`}
-            variant="pane"
+            variant="tab"
             icon="close"
             size={12}
             focusable={false}

@@ -280,6 +280,20 @@ test("SidebarHostList renders Rex-style persistent hosts, status transitions, co
     await app.press("id:sidebar-host-new-cloud");
     await app.waitFor("text:action:new-remote:cloud");
 
+    // New and fold are peers. Neither switches host or destroys a session.
+    expect(app.shows("id:rendered-tab-cloud-work")).toBe(true);
+    await app.press("id:sidebar-host-cloud-fold");
+    await app.waitUntil(() => !app.count("id:rendered-tab-cloud-work"));
+    expect(app.shows("id:rendered-tab-local-tab")).toBe(true);
+    await app.hover("id:sidebar-host-local");
+    await app.press("id:sidebar-host-local-fold");
+    await app.waitUntil(() => !app.count("id:rendered-tab-local-tab"));
+    await app.press("id:sidebar-host-cloud-fold");
+    await app.waitFor("id:rendered-tab-cloud-work");
+    expect(app.count("id:rendered-tab-local-tab")).toBe(0);
+    await app.press("id:sidebar-host-local-fold");
+    await app.waitFor("id:rendered-tab-local-tab");
+
     // Right-click menu offers Install / Update omgd, Remote Host Settings…, and Remove Host.
     await app.rightClick("id:sidebar-host-cloud");
     await app.chooseMenuItem("Remote Host Settings…");

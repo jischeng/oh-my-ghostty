@@ -4,6 +4,27 @@
 
 import { expect, open, test } from "nsh/test";
 
+test("workspace actions collapse and reopen a group without changing the terminal", async () => {
+  const app = await open("../App.tsx", {
+    platform: "macos", width: 960, height: 640,
+    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, toolbarLayout: "left", revision: 10, closeConfirm: "never" }) },
+  });
+  try {
+    await app.waitFor("id:sidebar-tab-0", { timeout: 20000 });
+    await app.hover("id:sidebar-session-0");
+    await app.waitFor("id:sidebar-session-new-0");
+    await app.press("id:sidebar-session-0-fold");
+    await app.waitUntil(() => !app.count("id:sidebar-tab-0"));
+    expect(app.count("id:pane-terminal")).toBe(1);
+    await app.hover("id:sidebar-session-0");
+    await app.press("id:sidebar-session-new-0");
+    await app.waitFor("id:sidebar-tab-1");
+    expect(app.count("role:tab")).toBe(2);
+    await app.keyboard.press("cmd+alt+w");
+    await app.waitUntil(() => app.count("role:tab") === 1);
+  } finally { app.dispose(); }
+}, 30000);
+
 test("dragging the sidebar's edge resizes it, within its bounds", async () => {
   const app = await open("../App.tsx", {
     platform: "windows",

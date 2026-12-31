@@ -22,7 +22,7 @@ import { tabGroupOrdinal, tabJumpDigit, tabJumpHintsVisible, tabJumpLabel } from
 import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, lifted, liftedTab, measureTabsBar, registerTabsBar, sessionShiftStyle, tabGrab, tabShiftStyle, type TabPlace } from "../state/tabDrag";
 import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
-import { managedSSHHosts } from "../state/sshHosts";
+import { managedSSHHosts, openManagedSSHHostTab } from "../state/sshHosts";
 import {
   barHeight,
   panesSliding,
@@ -45,10 +45,10 @@ import {
   toggleSidebar,
 } from "../state/sidebar";
 import { openPalette, overlay, ownWindowControls, sidebarFocused, windowMaximized } from "../state/ui";
-import { color, colorTransition, Count, glassOn, Icon, IconButton, InspectorGrip, sidebarBevel, tooltip, translucent, WindowControls, shortcutLabel, StatusDot, TabIcon, tabIconTooltip } from "../ui";
+import { color, colorTransition, SidebarSectionHeader, glassOn, Icon, IconButton, InspectorGrip, sidebarBevel, tooltip, translucent, WindowControls, shortcutLabel, StatusDot, TabIcon, tabIconTooltip } from "../ui";
 import { SidebarDrawer } from "../ui/sidebar-drawer";
 import { InboxSidebar } from "./InboxSidebar";
-import { HOST_HEADER_HEIGHT, HOST_SECTION_GAP, partitionSidebarHosts, SidebarHostList } from "./SidebarHosts";
+import { createSidebarFolds, type SectionSession, HOST_HEADER_HEIGHT, HOST_SECTION_GAP, partitionSidebarHosts, SidebarHostList } from "./SidebarHosts";
 import { sessionTitle, tabActivity, tabTitle, tabTitleParts, tabPaneSummary, tabTooltip } from "./titles";
 import { TitleLabel } from "./TitleLabel";
 import { moveToSessionItem, registerActivityTrigger, selectedGlassSurface, subtleHoverFill } from "./tabMove";
@@ -216,7 +216,7 @@ function TabRow(props: { session: SessionInfo; tab: TabInfo; index: number }) {
             </Text>
           </View>
         ) : hot() ? (
-          <IconButton testID={`sidebar-tab-close-${props.index}`} variant="pane" hintAlign={sidebarSide() === "right" ? "end" : "start"} icon="close" label={hint("tab.close", t("workspace.closeTab"))} onPress={() => requestCloseTab(props.tab.id)} />
+          <IconButton testID={`sidebar-tab-close-${props.index}`} variant="tab" hintAlign={sidebarSide() === "right" ? "end" : "start"} icon="close" label={hint("tab.close", t("workspace.closeTab"))} onPress={() => requestCloseTab(props.tab.id)} />
         ) : !lit() && settings().activityInTabs && activity() !== "Idle" ? (
           <View testID={`sidebar-tab-activity-${props.index}`} accessibilityLabel={activity()}>
             <StatusDot activity={activity()} />
@@ -243,11 +243,15 @@ const SESSION_GAP = 14;
 
 /** The gap nearest a tab dragged with its top at `y`, and where in the list
  * it is. Only in its own session unless `across`. */
-export function nearestPlace(all: Pick<SessionInfo, "id" | "tabs">[], tab: number, y: number, across: boolean): { place: TabPlace; landY: number } | null {
+export function nearestPlace(all: Pick<SessionInfo, "id" | "tabs">[], tab: number, y: number, across: boolean, folds?: SectionSession["folds"]): { place: TabPlace; landY: number } | null {
   let best: { place: TabPlace; landY: number } | null = null;
   let distance = Infinity;
   let top = LIST_PADDING;
   for (const s of all) {
+    if (folds?.has(undefined, s.id)) {
+      top += NAME_HEIGHT + SESSION_GAP;
+      continue;
+    }
     const others = s.tabs.filter((t) => t.id !== tab).length;
     const open = across || others < s.tabs.length;
     const height = NAME_HEIGHT + others * ROW_STEP + SESSION_GAP;
@@ -265,18 +269,23 @@ export function nearestPlace(all: Pick<SessionInfo, "id" | "tabs">[], tab: numbe
 
 /** The gap nearest a tab dragged with its top at `y`, accounting for multi-host
  * headers when `<SidebarHostList>` is partitioned across local & remote hosts. */
-function nearestSidebarPlace(tab: number, y: number, across: boolean): { place: TabPlace; landY: number } | null {
+function nearestSidebarPlace(folds: SectionSession["folds"], tab: number, y: number, across: boolean): { place: TabPlace; landY: number } | null {
   const all = sessions();
   const partition = partitionSidebarHosts(all, model().panes, managedSSHHosts(), settings().remoteHosts);
-  if (!partition.multiHost) return nearestPlace(all, tab, y, across);
+  if (!partition.multiHost) return nearestPlace(all, tab, y, across, folds);
 
   const fullById = new Map(all.map((s) => [s.id, s]));
   let best: { place: TabPlace; landY: number } | null = null;
   let distance = Infinity;
-  let top = LIST_PADDING + HOST_HEADER_HEIGHT + 2;
+  let top = LIST_PADDING + HOST_HEADER_HEIGHT;
 
-  const scanGroup = (groupSessions: readonly SessionInfo[]) => {
+  const scanGroup = (groupSessions: readonly SessionInfo[], host?: string) => {
+    top += 2;
     for (const s of groupSessions) {
+      if (folds.has(host, s.id)) {
+        top += NAME_HEIGHT + SESSION_GAP;
+        continue;
+      }
       const full = fullById.get(s.id) ?? s;
       const fullOthers = full.tabs.filter((t) => t.id !== tab);
       const others = s.tabs.filter((t) => t.id !== tab);
@@ -302,12 +311,12 @@ function nearestSidebarPlace(tab: number, y: number, across: boolean): { place: 
     }
   };
 
-  scanGroup(partition.localSessions);
+  if (!folds.has()) scanGroup(partition.localSessions);
   for (const sec of partition.remoteSections) {
     top += HOST_SECTION_GAP + HOST_HEADER_HEIGHT;
+    if (folds.has(sec.key)) continue;
     if (sec.sessions.length > 0) {
-      top += 2;
-      scanGroup(sec.sessions);
+      scanGroup(sec.sessions, sec.key);
     } else {
       top += 26;
     }
@@ -315,47 +324,50 @@ function nearestSidebarPlace(tab: number, y: number, across: boolean): { place: 
   return best;
 }
 
-function SessionGroup(props: { session: SessionInfo; index: number }) {
-  const current = computed(() => currentSessionId() === props.session.id);
-  const hovered = signal(false);
+function SessionGroup(props: SectionSession) {
+  const current = computed(() => currentSessionId() === props.session.id && (!props.session.tabs.length ||
+    props.session.tabs.some(tab => tab.id === currentTab()?.id)));
+  const folded = () => props.folds.has(props.host?.key, props.session.id);
+  const toggle = () => props.folds.toggle(props.host?.key, props.session.id);
+  const add = () => {
+    if (folded()) toggle();
+    const session = props.session.id;
+    if (props.host) {
+      if (props.host.kind === "ssh") void openManagedSSHHostTab(props.host.host, { sessionId: session });
+      return;
+    }
+    currentSessionId.set(session);
+    void A.newTab({ session });
+  };
+  const select = () => {
+    if (folded()) toggle();
+    const tab = props.session.tabs.find(t => t.id === props.session.active_tab) ?? props.session.tabs[0];
+    currentSessionId.set(props.session.id);
+    if (tab && tab.id !== currentTab()?.id) void A.selectTab(tab.id);
+  };
   const menu = () =>
     Menu.popup([
-      { label: t("palette.newTab"), onSelect: () => void A.newTab({ session: props.session.id }) },
+      { label: t("palette.newTab"), onSelect: add },
       { label: t("workspace.renameSession"), onSelect: () => openPalette({ kind: "renameSession", session: props.session.id }) },
       { type: "separator" },
       { label: t("workspace.closeSession"), onSelect: () => requestCloseSession(props.session.id) },
     ]);
   return (
     <View class={props.index > 0 ? "mt-4" : ""} style={sessionShiftStyle(props.session.id, ROW_STEP)}>
-      <View
-        testID={`sidebar-session-${props.index}`}
-        role="button"
-        accessibilityLabel={t("workspace.sessionLabel", { name: sessionTitle(props.session) })}
-        accessibilityState={{ selected: current() }}
-        class="h-7 flex-row items-center pl-1 gap-1.5 rounded-(--radius-row)"
-        style={{ paddingRight: 5, ...colorTransition() }}
-        tooltip={tooltip(sessionTitle(props.session), "top", sidebarSide() === "left" ? "start" : "end")}
-        onMouseEnter={() => hovered.set(true)}
-        onMouseLeave={() => hovered.set(false)}
-        onPress={() => currentSessionId.set(props.session.id)}
-        onContextMenu={() => void menu()}
-      >
-        <Icon name="stack" size={12} tone={current() ? "fg-muted" : "fg-tertiary"} />
-        <Text class={`flex-1 line-clamp-1 text-[12px] font-medium ${hovered() && liftedTab() == null ? "text-foreground" : current() ? "text-fg-secondary" : "text-fg-muted"}`}>{sessionTitle(props.session)}</Text>
-        <View class="w-6 h-6 items-center justify-center shrink-0">
-          {hovered() && liftedTab() == null ? (
-            <IconButton variant="pane" icon="plus" label={t("workspace.newTabInSession")} onPress={() => void A.newTab({ session: props.session.id })} />
-          ) : (
-            <Count testID={`sidebar-session-count-${props.index}`} value={props.session.tabs.length} />
-          )}
-        </View>
-      </View>
+      <SidebarSectionHeader testID={`sidebar-session-${props.index}`}
+        title={sessionTitle(props.session)} label={t("workspace.sessionLabel", { name: sessionTitle(props.session) })}
+        selected={current()} collapsed={folded()} dragging={liftedTab() != null}
+        count={props.session.tabs.length} countID={`sidebar-session-count-${props.index}`}
+        create={{ id: `sidebar-session-new-${props.index}`, icon: "circlePlus", label: t("workspace.newTabInSession"), run: add }}
+        onSelect={select} onToggle={toggle} onMenu={() => void menu()} />
+      <If when={!folded()}>
       {/* Without tabs it is as high as with its last tab dragged away. */}
       <View class="gap-0.5" style={{ marginTop: props.session.tabs.length === 0 ? -2 : 0 }}>
         <Each of={props.session.tabs} key={(t) => t.id}>
           {(t, i) => <TabRow session={props.session} tab={t()} index={i()} />}
         </Each>
       </View>
+      </If>
     </View>
   );
 }
@@ -388,6 +400,7 @@ export function SidebarButton() {
 const BUTTON_LEFT = 8;
 
 export function SessionSidebar() {
+  const folds = createSidebarFolds();
   const right = () => sidebarSide() === "right";
   // Hidden, it stays in the layout (Compact) at no width.
   const shown = () => sidebarRoom();
@@ -629,18 +642,18 @@ export function SessionSidebar() {
                 // Under the last tab too: there a tab goes to the end.
                 style={{ minHeight: listHeight() }}
                 canDrop={isDraggedTab}
-                onDragOver={(e) => isDraggedTab(e.value) && dragTabOver(e.value.tab, nearestSidebarPlace(e.value.tab, e.y - tabGrab().y, canMoveToSession())?.place ?? null, e)}
+                onDragOver={(e) => isDraggedTab(e.value) && dragTabOver(e.value.tab, nearestSidebarPlace(folds, e.value.tab, e.y - tabGrab().y, canMoveToSession())?.place ?? null, e)}
                 onDragEnter={measureTabsBar}
                 onDragLeave={dragTabLeave}
                 onDrop={(e) => {
                   if (!isDraggedTab(e.value)) return;
-                  const to = nearestSidebarPlace(e.value.tab, e.y - tabGrab().y, canMoveToSession());
+                  const to = nearestSidebarPlace(folds, e.value.tab, e.y - tabGrab().y, canMoveToSession());
                   if (to) dropTab(e.value.tab, to.place, { x: LIST_PADDING, y: to.landY });
                   // The tab closed as it was let go: a drop is told no leave.
                   else dragTabLeave();
                 }}
               >
-                <SidebarHostList sessions={sessions()} sessionComponent={SessionGroup} />
+                <SidebarHostList folds={folds} sessions={sessions()} sessionComponent={SessionGroup} />
               </View>
             </Scroll>
           </>

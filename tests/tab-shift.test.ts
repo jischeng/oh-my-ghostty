@@ -4,6 +4,7 @@
 
 import { expect, test } from "nsh/test";
 import { shiftsFor } from "../src/state/tabDrag";
+import { createSidebarFolds } from "../src/workspace/SidebarHosts";
 import { nearestPlace } from "../src/workspace/Sidebar";
 
 const all = [
@@ -17,6 +18,13 @@ function shifted(tab: number, session: number, index: number) {
   const moved = (m: Map<number, number>) => [...m].filter(([, by]) => by !== 0).map(([id, by]) => `${id}:${by}`).join(" ");
   return { tabs: moved(tabs), groups: moved(groups) };
 }
+
+test("folded workspace rows never attract drops and host projections fold separately", () => {
+  const folds = createSidebarFolds();
+  folds.toggle(undefined, 2);
+  expect(folds.has("ssh:build", 2)).toBe(false);
+  expect(nearestPlace(all, 10, 180, true, folds)?.place).toEqual({ session: 3, index: 0 });
+});
 
 test("in its session, only the tabs it passes move over", () => {
   expect(shifted(10, 1, 0)).toEqual({ tabs: "", groups: "" });

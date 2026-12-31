@@ -55,6 +55,7 @@
     "rowLabel": "Display language",
     "rowDescription": "Applies immediately without restarting.",
     "systemDefault": "System Default (%{name})",
+    "followSystem": "System Default",
     "changeCommand": "Change Language...",
     "palettePlaceholder": "Select Language…"
   },

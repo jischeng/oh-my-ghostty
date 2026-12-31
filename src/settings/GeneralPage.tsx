@@ -5,7 +5,7 @@
 
 import { cleanup, Image, openUrl, signal, Text, View } from "nsh";
 import { APP_ICONS, appIconDef, supportsActivityIcon } from "../state/appIcon";
-import { availableLanguages, languageDisplayName, resolveSystemLocale, setLanguage, t } from "../state/i18n";
+import { availableLanguages, languageOverride, setLanguage, systemLanguageLabel, t } from "../state/i18n";
 import { setSetting, settings } from "../state/settings";
 import {
   appVersion,
@@ -114,18 +114,10 @@ function UpdateCard() {
 
 export function GeneralPage() {
   const s = settings;
-  const languageOptions = () => {
-    const sysName = languageDisplayName(resolveSystemLocale());
-    return [
-      { value: "auto", label: t("language.systemDefault", { name: sysName }) },
-      ...availableLanguages().map((lang) => ({ value: lang.locale, label: lang.label })),
-    ];
-  };
-  const currentLanguage = () => {
-    const pref = s().language;
-    if (!pref || pref === "auto") return "auto";
-    return availableLanguages().some((lang) => lang.locale === pref) ? pref : "auto";
-  };
+  const languageOptions = () => [
+    { value: "auto", label: systemLanguageLabel() },
+    ...availableLanguages().map((lang) => ({ value: lang.locale, label: lang.label })),
+  ];
   return (
     <View testID="page-general">
       <Section>
@@ -173,7 +165,7 @@ export function GeneralPage() {
               <PopupSelect
                 testID="settings-language"
                 label={t("language.rowLabel")}
-                value={currentLanguage()}
+                value={languageOverride() ?? "auto"}
                 options={languageOptions()}
                 onChange={(v) => setLanguage(v)}
               />

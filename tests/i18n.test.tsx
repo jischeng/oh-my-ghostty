@@ -161,8 +161,23 @@ test("UI follows zh-Hans-CN system locale in auto mode and supports bilingual Co
   expect(app.texts()).toContain("Display language");
   expect(app.texts()).toContain("General");
 
-  // Switch live back to zh-CN.
+  // NSH reports the explicit locale first until its override is cleared.
+  // Going back to Auto must recover the system, not the last selection.
+  await app.press("id:open-palette");
+  await app.waitFor("id:palette-input");
+  await app.type("id:palette-input", "change language");
+  await app.press("id:palette-row-view.changeLanguage");
+  await app.waitFor("id:palette-row-lang-auto");
+  expect(app.texts("id:palette-row-lang-auto").join("")).not.toContain("(English)");
+  await app.press("id:palette-row-lang-auto");
+  await app.waitFor("id:i18n-resolved-zh-CN");
+  await app.setLocaleSettings({ languages: ["en-GB"] });
+  await app.waitFor("id:i18n-resolved-en");
+
+  // An explicit selection remains in place when system preferences change.
   await app.press("id:switch-zh");
   await app.waitFor("id:i18n-resolved-zh-CN");
+  await app.setLocaleSettings({ languages: ["en-US"] });
   expect(app.texts()).toContain("界面语言");
+  app.dispose();
 });

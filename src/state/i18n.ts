@@ -98,16 +98,20 @@ export function resolveSystemLocale(
   return "en";
 }
 
-/** Currently effective built-in locale tag (never `"auto"`). */
-export const resolvedLocale = computed<LocaleTag>(() => {
+/** Only a user-selected language may override the platform preferences. */
+export const languageOverride = computed<LocaleTag | null>(() => {
   const pref = settings().language?.trim();
-  const available = BUILTIN_LOCALES.map((item) => item.locale);
-  if (pref && pref.toLowerCase() !== "auto") {
-    const matched = matchAvailableLocale(pref, available);
-    if (matched) return matched as LocaleTag;
-  }
-  return resolveSystemLocale(localeSettings().languages, available);
+  return pref && pref.toLowerCase() !== "auto" ? matchAvailableLocale(pref) : null;
 });
+
+export const resolvedLocale = computed<LocaleTag>(() => languageOverride() ?? resolveSystemLocale());
+
+// NSH puts an override first in localeSettings().languages. Only show the
+// system's resolved name while actually following the platform.
+export function systemLanguageLabel(): string {
+  return languageOverride() ? t("language.followSystem")
+    : t("language.systemDefault", { name: languageDisplayName(resolvedLocale()) });
+}
 
 /** Display name for a locale tag (`"zh-CN"` -> `"简体中文"`). */
 export function languageDisplayName(localeTag: string): string {
@@ -144,11 +148,11 @@ export function setLanguage(language: string): void {
   setSetting("language", value);
 }
 
-/** Keeps NSH's native `locale()`, `Intl`, and layout direction synced with OMG's resolved locale. */
+/** Clear the native override in Auto so language and regional changes reach the app. */
 export function startI18n(): void {
   let lastApplied: LocaleTag | null = null;
   effect(() => {
-    const target = resolvedLocale();
+    const target = languageOverride();
     if (target === lastApplied) return;
     lastApplied = target;
     untracked(() => {

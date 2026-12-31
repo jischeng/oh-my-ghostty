@@ -18,7 +18,7 @@ import { bindingsOf, openSettings, paletteCommands, type Command } from "../stat
 import { fuzzyFilter } from "../state/fuzzy";
 import { hostKey, readSSHHosts, sshDestinations } from "../state/sshHosts";
 import { setSetting, settings } from "../state/settings";
-import { availableLanguages, languageDisplayName, resolveSystemLocale, setLanguage, t } from "../state/i18n";
+import { availableLanguages, languageOverride, setLanguage, systemLanguageLabel, t } from "../state/i18n";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { builtInThemes } from "../state/themes";
 import { cancelOverlay, closeOverlay, overlay, terminalRef, type PaletteItem, type PalettePage } from "../state/ui";
@@ -188,13 +188,13 @@ export function CommandPalette() {
       case "theme":
         return themeRows(q);
       case "language": {
-        const sysName = languageDisplayName(resolveSystemLocale());
-        const currentPref = settings().language || "auto";
+        const systemLabel = systemLanguageLabel();
+        const currentPref = languageOverride() ?? "auto";
         const choices = [
           {
             id: "auto",
-            label: t("language.systemDefault", { name: sysName }),
-            search: `auto system default 跟随系统 ${sysName}`,
+            label: systemLabel,
+            search: `auto system default 跟随系统 ${systemLabel}`,
           },
           ...availableLanguages().map((lang) => ({
             id: lang.locale,

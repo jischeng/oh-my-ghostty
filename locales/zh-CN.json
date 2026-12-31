@@ -55,6 +55,7 @@
     "rowLabel": "界面语言",
     "rowDescription": "切换后立即生效，无需重启。",
     "systemDefault": "跟随系统（%{name}）",
+    "followSystem": "跟随系统",
     "changeCommand": "切换语言...",
     "palettePlaceholder": "选择界面语言…"
   },

@@ -51,6 +51,7 @@ export function LevelSlider(props: {
 }) {
   const current = computed(() => props.options.findIndex(o => o.value === props.value));
   const shaderFailed = signal(false);
+  const badgeWidth = signal(0);
   // Changes during a gesture stay local. After release the caller owns
   // the value, including any pending choice and adapter corrections.
   const preview = linkedSignal<number | null>(() => { props.disabled; props.value; return null; });
@@ -96,14 +97,16 @@ export function LevelSlider(props: {
         {/* Each tick is centered inside the rounded end of that level. */}
         <Canvas class="absolute inset-0" draw={(ctx, { width, height }) => {
           for (let step = 1; step <= last(); step++) {
-            ctx.fillStyle = step <= index() ? translucent(white(), .62) : color("sidebar-label");
+            const x = step / last() * width - height / 2;
+            if (Math.abs(x - width / 2) < badgeWidth() / 2 + 3) continue;
+            ctx.fillStyle = step <= index() ? translucent(white(), .55) : color("sidebar-label");
             ctx.beginPath();
-            ctx.arc(step / last() * width - height / 2, height - 5.5, 1.5, 0, 2 * Math.PI);
+            ctx.arc(x, height - 5.5, 1.5, 0, 2 * Math.PI);
             ctx.fill();
           }
         }} />
         <View class="h-[18px] max-w-full px-[7px] gap-1.5 rounded-full flex-row items-center bg-level-label border"
-          style={{ borderColor: translucent(white(), .18) }}>
+          onLayout={e => badgeWidth.set(e.bounds.size.width)} style={{ borderColor: translucent(white(), .18) }}>
           <MeterRing size={10} ratio={selected().fraction} track="icon-glyph" tone="icon-glyph" />
           <Text testID={props.testID + "-label"} class="font-mono font-normal text-[11.5px] text-icon-glyph line-clamp-1 shrink min-w-0">
             {selected().label}

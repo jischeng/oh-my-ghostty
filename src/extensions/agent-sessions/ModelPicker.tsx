@@ -6,7 +6,7 @@ import { effortLevels, type Choice, type Config } from "./model";
 
 /** Leave room for every stop and for the widest value in the fixed center badge. */
 export function effortFits(options: readonly Choice[], width: number): boolean {
-  const available = width - (width < 276 ? 26 : 98);
+  const available = width - (width < 276 ? 26 : 100);
   return options.length > 1 && options.length <= 8 && available >= options.length * 28 &&
     options.every(o => 32 + o.label.replace(/[^\x00-\x7f]/g, "xx").length * 7 <= available * .65);
 }

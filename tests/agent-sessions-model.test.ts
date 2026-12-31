@@ -186,6 +186,9 @@ test("Context usage and discrete effort stay meaningful at their boundaries", ()
   const choices = ["Low", "Medium", "High", "Extra"].map(label => ({ value: label.toLowerCase(), label }));
   expect(effortFits(choices, 412)).toBe(true);
   expect(effortFits(choices, 205)).toBe(true);
+  expect(effortFits(choices, 131)).toBe(false);
+  expect(effortFits(choices.slice(0, 1), 600)).toBe(false);
+  expect(effortFits([...choices, ...choices], 205)).toBe(false);
   expect(effortFits([...choices, { value: "custom", label: "Large adaptive reasoning budget" }], 412)).toBe(false);
   expect(effortFits([...choices, ...choices, ...choices], 412)).toBe(false);
 });

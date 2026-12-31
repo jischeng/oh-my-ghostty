@@ -7,12 +7,22 @@ import { expect, open, test } from "nsh/test";
 test("workspace actions collapse and reopen a group without changing the terminal", async () => {
   const app = await open("../App.tsx", {
     platform: "macos", width: 960, height: 640,
-    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, toolbarLayout: "left", revision: 10, closeConfirm: "never" }) },
+    storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, language: "zh-CN", toolbarLayout: "left", revision: 10, closeConfirm: "never" }) },
   });
   try {
     await app.waitFor("id:sidebar-tab-0", { timeout: 20000 });
-    await app.hover("id:sidebar-session-0");
+    await app.press("id:toolbar-new-tab");
+    const labels = (app.menu() ?? []).map(item => item.label);
+    expect(labels[0]).toBe("新建标签页");
+    expect(labels).toContain("新建会话");
+    expect(labels).toContain("新建标签组");
+    await app.closeMenu();
+    const title = "id:sidebar-session-0";
+    const before = app.layout(title)!;
+    await app.hover(title);
     await app.waitFor("id:sidebar-session-new-0");
+    expect(app.layout(title)!.width).toBe(before.width);
+    expect(app.layout(title)!.x).toBe(before.x);
     await app.press("id:sidebar-session-0-fold");
     await app.waitUntil(() => !app.count("id:sidebar-tab-0"));
     expect(app.count("id:pane-terminal")).toBe(1);
@@ -70,6 +80,7 @@ test("holding Cmd reveals Rex-style ⌘1..⌘9 jump badges across sessions in th
         revision: 9,
         animationStyle: "off",
         closeConfirm: "never",
+        language: "en",
         showTabNumbers: false,
       }),
     },

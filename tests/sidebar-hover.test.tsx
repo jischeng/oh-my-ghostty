@@ -4,7 +4,7 @@ test("hover reveals Close without shifting or selecting an inactive long title",
   const app = await open("../App.tsx", {
     platform: "macos", width: 1200, height: 720,
     storage: { "nex.settings.v1": JSON.stringify({ onboarded: true, askFullDiskAccess: false,
-      revision: 9, toolbarLayout: "left", closeConfirm: "never" }) },
+      revision: 9, language: "en", toolbarLayout: "left", closeConfirm: "never" }) },
   });
   try {
     const title = "调研 iOS 终端应用 oh-my-ghostty-nex";

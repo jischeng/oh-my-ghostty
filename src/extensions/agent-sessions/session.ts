@@ -2,15 +2,16 @@ import { signal } from "nsh";
 import type { PaneTarget } from "../../nex/target";
 import type { Activity } from "../../nex/types";
 import { t } from "../../state/i18n";
-import { settings, type McpServerDef } from "../../state/settings";
+import { settings, type AgentPermissionMode, type McpServerDef } from "../../state/settings";
 import type { ProgramKind } from "../../ui/program";
 import { agentFor, agents, mcpServersForAgent, type AgentSpec } from "./catalog";
 import {
   caption, finalizeTurnRows, formatElapsed, interrupt, isMode, object, objects, permission,
-  pushText, readConfig, string, timeline,
-  type AgentInfo, type Config, type ContextUsage, type HistoryItem, type Id, type ObjectValue,
+  pushText, readCommands, readConfig, string, timeline,
+  type AgentCommand, type AgentInfo, type Config, type ContextUsage, type HistoryItem, type Id, type ObjectValue,
   type Permission, type Row,
 } from "./model";
+import { decidePermission, readOnlyChoice } from "./permissions";
 import { messageOf, Protocol, type Pipes } from "./protocol";
 
 export { agents, agentFor };
@@ -26,17 +27,13 @@ export type Phase =
   | "configuring"
   | "failed";
 
-export type SessionActivityKind = "working" | "blocked" | "done" | "error";
-
 export interface SessionView {
   phase: Phase;
   title: string;
   rows: Row[];
   permissions: Permission[];
   config: Config[];
-  commands: string[];
-  /** Formatted usage text (e.g. "4% context"). */
-  usage: string;
+  commands: AgentCommand[];
   /** Structured context window usage from `usage_update`. */
   contextUsage: ContextUsage | null;
   /** Adapter identity reported in `initialize.result.agentInfo`. */
@@ -55,14 +52,11 @@ export interface SessionView {
 }
 
 export interface SessionOptions {
+  permissionMode?: AgentPermissionMode;
   /** Extra environment variables for a provider (defaults to the resolved catalog spec's `env`). */
   env?: (provider: string) => Record<string, string> | undefined;
   /** MCP servers for a provider (defaults to `settings().agentMcpServers`). */
   mcpServers?: (provider: string) => readonly McpServerDef[];
-  /** Called whenever the derived `Activity` transitions (including back to `"Idle"` via `markSeen()`). */
-  onActivityChange?: (activity: Activity, previous: Activity, message: string) => void;
-  /** Unified notification callback for `"working" | "blocked" | "done" | "error"`. */
-  onNotify?: (kind: SessionActivityKind, message: string) => void;
 }
 
 const initial = (): SessionView => ({
@@ -72,7 +66,6 @@ const initial = (): SessionView => ({
   permissions: [],
   config: [],
   commands: [],
-  usage: "",
   contextUsage: null,
   agentInfo: null,
   turnStartedAt: null,
@@ -103,16 +96,18 @@ export class Session {
   private received = 0;
   private disposed = false;
   private drafts = new Map<string, string>();
-  private lastActivity: Activity = "Idle";
+  readonly permissionMode: AgentPermissionMode;
+  private readonly answered = new Set<Id>();
+  private readOnly = new Map<string, string>();
 
   constructor(
     readonly target: PaneTarget,
     provider: string,
     private pipes: Pipes,
     private command: (provider: string) => string,
-    private notify?: (kind: SessionActivityKind, message?: string) => void,
     private options?: SessionOptions,
   ) {
+    this.permissionMode = options?.permissionMode ?? settings().agentPermissionMode;
     this.provider.set(agentFor(provider).value);
   }
 
@@ -127,7 +122,7 @@ export class Session {
   }
 
   /**
-   * Unified Agent activity state machine:
+   * Adapt ACP protocol phases to the activity vocabulary shared with terminals:
    * - `"Blocked"`: one or more permission requests are waiting on the user.
    * - `"Error"`: unacknowledged turn or connection failure.
    * - `"Working"`: actively executing a turn (`"working"` or `"stopping"` only; NEVER `"starting"`/`"listing"`/`"loading"`/`"configuring"`).
@@ -186,25 +181,6 @@ export class Session {
     const s = this.state();
     if (!s.unseenDone && !s.unseenError) return;
     this.patch({ unseenDone: false, unseenError: false });
-    this.syncActivity();
-  }
-
-  private syncActivity(forceNotify?: SessionActivityKind) {
-    if (this.disposed) return;
-    const next = this.activity();
-    const prev = this.lastActivity;
-    const message = this.activityMessage();
-    if (next !== prev) {
-      this.lastActivity = next;
-      this.options?.onActivityChange?.(next, prev, message);
-    }
-    const kind: SessionActivityKind | undefined =
-      forceNotify ??
-      (next !== prev && next !== "Idle" ? (next.toLowerCase() as SessionActivityKind) : undefined);
-    if (kind) {
-      this.options?.onNotify?.(kind, message);
-      this.notify?.(kind, message);
-    }
   }
 
   private resolveMcpServers(): ObjectValue[] {
@@ -252,17 +228,13 @@ export class Session {
           isMode(c) ? { ...c, value: string(u.currentModeId) } : c) });
         break;
       case "available_commands_update":
-        this.patch({ commands: objects(u.availableCommands).map(c => string(c.name)).filter(Boolean).slice(0, 100) });
+        this.patch({ commands: readCommands(u.availableCommands) });
         break;
       case "usage_update":
-        if (typeof u.used === "number" && typeof u.size === "number" && u.size > 0) {
+        if (typeof u.used === "number" && typeof u.size === "number" && Number.isFinite(u.used) && Number.isFinite(u.size) && u.size > 0) {
           const used = Math.max(0, u.used);
           const size = u.size;
-          const pct = used > 0 && used < size / 100 ? "<1" : String(Math.round(100 * used / size));
-          this.patch({
-            usage: pct + "% context",
-            contextUsage: { used, size },
-          });
+          this.patch({ contextUsage: { used, size } });
         }
         break;
       default: {
@@ -283,14 +255,22 @@ export class Session {
   private ask(id: Id, params: ObjectValue) {
     this.flush();
     const s = this.state();
-    const ask = permission(id, params, s.rows);
-    if (s.phase !== "working" || params.sessionId !== this.sessionId || !ask || s.permissions.length >= 16) {
+    if (s.permissions.some(p => p.id === id) || this.answered.has(id)) return;
+    const request = permission(id, params, s.rows);
+    if (s.phase !== "working" || params.sessionId !== this.sessionId || !request || s.permissions.length >= 16) {
       this.client?.answer(id);
       return;
     }
-    if (s.permissions.some(p => p.id === id)) return;
-    this.patch({ permissions: [...s.permissions, ask] });
-    this.syncActivity("blocked");
+    this.answered.add(id);
+    const decision = decidePermission(this.permissionMode, request);
+    if ("answer" in decision) {
+      this.client?.answer(id, decision.answer);
+      if (decision.denied) {
+        this.patch({ rows: pushText(s.rows, "notice", t("ext.agentSessions.sandboxDenied") + " · " + caption(request.tool.title), Date.now()) });
+      }
+      return;
+    }
+    this.patch({ permissions: [...s.permissions, decision.ask] });
   }
 
   answer(ask: Permission, optionId?: string) {
@@ -298,7 +278,6 @@ export class Session {
     if (s.permissions[0] !== ask || (optionId != null && !ask.options.some(o => o.id === optionId))) return;
     this.patch({ permissions: s.permissions.slice(1) });
     this.client?.answer(ask.id, optionId);
-    this.syncActivity();
   }
 
   private dismissPermissions() {
@@ -326,9 +305,45 @@ export class Session {
     return rpc;
   }
 
+  canConfigure(option?: Config) {
+    return !!option && (this.permissionMode !== "sandbox" || (!this.readOnly.has(option.id) && !readOnlyChoice(option)));
+  }
+
+  private setOption(rpc: Protocol, option: Config, value: string) {
+    return rpc.request(option.legacy ? "session/set_" + option.legacy : "session/set_config_option",
+      { sessionId: this.sessionId, ...(option.legacy ? { [option.legacy + "Id"]: value } : { configId: option.id, value }) });
+  }
+
+  private async restrict(rpc: Protocol) {
+    this.readOnly.clear();
+    if (this.permissionMode !== "sandbox") return;
+    for (const candidate of this.state().config) {
+      const target = readOnlyChoice(candidate);
+      if (!target) continue;
+      const option = this.state().config.find(c => c.id === candidate.id);
+      if (!option) throw new Error(t("ext.agentSessions.readOnlyRequired"));
+      this.readOnly.set(option.id, target.value);
+      if (option.value === target.value) continue;
+      const data = await this.setOption(rpc, option, target.value);
+      if (rpc !== this.client) return;
+      this.patch({ config: option.legacy
+        ? this.state().config.map(c => c.id === option.id ? { ...c, value: target.value } : c)
+        : readConfig(data) });
+    }
+    if (!this.restrictionsMet()) throw new Error(t("ext.agentSessions.readOnlyRequired"));
+  }
+
+  private restrictionsMet() {
+    if (this.permissionMode !== "sandbox") return true;
+    const config = this.state().config;
+    for (const [id, value] of this.readOnly) {
+      if (!config.some(c => c.id === id && c.value === value)) return false;
+    }
+    return config.every(c => (readOnlyChoice(c)?.value ?? c.value) === c.value);
+  }
+
   private async prepare() {
     this.patch({ phase: "starting", error: "", unseenError: false, history: null });
-    this.syncActivity();
     try {
       const rpc = await this.connect();
       if (rpc !== this.client) return;
@@ -339,10 +354,12 @@ export class Session {
       if (rpc !== this.client) return;
       this.sessionId = string(data.sessionId);
       if (!this.sessionId) throw new Error(t("ext.agentSessions.noSessionId"));
-      this.patch({ phase: "ready", config: readConfig(data) });
+      this.patch({ config: readConfig(data) });
       for (const params of this.early) this.update(params);
       this.early = [];
-      this.syncActivity();
+      await this.restrict(rpc);
+      if (rpc !== this.client) return;
+      this.patch({ phase: "ready" });
     } catch (e) { this.fail(messageOf(e)); }
   }
 
@@ -354,6 +371,8 @@ export class Session {
     if (!this.sessionId) await this.prepare();
     const rpc = this.client;
     if (!send || !rpc || this.state().phase !== "ready" || !this.sessionId) return;
+    if (!this.restrictionsMet()) return this.fail(t("ext.agentSessions.readOnlyRequired"));
+    this.answered.clear();
     if (this.draft().trim() === text) this.draft.set("");
     const startedAt = Date.now();
     this.patch({
@@ -366,7 +385,6 @@ export class Session {
       rows: pushText(this.state().rows, "user", text, startedAt),
       history: null,
     });
-    this.syncActivity();
     try {
       const result = await rpc.request("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text }] });
       if (rpc !== this.client) return;
@@ -396,7 +414,6 @@ export class Session {
         unseenDone: !cancelled && !incomplete,
         unseenError: incomplete,
       });
-      this.syncActivity();
     } catch (e) {
       if (rpc !== this.client) return;
       const finishedAt = Date.now();
@@ -413,7 +430,6 @@ export class Session {
         unseenError: true,
         unseenDone: false,
       });
-      this.syncActivity("error");
     }
   }
 
@@ -423,7 +439,6 @@ export class Session {
     this.flush();
     this.patch({ phase: "stopping", rows: interrupt(finalizeTurnRows(this.state().rows, now), now) });
     this.dismissPermissions();
-    this.syncActivity();
     this.client?.cancel(this.sessionId);
   }
 
@@ -437,7 +452,6 @@ export class Session {
     const request = ++this.historyRequest;
     const cursor = more ? this.state().cursor : "";
     this.patch({ phase: "listing", error: "", unseenError: false });
-    this.syncActivity();
     try {
       const rpc = await this.connect();
       if (rpc !== this.client || request !== this.historyRequest) return;
@@ -477,13 +491,13 @@ export class Session {
     if (!rpc || !this.canResume || !idle(prior.phase) || !prior.history?.includes(item)) return;
     if (item.id === this.sessionId) return this.closeHistory();
     const old = this.sessionId;
+    const priorRestrictions = new Map(this.readOnly);
     if (this.draft()) this.drafts.set(old, this.draft());
     else this.drafts.delete(old);
     this.draft.set(this.drafts.get(item.id) ?? "");
     this.sessionId = item.id;
     this.received = 0;
     this.state.set({ ...initial(), agentInfo: prior.agentInfo, phase: "loading", title: item.title });
-    this.syncActivity();
     try {
       const data = await rpc.request("session/load", {
         sessionId: item.id,
@@ -492,37 +506,30 @@ export class Session {
       });
       if (rpc !== this.client) return;
       this.flush();
-      this.patch({ phase: "ready", config: data.configOptions || data.modes || data.models ? readConfig(data) : this.state().config });
-      this.syncActivity();
+      this.patch({ config: data.configOptions || data.modes || data.models ? readConfig(data) : this.state().config });
+      await this.restrict(rpc);
+      if (rpc !== this.client) return;
+      this.patch({ phase: "ready" });
     } catch (e) {
       if (rpc !== this.client) return;
       this.flush();
       this.sessionId = old;
+      this.readOnly = priorRestrictions;
       this.draft.set(this.drafts.get(old) ?? "");
       this.state.set({ ...prior, history: null, error: messageOf(e) });
-      this.syncActivity();
     }
   }
 
   async configure(option: Config, value: string) {
     const rpc = this.client;
-    if (!rpc || this.state().phase !== "ready" || !this.state().config.includes(option) ||
+    if (!rpc || !this.canConfigure(option) || this.state().phase !== "ready" || !this.state().config.includes(option) ||
         !option.options.some(o => o.value === value)) return;
     this.patch({ phase: "configuring", error: "", unseenError: false });
     try {
-      const result = await rpc.request(option.legacy ? "session/set_" + option.legacy : "session/set_config_option",
-        { sessionId: this.sessionId, ...(option.legacy ? { [option.legacy + "Id"]: value } : { configId: option.id, value }) });
+      const result = await this.setOption(rpc, option, value);
       if (rpc === this.client) this.patch({ phase: "ready", config: option.legacy
         ? this.state().config.map(c => c.id === option.id ? { ...c, value } : c) : readConfig(result) });
     } catch (e) { if (this.client === rpc) this.patch({ phase: "ready", error: messageOf(e) }); }
-  }
-
-  changeProvider(provider: string) {
-    if (this.sessionId || !idle(this.state().phase)) return;
-    this.disconnect();
-    this.provider.set(agentFor(provider).value);
-    this.state.set(initial());
-    this.syncActivity();
   }
 
   private disconnect() {
@@ -546,7 +553,6 @@ export class Session {
       unseenError: true,
       unseenDone: false,
     });
-    this.syncActivity("error");
   }
 
   dispose() {

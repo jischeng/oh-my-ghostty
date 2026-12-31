@@ -19,11 +19,12 @@ test("history search combines Unicode title, id and date while preserving the or
 
 async function history() {
   const app = await open("../App.tsx", {
-    platform: "macos", width: 990, height: 670, storage: agentSettings({ agentReviewMode: false }),
+    platform: "macos", width: 990, height: 670, storage: agentSettings(),
   });
   await app.waitFor("id:pane-terminal", { timeout: 20000 });
   await app.press("id:agent-sessions-toggle");
   await app.waitFor("id:agent-input");
+  await app.waitFor("id:agent-model-chip");
   await app.type("id:agent-input", "unsent draft");
   await app.press("id:agent-show-history");
   await app.waitFor(first, { timeout: 10000 });

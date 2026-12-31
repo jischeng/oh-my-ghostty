@@ -1,19 +1,21 @@
 import { cleanup, computed, effect, keymap, linkedSignal, Scroll, signal, Text, untracked, View, type InputRef } from "nsh";
-import { Menu } from "nsh/desktop";
 import { focusPane, runPaneCommand } from "../../nex/actions";
 import { focusedPaneId } from "../../nex/client";
 import type { PaneTarget } from "../../nex/target";
 import { settings } from "../../state/settings";
 import { t } from "../../state/i18n";
-import { dialogsOpen, editorOpen, find, overlay, windowFocused } from "../../state/ui";
-import { Button, IconButton, PopupSelect, tooltip } from "../../ui";
+import { confirmClose, dialogsOpen, editorOpen, overlay, windowFocused, workspaceInputCovered } from "../../state/ui";
+import { Button } from "../../ui";
+import type { PaneInput } from "../pane";
 import { Approval } from "./Approval";
-import { agentFor, allAgents } from "./catalog";
-import { Composer } from "./Composer";
+import { agentFor } from "./catalog";
+import { Composer, showModeMenu } from "./Composer";
 import { History } from "./History";
-import { modelConfig } from "./model";
+import { effortConfig, modeConfig, modelConfig } from "./model";
+import { ModelPicker } from "./ModelPicker";
+import { SlashMenu, type Suggestion } from "./SlashMenu";
 import { idle, type Session } from "./session";
-import { AgentMark, Transcript } from "./Transcript";
+import { Transcript } from "./Transcript";
 import { Welcome } from "./Welcome";
 
 const decoder = new TextDecoder("utf-8", { fatal: false });
@@ -36,8 +38,7 @@ function queryGitBranch(target: PaneTarget, setBranch: (branch: string) => void)
 interface Props {
   chat: Session;
   settings: () => void;
-  hide: () => void;
-  end: () => void;
+  input: PaneInput;
   fresh: () => void;
 }
 
@@ -49,32 +50,22 @@ export function AgentPane(props: Props) {
   const compact = computed(() => width() < 570);
   const inset = () => compact() ? 10 : 24;
   const short = computed(() => height() < 358);
-  const small = computed(() => width() < 340);
-  const composing = signal(false);
+  const composing = props.input.composing;
   const branch = signal("");
   const focused = () => chat.target.pane === focusedPaneId();
-  const canFocus = computed(() => focused() && !overlay() && !find() && !editorOpen() && !dialogsOpen() && windowFocused());
+  const canFocus = computed(() => focused() && !workspaceInputCovered() && !confirmClose() && !dialogsOpen() && windowFocused());
   const inputFocused = signal(false);
   const history = computed(() => state().history !== null);
   const historyQuery = linkedSignal<string>(() => { history(); provider(); return ""; });
   const ask = () => state().permissions[0];
   const busy = () => !idle(state().phase);
   const locked = () => state().phase === "failed" && !!state().rows.length;
-  const canChoose = () => state().phase === "draft" || (state().phase === "failed" && !locked());
-  const adapter = () => agentFor(provider()).command;
-  const needsCommand = () => canChoose() && !adapter().trim();
-  const firstConnect = () => settings().agentReviewMode && canChoose() && !needsCommand();
+  const needsCommand = () => !agentFor(provider()).command.trim() && (state().phase === "draft" || state().phase === "failed");
   const canSend = () => !!draft().trim() && draft().length <= 128000 && !busy() && !locked() && !composing() && !needsCommand();
   const showComposer = computed(() => !ask() && !history() && !locked());
-  const hasModel = computed(() => !!modelConfig(state().config));
-  const pickerOpen = linkedSignal<boolean>(() => {
-    // Closing a split, entering history or changing provider drops the picker.
-    canFocus();
-    showComposer();
-    hasModel();
-    return false;
-  });
-  const agentName = () => agentFor(provider()).label;
+  const model = computed(() => modelConfig(state().config));
+  const canPick = computed(() => focused() && showComposer() && !!model() && !editorOpen() && !overlay());
+  const pickerOpen = linkedSignal(() => { canPick(); return false; });
   const statusLabel = () => {
     switch (state().phase) {
       case "starting": return t("ext.agentSessions.connecting");
@@ -91,32 +82,63 @@ export function AgentPane(props: Props) {
 
   const contentWidth = () => Math.min(measure(), Math.max(0, width() - 2 * inset()));
 
-  const actions = () => void Menu.popup([
-    { label: t("ext.agentSessions.newAgentSession"), onSelect: props.fresh },
-    { label: history() ? t("ext.agentSessions.backToChat") : t("ext.agentSessions.showHistory"), disabled: !history() && !chat.canBrowse(),
-      onSelect: () => history() ? chat.closeHistory() : void chat.history() },
-    { label: t("ext.agentSessions.agentsSettingsMenu"), onSelect: props.settings },
-    { type: "separator" },
-    { label: t("ext.agentSessions.endAgentSession"), onSelect: props.end },
-  ]);
-
   let input: InputRef | undefined;
 
-  const send = () => {
-    if (!canFocus() || composing() || pickerOpen() || (!firstConnect() && !canSend())) return;
-    void chat.start(!firstConnect());
-    input?.focus();
-  };
-
-  const suggest = (text: string) => {
+  // Anchor menus to the composer in this pane. Native popovers can take
+  // window focus on macOS, which used to immediately dismiss the picker.
+  const cardHeight = signal(84);
+  const bottom = () => cardHeight() + (compact() ? 10 : 16);
+  const menuBottom = () => Math.max(0, Math.min(bottom() + 8, height() - 108));
+  const menuHeight = () => Math.max(86, height() - menuBottom() - 6);
+  const menuLeft = () => (width() - contentWidth()) / 2;
+  const dismissed = linkedSignal(() => { draft(); return false; });
+  const suggestions = computed<Suggestion[]>(() => {
+    if (!canFocus() || !showComposer() || composing() || pickerOpen() || dismissed() || !/^\/[^\s]*$/.test(draft())) return [];
+    const query = draft().slice(1).toLowerCase();
+    const list: Suggestion[] = [...state().commands];
+    const add = (name: string, description: string, run: () => void) => {
+      if (!list.some(c => c.name.toLowerCase() === name)) list.push({ name, description, run });
+    };
+    if (state().phase === "ready") {
+      if (model()) add("model", t("ext.agentSessions.slash.model"), () => pickerOpen.set(true));
+      if (chat.canConfigure(modeConfig(state().config))) add("mode", t("ext.agentSessions.slash.mode"), () => showModeMenu(chat));
+    }
+    if (chat.canBrowse()) add("sessions", t("ext.agentSessions.slash.sessions"), () => void chat.history());
+    add("new", t("ext.agentSessions.slash.new"), props.fresh);
+    add("config", t("ext.agentSessions.slash.config"), props.settings);
+    return list.filter(c => c.name.toLowerCase().startsWith(query));
+  });
+  const highlighted = linkedSignal(() => { draft(); return 0; });
+  const activeIndex = () => Math.min(highlighted(), suggestions().length - 1);
+  const choose = (command: Suggestion) => {
+    if (composing() || !canFocus()) return;
+    if (command.run) {
+      draft.set("");
+      command.run();
+      return;
+    }
+    const text = "/" + command.name + " ";
     draft.set(text);
     input?.focus();
     input?.setSelection(text.length, text.length);
   };
+  const send = () => {
+    if (!canFocus() || composing() || pickerOpen()) return;
+    const command = suggestions()[activeIndex()];
+    if (command) return choose(command);
+    if (!canSend()) return;
+    void chat.start(true);
+    input?.focus();
+  };
 
-  const suggestions = computed(() => {
-    if (!/^\/[^\s]*$/.test(draft())) return [];
-    return state().commands.filter(c => ("/" + c).startsWith(draft())).slice(0, 6);
+  effect(() => {
+    if (!inputFocused() || !suggestions().length) return;
+    const move = (step: number) => {
+      const count = suggestions().length;
+      if (count) highlighted.set((activeIndex() + step + count) % count);
+    };
+    cleanup(keymap.bind({ down: () => move(1), up: () => move(-1), tab: send },
+      { when: "always", overFocused: true, repeat: true }));
   });
 
   // Recheck on returning to this pane. A checkout may have changed while hidden.
@@ -140,83 +162,32 @@ export function AgentPane(props: Props) {
     if (inputFocused() && showComposer() && !pickerOpen()) {
       cleanup(keymap.bind("mod+enter", send, { when: "always", overFocused: true }));
     }
-    cleanup(keymap.bind("escape", () => {
-      if (untracked(composing)) return;
-      if (pickerOpen()) {
-        pickerOpen.set(false);
-        input?.focus();
-      } else if (history() && historyQuery()) {
-        historyQuery.set("");
-      } else if (history()) {
-        chat.closeHistory();
-      } else if (state().phase === "working") {
-        chat.cancel();
-      } else {
-        props.hide();
-      }
-    }, { when: "always", overFocused: true }));
   });
 
-  const agentOptions = computed(() => allAgents().map(a => ({ value: a.id, label: a.label })));
+  props.input.onDismiss(reason => {
+    if (pickerOpen()) {
+      pickerOpen.set(false);
+      input?.focus();
+    } else if (suggestions().length) {
+      dismissed.set(true);
+    } else if (history() && historyQuery() && reason === "escape") {
+      historyQuery.set("");
+    } else if (history()) {
+      chat.closeHistory();
+    } else if (reason === "escape" && state().phase === "working") {
+      chat.cancel();
+    } else {
+      return false;
+    }
+    return true;
+  });
 
   return (
     <View
       testID="agent-pane"
       class="flex-1 min-w-0 min-h-0 bg-pane overflow-hidden"
-      onPressDown={() => {
-        if (!focused()) void focusPane(chat.target.pane);
-        else chat.markSeen();
-      }}
       onLayout={e => { width.set(e.bounds.size.width); height.set(e.bounds.size.height); }}
     >
-      <View testID="agent-toolbar" class="h-8 px-3 flex-row items-center gap-1.5 min-w-0 shrink-0">
-        <AgentMark provider={provider()} size={14} />
-        {canChoose() && !history() ? (
-          <View class="min-w-0 shrink">
-            <PopupSelect
-              label={t("ext.agentSessions.chooseAgent")}
-              maxLabelWidth={Math.max(32, width() - (small() ? 132 : 212) - (statusLabel() ? 82 : 0))}
-              testID="agent-provider"
-              value={agentFor(provider()).id}
-              options={agentOptions()}
-              onChange={v => chat.changeProvider(v)}
-            />
-          </View>
-        ) : (
-          <Text testID="agent-toolbar-name" class="text-[12px] font-medium text-sidebar-item min-w-0 shrink line-clamp-1"
-            style={{ textOverflow: "ellipsis-middle" }}
-            tooltip={tooltip([agentName(), state().title].filter(Boolean).join(" · "), "bottom")}>
-            {agentName()}
-          </Text>
-        )}
-        {statusLabel() ? (
-          <Text testID="agent-phase" class="text-[11px] text-sidebar-label shrink line-clamp-1">{statusLabel()}</Text>
-        ) : null}
-        <View class="flex-1 min-w-0" />
-        {!small() ? (
-          <View class="flex-row items-center gap-0.5 shrink-0">
-            <IconButton
-              variant="pane"
-              icon="history"
-              label={t("ext.agentSessions.sessionsInFolder")}
-              testID="agent-show-history"
-              pressed={history()}
-              disabled={!history() && !chat.canBrowse()}
-              onPress={() => history() ? chat.closeHistory() : void chat.history()}
-            />
-            <IconButton variant="pane" icon="plus" label={t("ext.agentSessions.newAgentSession")} testID="agent-new" onPress={props.fresh} />
-            <IconButton variant="pane" icon="gear" label={t("ext.agentSessions.settings")} testID="agent-settings" onPress={props.settings} />
-            <IconButton variant="pane" icon="terminal" label={t("ext.agentSessions.showTerminal")} testID="agent-hide" onPress={props.hide} />
-            <IconButton variant="pane" icon="close" label={t("ext.agentSessions.endSession")} testID="agent-end" onPress={props.end} />
-          </View>
-        ) : (
-          <View class="flex-row items-center gap-0.5 shrink-0">
-            <IconButton variant="pane" icon="dots" label={t("ext.agentSessions.sessionActions")} onPress={actions} />
-            <IconButton variant="pane" icon="terminal" label={t("ext.agentSessions.showTerminal")} testID="agent-hide" onPress={props.hide} />
-          </View>
-        )}
-      </View>
-
       {/* One content column for reading, decisions and input. */}
       <View
         testID="agent-column"
@@ -227,12 +198,12 @@ export function AgentPane(props: Props) {
           <View class="flex-1" />
         ) : history() ? (
           <View class="flex-1 min-h-0 self-center w-full">
-            <History chat={chat} query={historyQuery()} change={historyQuery.set} focused={canFocus()} />
+            <History chat={chat} composing={composing} query={historyQuery()} change={historyQuery.set} focused={canFocus()} />
           </View>
         ) : state().rows.length ? (
           <Transcript chat={chat} compact={compact()} />
         ) : (
-          <Welcome chat={chat} short={short() || !!state().error} branch={branch()} />
+          <Welcome chat={chat} short={short() || !!state().error} />
         )}
 
         {state().error ? (
@@ -241,6 +212,9 @@ export function AgentPane(props: Props) {
               <Text class="text-[12px] text-status-error" style={{ userSelect: "text" }}>{state().error}</Text>
             </Scroll>
             <View class="flex-row gap-2 items-center">
+              {state().phase === "failed" && !locked() && !needsCommand() ? (
+                <Button testID="agent-retry" label={t("common.retry")} size="sm" variant="quiet" onPress={() => void chat.start()} />
+              ) : null}
               <Button label={t("ext.agentSessions.settings")} size="sm" variant="link" onPress={props.settings} />
               {locked() ? <Button label={t("ext.agentSessions.newAgentSession")} size="sm" variant="quiet" onPress={props.fresh} /> : null}
             </View>
@@ -263,23 +237,52 @@ export function AgentPane(props: Props) {
               composing={composing()}
               pickerOpen={pickerOpen()}
               setPickerOpen={pickerOpen.set}
-              canChoose={canChoose()}
-              adapter={adapter()}
+              status={statusLabel()}
               needsCommand={needsCommand()}
-              firstConnect={firstConnect()}
               canSend={canSend()}
-              suggestions={suggestions()}
+              onMeasure={cardHeight.set}
               onInputRef={r => { input = r; }}
               onFocusChange={inputFocused.set}
               onCompositionChange={composing.set}
               onFocusPane={() => { if (!focused()) void focusPane(chat.target.pane); }}
               onSend={send}
-              onSuggest={suggest}
               onSettings={props.settings}
             />
           )}
         </If>
       </View>
+      <If when={pickerOpen() ? model() : null}>
+        {current => (
+          <View testID="agent-model-layer" class="absolute inset-0">
+            <View testID="agent-model-dismiss" class="absolute inset-0" onPress={() => pickerOpen.set(false)} />
+            <View class="absolute" style={{ left: menuLeft(), bottom: menuBottom() }}>
+              <ModelPicker
+                composing={composing}
+                width={Math.min(412, contentWidth())}
+                height={menuHeight()}
+                model={current()}
+                effort={effortConfig(state().config)}
+                disabled={state().phase !== "ready"}
+                onSelectModel={value => void chat.configure(current(), value)}
+                onSelectEffort={value => {
+                  const c = effortConfig(state().config);
+                  if (c) void chat.configure(c, value);
+                }}
+                onClose={() => pickerOpen.set(false)}
+              />
+            </View>
+          </View>
+        )}
+      </If>
+      {suggestions().length ? (
+        <View class="absolute inset-x-0 top-0" style={{ bottom: bottom() }}>
+          <View class="absolute inset-0" onPress={() => dismissed.set(true)} />
+          <View class="absolute" style={{ left: menuLeft(), bottom: 8 }}>
+            <SlashMenu commands={suggestions()} active={activeIndex()} onChoose={choose}
+              height={Math.max(42, height() - bottom() - 18)} width={Math.min(516, contentWidth())} />
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }

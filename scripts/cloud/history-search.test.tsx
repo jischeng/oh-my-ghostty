@@ -5,12 +5,13 @@ import { agentSettings } from "../../tests/agent-sessions.fixture";
 test("filter and resume a second-page conversation at compact width", async () => {
   const app = await open("../../App.tsx", {
     width: 890, height: 640,
-    storage: agentSettings({ colorScheme: "dark", interfaceStyle: "classic", agentReviewMode: false }),
+    storage: agentSettings({ colorScheme: "dark", interfaceStyle: "classic" }),
   });
   try {
     await app.waitFor("id:pane-terminal", { timeout: 20000 });
     await app.press("id:agent-sessions-toggle");
     await app.waitFor("id:agent-input");
+    await app.waitFor("id:agent-model-chip");
     await app.press("id:agent-show-history");
     await app.waitFor("id:agent-history-search", { timeout: 10000 });
     await app.type("id:agent-history-search", "second");

@@ -3,7 +3,8 @@
 
 import { signal } from "nsh";
 import { homedir } from "os";
-import { paneTabActivity, paneView } from "../extensions/pane";
+import { paneActivityOrder, type PaneSource } from "../nex/paneState";
+import { paneTabActivity, paneView, visibleView } from "../extensions/pane";
 import { paneInfo, status } from "../nex/client";
 import type { Activity, PaneInfo, SessionInfo, Status, TabInfo } from "../nex/types";
 import { identifyProgram, isRemoteWrapper, isShellPromptTitle, programNames } from "../ui/program";
@@ -13,13 +14,9 @@ import { sshTarget, tabPanes } from "../nex/types";
  * server, independent of an extension's lifetime or a late async result. */
 export const titleProvider = signal<((pane: PaneInfo) => string | null) | null>(null);
 
-function activePaneView(id: number) {
-  const v = paneView(id);
-  return v && (v.visible() || v.active() || v.activity() !== "Idle") ? v : undefined;
-}
-
-function displayName(p: PaneInfo): string | null {
-  return p.name || activePaneView(p.id)?.title() || titleProvider()?.(p) || null;
+function displayName(p: PaneInfo, source?: PaneSource): string | null {
+  const view = source === "terminal" ? undefined : source === "view" ? paneView(p.id) : visibleView(p.id);
+  return p.name || view?.title() || titleProvider()?.(p) || null;
 }
 
 /** Never infer an automatic session name from its spelling. Older servers
@@ -230,11 +227,11 @@ function remoteTabTitleParts(p: PaneInfo, serverState?: Status["state"]): TitleP
   return { main: !isRemoteWrapper(p.program) && p.program ? p.program : ssh.host, detail: "" };
 }
 
-export function paneTitle(p: PaneInfo | undefined, serverState?: Status["state"]): string {
+export function paneTitle(p: PaneInfo | undefined, serverState?: Status["state"], source?: PaneSource): string {
   if (!p) return "";
   const ssh = remotePaneTitleParts(p, serverState);
   if (ssh) return [ssh.main, ssh.detail].filter(Boolean).join(" · ");
-  const name = displayName(p);
+  const name = displayName(p, source);
   if (name) return name;
   if (meaningful(p)) return p.title;
   const dir = baseName(p.cwd);
@@ -249,11 +246,11 @@ export interface TitleParts {
   detail: string;
 }
 
-export function paneTitleParts(p: PaneInfo | undefined, serverState?: Status["state"]): TitleParts {
+export function paneTitleParts(p: PaneInfo | undefined, serverState?: Status["state"], source?: PaneSource): TitleParts {
   if (!p) return { main: "", detail: "" };
   const ssh = remotePaneTitleParts(p, serverState);
   if (ssh) return ssh;
-  const name = displayName(p);
+  const name = displayName(p, source);
   if (name) return { main: name, detail: p.name ? "" : shortPath(p.cwd) };
   if (meaningful(p)) {
     const t = p.title.trim();
@@ -284,8 +281,8 @@ export function paneTooltip(p: PaneInfo | undefined, serverState?: Status["state
 
 /** A shell at its prompt, unnamed, in a known folder: its tab is named
  * after that folder rather than the shell's own title. */
-function atPrompt(p: PaneInfo | undefined): p is PaneInfo {
-  return !!p && !sshTarget(p) && !displayName(p) && !!p.cwd && isShell(p.program);
+function atPrompt(p: PaneInfo | undefined, source?: PaneSource): p is PaneInfo {
+  return !!p && !sshTarget(p) && !displayName(p, source) && !!p.cwd && isShell(p.program);
 }
 
 /** A folder as a tab names it: its name, then the folder it is in
@@ -298,11 +295,11 @@ function folderTitleParts(cwd: string): TitleParts {
  * pane names itself (a program's title, with its folder beside it). Managed
  * remote panes follow the same local presentation since the sidebar already
  * groups them under their host section. */
-export function tabPaneTitleParts(p: PaneInfo | undefined, serverState?: Status["state"]): TitleParts {
+export function tabPaneTitleParts(p: PaneInfo | undefined, serverState?: Status["state"], source?: PaneSource): TitleParts {
   if (!p) return { main: "", detail: "" };
   const remote = remoteTabTitleParts(p, serverState);
   if (remote) return remote;
-  return atPrompt(p) ? folderTitleParts(p.cwd) : paneTitleParts(p, serverState);
+  return atPrompt(p, source) ? folderTitleParts(p.cwd) : paneTitleParts(p, serverState, source);
 }
 
 export function tabTitleParts(tab: TabInfo): TitleParts {
@@ -331,7 +328,7 @@ export function tabPaneSummary(tab: TabInfo, lookup = paneInfo): string | undefi
   if (ids.length < 2) return undefined;
   const rows = ids.map(id => {
     const pane = lookup(id);
-    const name = pane ? programNames[activePaneView(id)?.program() ?? identifyProgram(pane)] : "Pane";
+    const name = pane ? programNames[visibleView(id)?.program() ?? identifyProgram(pane)] : "Pane";
     const status = paneTabActivity(id, pane?.activity);
     return name + (id === tab.focused ? " (focused)" : "") + (status === "Idle" ? "" : " · " + status);
   });
@@ -359,9 +356,8 @@ export function tabTooltip(tab: TabInfo, lookup = paneInfo, serverState?: Status
 
 /** The most urgent activity among a tab's panes. */
 export function tabActivity(tab: TabInfo): Activity {
-  const order: Activity[] = ["Blocked", "Error", "Working", "Done", "Idle"];
   const acts = tabPanes(tab).map((id) => paneTabActivity(id, paneInfo(id)?.activity));
-  for (const a of order) if (acts.includes(a)) return a;
+  for (const a of paneActivityOrder) if (acts.includes(a)) return a;
   return "Idle";
 }
 

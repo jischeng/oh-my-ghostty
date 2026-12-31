@@ -1,73 +1,157 @@
-// A built-in may temporarily draw the body of an existing pane. The shell,
-// split geometry, and server-side names stay intact. Hidden views still
-// participate in activity and closing, but never take keyboard focus.
-import { computed, signal, type JSX } from "nsh";
+// A plugin owns its protocol, content and tools. The host owns presentation,
+// focus, activity routing and the split/close controls of the underlying pane.
+import { batch, cleanup, computed, signal, type JSX, type Signal } from "nsh";
 import { focusedPaneId } from "../nex/client";
-import type { ProgramKind } from "../ui/program";
+import { foregroundSource, resolvePaneState, terminalReport, transitionPresentation, type ReportingPane, type PaneSource, type Presentation, type ViewReport } from "../nex/paneState";
 import { visibleTabActivity } from "../state/settings";
 import type { Activity } from "../nex/types";
+import type { ProgramKind } from "../ui/program";
+import type { IconName } from "../ui/icons";
 
-export interface PaneView {
-  key: number;
+export interface PaneAction {
+  id: string;
+  icon: IconName;
+  label: string;
+  compact?: boolean;
+  pressed?: boolean;
+  disabled?: boolean;
+  run: () => void;
+}
+
+export type DismissReason = "escape" | "close";
+
+/** Scoped to one rendered instance. Local menus or searches can handle a
+ * dismissal first. Native marked text keeps Escape while composing. */
+export interface PaneInput {
+  composing: Signal<boolean>;
+  onDismiss: (handle: (reason: DismissReason) => boolean) => void;
+}
+
+export interface PaneContent {
   name: string;
-  visible: () => boolean;
+  /** A dedicated pane closes like a normal split. An attached view returns
+   * to the shell without closing an existing terminal. */
+  dedicated: boolean;
+  valid: () => boolean;
   title: () => string;
   program: () => ProgramKind;
+  /** Work that would be lost on close. Never used for display identity. */
   active: () => boolean;
   activity: () => Activity;
-  /** Optional status detail (pending permission title, error text, active tool). */
   activityMessage?: () => string;
-  /** Optional hook to acknowledge unacknowledged status (e.g. Done / Error -> Idle). */
+  /** Stable identity of a request, even when the next request has identical copy. */
+  activityId?: () => string | number | undefined;
+  notificationTitle?: (activity: Activity) => string | undefined;
   markSeen?: () => void;
-  /** Reveal the existing view on explicit activity navigation. Never starts a process. */
-  reveal?: () => void;
-  /** Whether this view represents a native ACP agent session. */
-  isAgent?: () => boolean;
+  onReveal?: () => void;
+  /** Release protocol state once on removal or replacement, never on hide. */
+  onDetach?: () => void;
+  actions?: () => PaneAction[];
+  end?: PaneAction;
+  render: (input: PaneInput) => JSX.Element;
+}
+
+export interface PaneView extends Omit<PaneContent, "render"> {
   render: () => JSX.Element;
+  composing: () => boolean;
+  dismiss: (reason: DismissReason) => boolean;
+  key: number;
+  visible: () => boolean;
+  reveal: () => boolean;
+  hide: () => void;
+  detach: () => void;
 }
 
 const views = signal(new Map<number, PaneView>());
-
-export function setPaneView(pane: number, view: PaneView | null) {
-  const next = new Map(views());
-  if (view) next.set(pane, view);
-  else next.delete(pane);
-  views.set(next);
-}
-
-/** Reactive read-only snapshot of all registered pane views (visible or hidden). */
-export const paneViews = (): ReadonlyMap<number, PaneView> => views();
+let serial = 0;
+export const mountedPaneViews = () => views().entries();
 export const paneView = (pane: number) => views().get(pane);
-export function visibleView(pane: number) {
+
+/** A stale event from a replaced view must never reveal or detach its successor. */
+export function mountPaneView(pane: number, content: PaneContent): PaneView {
+  const presentation = signal<Presentation>("foreground");
+  const current = () => paneView(pane) === view;
+  const composing = signal(false);
+  let dismissInner: ((reason: DismissReason) => boolean) | undefined;
+  const view: PaneView = {
+    ...content,
+    key: ++serial,
+    composing,
+    render: () => content.render({
+      composing,
+      onDismiss(handle) {
+        dismissInner = handle;
+        cleanup(() => {
+          if (dismissInner !== handle) return;
+          dismissInner = undefined;
+          composing.set(false);
+        });
+      },
+    }),
+    dismiss(reason) {
+      // A stale or composing view must never pass a close through to the PTY.
+      if (!current() || !view.visible() || composing() || dismissInner?.(reason)) return true;
+      if (reason === "close" && view.dedicated) return false;
+      view.hide();
+      return true;
+    },
+    visible: () => presentation() === "foreground",
+    reveal() {
+      if (!current() || !content.valid()) return false;
+      presentation.set(transitionPresentation(presentation(), "reveal"));
+      content.onReveal?.();
+      return true;
+    },
+    hide() {
+      if (current()) presentation.set(transitionPresentation(presentation(), "hide"));
+    },
+    detach() {
+      if (!current()) return;
+      const next = new Map(views());
+      next.delete(pane);
+      batch(() => {
+        presentation.set(transitionPresentation(presentation(), "detach"));
+        views.set(next);
+        content.onDetach?.();
+      });
+    },
+  };
+  batch(() => {
+    paneView(pane)?.detach();
+    views.set(new Map(views()).set(pane, view));
+  });
+  return view;
+}
+
+export function foreground(pane: number): PaneSource {
   const view = paneView(pane);
-  return view?.visible() ? view : undefined;
+  return foregroundSource(view && { visible: view.visible() });
 }
 
-export function paneViewActivityMessage(pane: number): string {
-  return paneView(pane)?.activityMessage?.() ?? "";
+export function visibleView(pane: number) {
+  return foreground(pane) === "view" ? paneView(pane) : undefined;
 }
 
-export function markPaneViewSeen(pane: number): void {
-  paneView(pane)?.markSeen?.();
+export function viewReport(id: number): ViewReport | undefined {
+  const v = paneView(id);
+  return v && { key: v.key, activity: v.activity(), activityId: v.activityId?.(), title: v.title(), message: v.activityMessage?.(), visible: v.visible() };
 }
 
-export function isAgentPaneView(pane: number): boolean {
-  return paneView(pane)?.isAgent?.() ?? false;
+export function paneState(p: ReportingPane) {
+  return resolvePaneState(terminalReport(p), viewReport(p.id));
 }
 
-const ACTIVITY_ORDER: readonly Activity[] = ["Blocked", "Error", "Working", "Done", "Idle"];
-
-/** Highest-urgency raw activity combining terminal and any in-pane view (including hidden views). */
-export function paneRawActivity(id: number, terminal: Activity = "Idle"): Activity {
-  const view = paneView(id)?.activity() ?? "Idle";
-  return ACTIVITY_ORDER.indexOf(terminal) <= ACTIVITY_ORDER.indexOf(view) ? terminal : view;
+export function revealSource(id: number, source: PaneSource) {
+  const view = paneView(id);
+  if (source === "view") return !!view?.reveal();
+  view?.hide();
+  return true;
 }
 
-/** A running native view can request attention even while its shell is visible. */
 export function paneTabActivity(id: number, terminal: Activity = "Idle"): Activity {
-  const a = visibleTabActivity(terminal);
-  const b = visibleTabActivity(paneView(id)?.activity() ?? "Idle");
-  return ACTIVITY_ORDER.indexOf(a) <= ACTIVITY_ORDER.indexOf(b) ? a : b;
+  const view = paneView(id);
+  return resolvePaneState({ activity: visibleTabActivity(terminal) },
+    view && { activity: visibleTabActivity(view.activity()), visible: view.visible() }).report.activity;
 }
 
 export const inPaneView = computed(() => {

@@ -2,12 +2,12 @@
 // when a choice or an unacknowledged activity requires it.
 import { cleanup, computed, effect, platform } from "nsh";
 import { Nex } from "nex-native";
-import { paneView } from "../extensions/pane";
+import { viewReport } from "../extensions/pane";
 import { focusedPaneId, model, status } from "../nex/client";
 import { createActivityIcon, type AppIconId } from "./appIconPolicy";
 import { settings, type StatusKind } from "./settings";
 import { t } from "./i18n";
-import { settingsOpen, windowFocused } from "./ui";
+import { editorOpen, settingsOpen, windowFocused } from "./ui";
 import omg from "../../assets/icon/omg.png";
 import success from "../../assets/icon/omg-success.png";
 import error from "../../assets/icon/omg-error.png";
@@ -40,17 +40,9 @@ export function startAppIcon(): void {
     if (!s.activityAppIcon || status().state !== "connected") return s.appIcon;
     return activityIcon(
       model(),
-      windowFocused() ? focusedPaneId() : null,
+      windowFocused() && !editorOpen() ? focusedPaneId() : null,
       activity => s.status[activity.toLowerCase() as StatusKind].enabled,
-      (paneId) => {
-        const v = paneView(paneId);
-        if (!v) return null;
-        return {
-          activity: v.activity(),
-          message: v.activityMessage?.() ?? null,
-          visible: v.visible(),
-        };
-      },
+      viewReport,
     ) ?? s.appIcon;
   });
   let changed = false;

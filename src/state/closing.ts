@@ -93,8 +93,8 @@ function ask(target: Target, title: string, confirm: string, run: () => void) {
     offline ? t("notices.closeOfflineBody", { what }) :
     `${t("notices.willEndBody", { what })}${"pane" in target && panes.length === 1 ? t("notices.otherPanesKeepRunning") : ""}`;
   const extra = other > 0 ? (other === 1 ? t("notices.otherGroupOneTab") : t("notices.otherGroupManyTabs", { count: other })) : "";
-  const agent = active.length ? t("notices.alsoEndAgents", { names: active.map(v => v!.name).join(", ") }) : "";
-  confirmClose.set({ title, body: body + extra + agent, confirm, valid, run: () => { if (valid()) run(); } });
+  const content = active.length ? t("notices.alsoEndViews", { names: active.map(v => v!.name).join(", ") }) : "";
+  confirmClose.set({ title, body: body + extra + content, confirm, valid, run: () => { if (valid()) run(); } });
 }
 
 export function requestClosePane(pane: number) {

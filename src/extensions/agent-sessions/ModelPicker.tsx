@@ -1,7 +1,7 @@
 import { cleanup, computed, effect, keymap, linkedSignal, Scroll, signal, Text, View, type InputRef, type ViewRef } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { t } from "../../state/i18n";
-import { color, frosted, Icon, IconButton, Pressable, rowFill, shadow, tooltip, translucent } from "../../ui";
+import { color, frosted, Icon, IconButton, Slider, rowFill, shadow, tooltip, translucent } from "../../ui";
 import type { Choice, Config } from "./model";
 
 const EFFORT_LADDER = ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -66,6 +66,7 @@ export function EffortRing(props: { value: string; options?: readonly Choice[]; 
 
 export interface ModelPickerProps {
   model: Config;
+  composing: import("nsh").Signal<boolean>;
   width: number;
   height: number;
   effort?: Config;
@@ -77,11 +78,27 @@ export interface ModelPickerProps {
 
 export function ModelPicker(props: ModelPickerProps) {
   const query = signal("");
-  const composing = signal(false);
+  const composing = props.composing;
+  cleanup(() => composing.set(false));
   const searchFocused = signal(false);
   const compact = () => props.height < 245 || props.width < 340;
   const hasEffort = () => (props.effort?.options.length ?? 0) > 1;
-  const listHeight = computed(() => Math.min(240, Math.max(42, props.height - (hasEffort() ? 94 : 50))));
+  const tight = () => props.height < 164;
+  const listHeight = computed(() => {
+    const header = tight() ? 32 : 40;
+    const footer = hasEffort() ? (tight() ? 30 : 38) : 0;
+    return Math.min(240, Math.max(34, props.height - header - footer - 2));
+  });
+  const effortIndex = linkedSignal(() => {
+    const c = props.effort;
+    return c ? Math.max(0, c.options.findIndex(o => o.value === c.value)) : 0;
+  });
+  const effortChoice = () => props.effort?.options[effortIndex()];
+  const commitEffort = (index: number) => {
+    const c = props.effort;
+    const option = c?.options[index];
+    if (c && option && !props.disabled && option.value !== c.value) props.onSelectEffort(option.value);
+  };
   const optionRefs = new Map<string, ViewRef>();
   const filtered = computed(() => {
     const q = query().trim().toLowerCase();
@@ -113,8 +130,7 @@ export function ModelPicker(props: ModelPickerProps) {
     if (!eff || eff.options.length < 2 || props.disabled) return;
     const idx = eff.options.findIndex(o => o.value === eff.value);
     const next = Math.max(0, Math.min(eff.options.length - 1, (idx < 0 ? 0 : idx) + delta));
-    const target = eff.options[next];
-    if (target && target.value !== eff.value) props.onSelectEffort(target.value);
+    commitEffort(next);
   };
 
   const commit = () => {
@@ -162,7 +178,7 @@ export function ModelPicker(props: ModelPickerProps) {
       }}
     >
       {/* Head: seamless search bar */}
-      <View class="h-10 px-3 flex-row items-center gap-2 border-b border-panel-separator">
+      <View class="px-3 flex-row items-center gap-2 border-b border-panel-separator" style={{ height: tight() ? 32 : 40 }}>
         <Icon name="search" size={14} tone="fg-muted" />
         <Input
           ref={r => { searchRef = r; }}
@@ -188,7 +204,7 @@ export function ModelPicker(props: ModelPickerProps) {
       </View>
 
       {/* Model options list */}
-      <Scroll testID="agent-model-options" style={{ maxHeight: listHeight() }} contentClass="p-1.5 gap-0.5">
+      <Scroll testID="agent-model-options" style={{ maxHeight: listHeight() }} contentClass={tight() ? "p-1 gap-0.5" : "p-1.5 gap-0.5"}>
         {!filtered().length ? (
           <View class="px-3 py-4 items-center">
             <Text class="text-[12px] text-sidebar-label">{t("ext.agentSessions.noModels")}</Text>
@@ -212,7 +228,7 @@ export function ModelPicker(props: ModelPickerProps) {
                   }
                   props.onClose();
                 }}
-                class="flex-row items-center gap-2.5 px-2.5 py-2 rounded-[8px] focus-visible:outline-2 focus-visible:outline-ring"
+                class={`flex-row items-center gap-2.5 px-2.5 ${tight() ? "py-1" : "py-2"} rounded-[8px] focus-visible:outline-2 focus-visible:outline-ring`}
                 style={{ backgroundColor: rowFill(isHighlighted()) }}
                 hoverStyle={isHighlighted() ? undefined : { backgroundColor: rowFill(false, true) }}
               >
@@ -236,42 +252,27 @@ export function ModelPicker(props: ModelPickerProps) {
         </Each>
       </Scroll>
 
-      {/* Effort / Thinking level bar at bottom when adapter exposes it */}
-      {props.effort && props.effort.options.length > 1 ? (
-        <View
-          testID="agent-effort-bar"
-          class="px-3 py-2 border-t border-panel-separator flex-row items-center gap-2 flex-wrap"
-        >
-          <View class="flex-row items-center gap-1.5 shrink-0">
-            <EffortRing value={props.effort.value} options={props.effort.options} size={13} />
-            {!compact() ? <Text class="text-[11px] font-medium text-sidebar-control">{props.effort.label || t("ext.agentSessions.effort")}</Text> : null}
-          </View>
-          <Scroll horizontal scrollbar={false} class="flex-1 min-w-0 h-6" contentClass="flex-row items-center justify-end gap-1 grow">
-            <Each of={props.effort.options} key={o => o.value}>
-              {opt => {
-                const active = () => opt().value === props.effort?.value;
-                return (
-                  <Pressable
-                    testID={"agent-effort-option-" + opt().value}
-                    label={opt().label}
-                    selected={active()}
-                    onPress={() => {
-                      if (!props.disabled && opt().value !== props.effort?.value) {
-                        props.onSelectEffort(opt().value);
-                      }
-                    }}
-                    class={`h-6 px-2 rounded-full items-center justify-center ${
-                      active() ? "bg-primary/15 border border-primary/40" : "hover:bg-tab-hover border border-transparent"
-                    }`}
-                  >
-                    <Text class={`text-[11px] ${active() ? "font-semibold text-foreground" : "text-sidebar-control"}`}>
-                      {opt().label}
-                    </Text>
-                  </Pressable>
-                );
-              }}
-            </Each>
-          </Scroll>
+      {props.effort && hasEffort() ? (
+        <View testID="agent-effort-bar" class={`px-3 ${tight() ? "py-1" : "py-2"} border-t border-panel-separator flex-row items-center gap-2 min-w-0`}>
+          <EffortRing value={effortChoice()?.value ?? props.effort.value} options={props.effort.options} size={13} />
+          {!compact() ? <Text class="text-[12px] text-sidebar-control shrink line-clamp-1">{t("ext.agentSessions.effort")}</Text> : null}
+          <View class="flex-1 min-w-0" />
+          <Slider
+            round
+            testID="agent-effort-slider"
+            label={t("ext.agentSessions.effort") + " · " + (effortChoice()?.label ?? "")}
+            min={0}
+            max={props.effort.options.length - 1}
+            step={1}
+            width={Math.min(180, Math.max(48, props.width - (compact() ? 136 : 218)))}
+            value={effortIndex()}
+            disabled={props.disabled}
+            onChange={effortIndex.set}
+            onChangeEnd={commitEffort}
+          />
+          <Text testID="agent-effort-value" class="text-[12px] font-medium text-foreground text-right line-clamp-1 shrink" style={{ width: 74 }}>
+            {effortChoice()?.label}
+          </Text>
         </View>
       ) : null}
     </View>

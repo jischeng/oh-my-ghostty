@@ -1,7 +1,7 @@
 import { t } from "../../state/i18n";
-import { activityOrder } from "../../nex/activity";
-import { tabPanes, type Activity as PaneActivity, type Model, type PaneInfo, type Status } from "../../nex/types";
-import { paneView } from "../pane";
+import { activityOrder, paneReports, type PaneSource, type ViewReport } from "../../nex/paneState";
+import { tabPanes, type Model, type PaneInfo, type Status } from "../../nex/types";
+import { viewReport } from "../pane";
 
 export type GroupBy = "project" | "host";
 type Connection = Pick<Status, "state" | "generation">;
@@ -13,13 +13,12 @@ export const activityLabels = {
   get Done() { return t("activity.done"); },
 };
 
-export interface PaneViewStatus {
-  activity: PaneActivity;
-  title?: string | null;
-  message?: string | null;
-}
+export type PaneViewStatus = ViewReport;
 
 export interface Entry {
+  key: string;
+  source: PaneSource;
+  viewKey?: number;
   pane: number;
   session: number;
   tab: number;
@@ -45,24 +44,13 @@ function ready(p: PaneInfo) {
   return p.exited == null && p.context?.state === "Ready" && p.context.location !== "Unknown" && !!p.context.generation;
 }
 
-function defaultViewStatus(id: number): PaneViewStatus | null {
-  const v = paneView(id);
-  if (!v) return null;
-  const activity = v.activity();
-  return {
-    activity,
-    title: v.title(),
-    message: v.activityMessage?.() ?? "",
-  };
-}
-
 /** Project means the exact reported working directory on a particular host.
  * Do not inspect the repository, terminal text or process tree. */
 export function entries(
   model: Model,
   status: Connection,
   by: GroupBy,
-  viewStatus: (paneId: number) => PaneViewStatus | null | undefined = defaultViewStatus,
+  viewStatus: (paneId: number) => PaneViewStatus | null | undefined = viewReport,
 ): Entry[] {
   if (status.state !== "connected") return [];
   const panes = new Map(model.panes.map((p) => [p.id, p]));
@@ -71,28 +59,27 @@ export function entries(
     for (const id of tabPanes(tab)) {
       const p = panes.get(id);
       if (!p || !ready(p)) continue;
-      const vs = viewStatus(id);
-      const viewAct: Activity | null = vs?.activity && vs.activity !== "Idle" ? vs.activity : null;
-      const termAct: Activity | null = p.activity !== "Idle" ? p.activity : null;
+      const reports = paneReports(p, viewStatus(id));
       const progress = p.progress != null && Number.isFinite(p.progress) ? Math.max(0, Math.min(100, Math.round(p.progress))) : null;
-      if (!termAct && !viewAct && progress == null) continue;
-      const viewWins = !!viewAct && (!termAct || activityOrder.indexOf(viewAct) <= activityOrder.indexOf(termAct));
-      const activity: Activity = viewWins ? viewAct! : (termAct ?? "Working");
+      if (progress == null && reports.every(r => r.report.activity === "Idle")) continue;
       const loc = p.context.location;
       const remote = typeof loc === "object" ? loc.Ssh : null;
       const host = remote ? "SSH · " + display(remote.host) : t("common.local");
       const project = display(p.cwd) || t("ext.agentStatus.noDirectory");
       const key = JSON.stringify([remote?.host ?? null, by === "project" ? p.cwd : null]);
       const group = groups.get(key) ?? [];
-      const title = viewWins
-        ? (display(p.name) || display(vs?.title) || display(p.program_status?.title) || display(p.program_status?.app) || display(p.program) || "Pane " + id)
-        : (display(p.name) || display(p.program_status?.title) || display(p.program_status?.app) || display(p.program) || "Pane " + id);
-      const message = viewWins ? display(vs?.message) : display(p.activity_message);
-      group.push({
-        pane: id, tab: tab.id, session: session.id, generation: p.context.generation, server: status.generation,
-        location: JSON.stringify(loc), host, project, activity,
-        title, message, progress: viewWins ? null : progress, sessionName: display(session.name), heading: "",
-      });
+      for (const { key, source, report, viewKey } of reports) {
+        const bar = source === "terminal" ? progress : null;
+        if (report.activity === "Idle" && bar == null) continue;
+        const title = display(p.name) || display(report.title) ||
+          (source === "terminal" && (display(p.program_status?.app) || display(p.program))) || "Pane " + id;
+        group.push({
+          key, source, viewKey,
+          pane: id, tab: tab.id, session: session.id, generation: p.context.generation, server: status.generation,
+          location: JSON.stringify(loc), host, project, activity: report.activity === "Idle" ? "Working" : report.activity,
+          title, message: display(report.message), progress: bar, sessionName: display(session.name), heading: "",
+        });
+      }
       groups.set(key, group);
     }
   }
@@ -110,6 +97,7 @@ export function entries(
  * redirect a click. Check both the owner and the current attachment. */
 export function stillHere(row: Entry, model: Model, status: Connection) {
   if (status.state !== "connected" || row.server !== status.generation) return false;
+  if (row.source === "view" && row.viewKey !== viewReport(row.pane)?.key) return false;
   const p = model.panes.find((pane) => pane.id === row.pane);
   const session = model.sessions.find((item) => item.id === row.session);
   const tab = session?.tabs.find((item) => item.id === row.tab);

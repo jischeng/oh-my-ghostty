@@ -23,6 +23,7 @@ import {
   Star,
   Terminal,
 } from "nsh-icon-lucide";
+import { identifyProgram } from "../ui/program";
 import { paneView } from "../extensions/pane";
 import type { TabGroupIconName } from "../extensions/tab-groups/model";
 import { appearance } from "../state/appearance";
@@ -114,11 +115,6 @@ function SectionGlyph(props: { icon: InboxSectionIcon }) {
     );
   }
   return <Icon name={props.icon.name} size={12} tone="sidebar-label" />;
-}
-
-function activePaneView(id: number) {
-  const v = paneView(id);
-  return v && (v.visible() || v.active() || v.activity() !== "Idle") ? v : undefined;
 }
 
 function statusDotTone(item: InboxItem): ColorToken | null {
@@ -291,7 +287,8 @@ function InboxRow(props: {
       <View class="w-[22px] h-[22px] shrink-0 items-center justify-center relative">
         <ProgramTile
           pane={props.item.pane}
-          kind={activePaneView(props.item.pane.id)?.program()}
+          kind={props.item.source === "terminal" ? identifyProgram(props.item.pane)
+            : props.item.source === "view" ? paneView(props.item.pane.id)?.program() : undefined}
           size={22}
           radius={6}
           colored={

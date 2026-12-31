@@ -22,6 +22,23 @@ export interface Config extends Choice {
   category?: string;
   legacy?: "mode" | "model";
 }
+export interface AgentCommand { name: string; description: string; hint?: string }
+
+/** Keep adapter metadata as text. Command names must be a single token. */
+export function readCommands(raw: unknown): AgentCommand[] {
+  const seen = new Set<string>();
+  const result: AgentCommand[] = [];
+  for (const c of objects(raw)) {
+    const name = string(c.name).trim().replace(/^\//, "");
+    if (!name || name.length > 64 || /[\s/\x00-\x1f\x7f]/.test(name) || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    const hint = caption(string(object(c.input).hint), 80);
+    result.push({ name, description: caption(string(c.description), 180), ...(hint ? { hint } : {}) });
+    if (result.length === 100) break;
+  }
+  return result;
+}
+
 export interface HistoryItem { id: string; title: string; updated: string }
 
 // Only the metadata already returned for this folder enters the filter.

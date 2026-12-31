@@ -1,188 +1,97 @@
-import { batch, cleanup, effect, signal, untracked, type Signal } from "nsh";
+import { batch } from "nsh";
 import { type MenuItem } from "nsh/desktop";
-import { Acp, Nex } from "nex-native";
-import { focusPane, selectTab } from "../../nex/actions";
-import { currentSession, currentSessionId, currentTab, focusedPaneId, focusedPaneTarget, model, paneInfo, status, tabOfPane, tabView } from "../../nex/client";
-import { localDirectory, type Activity } from "../../nex/types";
-import { resolveTarget, type PaneTarget } from "../../nex/target";
-import { notifyPaneActivity } from "../../state/notify";
+import { Acp } from "nex-native";
+import { focusedPaneId, focusedPaneTarget } from "../../nex/client";
+import type { PaneTarget } from "../../nex/target";
 import { t } from "../../state/i18n";
 import { settings } from "../../state/settings";
-import { dismissToast, showToast } from "../../state/toasts";
+import { showToast } from "../../state/toasts";
 import { confirmClose, find, openSettings, selectedPanes, terminalRef } from "../../state/ui";
 import type { BuiltIn } from "../builtins";
-import { setPaneView } from "../pane";
+import { createPaneHost } from "../paneHost";
 import { AgentPane } from "./AgentPane";
 import { allAgents, agentFor } from "./catalog";
 import { Preferences } from "./Preferences";
-import { Session, type SessionActivityKind } from "./session";
+import { Session } from "./session";
 
-interface PaneSession {
-  chat: Session;
-  shown: Signal<boolean>;
-  fresh: () => void;
-  clearNotice: () => void;
-}
-
-const entries = signal(new Map<number, PaneSession>());
-const pendingOpens = signal(new Map<number, { provider: string; expiresAt: number }>());
-let serial = 0;
-const focused = () => entries().get(focusedPaneId() ?? -1);
+const host = createPaneHost<{ chat: Session; fresh: () => void }>();
+const focused = host.focused;
 const preferences = () => openSettings("agent-sessions");
 
-const ACTIVITY_MAP: Record<SessionActivityKind, Activity> = {
-  working: "Working",
-  blocked: "Blocked",
-  done: "Done",
-  error: "Error",
-};
-
-function remove(id: number) {
-  const all = new Map(entries());
-  all.get(id)?.clearNotice();
-  all.get(id)?.chat.dispose();
-  all.delete(id);
-  entries.set(all);
-  setPaneView(id, null);
-}
-
-function open(target: PaneTarget, provider = settings().agentDefault) {
+function open(target: PaneTarget, provider = settings().agentDefault, dedicated = false, browse = false) {
   const id = target.pane;
-  const shown = signal(true);
-  let notice: number | undefined;
-  const clearNotice = () => {
-    if (notice != null) dismissToast(notice);
-    notice = undefined;
-  };
-  const reveal = () => {
-    if (entries().get(id)?.chat !== chat || resolveTarget(target, paneInfo(id), status()) !== target) return false;
-    find.set(null);
-    shown.set(true);
-    chat.markSeen();
-    return true;
-  };
-  const chat: Session = new Session(
-    target,
-    provider,
-    Acp,
-    p => agentFor(p).command,
-    (kind, message) => {
-      const activity = ACTIVITY_MAP[kind];
-      if (!activity) return;
-      const label = agentFor(chat.provider()).label;
-      const noticeTitle =
-        kind === "blocked" ? t("ext.agentSessions.needsPermission", { label })
-        : kind === "done" ? t("ext.agentSessions.finished", { label })
-        : kind === "error" ? t("ext.agentSessions.interrupted", { label })
-        : undefined;
-      clearNotice();
-      notice = notifyPaneActivity(id, activity, message || undefined, {
-        title: noticeTitle,
-        visible: shown() && focusedPaneId() === id,
-        action: {
-          label: t("common.show"),
-          run: () => {
-            const where = tabOfPane(id);
-            if (!where || !reveal()) return;
-            tabView()?.reveal(where.tab.id);
-            currentSessionId.set(where.session.id);
-            void selectTab(where.tab.id);
-            void focusPane(id);
-          },
-        },
-      });
-    },
-    { onActivityChange: clearNotice },
-  );
-  const hide = () => shown.set(false);
-  const title = () => chat.state().title || t("ext.agentSessions.defaultTab", { name: agentFor(chat.provider()).label });
-  const active = () => !!chat.draft() || chat.state().phase !== "draft";
+  const chat = new Session(target, provider, Acp, p => agentFor(p).command);
+  const title = () => chat.state().title || agentFor(chat.provider()).label;
+  const active = () => !!chat.draft() || !!chat.state().rows.length || !!chat.state().permissions.length;
   const change = (replace: boolean) => {
     const run = () => {
-      if (entries().get(id)?.chat !== chat) return;
+      if (!view?.valid()) return;
       batch(() => {
-        remove(id);
-        if (replace && resolveTarget(target, model().panes.find(p => p.id === id), status()) === target) {
-          open(target, chat.provider());
-        }
+        view.detach();
+        if (replace) open(target, chat.provider(), dedicated);
       });
     };
     if (!active()) return run();
     confirmClose.set({
       title: t("ext.agentSessions.endSessionTitle"),
       body: t("ext.agentSessions.endSessionBody"),
-      valid: () => entries().get(id)?.chat === chat && active() && focusedPaneId() === id,
+      valid: () => !!view?.valid() && active() && focusedPaneId() === id,
       confirm: replace ? t("ext.agentSessions.endAndStartNew") : t("ext.agentSessions.endSession"),
       run,
     });
   };
-  entries.set(new Map(entries()).set(id, { chat, shown, fresh: () => change(true), clearNotice }));
-  setPaneView(id, {
-    key: ++serial,
-    name: "an agent session",
-    title,
-    visible: shown,
-    active,
+  const history = () => chat.state().history != null;
+  const hide = () => view?.hide();
+  const view = host.mount(target, { chat, fresh: () => change(true) }, {
+    name: agentFor(provider).label,
+    dedicated, title, active,
     program: () => chat.program(),
     activity: () => chat.activity(),
     activityMessage: () => chat.activityMessage(),
+    activityId: () => chat.state().permissions[0]?.id,
+    notificationTitle(activity) {
+      const label = agentFor(chat.provider()).label;
+      switch (activity) {
+        case "Blocked": return t("ext.agentSessions.needsPermission", { label });
+        case "Done": return t("ext.agentSessions.finished", { label });
+        case "Error": return t("ext.agentSessions.interrupted", { label });
+      }
+    },
     markSeen: () => chat.markSeen(),
-    reveal,
-    isAgent: () => true,
-    render: () => <AgentPane chat={chat} hide={hide} settings={preferences} end={() => change(false)} fresh={() => change(true)} />,
+    onReveal: () => find.set(null),
+    onDetach: () => chat.dispose(),
+    actions: () => [
+      { id: "agent-show-history", icon: "history", pressed: history(), disabled: !history() && !chat.canBrowse(),
+        label: history() ? t("ext.agentSessions.backToChat") : t("ext.agentSessions.sessionsInFolder"),
+        run: () => history() ? chat.closeHistory() : void chat.history() },
+      { id: "agent-new", icon: "plus", label: t("ext.agentSessions.newAgentSession"), run: () => change(true) },
+      { id: "agent-settings", icon: "gear", label: t("ext.agentSessions.settings"), run: preferences },
+      { id: "agent-hide", compact: true, icon: "terminal", label: t("ext.agentSessions.showTerminal"), run: hide },
+    ],
+    end: { id: "agent-end", icon: "close", label: t("ext.agentSessions.endSession"), run: () => change(false) },
+    render: input => <AgentPane chat={chat} input={input} settings={preferences} fresh={() => change(true)} />,
   });
-}
-
-function tryOpenPending(paneId: number, provider: string): boolean {
-  const pane = paneInfo(paneId);
-  const target = resolveTarget(null, pane, status());
-  if (target?.location !== "Local") return false;
-  find.set(null);
-  const existing = entries().get(paneId);
-  if (existing) {
-    existing.shown.set(true);
-    existing.chat.markSeen();
-  } else {
-    open(target, provider);
+  if (!view) return chat.dispose();
+  // Start once on explicit creation, never on remount, focus, or draft changes.
+  if (agentFor(provider).command.trim()) {
+    if (browse) void chat.history();
+    else void chat.start();
   }
-  return true;
 }
 
-/** Creates a brand-new local tab and opens an ACP Agent view in it once Ready. */
+/** Pick the provider once, before requesting the new local tab. */
 export async function openNewAgentTab(provider?: string): Promise<boolean> {
   if (!settings().agentSessionsEnabled) return false;
-  const chosen = agentFor(provider ?? settings().agentDefault).id;
-  const session = currentSession()?.id;
-  let paneId: number | null = null;
-  try {
-    if (session == null) {
-      const reply = (await Nex.request({
-        CreateSession: { name: null, cwd: null, command: null },
-      })) as { Session?: [number, number, number] };
-      if (reply && "Session" in reply && reply.Session) {
-        currentSessionId.set(reply.Session[0]);
-        paneId = reply.Session[2];
-      }
-    } else {
-      const cwd = localDirectory(paneInfo(focusedPaneId()));
-      const reply = (await Nex.request({
-        NewTab: { session, cwd, after: currentTab()?.id ?? null, command: null },
-      })) as { Tab?: [number, number] };
-      if (reply && "Tab" in reply && reply.Tab) {
-        paneId = reply.Tab[1];
-      }
-    }
-  } catch (e) {
-    showToast({ kind: "error", title: t("ext.agentSessions.newTabFailed"), body: String((e as Error)?.message ?? e) });
+  if (focusedPaneId() != null && focusedPaneTarget()?.location !== "Local") {
+    needsLocal();
     return false;
   }
-  if (paneId == null) return false;
-  if (!tryOpenPending(paneId, chosen)) {
-    const next = new Map(pendingOpens());
-    next.set(paneId, { provider: chosen, expiresAt: Date.now() + 8000 });
-    pendingOpens.set(next);
-  }
-  return true;
+  const chosen = agentFor(provider ?? settings().agentDefault).id;
+  return host.newLocalTab(target => {
+    if (!settings().agentSessionsEnabled) return;
+    if (focusedPaneId() === target.pane) find.set(null);
+    open(target, chosen, true);
+  }, () => showToast({ kind: "error", title: t("ext.agentSessions.newTabFailed") }));
 }
 
 /** Menu items for the Sidebar & Toolbar `+` creation menu when Agents is enabled. */
@@ -216,29 +125,35 @@ export function newAgentMenuItems(onBeforeOpen?: () => void): MenuItem[] {
   return items;
 }
 
+function needsLocal() {
+  showToast({
+    kind: "blocked",
+    title: t("ext.agentSessions.needsLocalTitle"),
+    body: t("ext.agentSessions.needsLocalBody"),
+  });
+}
+
 function toggle() {
   const current = focused();
-  if (current?.shown()) return current.shown.set(false);
+  if (current?.view.visible()) return current.view.hide();
   const target = focusedPaneTarget();
-  if (target?.location !== "Local") {
-    showToast({
-      kind: "blocked",
-      title: t("ext.agentSessions.needsLocalTitle"),
-      body: t("ext.agentSessions.needsLocalBody"),
-    });
-    return;
-  }
+  if (target?.location !== "Local") return needsLocal();
   find.set(null);
   if (current) {
-    current.shown.set(true);
-    current.chat.markSeen();
+    current.view.reveal();
   } else {
     open(target);
   }
 }
 
 function showHistory() {
-  if (!focused()?.shown()) toggle();
+  const target = focusedPaneTarget();
+  if (!focused() && target?.location === "Local") {
+    find.set(null);
+    open(target, settings().agentDefault, false, true);
+    return;
+  }
+  if (!focused()?.view.visible()) toggle();
   const session = focused()?.chat;
   if (session && !session.state().history) void session.history();
 }
@@ -256,63 +171,16 @@ async function quoteSelection() {
     showToast({ kind: "info", title: t("ext.agentSessions.selectionTooLong") });
     return;
   }
-  if (!focused()?.shown()) toggle();
+  if (!focused()?.view.visible()) toggle();
   const chat = focused()?.chat;
   chat?.closeHistory();
   chat?.draft.set(excerpt);
 }
 
 function activate() {
-  effect(() => {
-    const all = entries();
-    if (!all.size) return;
-    const panes = model().panes;
-    const connection = status();
-    untracked(() => {
-      for (const [id, entry] of all) {
-        const target = entry.chat.target;
-        const pane = panes.find(p => p.id === id);
-        if (resolveTarget(target, pane, connection) === target) continue;
-        remove(id);
-        if (pane && pane.exited == null) {
-          showToast({ kind: "info", title: t("ext.agentSessions.sessionEndedTitle"), body: t("ext.agentSessions.sessionEndedBody") });
-        }
-      }
-    });
-  });
-
-  effect(() => {
-    const waiting = pendingOpens();
-    if (!waiting.size) return;
-    const panes = model().panes;
-    const connection = status();
-    untracked(() => {
-      const now = Date.now();
-      let changed = false;
-      const remaining = new Map(waiting);
-      for (const [paneId, req] of waiting) {
-        const pane = panes.find(p => p.id === paneId);
-        if (pane?.exited != null || now > req.expiresAt) {
-          remaining.delete(paneId);
-          changed = true;
-          continue;
-        }
-        const target = resolveTarget(null, pane, connection);
-        if (target?.location === "Local") {
-          remaining.delete(paneId);
-          changed = true;
-          find.set(null);
-          if (!entries().has(paneId)) open(target, req.provider);
-        }
-      }
-      if (changed) pendingOpens.set(remaining);
-    });
-  });
-
-  cleanup(() => {
-    pendingOpens.set(new Map());
-    for (const id of entries().keys()) remove(id);
-  });
+  host.activate(() => showToast({
+    kind: "info", title: t("ext.agentSessions.sessionEndedTitle"), body: t("ext.agentSessions.sessionEndedBody"),
+  }));
 }
 
 export const agentSessions: BuiltIn = {
@@ -321,7 +189,8 @@ export const agentSessions: BuiltIn = {
   setting: "agentSessionsEnabled",
   get description() { return t("ext.agentSessions.description"); },
   keywords: "acp agents chat claude codex antigravity opencode copilot vibe mcp custom 智能体",
-  pane: { icon: "sparkles", command: "agent.toggle", visible: () => !!focused()?.shown(), toggle },
+  pane: { icon: "sparkles", command: "agent.toggle", visible: () => !!focused()?.view.visible(), toggle },
+  newTabMenu: newAgentMenuItems,
   preferences: Preferences,
   activate,
   commands: [
@@ -376,7 +245,7 @@ export const agentSessions: BuiltIn = {
       mac: ["cmd+alt+l"],
       other: ["ctrl+alt+shift+l"],
       enabled: () =>
-        !focused()?.shown() &&
+        !focused()?.view.visible() &&
         focusedPaneTarget()?.location === "Local" &&
         !!selectedPanes()[focusedPaneId()!] &&
         !focused()?.chat.state().permissions.length,

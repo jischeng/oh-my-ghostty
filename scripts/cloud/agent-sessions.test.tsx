@@ -4,7 +4,7 @@
 import { expect, open, test } from "nsh/test";
 import { agentSettings, fixtureCommand } from "../../tests/agent-sessions.fixture";
 
-const root = ".nsh/agent-sessions/";
+const root = ".nsh/agent-sessions-";
 const input = "id:agent-input";
 
 test("agent welcome, model/effort picker, conversation styles, approval, diff, history, settings and inbox", async () => {
@@ -17,7 +17,6 @@ test("agent welcome, model/effort picker, conversation styles, approval, diff, h
       sidebarVisible: true,
       agentStatusEnabled: true,
       inspectorWidth: 278,
-      agentReviewMode: false,
       playSounds: false,
       systemNotifications: false,
     }),
@@ -35,7 +34,6 @@ test("agent welcome, model/effort picker, conversation styles, approval, diff, h
     // 1. Welcome lockup + Composer + Model/Effort picker
     await app.press("id:agent-sessions-toggle");
     await app.waitFor(input);
-    await app.press("id:agent-connect");
     await app.waitFor("id:agent-model-chip");
     const head = app.layout("id:agent-welcome-name")!;
     const dock = app.layout("id:agent-composer")!;
@@ -45,8 +43,19 @@ test("agent welcome, model/effort picker, conversation styles, approval, diff, h
     expect(app.layout("id:agent-welcome-name")!.y).toBe(head.y);
     expect(app.layout("id:agent-composer")!.y).toBe(dock.y);
     await shot("01-welcome-picker");
+    const slider = "id:agent-effort-slider";
+    await app.drag(slider, { x: app.layout(slider)!.width / 2 - 3, y: 0 });
+    await app.waitUntil(() => app.texts("id:agent-effort-value").includes("High"));
+    await app.waitUntil(() => app.enabled("id:agent-model-option-0"));
     await app.keyboard.press("escape");
     await app.waitUntil(() => app.count("id:agent-model-picker") === 0);
+
+    await app.type(input, "/");
+    await app.waitFor("id:agent-command-review");
+    await shot("01-slash");
+    await app.keyboard.press("escape");
+    expect(app.value(input)).toBe("/");
+    await app.clear(input);
 
     // 2. Active conversation: approval -> Reader style with folded work -> expanded diff
     await app.type(input, "approve");
@@ -178,15 +187,12 @@ test("long names, many models, narrow viewports and approval controls stay reach
   try {
     await app.waitFor("id:pane-terminal", {timeout: 15000});
     await app.press("id:agent-sessions-toggle");
-    await app.waitFor("id:agent-connect");
-    await capture("draft");
-    check("provider");
-    check("hide");
-    check("welcome-name");
-    await app.press("id:agent-connect");
     await app.waitFor("id:agent-model-chip");
+    expect(app.count("id:agent-provider")).toBe(0);
+    expect(app.count("id:agent-connect")).toBe(0);
+    await app.waitFor("id:agent-hide");
     await capture("connected");
-    for (const id of ["welcome-name","model-chip","mode-chip","send","hide"]) check(id);
+    for (const id of ["welcome-name","model-chip","mode-chip","send"]) check(id);
     await app.press("id:agent-model-chip");
     await app.waitFor("id:agent-model-search");
     await capture("models");
@@ -213,11 +219,10 @@ test("long names, many models, narrow viewports and approval controls stay reach
     await capture("finished");
     check("send");
 
-    // The context meter and a multiline draft both reduce the room above
-    // the card. Reopening must reveal the selected last row, even on macOS.
+    // A multiline draft leaves less room above the card. Reopening must reveal the selected row.
     const draft = "Continue reviewing the release notes and compare all the changes. ".repeat(4);
     await app.type(input, draft);
-    await app.waitFor("id:agent-context-bar");
+    await app.waitFor("id:agent-context-tip");
     await app.press("id:agent-model-chip");
     await app.waitFor("id:agent-model-search");
     await capture("reopened");
@@ -248,7 +253,6 @@ test("small light pane retains send, history and the approval choices", async ()
     await app.waitFor(input);
     await app.screenshot(root + "11-small.png");
     await app.type(input, "approve");
-    await app.press("id:agent-connect");
     await app.waitFor("id:agent-mode-chip");
     expect(app.value(input)).toBe("approve");
     await app.screenshot(root + "11-small-ready.png");
@@ -306,9 +310,8 @@ test("minimum 520 × 320 window with sidebar and a pinned Quick Input draft", as
     await app.press("id:agent-sessions-toggle");
     await app.waitFor("id:agent-input");
     await shot("welcome");
-    inside("agent-connect");
+    inside("agent-send");
     expect(app.count("id:quick-input-editor")).toBe(0);
-    await app.press("id:agent-connect");
     await app.waitFor("id:agent-mode-chip");
     await app.type("id:agent-input", "approve");
     await shot("draft");

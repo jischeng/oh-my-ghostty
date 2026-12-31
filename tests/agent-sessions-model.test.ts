@@ -29,7 +29,7 @@ import {
 } from "../src/extensions/agent-sessions/model";
 import { effortTier } from "../src/extensions/agent-sessions/ModelPicker";
 import { joinArgs, splitArgs } from "../src/extensions/agent-sessions/Preferences";
-import { Session, type SessionActivityKind } from "../src/extensions/agent-sessions/session";
+import { Session } from "../src/extensions/agent-sessions/session";
 import { buildTranscriptBlocks } from "../src/extensions/agent-sessions/Transcript";
 import { entries as agentStatusEntries } from "../src/extensions/agent-status/model";
 import { createActivityIcon } from "../src/state/appIconPolicy";
@@ -272,22 +272,18 @@ test("Session activity state machine enforces Blocked > Error > Working > Done >
     },
   };
 
-  const transitions: Array<{ next: Activity; prev: Activity }> = [];
-  const notices: Array<{ kind: SessionActivityKind; msg: string }> = [];
   const target: PaneTarget = { pane: 7, location: "Local", cwd: "/tmp/work", generation: "g7", serverGeneration: 1 };
   const mcp: McpServerDef[] = [{ name: "docs", enabled: true, agents: ["codex"], transport: "stdio", command: "mcp-docs", args: [], env: {} }];
 
-  const session = new Session(target, "codex", pipes, () => "codex-acp", undefined, {
+  const session = new Session(target, "codex", pipes, () => "codex-acp", {
+    permissionMode: "ask",
     env: () => ({ TEST_FLAG: "1" }),
     mcpServers: () => mcp,
-    onActivityChange: (next, prev) => transitions.push({ next, prev }),
-    onNotify: (kind, msg) => notices.push({ kind, msg }),
   });
 
   // Connect (starting -> ready): NEVER reports Working!
   await session.start(false);
   expect(session.activity()).toBe("Idle");
-  expect(transitions).toEqual([]);
   expect(openedEnv).toEqual({ TEST_FLAG: "1" });
   expect(newMcp).toEqual([{ name: "docs", command: "mcp-docs", args: [], env: [] }]);
   expect(session.state().agentInfo).toEqual({ name: "mock", title: "Mock", version: "1.2.3" });
@@ -313,7 +309,6 @@ test("Session activity state machine enforces Blocked > Error > Working > Done >
   await turn1;
   expect(session.activity()).toBe("Done");
   expect(session.state().contextUsage).toEqual({ used: 250000, size: 1000000 });
-  expect(notices.some(n => n.kind === "done")).toBe(true);
 
   session.markSeen();
   expect(session.activity()).toBe("Idle");
@@ -404,5 +399,7 @@ test("AppIcon policy and Agent Status model merge ACP pane views cleanly", () =>
   const mixed = {...m, panes: [{ ...pane(1, "Working"), progress: 75, activity_message: "Compilation" }]};
   const blocked = agentStatusEntries(mixed, {state: "connected", generation: 1}, "host",
     () => ({activity: "Blocked", title: "Review edit"}));
-  expect(blocked[0]).toMatchObject({activity: "Blocked", title: "Review edit", progress: null, message: ""});
+  expect(blocked[0]).toMatchObject({source: "view", activity: "Blocked", title: "Review edit", progress: null, message: ""});
+  expect(blocked[1]).toMatchObject({source: "terminal", activity: "Working", progress: 75, message: "Compilation"});
+  expect(blocked[0].key).not.toBe(blocked[1].key);
 });

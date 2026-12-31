@@ -39,7 +39,7 @@ for line in sys.stdin:
  elif method=='session/new':
   assert p['cwd']==os.getcwd() and isinstance(p['mcpServers'],list)
   mcp=p['mcpServers']
-  upd('available_commands_update',availableCommands=[dict(name='review')])
+  upd('available_commands_update',availableCommands=[dict(name='review',description='Review the current changes',input=dict(hint='[path]'))])
   emit(id=i,result=dict(sessionId=sid,configOptions=cfg()))
  elif method=='session/list':
   assert p['cwd']==os.getcwd() and not set(p).difference({'cwd','cursor'})
@@ -63,6 +63,10 @@ for line in sys.stdin:
  elif method=='session/prompt':
   assert p['sessionId']==sid
   turn+=1; prompt=i; q=p['prompt'][0]['text']
+  if q=='read-request':
+   emit(id='read-'+str(turn),method='session/request_permission',params=dict(sessionId=sid,toolCall=dict(toolCallId='read',kind='read'),options=[
+    dict(name='Remember',optionId='always',kind='allow_always'),dict(name='Allow once',optionId='yes',kind='allow_once')]))
+   continue
   if q=='exit': sys.exit(0)
   if q=='mcp': txt('MCP:'+json.dumps([s.get('name') for s in mcp])); done(); continue
   if q in ('fail','slow-fail'):
@@ -105,6 +109,7 @@ for line in sys.stdin:
   txt('Round '+str(turn)+' · '); txt(q); done()
  elif method=='session/cancel': assert not ask and not waiting; done('cancelled')
  elif i in waiting: assert m['result']['outcome']==dict(outcome='cancelled'); waiting.remove(i)
+ elif i=='read-'+str(turn): txt('Read decision '+m['result']['outcome'].get('optionId','cancelled')); done()
  elif i=='probe': assert m['error']['code']==-32601; txt('Host access refused.'); done()
  elif ask and i==ask:
   o=m['result']['outcome']; ask=None
@@ -126,5 +131,5 @@ export const fixtureCommand = 'python3 -I -u -c "exec(' + JSON.stringify(source)
 export const agentSettings = (extra: object = {}) => ({
   "nex.settings.v1": JSON.stringify({ onboarded: true, askFullDiskAccess: false, revision: 9,
     toolbarLayout: "above", sidebarVisible: false, keymap: "default", agentDefault: "custom",
-    agentCustomCommand: fixtureCommand, language: "en", ...extra }),
+    agentCustomCommand: fixtureCommand, language: "en", agentPermissionMode: "ask", ...extra }),
 });

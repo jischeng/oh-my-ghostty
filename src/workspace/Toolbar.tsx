@@ -10,10 +10,8 @@ import { registerTabTarget, tabDropKey } from "../state/paneDrag";
 import { TitleBar } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import * as A from "../nex/actions";
-import { newAgentMenuItems } from "../extensions/agent-sessions/integration";
 import { InspectorButton } from "../inspector/InspectorButton";
-import { enabled, tabMenuItems } from "../extensions/builtins";
-import { extensionById } from "../extensions/registry";
+import { hasNewTabMenu, newTabMenuItems, tabMenuItems } from "../extensions/builtins";
 import { ExtensionButtons } from "../inspector/Inspector";
 import { currentSession, currentTab, paneInfo, sessions } from "../nex/client";
 import type { TabInfo } from "../nex/types";
@@ -261,10 +259,6 @@ export function Toolbar(props: { position?: "above" | "below" }) {
   const barHeight = signal(0);
   const side = () => below() ? "top" : "bottom";
   const hidden = () => settings().toolbarBehavior === "hidden";
-  const agentsEnabled = () => {
-    const ext = extensionById("agent-sessions");
-    return !!ext && enabled(ext);
-  };
   return (
     <TitleBar class={`h-[46px] ${hidden() ? "hidden" : ""}`}>
       <View class="flex-1 h-full flex-row items-center gap-2.5" style={{ paddingLeft: below() ? 10 : 8, paddingRight: ownWindowControls && !below() ? 0 : 8 }}>
@@ -327,8 +321,8 @@ export function Toolbar(props: { position?: "above" | "below" }) {
             />
           </View>
           <IconButton variant="toolbar" hintSide={side()} hintAlign="end" testID="toolbar-palette" icon="command" label={hint("app.commandPalette")} pressed={overlay()?.kind === "palette"} onPress={() => openPalette()} />
-          <View class="flex-row items-center" onContextMenu={agentsEnabled() || shellChoices().length > 0 ? () => newTabMenu(agentsEnabled()) : undefined}>
-            {/* The ⌄ beside + opens a tab with an ACP Agent or another shell. */}
+          <View class="flex-row items-center" onContextMenu={hasNewTabMenu() || shellChoices().length > 0 ? () => newTabMenu(hasNewTabMenu()) : undefined}>
+            {/* The dropdown combines registered tab types and shell choices. */}
             <IconButton
               variant="toolbar"
               hintSide={side()} hintAlign="end"
@@ -337,14 +331,14 @@ export function Toolbar(props: { position?: "above" | "below" }) {
               label={hint("tab.new")}
               onPress={() => A.newTab()}
             />
-            {agentsEnabled() || shellChoices().length > 1 ? (
+            {hasNewTabMenu() || shellChoices().length > 1 ? (
               <IconButton
                 variant="menu"
                 hintSide={side()} hintAlign="end"
                 testID="toolbar-new-tab-shell"
                 icon="chevronDown"
-                label={agentsEnabled() ? t("workspace.newAgentOrShellTab") : t("workspace.newTabWithShell")}
-                onPress={() => newTabMenu(agentsEnabled())}
+                label={hasNewTabMenu() ? t("workspace.newTabOptions") : t("workspace.newTabWithShell")}
+                onPress={() => newTabMenu(hasNewTabMenu())}
               />
             ) : null}
           </View>
@@ -357,18 +351,17 @@ export function Toolbar(props: { position?: "above" | "below" }) {
   );
 }
 
-/** Creation menu for the toolbar `+` / `⌄` control: ACP Agents (when
- * enabled) plus the available shells and Default Shell selector. */
-function newTabMenu(includeAgents: boolean) {
+/** Registered tab types, available shells and the default shell selector. */
+function newTabMenu(includeExtensions: boolean) {
   const items: MenuItem[] = [];
-  if (includeAgents) {
+  if (includeExtensions) {
     items.push(
       {
         label: t("palette.newTab"),
         shortcut: bindingsOf(commandsById.get("tab.new")!)[0],
         onSelect: () => void A.newTab(),
       },
-      ...newAgentMenuItems(),
+      ...newTabMenuItems(),
     );
   }
   const shells = shellChoices();

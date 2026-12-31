@@ -11,7 +11,7 @@
 
 import { Image, View } from "nsh";
 import { Icon as NshIcon } from "nsh-icon";
-import { paneView } from "../extensions/pane";
+import { visibleView } from "../extensions/pane";
 import { paneInfo } from "../nex/client";
 import { layoutPanes, type PaneInfo, type TabInfo } from "../nex/types";
 import { agentNames, type AgentIconTheme, type AgentKind } from "../state/agentIcons";
@@ -83,15 +83,9 @@ const SVG_EDITOR_MONO = svgUri(
     `</svg>`,
 );
 
-function activePaneView(id: number) {
-  const v = paneView(id);
-  return v && (v.visible() || v.active() || v.activity() !== "Idle") ? v : undefined;
-}
-
-/** Resolves a pane's effective program kind, accounting for in-pane views
- * such as ACP Agent Sessions (even when hidden while active or non-Idle). */
+/** Tab glyphs always describe the content currently displayed in the pane. */
 export function paneProgramKind(pane?: ProgramPane): ProgramKind {
-  return (pane?.id != null ? activePaneView(pane.id)?.program() : undefined) ?? identifyProgram(pane);
+  return (pane?.id != null ? visibleView(pane.id)?.program() : undefined) ?? identifyProgram(pane);
 }
 
 /** Orders the panes of a tab for the icon stack: focused pane first (front),
@@ -447,7 +441,7 @@ export function TabIconStack(props: {
           >
             <ProgramTile
               pane={pane}
-              kind={pane?.id != null ? activePaneView(pane.id)?.program() : undefined}
+              kind={pane?.id != null ? visibleView(pane.id)?.program() : undefined}
               width={g.width}
               height={g.height}
               radius={g.radius}

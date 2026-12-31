@@ -6,8 +6,7 @@ import { registerTabTarget, tabDropKey } from "../state/paneDrag";
 import { TitleBar } from "nsh/base";
 import { Menu, titleBar, type MenuItem } from "nsh/desktop";
 import * as A from "../nex/actions";
-import { newAgentMenuItems } from "../extensions/agent-sessions/integration";
-import { bottomPanels, enabled, panePanels, sidebarFooters, tabMenuItems } from "../extensions/builtins";
+import { bottomPanels, enabled, hasNewTabMenu, newTabMenuItems, panePanels, sidebarFooters, tabMenuItems } from "../extensions/builtins";
 import { extensionById } from "../extensions/registry";
 import { createTabGroup, GroupFooterControl, tabGroupsRunning } from "../extensions/tab-groups/integration";
 import { ExtensionButtons } from "../inspector/Inspector";
@@ -440,10 +439,6 @@ export function SessionSidebar() {
     const ext = extensionById("tab-groups");
     return !!ext && enabled(ext);
   };
-  const agentsEnabled = () => {
-    const ext = extensionById("agent-sessions");
-    return !!ext && enabled(ext);
-  };
   const newTab = () => {
     if (inboxOpen()) closeInbox();
     void A.newTab();
@@ -461,8 +456,8 @@ export function SessionSidebar() {
         onSelect: newTab,
       },
     ];
-    if (agentsEnabled()) {
-      items.push(...newAgentMenuItems(() => {
+    if (hasNewTabMenu()) {
+      items.push(...newTabMenuItems(() => {
         if (inboxOpen()) closeInbox();
       }));
       items.push({ type: "separator" });
@@ -606,15 +601,7 @@ export function SessionSidebar() {
               hintAlign={right() ? "end" : "start"}
               testID="toolbar-new-tab"
               icon="plus"
-              label={
-                agentsEnabled()
-                  ? tabGroupsEnabled()
-                    ? t("workspace.newCreateAll")
-                    : t("workspace.newCreateAgentSession")
-                  : tabGroupsEnabled()
-                    ? t("workspace.newCreateSessionGroup")
-                    : t("workspace.newCreateTabSession")
-              }
+              label={tabGroupsEnabled() ? t("workspace.newCreateSessionGroup") : t("workspace.newCreateTabSession")}
               pressed={createMenuOpen()}
               onPress={createMenu}
             />

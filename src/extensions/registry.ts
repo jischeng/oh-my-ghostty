@@ -105,6 +105,8 @@ export interface ExtensionDescriptor {
   sidebarHeader?: (hint: (id: string) => string) => JSX.Element;
   sidebarFooter?: (hint: (id: string) => string) => JSX.Element;
   tabMenu?: (tab: number) => MenuItem;
+  /** Additional tab types offered at the workspace's creation entry points. */
+  newTabMenu?: (beforeOpen?: () => void) => MenuItem[];
   agentIcons?: readonly AgentIconTheme[];
   programMarkProviders?: readonly ProgramMarkProvider[];
   tabIconRenderers?: readonly TabIconRenderer[];

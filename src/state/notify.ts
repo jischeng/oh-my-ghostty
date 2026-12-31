@@ -4,28 +4,30 @@
 // shell commands finishing (OSC 133 D) out of view. A muted tab stays
 // quiet; a pane in view gets no system notification or sound.
 
-import { Clipboard, Notifications } from "nsh";
+import { cleanup, Clipboard, effect, Notifications } from "nsh";
 import { currentTab, focusedPaneId, onPaneEvent, paneInfo, tabOfPane } from "../nex/client";
 import { sshTarget, type Activity, type PaneEvent } from "../nex/types";
 import { settings, type StatusKind } from "./settings";
 import { playSound, willPlay } from "./sounds";
-import { showToast, type Toast } from "./toasts";
-import { windowFocused } from "./ui";
+import { dismissToast, showToast, type Toast } from "./toasts";
+import { editorOpen, windowFocused } from "./ui";
+import { paneIsShown, type PaneSource } from "../nex/paneState";
+import { foreground, mountedPaneViews, paneView } from "../extensions/pane";
+import { t } from "./i18n";
 import { paneTitle } from "../workspace/titles";
 
 export interface NotifyActivityOptions {
+  source?: PaneSource;
   /** Override toast title (defaults to `${paneTitle}: ${kind}`). */
   title?: string;
   /** Optional toast action button (e.g. "Show" to reveal a hidden in-pane view). */
   action?: Toast["action"];
-  /** Pass `shown()` for in-pane views: when false (view hidden on current tab),
-   * notices still fire because the user cannot see the view. */
-  visible?: boolean;
 }
 
-function inView(pane: number): boolean {
+function inView(pane: number, source: PaneSource = "terminal"): boolean {
   const where = tabOfPane(pane);
-  return !!where && windowFocused() && currentTab()?.id === where.tab.id;
+  return !!where && windowFocused() && !editorOpen() && currentTab()?.id === where.tab.id &&
+    paneIsShown(where.tab, pane) && foreground(pane) === source;
 }
 
 let permissionAsked = false;
@@ -59,8 +61,9 @@ export function notifyPaneActivity(
   const kind = activity.toLowerCase() as StatusKind;
   const conf = s.status[kind];
   if (!conf || !conf.enabled || muted) return;
-  const visible = (options?.visible ?? true) && inView(paneId);
-  const title = paneTitle(paneInfo(paneId));
+  const source = options?.source ?? "terminal";
+  const visible = inView(paneId, source);
+  const title = paneTitle(paneInfo(paneId), undefined, source);
   const toastTitle = options?.title ?? `${title}: ${kind}`;
   const cleanMsg = message?.trim() || undefined;
   let toastId: number | undefined;
@@ -81,11 +84,52 @@ export function notifyPaneActivity(
   return toastId;
 }
 
-export function startNotifications(showPane: (pane: number) => void) {
-  onPaneEvent((e: PaneEvent) => {
+/** A mounted view can outlive the tab's UI. Observe its reports at app scope,
+ * so focus changes, streaming text, language changes and remounts don't replay
+ * notifications. Only a transition or a new request can produce another one. */
+function watchViewReports(reveal: (pane: number, source: PaneSource) => void) {
+  type Notice = { activity: Activity; request?: number | string; toast?: number };
+  const current = new Map<number, Notice>();
+  const retire = (key: number) => {
+    const toast = current.get(key)?.toast;
+    current.delete(key);
+    if (toast != null) void Promise.resolve().then(() => dismissToast(toast));
+  };
+  cleanup(() => { for (const key of current.keys()) retire(key); });
+  effect(() => {
+    const removed = new Set(current.keys());
+    for (const [pane, view] of mountedPaneViews()) {
+      const activity = view.activity();
+      if (activity === "Idle") continue;
+      const request = view.activityId?.();
+      const key = view.key;
+      removed.delete(key);
+      const prev = current.get(key);
+      if (prev?.activity === activity && prev.request === request) continue;
+      retire(key);
+      const notice: Notice = { activity, request };
+      current.set(key, notice);
+      const live = () => current.get(key) === notice && paneView(pane) === view && view.valid() &&
+        view.activity() === activity && view.activityId?.() === request;
+      // Resolve visibility and preferences after the current batch settles.
+      setTimeout(() => {
+        if (!live()) return;
+        notice.toast = notifyPaneActivity(pane, activity, view.activityMessage?.(), {
+          source: "view", title: view.notificationTitle?.(activity),
+          action: { label: t("common.show"), run: () => { if (live()) reveal(pane, "view"); } },
+        });
+      }, 0);
+    }
+    for (const key of removed) retire(key);
+  });
+}
+
+export function startNotifications(reveal: (pane: number, source: PaneSource) => void) {
+  watchViewReports(reveal);
+  cleanup(onPaneEvent((e: PaneEvent) => {
     const where = tabOfPane(e.pane);
     const muted = !!where?.tab.muted;
-    const title = paneTitle(paneInfo(e.pane));
+    const title = paneTitle(paneInfo(e.pane), undefined, "terminal");
     const s = settings();
     switch (e.type) {
       case "activity":
@@ -103,7 +147,7 @@ export function startNotifications(showPane: (pane: number) => void) {
         return;
       case "clipboard":
         // Only the pane the person is in may write the clipboard.
-        if (e.pane === focusedPaneId() && windowFocused()) Clipboard.writeText(e.text);
+        if (e.pane === focusedPaneId() && inView(e.pane)) Clipboard.writeText(e.text);
         return;
       case "commandFinished": {
         if (!s.commandNotifications || muted || inView(e.pane)) return;
@@ -125,8 +169,7 @@ export function startNotifications(showPane: (pane: number) => void) {
         return;
       }
     }
-  });
-  void showPane;
+  }));
 }
 
 /** `5s`, `2m 05s`, `1h 03m`. */

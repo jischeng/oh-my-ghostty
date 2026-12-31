@@ -141,6 +141,9 @@ const panePanelsList = computed(() => activeExtensions().filter(ext => ext.pane)
 const bottomPanelsList = computed(() => activeExtensions().filter(ext => ext.bottom));
 export const sidebarHeaders: BuiltIn[] = reactiveArray(sidebarHeadersList);
 export const sidebarFooters: BuiltIn[] = reactiveArray(sidebarFootersList);
+export const hasNewTabMenu = computed(() => activeExtensions().some(ext => ext.newTabMenu && enabled(ext)));
+export const newTabMenuItems = (beforeOpen?: () => void) =>
+  activeExtensions().flatMap(ext => ext.newTabMenu && enabled(ext) ? ext.newTabMenu(beforeOpen) : []);
 export const tabMenuItems = (tab: number) => activeExtensions().flatMap(ext => ext.tabMenu && enabled(ext) ? [ext.tabMenu(tab)] : []);
 export const panePanels: BuiltIn[] = reactiveArray(panePanelsList);
 export const bottomPanels: BuiltIn[] = reactiveArray(bottomPanelsList);

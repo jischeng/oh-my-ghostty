@@ -3,7 +3,7 @@
 // placed from the server's layout. Dividers between them resize the split
 // on the server. The focused pane's terminal has the keyboard.
 
-import { cleanup, Clipboard, computed, effect, LayoutAnimation, openUrl, signal, Text, untracked, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, keymap, LayoutAnimation, openUrl, signal, Text, untracked, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { NexTerminal, type NexTerminalRef } from "nex-native";
 import * as A from "../nex/actions";
@@ -17,10 +17,11 @@ import { measureTabTargets, setPaneDragHandlers, tabDropKey, tabTargetAt } from 
 import { requestClosePane } from "../state/closing";
 import { BASE_LINE, blinkPeriod, settings } from "../state/settings";
 import { showToast } from "../state/toasts";
-import { dialogsOpen, find, openPalette, overlay, paneInputCovered, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, hoveredPane } from "../state/ui";
+import { confirmClose, dialogsOpen, workspaceInputCovered, find, openPalette, overlay, paneInputCovered, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, hoveredPane } from "../state/ui";
 import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, AppMark, Button, popTransition, paneGlassEdge, radius, paneGlassOutline, paneGlassGlow, glassGlow, GLOW_DEPTH, ProgramGlyph, shadow, tooltip } from "../ui";
 import { WorkspaceButtonsInset } from "../inspector/InspectorButton";
-import { markPaneViewSeen, visibleView } from "../extensions/pane";
+import { acknowledgeSource } from "../nex/activity";
+import { visibleView, type PaneAction } from "../extensions/pane";
 import { FindBar } from "../overlays/FindBar";
 import { computeRects, dragShares, withShares, type DividerRect } from "./layout";
 import { panesSliding, sidebarRoom, sidebarRoomTakes } from "./Sidebar";
@@ -174,9 +175,25 @@ function PaneCard(props: {
     if (ref) unregisterTerminal(props.id, ref);
     if (hoveredPane() === props.id) hoveredPane.set(null);
     if (terminalFocused() === props.id) terminalFocused.set(null);
-    if (ref) unregisterTerminal(props.id, ref);
   });
   const headerRoom = () => props.w - (props.leadingInset ?? 0) - (props.trailingInset ?? 0);
+  const viewActions = computed(() => view()?.actions?.() ?? []);
+  const fullWidth = () => ACTIONS_WIDTH + 24 * viewActions().length;
+  const paneMenu = () => {
+    const v = view();
+    if (!v) return terminalMenu(props.id, !!selectedPanes()[props.id], false);
+    const actions: PaneAction[] = [...viewActions()];
+    if (v.end) actions.push(v.end);
+    return Menu.popup([
+      ...actions.map(action => ({ label: action.label, disabled: action.disabled,
+        onSelect: () => { if (view() === v) action.run(); } })),
+      { type: "separator" },
+      { label: t("workspace.paneSplitRight"), onSelect: () => A.split(props.id, "Right") },
+      { label: t("workspace.paneSplitDown"), onSelect: () => A.split(props.id, "Down") },
+      { label: t(zoomed() ? "workspace.paneUnzoom" : "workspace.paneZoom"), disabled: !multi(), onSelect: () => A.zoom(props.id) },
+      { label: t("workspace.paneClose"), onSelect: () => requestClosePane(props.id) },
+    ]);
+  };
   const headerShown = () => {
     // The pane holding the window's buttons keeps its header.
     if ((props.trailingInset ?? 0) > 0 || (props.leadingInset ?? 0) > 0) return true;
@@ -282,7 +299,7 @@ function PaneCard(props: {
           // too) drags the window, a click there still focuses the pane.
           desktop={{ windowDrag: props.titleBar ? true : undefined }}
           onPress={() => A.focusPane(props.id)}
-          onContextMenu={() => { if (!view()) terminalMenu(props.id, !!selectedPanes()[props.id], false); }}
+          onContextMenu={() => void paneMenu()}
         >
           {/* The title: what the pane drags by (elsewhere, Super-drag on the
               terminal), lit on hover (Rex). A lone pane has nowhere to go:
@@ -311,11 +328,16 @@ function PaneCard(props: {
             <TitleLabel fit strong={focused()} muted={!focused() && multi()} class="shrink" parts={title()} />
           </View>
           <View class="flex-1" />
-          {headerRoom() >= 206 && info()?.progress != null ? <Text class="text-[11px] text-fg-muted">{`${info()!.progress}%`}</Text> : null}
+          {!view() && headerRoom() >= 206 && info()?.progress != null ? <Text class="text-[11px] text-fg-muted">{`${info()!.progress}%`}</Text> : null}
           {/* Rex: the pane's buttons show on the focused pane, and on a hovered one. */}
-          {headerRoom() >= ACTIONS_WIDTH && (focused() || hovered()) ? (
+          {headerRoom() >= fullWidth() && (focused() || hovered()) ? (
             // No gap: the 24 pt buttons are 24 pt apart (Rex).
             <View class="flex-row items-center">
+              <Each of={viewActions()} key={a => a.id}>
+                {a => <IconButton testID={a().id} variant="pane" hintSide="bottom" hintAlign="end"
+                  icon={a().icon} label={a().label} pressed={a().pressed} disabled={a().disabled}
+                  onPress={() => a().run()} />}
+              </Each>
               <IconButton testID="pane-split-right" variant="pane" hintSide="bottom" hintAlign="end" icon="splitRight" label={labelWith(t("workspace.paneSplitRight"), "pane.splitRight")} onPress={() => A.split(props.id, "Right")} />
               <IconButton testID="pane-split-down" variant="pane" hintSide="bottom" hintAlign="end" icon="splitDown" label={labelWith(t("workspace.paneSplitDown"), "pane.splitDown")} onPress={() => A.split(props.id, "Down")} />
               <IconButton
@@ -331,18 +353,39 @@ function PaneCard(props: {
               />
               {/* The close glyph should not replace the editor or terminal as
                   the native alert's return-focus target. */}
-              <IconButton testID="pane-close" focusable={false} variant="pane" hintSide="bottom" hintAlign="end" icon="close" label={labelWith(t("workspace.paneClose"), "pane.close")} disabled={!multi()} onPress={() => requestClosePane(props.id)} />
+              {view()?.end && !view()?.dedicated ? (
+                <IconButton testID={view()!.end!.id} focusable={false} variant="pane" hintSide="bottom" hintAlign="end"
+                  icon="close" label={view()!.end!.label} onPress={() => view()?.end?.run()} />
+              ) : (
+                <IconButton testID="pane-close" focusable={false} variant="pane" hintSide="bottom" hintAlign="end"
+                  icon="close" label={labelWith(t("workspace.paneClose"), "pane.close")}
+                  disabled={!multi() && !view()?.dedicated} onPress={() => requestClosePane(props.id)} />
+              )}
             </View>
           ) : null}
           {/* A narrow split can fit a menu but not four pane actions. */}
-          {headerRoom() >= 78 && headerRoom() < ACTIONS_WIDTH && (focused() || hovered()) ? (
-            <IconButton variant="pane" icon="dots" label={t("workspace.paneActions")} testID="pane-actions"
-              onPress={() => terminalMenu(props.id, !!selectedPanes()[props.id], false)} />
+          {headerRoom() >= 78 && headerRoom() < fullWidth() && (focused() || hovered()) ? (
+            <View class="flex-row items-center">
+              {view() && headerRoom() >= 126 ? (
+                <Each of={viewActions().filter(a => a.compact).slice(0, 1)} key={a => a.id}>
+                  {a => <IconButton testID={a().id} variant="pane" hintSide="bottom" icon={a().icon} label={a().label} onPress={() => a().run()} />}
+                </Each>
+              ) : null}
+              <IconButton variant="pane" icon="dots" label={t("workspace.paneActions")} testID="pane-actions"
+                onPress={() => void paneMenu()} />
+            </View>
           ) : null}
         </View>
       ) : null}
       <Each of={view() ? [view()!] : []} key={v => v.key}>
-        {v => v().render()}
+        {v => (
+          <View class="flex-1 min-w-0 min-h-0" onPressDown={() => {
+            if (!focused()) void A.focusPane(props.id);
+            else acknowledgeSource(props.id, "view");
+          }}>
+            {v().render()}
+          </View>
+        )}
       </Each>
       <If when={!view()}>{() => (
       <NexTerminal
@@ -694,11 +737,16 @@ export function PaneArea(props: { leadingInset?: number; titleBar?: boolean }) {
     untracked(() => {
       if (panesCovered()) return;
       setTimeout(() => { if (p === focusedPaneId() && !dialogsOpen() && !panesCovered()) terminalRef(p)?.focus(); }, 0);
-      const info = paneInfo(p);
-      if (info && (info.bell || info.activity === "Done")) A.markSeen(p);
-      const pvAct = visibleView(p)?.activity();
-      if (pvAct === "Done" || pvAct === "Error") markPaneViewSeen(p);
     });
+  });
+
+  // Keep Escape in the foreground plugin, without stealing it from a
+  // terminal, its IME, the Inspector, a file preview or a modal.
+  effect(() => {
+    const id = focusedPaneId();
+    const view = id == null ? undefined : visibleView(id);
+    if (!view || view.composing() || !windowFocused() || workspaceInputCovered() || dialogsOpen() || confirmClose()) return;
+    cleanup(keymap.bind("escape", () => { view.dismiss("escape"); }, { when: "always", overFocused: true }));
   });
 
   // Also acknowledge unacknowledged terminal/view reports when the window
@@ -708,15 +756,9 @@ export function PaneArea(props: { leadingInset?: number; titleBar?: boolean }) {
   effect(() => {
     const win = windowFocused();
     const p = focusedPaneId();
-    const shownView = p != null ? visibleView(p) : undefined;
-    if (p == null || !win || paneInputCovered()) return;
-    untracked(() => {
-      if (panesCovered()) return;
-      const info = paneInfo(p);
-      if (info && (info.bell || info.activity === "Done")) A.markSeen(p);
-      const pvAct = shownView?.activity();
-      if (pvAct === "Done" || pvAct === "Error") markPaneViewSeen(p);
-    });
+    const shown = p != null && !!visibleView(p);
+    if (p == null || !win || workspaceInputCovered() || dialogsOpen()) return;
+    untracked(() => acknowledgeSource(p, shown ? "view" : "terminal"));
   });
 
   return (

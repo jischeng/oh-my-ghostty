@@ -10,6 +10,7 @@
 import { homedir } from "os";
 import { signal } from "nsh";
 import { expect, open, test } from "nsh/test";
+import { mountPaneView } from "../src/extensions/pane";
 import type { Groups } from "../src/extensions/tab-groups/model";
 import {
   bucketForState,
@@ -1735,7 +1736,7 @@ test("cancelled and acknowledged failed Agent turns stay out of Done and never p
   const view = signal<PaneInfo["activity"]>("Working");
   const model = signal<Model>({version:1, panes:[pane],sessions:[makeSession(6, "Console", [makeTab(5,[7])])]});
   const store = createInboxStore({model, focusedPaneId: () => null, storage, persistDebounceMs: 0,
-    paneViewActivity: view, paneViewTitle: () => "PRIVATE_FIRST_PROMPT", paneViewMessage: () => "Pending edit"});
+    viewReport: () => ({ activity: view(), title: "PRIVATE_FIRST_PROMPT", message: "Pending edit" })});
   await store.load();
   store.sync();
   expect(store.items()[0].state).toBe("Working");
@@ -1761,14 +1762,49 @@ test("cancelled and acknowledged failed Agent turns stay out of Done and never p
   expect(store.items()[0]).toMatchObject({state:"Working", title:"PRIVATE_FIRST_PROMPT",message:"Pending edit",progress:null});
 });
 
+test("terminal events never persist a visible extension title, private reply or old bell message", async () => {
+  const pane = makePane(3779);
+  const storage = makeMemoryStorage();
+  const model = signal<Model>({ version: 1, panes: [pane], sessions: [makeSession(1, "dev", [makeTab(8, [pane.id])])] });
+  const view = mountPaneView(pane.id, {
+    name: "Custom", valid: () => true, dedicated: false, active: () => true, title: () => "PRIVATE_VIEW",
+    program: () => "agent", activity: () => "Done", activityMessage: () => "PRIVATE_MESSAGE", render: () => null,
+  });
+  const jumps: string[] = [];
+  const seen: string[] = [];
+  try {
+    const store = createInboxStore({
+      model, storage, focusedPaneId: () => pane.id, windowFocused: () => true,
+      onMarkSeen: (_id, source) => seen.push(source),
+      onJumpToPane: (_id, _where, source) => jumps.push(source ?? "default"),
+    });
+    await store.load();
+    store.sync();
+    expect(store.items()[0]).toMatchObject({ source: "view", title: "PRIVATE_VIEW", message: "PRIVATE_MESSAGE" });
+    store.handleEvent({ type: "bell", pane: pane.id });
+    expect(store.items()[0]).toMatchObject({ source: "terminal", title: "project", unread: true });
+    expect(store.items()[0].message).not.toContain("PRIVATE");
+    await store.flush();
+    expect(storage.data[INBOX_STORAGE_KEY] ?? "").not.toContain("PRIVATE");
+    store.jumpTo(pane.id);
+    expect(jumps).toEqual(["terminal"]);
+    expect(seen).toEqual([]);
+    view.hide();
+    store.sync();
+    expect(store.items()[0]).toMatchObject({ source: "view", unread: true });
+    store.jumpTo(pane.id);
+    expect(jumps).toEqual(["terminal", "view"]);
+    expect(seen).toEqual(["view"]);
+  } finally { view.detach(); }
+});
+
 test("a hidden approval is unread even on the active shell and survives lower priority reports", async () => {
   const storage = makeMemoryStorage();
   const model = signal<Model>({ version: 1, panes: [makePane(1)], sessions: [makeSession(1, "local", [makeTab(2, [1])])] });
   const visible = signal(false);
   const store = createInboxStore({
     model, storage, focusedPaneId: () => 1, windowFocused: () => true,
-    paneViewActivity: () => "Blocked", paneViewTitle: () => "PRIVATE_PROMPT",
-    paneViewVisible: visible, paneViewMessage: () => "Review change",
+    viewReport: () => ({ activity: "Blocked", title: "PRIVATE_PROMPT", visible: visible(), message: "Review change" }),
   });
   await store.load();
   store.sync();
@@ -1803,9 +1839,7 @@ test("Inbox tracks ACP paneView lifecycle (Working -> Blocked -> Done -> markSee
   const store = createInboxStore({
     model,
     focusedPaneId: focused,
-    paneViewActivity: (id) => viewAct()[id],
-    paneViewTitle: (id) => viewTitle()[id],
-    paneViewMessage: (id) => viewMsg()[id],
+    viewReport: (id) => viewAct()[id] && ({ activity: viewAct()[id], title: viewTitle()[id], message: viewMsg()[id] }),
     onMarkSeen: (id) => {
       seenCalls.push(id);
       viewAct.update((m) => ({ ...m, [id]: "Idle" }));
@@ -1872,4 +1906,77 @@ test("Inbox tracks ACP paneView lifecycle (Working -> Blocked -> Done -> markSee
   store.dismiss(1);
   expect(seenCalls).toEqual([1, 1]);
   expect(viewAct()[1]).toBe("Idle");
+});
+
+test("Inbox keeps identical requests distinct and an old completion never follows a replacement view", () => {
+  const pane = makePane(41);
+  const live: Model = { version: 1, panes: [pane], sessions: [makeSession(1, "dev", [makeTab(2, [pane.id])])] };
+  let key = 1, activityId = 7;
+  let activity: PaneInfo["activity"] = "Blocked";
+  const jumps: string[] = [];
+  const seen: string[] = [];
+  const store = createInboxStore({
+    model: () => live, focusedPaneId: () => null,
+    viewReport: () => ({ key, activityId, activity, title: "Agent " + key, message: "Review" }),
+    onJumpToPane: (_id, _where, source) => jumps.push(source ?? "default"),
+    onMarkSeen: (_id, source) => seen.push(source),
+  });
+  store.sync();
+  store.markRead(pane.id);
+  store.sync();
+  expect(store.unreadCount()).toBe(0);
+  activityId++;
+  store.sync();
+  expect(store.unreadCount()).toBe(1);
+  activity = "Done";
+  store.sync();
+  expect(store.doneCount()).toBe(1);
+  key++;
+  store.jumpTo(pane.id);
+  expect(jumps).toEqual([]);
+  expect(seen).toEqual([]);
+  activity = "Idle";
+  store.sync();
+  expect(store.doneCount()).toBe(0);
+  expect(store.items()[0]).toMatchObject({ state: "Idle", title: "Agent 2" });
+});
+
+test("jumping to one split cannot read the hidden report in another split", () => {
+  const tab = makeTab(10, [1, 2]);
+  const live = signal<Model>({ version: 1, panes: [makePane(1, { activity: "Blocked" }), makePane(2)],
+    sessions: [makeSession(1, "dev", [tab])] });
+  const seen: number[] = [];
+  const jumped: number[] = [];
+  const store = createInboxStore({
+    model: live, focusedPaneId: () => null,
+    viewReport: id => id === 2 ? { key: 7, activity: "Done", visible: false } : undefined,
+    onMarkSeen: id => seen.push(id), onJumpToPane: id => jumped.push(id),
+  });
+  store.sync();
+  store.jumpToTab(10);
+  expect(jumped).toEqual([1]);
+  expect(seen).toEqual([]);
+  // The tab shows the highest priority bucket. Resolve the CLI prompt to
+  // expose the unacknowledged completion from the other split.
+  live.set({ ...live(), panes: [makePane(1), makePane(2)] });
+  store.sync();
+  expect(store.items()[0]).toMatchObject({ source: "view", state: "Done", unread: true });
+  store.markTabRead(10);
+  expect(seen).toEqual([2]);
+});
+
+test("only visible splits and floating panes count as viewed when their tab is focused", () => {
+  const tab = makeTab(10, [1, 2], { zoomed: 1, floats: [{ pane: 3, bounds: [0, 0, 1, 1], minimized: true }] });
+  const model = signal<Model>({ version: 1, panes: [makePane(1), makePane(2), makePane(3, { activity: "Done" })],
+    sessions: [makeSession(1, "dev", [tab])] });
+  const store = createInboxStore({ model, focusedPaneId: () => 1,
+    viewReport: id => id === 2 ? { key: 12, activity: "Done", visible: true } : undefined });
+  store.sync();
+  expect(store.items()[0].unread).toBe(true);
+  model.set({ ...model(), sessions: [makeSession(1, "dev", [{ ...tab, zoomed: null }])] });
+  store.sync();
+  expect(store.items()[0].unread).toBe(true);
+  model.set({ ...model(), sessions: [makeSession(1, "dev", [{ ...tab, floats: [{ ...tab.floats[0]!, minimized: false }] }])] });
+  store.sync();
+  expect(store.items()[0].unread).toBe(false);
 });

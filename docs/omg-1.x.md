@@ -94,9 +94,20 @@ python3 scripts/test-omg-ssh.py "$PWD/target/omgd/session-runtime"
 | OMG 宿主与 Rust 服务 | 管理 Inspector、底部输入区、编辑区、生命周期和焦点恢复。提供可信的主机与目录信息，统一执行 Git 和文件操作。远端失败时禁止转到本地执行 |
 | 可信功能插件 | 用 NSH / TSX 实现 Git、文件、快速输入等界面并注册命令。插件停用后，基础终端仍可完整使用 |
 
-注册入口为 [builtins.tsx](../src/extensions/builtins.tsx)。按需提供 `pane`、`inspector`、`bottom`、`sidebarHeader`、`tabMenu`、`preferences` 和 `commands`。窗格视图可以临时接管键盘，底层 PTY 保持存活。仅面板可见时才需要的资源随组件挂载并用 NSH `cleanup` 释放。常驻监听放入 `activate`，关闭时撤销，应用退出时 `dispose`。新增 Files 等模块无须修改 `App.tsx` 的窗口布局。编辑区与当前目标绑定，目标改变或所属面板卸载时释放。现有 Lua 插件继续用于命令、快捷键与自动化，暂缓第三方市场和公开 SDK。
+注册入口为 [builtins.tsx](../src/extensions/builtins.tsx)。按需提供 `pane`、`inspector`、`bottom`、`sidebarHeader`、`tabMenu`、`newTabMenu`、`preferences` 和 `commands`。窗格视图可以临时接管键盘，底层 PTY 保持存活。仅面板可见时才需要的资源随组件挂载并用 NSH `cleanup` 释放。常驻监听放入 `activate`，关闭时撤销，应用退出时 `dispose`。新增 Files 等模块无须修改 `App.tsx` 的窗口布局。编辑区与当前目标绑定，目标改变或所属面板卸载时释放。现有 Lua 插件继续用于命令、快捷键与自动化，暂缓第三方市场和公开 SDK。
 
 所有扩展沿用 [Nex Pane 上下文](../src/nex/client.ts)。只读工具捕获一次 `focusedPaneTarget()`，将同一目标传入 `runPaneCommand`，失效时丢弃旧结果。交互输入只走 `submitPaneInput`，不以后台 Shell 命令替代输入。标题展示与用户手动名称分开，任何终端标题或路径都不能决定 SSH 身份。
+
+### 窗格内容和活动
+
+[窗格宿主](../src/extensions/paneHost.ts) 为插件保留目标窗格，核对主机、工作目录、窗格和服务端代次。新标签使用创建回复中的窗格 ID。目录变更、断线、关闭窗格或停用插件时，宿主释放相应实例，旧回调不能操作后来挂载的内容。插件只需实现 [PaneContent](../src/extensions/pane.ts) 的内容、工具、活动上报和清理回调。
+
+[窗格状态](../src/nex/paneState.ts) 分开处理两件事。
+
+- **当前内容**决定键盘去向、标题和程序图标。插件视图可在前台与后台之间切换，隐藏时露出原终端，释放后不能再恢复。手动名称优先。文件预览独占工作区内容列，宽窗保留停靠的右侧栏，窄窗临时避开浮动侧栏。关闭预览后返回原内容。
+- **活动来源**决定通知、跳转和已读确认。终端 OSC 7501 和插件各自上报 Blocked、Error、Working、Done、Idle。标签和收件箱按优先级汇总，活动列表与右侧状态面板保留各个来源。后台活动不改变前台标题。点击某条活动只打开对应来源。
+
+Esc 和关闭快捷键优先收起视图内的选择器或历史。Esc 还可停止本轮或返回终端。关闭快捷键关闭预览、隐藏附加到现有终端的视图，或按正常关闭流程处理独立窗格。正在输入法组字时保留原生输入行为。
 
 ## 迁移优先级
 

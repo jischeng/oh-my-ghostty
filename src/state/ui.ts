@@ -132,8 +132,9 @@ export const confirmClose = signal<{
  * when none has. */
 // Native dialogs restore the interrupted control themselves. Dismissing a
 // dialog must not schedule a second focus change into the underlying PTY.
-export const paneInputCovered = computed(() => inPaneView() || bottomPanelFocused() || inspectorFocused() || sidebarFocused() || editorOpen() ||
+export const workspaceInputCovered = computed(() => bottomPanelFocused() || inspectorFocused() || sidebarFocused() || editorOpen() ||
   overlay() != null || find() != null || (!settings().onboarded && !onboardingLeaving()));
+export const paneInputCovered = computed(() => inPaneView() || workspaceInputCovered());
 export const panesCovered = computed(() => dialogsOpen() > 0 || confirmClose() != null || paneInputCovered());
 
 /** The settings window. */

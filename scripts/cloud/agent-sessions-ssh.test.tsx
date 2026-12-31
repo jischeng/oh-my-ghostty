@@ -2,7 +2,7 @@
 import { expect, open, test } from "nsh/test";
 import { agentSettings } from "../../tests/agent-sessions.fixture";
 
-const root = ".nsh/agent-sessions/";
+const root = ".nsh/agent-sessions-";
 const input = "id:agent-input";
 
 test("A managed SSH pane cannot start a local adapter or restore the other pane's draft", async () => {
@@ -14,6 +14,7 @@ test("A managed SSH pane cannot start a local adapter or restore the other pane'
     await app.waitFor("id:pane-terminal", { timeout: 20000 });
     await app.keyboard.press("ctrl+alt+a");
     await app.waitFor(input);
+    await app.waitFor("id:agent-model-chip");
     await app.type(input, "local only");
     await app.press("id:agent-hide");
     await app.waitFor("id:pane-terminal");

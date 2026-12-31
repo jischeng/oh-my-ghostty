@@ -6,7 +6,7 @@
 import { computed, platform, untracked } from "nsh";
 import { Clipboard, keymap } from "nsh";
 import { closeEditor } from "../extensions/editor";
-import { inPaneView } from "../extensions/pane";
+import { inPaneView, visibleView } from "../extensions/pane";
 import { panels, toggleInspectorCommand } from "../extensions/builtins";
 import { extensionCommands, reactiveArray, reactiveMap } from "../extensions/registry";
 import { focusedWindow, Window } from "nsh/desktop";
@@ -87,6 +87,7 @@ function closeFront() {
   if (editorOpen()) return closeEditor();
   const id = pane();
   if (id == null) return;
+  if (visibleView(id)?.dismiss("close")) return;
   requestClosePane(id);
 }
 /** The focused pane floats above its tab. */

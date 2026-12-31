@@ -75,6 +75,7 @@ export function PanelSearch(props: {
   value: string;
   onChange: (v: string) => void;
   onSubmit?: () => void;
+  onCompositionChange?: (composing: boolean) => void;
   /** Focus the field when it appears (default); lists that own the keys pass false. */
   autoFocus?: boolean;
   icon?: IconName;
@@ -103,6 +104,7 @@ export function PanelSearch(props: {
       autoCapitalize="none"
       submitBehavior="submit"
       onChange={(e) => props.onChange(e.value)}
+      onCompositionChange={e => props.onCompositionChange?.(e.composing)}
       onSubmit={() => props.onSubmit?.()}
     />
   );

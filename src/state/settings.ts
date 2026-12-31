@@ -35,6 +35,10 @@ export const inspectorModifiers = ["alt", "ctrl", "alt+shift", "ctrl+shift", "cm
 export type InspectorModifier = typeof inspectorModifiers[number];
 export type SuperKey = "super" | "alt" | "ctrl" | "shift" | "ctrl+shift";
 export type RenderBoldItalic = "both" | "boldOnly" | "italicOnly" | "neither";
+export const agentPermissionModes = ["sandbox", "ask", "auto", "yolo"] as const;
+export type AgentPermissionMode = typeof agentPermissionModes[number];
+export const agentPermissionMode = (value: unknown): AgentPermissionMode =>
+  agentPermissionModes.find(mode => mode === value) ?? "sandbox";
 export type AgentChatStyle = "reader" | "spine" | "console";
 export type AgentDiffLayout = "inline" | "split";
 export type McpTransportKind = "stdio" | "http" | "sse";
@@ -228,7 +232,7 @@ export interface Settings {
   agentDefault: string;
   agentCustomCommand: string;
   agentExpandTools: boolean;
-  agentReviewMode: boolean;
+  agentPermissionMode: AgentPermissionMode;
   agentChatStyle: AgentChatStyle;
   agentFoldWork: boolean;
   agentFoldFinished: boolean;
@@ -380,7 +384,7 @@ export const defaultSettings: Settings = {
   agentDefault: "codex",
   agentCustomCommand: "",
   agentExpandTools: false,
-  agentReviewMode: true,
+  agentPermissionMode: "sandbox",
   agentChatStyle: "reader",
   agentFoldWork: true,
   agentFoldFinished: true,
@@ -549,6 +553,8 @@ export async function loadSettings(): Promise<void> {
         stored.tabIconLayout = "stacked";
       }
       if (stored.tabIconLayout !== "stacked" && stored.tabIconLayout !== "panes") delete stored.tabIconLayout;
+      delete stored.agentReviewMode;
+      stored.agentPermissionMode = agentPermissionMode(stored.agentPermissionMode);
       if (stored.agentChatStyle !== "reader" && stored.agentChatStyle !== "spine" && stored.agentChatStyle !== "console") {
         delete stored.agentChatStyle;
       }

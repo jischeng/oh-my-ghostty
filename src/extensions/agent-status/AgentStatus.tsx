@@ -1,4 +1,5 @@
 import { computed, List, signal, Text, View } from "nsh";
+import { foreground } from "../pane";
 import { showActivityPane } from "../../nex/activity";
 import { share } from "../../nex/share";
 import { focusedPaneId, model, status } from "../../nex/client";
@@ -40,14 +41,14 @@ function GroupHeading(props: { item: Entry; by: GroupBy }) {
 
 function StatusEntry(props: { item: Entry; by: GroupBy; onPress: () => void }) {
   const row = () => props.item;
-  const selected = () => focusedPaneId() === row().pane;
+  const selected = () => focusedPaneId() === row().pane && foreground(row().pane) === row().source;
   const labelTone = () => selected() ? "text-sidebar-label-selected" : "text-sidebar-label";
   const statusText = () => activityLabels[row().activity];
   const meta = () => [row().sessionName, props.by === "host" ? row().project : ""].filter(Boolean).join(" · ");
   const hint = () => [row().title, row().message, row().project, row().host, row().sessionName + " · #" + row().pane]
     .filter(Boolean).join("\n");
   return (
-    <InspectorRow testID={"agent-status-pane-" + row().pane} multiline
+    <InspectorRow testID={"agent-status-" + row().source + "-" + row().pane} multiline
       label={t("ext.agentStatus.goTo", { title: row().title, host: row().host })} tooltip={hint()}
       selected={selected()} onPress={props.onPress}>
       <View class="flex-1 min-w-0 gap-1">
@@ -89,7 +90,7 @@ export function AgentStatus() {
   const rows = computed<Entry[]>((last) => share(last, entries(model(), status(), savedGroup())));
   function jump(row: Entry) {
     if (!stillHere(row, model(), status())) return;
-    showActivityPane(row.pane);
+    showActivityPane(row.pane, row.source);
     setInspectorVisible(false);
   }
   return (
@@ -110,7 +111,7 @@ export function AgentStatus() {
         }
       />
       {rows().length ? (
-        <List class="flex-1" contentClass="pb-1" testID="agent-status-list" each={rows()} keyExtractor={(row) => String(row.pane)} estimatedItemSize={80}>
+        <List class="flex-1" contentClass="pb-1" testID="agent-status-list" each={rows()} keyExtractor={(row) => row.key} estimatedItemSize={80}>
           {item => (
             <View>
               {item().heading ? <GroupHeading item={item()} by={savedGroup()} /> : null}

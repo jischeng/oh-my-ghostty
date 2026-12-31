@@ -9,7 +9,7 @@
 3. 通过以下任一入口启动：
    - 点侧栏顶部的 **+**（或工具栏 **+** 旁的 **⌄**）菜单，选择 **New Agent (<默认智能体>)** 或 **New Agent with…**，在新标签页直接打开对应智能体。
    - 点工具栏或侧栏下方的星光按钮，或从命令面板选择 **Toggle Agent**（`⌘⇧A` / `Ctrl+Alt+A`），在当前本地窗格内切换。
-4. 首次点 **Connect** 只连接适配器，草稿留在输入框。可在输入框下方切换模型、推理强度（Effort）和模式，再点 **Send**。想直接按默认配置发送，可在设置中关闭 **Connect before the first message**。
+4. 新建后适配器会自动连接，草稿始终留在输入框，连接完成后再发送。模型、思考强度和工作模式集中在输入框下方，输入 / 可查看带说明的命令。
 5. 用历史按钮或命令 **Agent History** 列出此目录下的会话。支持 `session/list` 与 `session/load` 的适配器可以回放和续聊。可以用标题、会话 ID 或日期搜索已加载的记录，多个词用空格隔开。历史、授权和持久化由适配器管理。
 
 ## 内置 ACP 智能体
@@ -32,7 +32,7 @@
 - **Chat style**：支持 **Reader**、**Spine**、**Console** 三种 Tern 风格视图。
 - **Fold work / Fold finished work**：将工具调用与思考过程收纳到 `Worked` 分组，或自动折叠已完成的步骤。
 - **Fold thinking / Thought lines**：以紧凑可展开行显示思考内容，可设置 1–5 行预览。
-- **Context bar** 在输入框顶部显示已用量、上下文总容量和占比。
+- **Context bar** 在输入框上边界显示浅灰细线和圆点，悬停圆点可查看已用比例。
 - **Diff layout**：支持 **Inline** 与 **Split** 文件差异视图。
 
 ## 操作
@@ -43,31 +43,34 @@
 | 将选中的终端文本引用到草稿 | ⌘⌥L | Ctrl+Alt+Shift+L |
 | 发送 | Enter 或 ⌘Enter | Enter 或 Ctrl+Enter |
 | 换行 | Shift+Enter | Shift+Enter |
-| 停止本轮，空闲时回终端，查看历史时返回 | Esc | Esc |
+| 收起菜单或退出历史，生成中停止本轮，空闲时返回终端 | Esc | Esc |
+| 关闭最上层内容，独立智能体标签按普通窗格关闭 | ⌘W | Ctrl+Shift+W |
+
+发送按钮旁显示本次会话的权限，点击可修改新会话的默认权限。左侧模型旁的工作模式由适配器提供，两者可以不同。
 
 模型菜单在输入框上方打开，保留当前阅读位置。用 ↑ 和 ↓ 移动选项，回车选择，Esc 关闭。搜索框为空时可用 ← 和 → 调整推理强度。折叠的工具组显示增删行数，超出内联预览限制时省略统计。
 
 右键选中的本地终端文本可选择 **Add Selection to Agent Draft**。输入 `/` 可查看适配器公布的斜杠命令。
 
-终端图标隐藏聊天界面，进程继续运行，且状态（`Working` / `Blocked` / `Error` / `Done` / `Idle`）会与左侧栏、Inbox、Agent Status 面板、通知/提示音及 Dock 图标保持同步。**New Agent** 结束当前对话并新建，**×** 结束智能体并回到终端。
+终端图标只隐藏前台聊天视图，后台会话继续运行。状态（Working / Blocked / Error / Done / Idle）由宿主统一同步到左侧栏、Inbox、Agent Status 面板、通知/提示音及 Dock 图标。在当前窗格中，**+** 结束当前对话并新建，**×** 结束智能体并回到终端。独立新建的智能体标签页沿用终端的分屏、缩放和关闭确认。隐藏会话不会改写终端的标题或图标。
 
-从 Inbox、活动列表或右侧 Agents 点击智能体状态，可直接回到需要操作的对话。仅切回底层终端不会清除隐藏会话的未读状态。正常结束显示 Done，主动停止回到 Idle，拒绝请求或达到令牌、请求次数限制会提示本轮中断。智能体的 Inbox 活动记录只保存在当前进程，避免将用作标题的首条提示写入活动快照。历史仍由适配器管理。
+从 Inbox、活动列表或右侧 Agents 点击智能体状态，可直接回到需要操作的对话。同一窗格中，终端 CLI 和 ACP 的活动分别列出，收件箱按标签汇总。切回底层终端会保留隐藏会话的未读状态。正常结束显示 Done，主动停止回到 Idle，拒绝请求或达到令牌、请求次数限制会提示本轮中断。智能体的 Inbox 活动记录只保存在当前进程，避免将用作标题的首条提示写入活动快照。历史仍由适配器管理。
 
 ## 权限和边界
 
 - 只支持经会话服务器确认、状态为 Ready、有绝对工作目录的本地窗格。受管 SSH、未识别的主机和断线状态都不会启动本地进程。
-- 适配器以用户权限在项目目录运行，继承本机环境。OMG 只处理适配器发来的审批，不会自动批准请求。持续授权需要二次确认；停止一轮会取消所有悬而未决的授权。
+- 适配器以用户权限在项目目录运行，继承本机环境。设置中的默认权限分为 **Sandbox**、**Ask**、**Auto** 和 **YOLO**，默认是 Sandbox。它们控制适配器通过 ACP 提交给 OMG 的请求，不等同于操作系统级进程沙箱。Sandbox 会在适配器支持明确只读模式时协商只读，并拒绝写入、执行和不明确的请求。Ask 逐项确认，Auto 只自动允许明确的单次读取和搜索，YOLO 自动允许单次请求。持续授权仍需二次确认，停止一轮会取消所有悬而未决的授权。
 - ACP 客户端不声明文件读写或终端托管能力。Diff 只使用协议提供的前后文本。Markdown 禁止 HTML、外部图片和自动打开链接。
 - 单次提示上限为 128,000 个 UTF-16 代码单元。每条 stdio 帧至多 2 MiB，同时最多 8 个适配器进程。
 
 ## 实现与验证
 
-[内置扩展表](../builtins.tsx) 注册快捷键、设置和生命周期。[窗格视图](../pane.ts) 控制内容、焦点、标题、状态与已读确认。[设置页](Preferences.tsx) 管理默认智能体、对话样式、自定义智能体和 MCP 服务器。[Rust 传输层](../../../ext/nex-native/src/acp.rs) 核对窗格和目录、探测 PATH、管理子进程及有界双向管道。[协议客户端](protocol.ts) 处理 [ACP v1](https://agentclientprotocol.com/protocol/overview) 和权限请求。[会话控制器](session.ts) 管理多轮状态、计时与历史。
+[内置扩展表](../builtins.tsx) 注册快捷键、设置和生命周期。[窗格宿主](../paneHost.ts) 绑定实际创建的窗格和目录，管理视图的挂载与释放。[窗格状态](../../nex/paneState.ts) 统一处理前台来源和两条活动流。[设置页](Preferences.tsx) 管理默认智能体、对话样式、自定义智能体和 MCP 服务器。[Rust 传输层](../../../ext/nex-native/src/acp.rs) 核对窗格和目录、探测 PATH、管理子进程及有界双向管道。[协议客户端](protocol.ts) 处理 [ACP v1](https://agentclientprotocol.com/protocol/overview) 和权限请求。[会话控制器](session.ts) 管理多轮状态、计时与历史。
 
 ```sh
 omg-dev test-rust nex-native acp::tests
-omg-dev test-headless tests/agent-sessions-model.test.ts tests/agent-sessions.test.tsx
-omg-dev test-gui scripts/cloud/agent-sessions.test.tsx
+omg-dev test-headless tests/pane-state.test.ts tests/agent-controls.test.tsx tests/agent-sessions-model.test.ts tests/agent-sessions.test.tsx
+omg-dev test-gui scripts/cloud/agent-workspace.test.tsx scripts/cloud/agent-sessions.test.tsx
 omg-dev isolated-ssh test-gui scripts/cloud/agent-sessions-ssh.test.tsx
 omg-dev isolated-ssh verify
 omg-dev gui-smoke

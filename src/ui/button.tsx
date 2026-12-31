@@ -259,7 +259,7 @@ export function PickerButton(props: {
 }
 
 /** A capsule that holds other content and presses (pills, chips). */
-export function Pressable(props: { children?: JSX.Element; onPress?: () => void; class?: string; label: string; tooltip?: string; hintAlign?: Align; testID?: string; selected?: boolean }) {
+export function Pressable(props: { children?: JSX.Element; onPress?: () => void; class?: string; label: string; tooltip?: string; hintAlign?: Align; testID?: string; selected?: boolean; disabled?: boolean }) {
   const preserve = PreserveInputFocus();
   return (
     <BaseButton
@@ -268,6 +268,7 @@ export function Pressable(props: { children?: JSX.Element; onPress?: () => void;
       accessibilityLabel={props.label}
       tooltip={tooltip(props.tooltip, "top", props.hintAlign)}
       selected={props.selected}
+      disabled={props.disabled}
       onPress={props.onPress}
       class={props.class}
       style={colorTransition()}

@@ -10,7 +10,7 @@ async function workspace(extra: object = {}) {
     width: 1120,
     height: 760,
     platform: "macos",
-    storage: agentSettings({ agentReviewMode: false, ...extra }),
+    storage: agentSettings(extra),
   });
   await app.waitFor(terminal, { timeout: 20000 });
   if (app.count(terminal) > 1) {
@@ -19,6 +19,7 @@ async function workspace(extra: object = {}) {
   }
   await app.keyboard.press("cmd+shift+a");
   await app.waitFor(input);
+  await app.waitUntil(() => app.count("id:agent-model-chip") > 0 || app.count("id:agent-error") > 0);
   return app;
 }
 
@@ -167,12 +168,14 @@ test("A missing agent preserves a draft and never falls through to the shell", a
 test("The composer respects marked text, routes shortcuts and accepts adapter mode/model/effort changes", async () => {
   const app = await workspace();
   try {
-    await app.press("id:agent-connect");
+    expect(app.count("id:agent-connect")).toBe(0);
+    expect(app.count("id:agent-provider")).toBe(0);
+    expect(app.count("id:agent-toolbar")).toBe(0);
     await app.waitFor("id:agent-mode-chip");
     await app.waitFor("id:agent-model-chip");
-    // Welcome lockup shows adapter agentInfo name & version, NO What's New and NO quota.
-    expect(app.texts("id:agent-welcome-name").join(" ")).toContain("Fixture Agent");
-    expect(app.texts("id:agent-welcome-version").join(" ")).toContain("v2.4.0");
+    expect(app.texts("id:agent-welcome-name").join(" ")).toBe("Custom");
+    expect(app.count("id:agent-welcome-version")).toBe(0);
+    expect(app.count("id:agent-mode-hint")).toBe(0);
     const welcomeText = app.texts().join(" ");
     expect(welcomeText).not.toContain("What's New");
     expect(welcomeText.toLowerCase()).not.toContain("quota");
@@ -186,8 +189,11 @@ test("The composer respects marked text, routes shortcuts and accepts adapter mo
     await app.press("id:agent-model-chip");
     await app.waitFor("id:agent-model-picker");
     await app.waitFor("id:agent-effort-bar");
-    await app.press("id:agent-effort-option-high");
-    await app.waitUntil(() => app.accessibility("id:agent-effort-option-high")?.selected === true);
+    const slider = "id:agent-effort-slider";
+    await app.waitFor(slider);
+    await app.keyboard.press("right");
+    await app.waitUntil(() => app.texts("id:agent-effort-value").includes("High"));
+    await app.waitUntil(() => app.enabled("id:agent-model-option-0"));
     await app.type("id:agent-model-search", "opus");
     await app.waitUntil(() => app.count("id:agent-model-option-1") === 0 && app.count("id:agent-model-option-0") === 1);
     await app.press("id:agent-model-option-0");
@@ -196,7 +202,9 @@ test("The composer respects marked text, routes shortcuts and accepts adapter mo
 
     // Slash command completion + IME composition guard.
     await app.type(input, "/re");
-    await app.press("/review");
+    expect(app.texts("id:agent-slash-menu").join(" ")).toContain("Review the current changes");
+    expect(app.texts("id:agent-slash-menu").join(" ")).toContain("[path]");
+    await app.press("id:agent-command-review");
     expect(app.value(input)).toBe("/review ");
     await app.clear(input);
     await app.type(input, "中文测试");
@@ -225,19 +233,18 @@ test("The composer respects marked text, routes shortcuts and accepts adapter mo
   } finally { app.dispose(); }
 }, 30000);
 
-test("Connect before sending keeps the first draft local until the mode is visible", async () => {
-  const app = await workspace({ agentReviewMode: true });
+test("Auto-connect leaves the first draft local and exposes the mode without a second header", async () => {
+  const app = await workspace();
   try {
     await app.type(input, "only after review");
-    expect(app.count(send)).toBe(0);
-    await app.keyboard.press("enter");
+    expect(app.enabled(send)).toBe(true);
     await app.waitFor("id:agent-mode-chip");
-    expect(app.texts("id:agent-mode-hint").join(" ")).toContain("Ask");
+    expect(app.texts("id:agent-mode-chip").join(" ")).toContain("Ask");
     expect(app.value(input)).toBe("only after review");
     expect(app.count("id:agent-user")).toBe(0);
     await app.press("id:agent-mode-chip");
     await app.chooseMenuItem("Review");
-    await app.waitUntil(() => app.texts("id:agent-mode-hint").join(" ").includes("Review"));
+    await app.waitUntil(() => app.texts("id:agent-mode-chip").join(" ").includes("Review"));
     await app.press(send);
     await app.waitFor("id:agent-markdown");
     expect(app.texts().join(" ")).toContain("Round 1");
@@ -275,7 +282,7 @@ test("Quoting a selection is explicit, does not prompt the agent and survives a 
     expect(app.value(input)).toContain("> ");
     expect(app.value(input)).toContain("SOURCE_SELECTED_29");
     expect(app.count("id:agent-user")).toBe(0);
-    expect(app.count("id:agent-mode-chip")).toBe(0);
+    expect(app.count("id:agent-mode-chip")).toBe(1);
     await app.type(input, "unsubmitted");
     await app.press("id:agent-hide");
     await app.waitFor(terminal);
@@ -348,7 +355,7 @@ test("A new split gets its own agent and switching focus does not copy drafts or
     expect(summary).toContain("Agent");
     expect(summary).not.toContain("left draft");
     await app.keyboard.press("cmd+shift+a");
-    await app.waitUntil(() => app.count(input) === 2);
+    await app.waitUntil(() => app.count(input) === 2 && app.count("id:agent-model-chip") === 2);
     for (const key of "right draft") await app.keyboard.press(key === " " ? "space" : key);
     await app.keyboard.press("enter");
     await app.waitFor("id:agent-markdown");
@@ -362,9 +369,14 @@ test("A new split gets its own agent and switching focus does not copy drafts or
     expect(all).toContain("Round 1 · left draft");
     expect(all).toContain("Round 1 · right draft");
     await app.keyboard.press("cmd+w");
+    await app.waitFor(terminal);
+    expect(app.count(input)).toBe(1);
+    // The original shell survives. Closing that shell must protect its hidden work.
+    await app.keyboard.press("cmd+w");
     await app.waitFor("id:confirm-close");
     await app.keyboard.press("escape");
-    expect(app.count(input)).toBe(2);
+    await app.keyboard.press("cmd+shift+a");
+    await app.waitUntil(() => app.count(input) === 2);
   } finally { app.dispose(); }
 }, 30000);
 
@@ -434,7 +446,6 @@ test("All 3 chat styles, fold options, context bar and Agents settings (custom a
     storage: agentSettings({
       toolbarLayout: "left",
       sidebarVisible: true,
-      agentReviewMode: false,
       playSounds: false,
       systemNotifications: false,
     }),
@@ -494,6 +505,7 @@ test("All 3 chat styles, fold options, context bar and Agents settings (custom a
     await app.chooseMenuItem("New Agent (Custom)");
     await app.waitUntil(() => app.count("role:tab") === initialTabs + 1, { timeout: 10000 });
     await app.waitFor(input, { timeout: 10000 });
+    await app.waitFor("id:agent-model-chip");
 
     // Verify MCP server was passed to session/new!
     await app.type(input, "mcp");
@@ -509,9 +521,11 @@ test("All 3 chat styles, fold options, context bar and Agents settings (custom a
     await app.press(send);
     await app.waitFor("id:agent-approval", { timeout: 8000 });
     await app.press("id:agent-permission-allow_once");
-    await app.waitFor("id:agent-context-bar", { timeout: 8000 });
-    expect(app.texts("id:agent-context-pct").join(" ")).toContain("4%");
-    expect(app.texts("id:agent-context-window").join(" ")).toContain("1K");
+    await app.waitFor("id:agent-context-line", { timeout: 8000 });
+    expect(app.count("id:agent-context-pct")).toBe(0);
+    expect(app.accessibility("id:agent-context-tip")?.label).toContain("4%");
+    expect(app.accessibility("id:agent-context-tip")?.label).toContain("1K");
+    expect(app.layout("id:agent-context-line")!.height).toBeLessThanOrEqual(2);
     await app.press("id:agent-work-fold");
     await app.waitFor("id:agent-thought-body");
     await app.press("id:agent-thought");
@@ -530,7 +544,7 @@ test("All 3 chat styles, fold options, context bar and Agents settings (custom a
     await app.waitUntil(() => app.count("id:settings-window") === 0);
     await app.waitFor("id:agent-style-console");
     expect(app.count("id:agent-console-gutter")).toBeGreaterThan(0);
-    expect(app.count("id:agent-context-bar")).toBe(0);
+    expect(app.count("id:agent-context-line")).toBe(0);
   } finally {
     app.dispose();
   }
@@ -545,7 +559,6 @@ test("ACP status parity: background Blocked, hidden Done, markSeen, Error, Inbox
     storage: agentSettings({
       toolbarLayout: "left",
       sidebarVisible: true,
-      agentReviewMode: false,
       agentStatusEnabled: true,
       playSounds: false,
       systemNotifications: false,
@@ -588,6 +601,7 @@ test("ACP status parity: background Blocked, hidden Done, markSeen, Error, Inbox
     // Open ACP Agent in Tab 0, trigger slow-block, and switch to Tab 1 BEFORE Blocked arrives.
     await app.keyboard.press("cmd+shift+a");
     await app.waitFor(input);
+    await app.waitFor("id:agent-model-chip");
     await app.type(input, "slow-block");
     await app.press(send);
     await app.waitFor("id:agent-working", { timeout: 6000 });
@@ -631,9 +645,10 @@ test("ACP status parity: background Blocked, hidden Done, markSeen, Error, Inbox
     await app.press("id:agent-hide");
     await app.waitFor(terminal);
 
-    // Even while hidden on Tab 0 shell, Tab 0 preserves Agent title & fires Finished toast when slow-done completes!
-    await app.waitUntil(() => app.texts(tab0).join(" ").includes("Background audit"), { timeout: 6000 });
+    // A hidden view can still complete, while the title and mark belong to the shell.
     await app.waitUntil(() => app.texts().join(" ").includes("Custom: Finished"), { timeout: 6000 });
+    expect(app.texts(tab0).join(" ")).not.toContain("Background audit");
+    expect(app.count(`${tab0} >> id:pane-mark-agent`)).toBe(0);
 
     // Switching to Tab 1 reveals the Left Sidebar Done dot on Tab 0; returning to Tab 0's shell
     // (while ACP view is STILL hidden!) must NOT clear the hidden Done status!
@@ -681,7 +696,6 @@ test("ActivityPopover and Toolbar + menu show ACP agent status and New Agent ent
     storage: agentSettings({
       toolbarLayout: "above",
       sidebarVisible: false,
-      agentReviewMode: false,
       playSounds: false,
       systemNotifications: false,
     }),
@@ -693,6 +707,7 @@ test("ActivityPopover and Toolbar + menu show ACP agent status and New Agent ent
     await app.chooseMenuItem("New Agent (Custom)");
     await app.waitUntil(() => app.count("role:tab") === initialTabs + 1, { timeout: 10000 });
     await app.waitFor(input, { timeout: 10000 });
+    await app.waitFor("id:agent-model-chip");
 
     await app.type(input, "approve");
     await app.press(send);

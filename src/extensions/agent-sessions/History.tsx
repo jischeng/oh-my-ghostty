@@ -4,13 +4,13 @@ import { t } from "../../state/i18n";
 import { filterHistory } from "./model";
 import { idle, type Session } from "./session";
 
-export function History(props: { chat: Session; query: string; change: (value: string) => void; focused: boolean }) {
+export function History(props: { chat: Session; composing: import("nsh").Signal<boolean>; query: string; change: (value: string) => void; focused: boolean }) {
   const chat = props.chat;
   const items = computed(() => filterHistory(chat.state().history ?? [], props.query));
   const hasQuery = () => !!props.query.trim();
   let search: InputRef | undefined;
   let live = true;
-  cleanup(() => { live = false; });
+  cleanup(() => { live = false; props.composing.set(false); });
 
   async function more() {
     await chat.history(true);
@@ -19,7 +19,7 @@ export function History(props: { chat: Session; query: string; change: (value: s
 
   const submit = () => {
     const results = items();
-    if (hasQuery() && props.focused && results.length === 1 && idle(chat.state().phase)) {
+    if (!props.composing() && hasQuery() && props.focused && results.length === 1 && idle(chat.state().phase)) {
       void chat.load(results[0]);
     }
   };
@@ -37,6 +37,7 @@ export function History(props: { chat: Session; query: string; change: (value: s
         value={props.query}
         autoFocus={props.focused}
         onChange={props.change}
+        onCompositionChange={props.composing.set}
         onSubmit={submit}
         trailing={hasQuery() ? (
           <View class="flex-row items-center gap-1">

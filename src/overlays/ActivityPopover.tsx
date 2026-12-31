@@ -5,8 +5,8 @@
 // A filter narrows the list.
 
 import { cleanup, computed, effect, keymap, platform, signal, Text, untracked, View, windowSize } from "nsh";
-import { paneRawActivity, paneView, paneViewActivityMessage } from "../extensions/pane";
-import { activityOrder, showActivityPane } from "../nex/activity";
+import { paneView, viewReport } from "../extensions/pane";
+import { showActivityPane } from "../nex/activity";
 import { model, sessions, tabOfPane } from "../nex/client";
 import type { Activity, PaneInfo } from "../nex/types";
 import { fuzzyFilter } from "../state/fuzzy";
@@ -14,6 +14,8 @@ import { t } from "../state/i18n";
 import { settings } from "../state/settings";
 import { cancelOverlay, closeOverlay, ownWindowControls } from "../state/ui";
 import { ACTIVITY_TONE, color, Icon, PanelFrame, PanelHeader, PanelItem, PanelResults, PanelSearch, ProgramTile, size } from "../ui";
+import { paneActivityOrder as ORDER, paneReports, type SourcedReport } from "../nex/paneState";
+import { identifyProgram } from "../ui/program";
 import { age, paneTitle, sessionTitle } from "../workspace/titles";
 import { barHeight, sidebarOpen, sidebarSide, sidebarWidth } from "../workspace/Sidebar";
 import { measureActivityTrigger } from "../workspace/tabMove";
@@ -36,21 +38,10 @@ function fallbackAnchor(): { left?: number; right?: number; top?: number; bottom
   return { right: platform.os === "macos" ? 104 : 244, top: 43 };
 }
 
-// The popover also includes idle panes with a bell when enabled.
-const ORDER: Activity[] = [...activityOrder, "Idle"];
-
-function effectiveActivity(p: PaneInfo): Activity {
-  return paneRawActivity(p.id, p.activity);
-}
-
-function effectiveMessage(p: PaneInfo): string {
-  const viewAct = paneView(p.id)?.activity() ?? "Idle";
-  const viewMsg = paneViewActivityMessage(p.id).trim();
-  const termMsg = p.activity_message?.trim() ?? "";
-  if (viewAct !== "Idle" && (p.activity === "Idle" || activityOrder.indexOf(viewAct) <= activityOrder.indexOf(p.activity))) {
-    return viewMsg;
-  }
-  return termMsg;
+interface ActivityItem extends SourcedReport {
+  pane: PaneInfo;
+  title: string;
+  message: string;
 }
 
 function activityLabel(a: Activity): string {
@@ -65,8 +56,8 @@ function activityLabel(a: Activity): string {
 
 export function ActivityPopover() {
   const filter = signal("");
-  // Keep the keyboard selection on the same pane as reports arrive.
-  const cursor = signal<number | null>(null);
+  // Two reports may share a pane. Keep the exact source selected.
+  const cursor = signal<string | null>(null);
   const measured = signal<{ x: number; y: number; w: number; h: number } | null>(null);
 
   // Measure the live Eye button so the popover tracks OMG's variable toolbar/sidebar buttons.
@@ -100,22 +91,28 @@ export function ActivityPopover() {
   });
 
   const groups = computed(() => {
-    const panes = model().panes.filter((p) => effectiveActivity(p) !== "Idle" || (settings().includeIdle && p.bell));
-    const visible = fuzzyFilter(filter(), panes, (p) => `${paneTitle(p)} ${effectiveMessage(p)} ${sessionTitle(tabOfPane(p.id)?.session)}`).map((x) => x.item);
-    return ORDER.map((a) => ({ activity: a, panes: visible.filter((p) => effectiveActivity(p) === a) })).filter((g) => g.panes.length > 0);
+    const items: ActivityItem[] = [];
+    for (const p of model().panes) {
+      for (const item of paneReports(p, viewReport(p.id))) {
+        if (item.report.activity === "Idle" && !(settings().includeIdle && item.report.bell)) continue;
+        items.push({ ...item, pane: p, title: paneTitle(p, undefined, item.source), message: item.report.message?.trim() ?? "" });
+      }
+    }
+    const visible = fuzzyFilter(filter(), items, i => [i.title, i.message, sessionTitle(tabOfPane(i.pane.id)?.session)].join(" ")).map(x => x.item);
+    return ORDER.map(activity => ({ activity, items: visible.filter(i => i.report.activity === activity) })).filter(g => g.items.length > 0);
   });
-  const flat = computed(() => groups().flatMap((g) => g.panes));
-
-  const selected = computed(() => flat().find(p => p.id === cursor()) ?? flat()[0]);
+  const flat = computed(() => groups().flatMap(g => g.items));
+  const selected = computed(() => flat().find(i => i.key === cursor()) ?? flat()[0]);
   const move = (delta: number) => {
     const rows = flat();
     const at = rows.indexOf(selected());
-    cursor.set(rows[Math.max(0, Math.min(rows.length - 1, at + delta))]?.id ?? null);
+    cursor.set(rows[Math.max(0, Math.min(rows.length - 1, at + delta))]?.key ?? null);
   };
 
-  const show = (p: PaneInfo) => {
+  const show = (item: ActivityItem) => {
+    if (item.source === "view" && paneView(item.pane.id)?.key !== item.viewKey) return;
     closeOverlay();
-    showActivityPane(p.id);
+    showActivityPane(item.pane.id, item.source);
   };
 
   cleanup(
@@ -154,8 +151,8 @@ export function ActivityPopover() {
                     {g => (
                       <View class="mb-1">
                         <PanelHeader title={activityLabel(g().activity)} />
-                        <Each of={g().panes} key={p => p.id}>
-                          {p => <ActivityRow pane={p()} selected={selected()?.id === p().id} onPress={() => show(p())} />}
+                        <Each of={g().items} key={item => item.key}>
+                          {item => <ActivityRow item={item()} selected={selected()?.key === item().key} onPress={() => show(item())} />}
                         </Each>
                       </View>
                     )}
@@ -170,20 +167,21 @@ export function ActivityPopover() {
   );
 }
 
-function ActivityRow(props: { pane: PaneInfo; selected: boolean; onPress: () => void }) {
-  const session = computed(() => sessionTitle(tabOfPane(props.pane.id)?.session));
-  const title = computed(() => paneTitle(props.pane));
-  const act = computed(() => effectiveActivity(props.pane));
-  const msg = computed(() => effectiveMessage(props.pane));
+function ActivityRow(props: { item: ActivityItem; selected: boolean; onPress: () => void }) {
+  const session = computed(() => sessionTitle(tabOfPane(props.item.pane.id)?.session));
+  const title = () => props.item.title;
+  const act = () => props.item.report.activity;
+  const msg = () => props.item.message;
   const showSession = () => sessions().length > 1 && !!msg() && session() && session() !== title();
   const tone = () => ACTIVITY_TONE[act()];
   const sub = () => (props.selected ? "text-shortcut-selected" : "text-fg-secondary");
   return (
-    <PanelItem testID={`activity-pane-${props.pane.id}`} role="button" height={size.activityRow}
+    <PanelItem testID={`activity-${props.item.source}-${props.item.pane.id}`} role="button" height={size.activityRow}
       label={`${title()}, ${act() === "Idle" ? t("activity.bell") : activityLabel(act())}, ${session()}`}
       hint={[title(), session(), msg()].filter(Boolean).join("\n")}
       selected={props.selected} onPress={props.onPress}>
-      <ProgramTile pane={props.pane} size={22} />
+      <ProgramTile pane={props.item.pane} size={22}
+        kind={props.item.source === "view" ? paneView(props.item.pane.id)?.program() : identifyProgram(props.item.pane)} />
       <View class="flex-1 min-w-0 gap-0.5">
         <View class="flex-row items-baseline gap-1.5 min-w-0">
           <Text class={`flex-1 line-clamp-1 text-[13px] font-medium ${props.selected ? "text-selection-row-foreground" : "text-foreground"}`}>{title()}</Text>
@@ -214,7 +212,7 @@ function ActivityRow(props: { pane: PaneInfo; selected: boolean; onPress: () => 
         ) : (
           <View class="w-2 h-2 rounded-full" style={{ backgroundColor: color(tone()) }} />
         )}
-        <Text class={`text-[11px] ${sub()}`} style={{ fontVariant: ["tabular-nums"] }}>{age(props.pane.last_output_ms)}</Text>
+        <Text class={`text-[11px] ${sub()}`} style={{ fontVariant: ["tabular-nums"] }}>{age(props.item.pane.last_output_ms)}</Text>
       </View>
     </PanelItem>
   );

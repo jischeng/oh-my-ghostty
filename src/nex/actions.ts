@@ -18,15 +18,19 @@ async function send<T = unknown>(request: Record<string, unknown> | string, quie
   }
 }
 
-export async function newSession(name?: string, cwd?: string | null, command?: string[] | null): Promise<number | null> {
+async function createSession(name?: string, cwd?: string | null, command?: string[] | null) {
   const reply = await send<{ Session: [number, number, number] }>({
     CreateSession: { name: name ?? null, cwd: cwd ?? null, command: command ?? null },
   });
   if (reply && "Session" in reply) {
     currentSessionId.set(reply.Session[0]);
-    return reply.Session[0];
+    return reply.Session;
   }
   return null;
+}
+
+export async function newSession(name?: string, cwd?: string | null, command?: string[] | null): Promise<number | null> {
+  return (await createSession(name, cwd, command))?.[0] ?? null;
 }
 
 export async function renameSession(session: number, name: string) {
@@ -43,15 +47,19 @@ export async function closeSession(session: number) {
   }
 }
 
+/** Returns the created pane id so content can attach to that exact tab,
+ * even if focus has moved by the time the server answers. */
 export async function newTab(opts: { session?: number; cwd?: string | null; after?: number | null; command?: string[] | null } = {}) {
   const session = opts.session ?? currentSession()?.id;
   if (session == null) {
-    await newSession();
-    return;
+    return (await createSession(undefined, opts.cwd, opts.command))?.[2] ?? null;
   }
   // Plain new tabs are local, including when the focus is remote.
   const cwd = opts.cwd !== undefined ? opts.cwd : localDirectory(paneInfo(focusedPaneId()));
-  await send({ NewTab: { session, cwd, after: opts.after ?? currentTab()?.id ?? null, command: opts.command ?? null } });
+  const result = await send<{ Tab: [number, number] }>({
+    NewTab: { session, cwd, after: opts.after ?? currentTab()?.id ?? null, command: opts.command ?? null },
+  });
+  return result?.Tab?.[1] ?? null;
 }
 
 export async function newRemoteTab(session: number, host: string): Promise<boolean> {

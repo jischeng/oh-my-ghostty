@@ -9,7 +9,7 @@ import { startShellSync } from "./src/state/shell";
 import { cleanup, computed, effect, keymap, mount, platform, setFpsEnabled, signal, untracked, View } from "nsh";
 import { Nex } from "nex-native";
 import { Application, titleBar, Window, type WindowRef } from "nsh/desktop";
-import { currentSession, currentSessionId, modelReceived, paneInfo, reconcileSession, serverSessions, sessions, startRex, status, tabOfPane } from "./src/nex/client";
+import { currentSession, modelReceived, paneInfo, reconcileSession, serverSessions, sessions, startRex, status } from "./src/nex/client";
 import { tabPanes } from "./src/nex/types";
 import * as A from "./src/nex/actions";
 import { applyAppearance } from "./src/state/appearance";
@@ -17,6 +17,7 @@ import { commands, editsField, keyId, keysOf, pluginCommands, pluginOnlyBinds, s
 import { clearJumpModifiers, handleJumpKeyDown, handleJumpKeyUp, handleJumpMouseModifiers, startJumpModifierTracking } from "./src/state/keymap";
 import { cancelPromptIfLeft, runPluginAction, startPlugins } from "./src/state/plugins";
 import { bottomPanelFocused, recordingShortcut, terminalHasKeyboard } from "./src/state/ui";
+import { showActivityPane } from "./src/nex/activity";
 import { startNotifications } from "./src/state/notify";
 import { startInbox } from "./src/state/inbox";
 import { loadManagedSSHHosts } from "./src/state/sshHosts";
@@ -83,11 +84,7 @@ import { sessionTitle, tabTitle } from "./src/workspace/titles";
 import { Onboarding } from "./src/onboarding/Onboarding";
 
 function showPane(pane: number) {
-  const where = tabOfPane(pane);
-  if (!where) return;
-  currentSessionId.set(where.session.id);
-  A.selectTab(where.tab.id);
-  A.focusPane(pane);
+  showActivityPane(pane, "terminal");
 }
 
 /** Every command's keystrokes, bound app-wide and rebound when Settings
@@ -369,7 +366,7 @@ function App() {
   bindShortcuts();
   startJumpModifierTracking();
   startInbox();
-  startNotifications(showPane);
+  startNotifications(showActivityPane);
   startRex();
   startPlugins();
   // A plugin's picker closed without a choice: the plugin hears "cancelled".

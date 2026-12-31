@@ -7,7 +7,7 @@ test("live language changes preserve a hidden Agent approval, its Inbox target a
     width: 1190, height: 740, platform: "macos",
     storage: agentSettings({
       language: "zh-CN", toolbarLayout: "left", sidebarVisible: true,
-      agentStatusEnabled: true, inspectorWidth: 278, agentReviewMode: false,
+      agentStatusEnabled: true, inspectorWidth: 278,
       systemNotifications: false, playSounds: false, animationStyle: "off",
     }),
   });
@@ -29,6 +29,7 @@ test("live language changes preserve a hidden Agent approval, its Inbox target a
     await app.waitFor("id:pane-terminal", { timeout: 20000 });
     await app.press("id:agent-sessions-toggle");
     await app.waitFor("id:agent-input");
+    await app.waitFor("id:agent-model-chip");
     await app.type("id:agent-input", "approve");
     await app.press("id:agent-send");
     await app.waitFor("id:agent-approval", { timeout: 8000 });
@@ -65,7 +66,7 @@ test("live language changes preserve a hidden Agent approval, its Inbox target a
     await app.waitFor("id:agent-markdown");
     await app.type("id:agent-input", "保留这段草稿");
     await language("zh-CN");
-    await app.waitUntil(() => text("agent-context-bar").includes("上下文"));
+    await app.waitUntil(() => !!app.accessibility("id:agent-context-tip")?.label?.includes("上下文"));
     expect(app.value("id:agent-input")).toBe("保留这段草稿");
     expect(text("agent-markdown")).toContain("No changes made.");
   } finally { app.dispose(); }

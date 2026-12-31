@@ -4,6 +4,7 @@
 import { cleanup, Clipboard, computed, effect, signal, Text, untracked, View } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import {
+  agentPermissionModes,
   setSetting,
   settings,
   type AgentChatStyle,
@@ -13,6 +14,7 @@ import {
   type McpTransportKind,
 } from "../../state/settings";
 import { t } from "../../state/i18n";
+import { permissionLabels } from "./permissions";
 import {
   Badge,
   Button,
@@ -537,6 +539,19 @@ export function Preferences() {
               />
             }
           />
+          <Row
+            label={t("ext.agentSessions.prefs.permission")}
+            description={t(`ext.agentSessions.prefs.${s().agentPermissionMode}` as const)}
+            control={
+              <PopupSelect
+                testID="agent-permission-mode"
+                label={t("ext.agentSessions.prefs.permission")}
+                value={s().agentPermissionMode}
+                options={agentPermissionModes.map(value => ({ value, label: permissionLabels[value] }))}
+                onChange={v => setSetting("agentPermissionMode", v)}
+              />
+            }
+          />
         </Card>
       </Section>
 
@@ -662,24 +677,12 @@ export function Preferences() {
         footnote={t("ext.agentSessions.prefs.acpFootnote")}
       >
         <Card>
-          <Row
-            first
-            label={t("ext.agentSessions.prefs.connectBeforeFirst")}
-            description={t("ext.agentSessions.prefs.connectBeforeFirstDesc")}
-            control={
-              <Switch
-                checked={s().agentReviewMode}
-                label={t("ext.agentSessions.prefs.connectBeforeFirst")}
-                testID="agent-review-mode"
-                onChange={on => setSetting("agentReviewMode", on)}
-              />
-            }
-          />
-          {BUILTIN_AGENTS.map(spec => {
+          {BUILTIN_AGENTS.map((spec, i) => {
             const path = () => agentResolvedPath(spec, agentProbeCache());
             const found = () => typeof path() === "string";
             return (
               <Row
+                first={i === 0}
                 testID={`agent-builtin-${spec.id}`}
                 icon={<ProgramGlyph kind={spec.program} size={15} tone="fg-secondary" />}
                 label={spec.label}

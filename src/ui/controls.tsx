@@ -177,7 +177,19 @@ export function Stepper(props: {
   );
 }
 
-export function Slider(props: { value: number; onChange: (v: number) => void; min: number; max: number; step?: number; label: string; width?: number; testID?: string }) {
+export function Slider(props: {
+  value: number;
+  onChange: (v: number) => void;
+  onChangeEnd?: (v: number) => void;
+  min: number;
+  max: number;
+  step?: number;
+  label: string;
+  width?: number;
+  testID?: string;
+  disabled?: boolean;
+  round?: boolean;
+}) {
   return (
     <BaseSlider
       testID={props.testID}
@@ -186,7 +198,9 @@ export function Slider(props: { value: number; onChange: (v: number) => void; mi
       min={props.min}
       max={props.max}
       step={props.step}
+      disabled={props.disabled}
       onChange={(e) => typeof e.value === "number" && props.onChange(e.value)}
+      onChangeEnd={e => typeof e.value === "number" && props.onChangeEnd?.(e.value)}
       class="h-5 justify-center"
       style={{ width: props.width ?? 200 }}
       trackClass="h-1 rounded-full bg-fg-placeholder"
@@ -194,7 +208,7 @@ export function Slider(props: { value: number; onChange: (v: number) => void; mi
       // fill the track so the knob sits on the rail's middle (nsh #6438).
       indicatorClass="w-full h-full"
       rangeClass="h-1 rounded-full bg-toggle-on"
-      thumbClass="w-2.5 h-[18px] rounded-full border border-field-border bg-icon-glyph"
+      thumbClass={`${props.round ? "w-3.5 h-3.5" : "w-2.5 h-[18px]"} rounded-full border border-field-border bg-icon-glyph`}
       thumbStyle={{ boxShadow: shadow.knob }}
     />
   );

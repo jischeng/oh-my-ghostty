@@ -79,7 +79,8 @@ export function ModelPicker(props: ModelPickerProps) {
   const composing = signal(false);
   const searchFocused = signal(false);
   const compact = () => props.height < 245 || props.width < 340;
-  const listHeight = () => Math.min(240, Math.max(42, props.height - (props.effort ? 94 : 50)));
+  const hasEffort = () => (props.effort?.options.length ?? 0) > 1;
+  const listHeight = computed(() => Math.min(240, Math.max(42, props.height - (hasEffort() ? 94 : 50))));
   const optionRefs = new Map<string, ViewRef>();
   const filtered = computed(() => {
     const q = query().trim().toLowerCase();
@@ -125,6 +126,8 @@ export function ModelPicker(props: ModelPickerProps) {
   };
 
   effect(() => {
+    // A shorter popup must keep the current row in sight after it is fitted.
+    listHeight();
     const current = filtered()[activeIdx()];
     if (!current) return;
     const timer = setTimeout(() => optionRefs.get(current.value)?.reveal({ vertical: "nearest", animated: false }), 0);

@@ -129,6 +129,7 @@ test("agent welcome, model/effort picker, conversation styles, approval, diff, h
     await app.press("id:agent-show-history");
     await app.waitFor("id:agent-resume-0");
     expect(app.texts().join(" ")).not.toContain("Custom: Needs permission");
+    await app.hover("id:sidebar-list");
     await shot("09-history");
     await app.press("id:agent-resume-0");
     await app.waitFor("id:agent-markdown");
@@ -168,7 +169,7 @@ test("long names, many models, narrow viewports and approval controls stay reach
     expect(r.clipped).toBe(false);
   };
   const capture = async (name: string) => {
-    await app.hover("id:sidebar-footer");
+    await app.hover("id:sidebar-list");
     await app.wait(180);
     await app.screenshot(root + "narrow-" + name + ".png");
   };
@@ -187,7 +188,8 @@ test("long names, many models, narrow viewports and approval controls stay reach
     await app.press("id:agent-model-chip");
     await app.waitFor("id:agent-model-search");
     await capture("models");
-    expect(rect("model-picker").y).toBeGreaterThanOrEqual(0);
+    expect(rect("model-picker").y).toBeGreaterThanOrEqual(7);
+    expect(rect("model-search").y).toBeGreaterThanOrEqual(7);
     expect(rect("model-picker").y + rect("model-picker").height).toBeLessThanOrEqual(rect("composer").y + 1);
     await app.keyboard.press("up");
     await app.wait(230);
@@ -208,6 +210,24 @@ test("long names, many models, narrow viewports and approval controls stay reach
     await app.waitFor("id:agent-markdown");
     await capture("finished");
     check("send");
+
+    // The context meter and a multiline draft both reduce the room above
+    // the card. Reopening must reveal the selected last row, even on macOS.
+    const draft = "Continue reviewing the release notes and compare all the changes. ".repeat(4);
+    await app.type(input, draft);
+    await app.waitFor("id:agent-context-bar");
+    await app.press("id:agent-model-chip");
+    await app.waitFor("id:agent-model-search");
+    await capture("reopened");
+    expect(rect("model-picker").y).toBeGreaterThanOrEqual(0);
+    expect(rect("model-picker").y + rect("model-picker").height).toBeLessThanOrEqual(rect("composer").y + 1);
+    expect(rect("model-option-14").y + rect("model-option-14").height)
+      .toBeLessThanOrEqual(rect("model-options").y + rect("model-options").height + 1);
+    await app.type("id:agent-model-search", "opus");
+    await app.waitUntil(() => !app.count("id:agent-model-option-1"));
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.texts("id:agent-model-chip").join("").includes("Claude Opus 4"));
+    expect(app.value(input)).toBe(draft);
   } catch (e) {
     await capture("failure");
     throw e;
@@ -313,6 +333,7 @@ test("minimum 520 × 320 window with sidebar and a pinned Quick Input draft", as
     await app.waitFor("id:agent-approval");
     await app.press("id:agent-permission-reject_once");
     await app.waitFor("id:agent-markdown");
+    await app.hover("id:sidebar-list");
     await shot("reply");
     await app.press("id:agent-hide");
     await app.waitFor("id:pane-terminal");

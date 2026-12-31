@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, Scroll, signal, Text, View, type InputRef, type ViewRef } from "nsh";
+import { cleanup, computed, effect, Scroll, signal, Text, View, windowSize, type InputRef, type ViewRef } from "nsh";
 import { Button as BaseButton, Input, Popover } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { appearance } from "../../state/appearance";
@@ -156,6 +156,7 @@ export function Composer(props: ComposerProps) {
   const isGenerating = () => generating(state().phase);
   const ready = () => state().phase === "ready";
   const pickerVisible = computed(() => props.focused && props.pickerOpen && !!model());
+  const pickerMargin = 8;
   const pickerSpace = signal(360);
   const composer = signal<ViewRef | null>(null);
   const pickerWidth = () => Math.min(412, Math.max(226, props.width));
@@ -299,8 +300,15 @@ export function Composer(props: ComposerProps) {
               placement="top"
               align="start"
               offset={8}
-              margin={8}
-              onPosition={e => pickerSpace.set(e.available.height)}
+              margin={pickerMargin}
+              onPosition={({ placement, bounds, available }) => {
+                // AppKit reports room to the edge of the screen. Keep the menu
+                // inside this window too, measured from the edge next to the card.
+                const space = placement === "top"
+                  ? bounds.origin.y + bounds.size.height
+                  : windowSize().height - bounds.origin.y;
+                pickerSpace.set(Math.min(available.height, space - pickerMargin));
+              }}
               trigger={
                 <BaseButton
                   testID="agent-model-chip"

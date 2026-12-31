@@ -95,7 +95,7 @@ export function MeterRing(props: { ratio: number; tone: ColorToken; size?: numbe
       style={{ width: props.size ?? 15, height: props.size ?? 15, pointerEvents: "none" }}
       motion={{ update: { duration: reduceMotion() ? 0 : duration(motion.popover) } }}>
       <Arc innerRadius="70%" style={{ fill: translucent(color(props.track ?? "foreground"), props.track ? .3 : .17) }} />
-      <Arc innerRadius="70%" endAngle={props.ratio < .01 ? 0 : Math.PI * 2 * Math.min(1, props.ratio)}
+      <Arc innerRadius="70%" endAngle={props.ratio >= .01 ? Math.PI * 2 * Math.min(1, props.ratio) : 0}
         style={{ fill: color(props.tone) }} />
     </Plot>
   );

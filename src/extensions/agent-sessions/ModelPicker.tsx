@@ -19,7 +19,7 @@ export interface ModelPickerProps {
   effort?: Config;
   disabled?: boolean;
   onSelectModel: (value: string) => void;
-  onSelectEffort: (value: string) => void;
+  onSelectEffort: (value: string) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -37,12 +37,15 @@ export function ModelPicker(props: ModelPickerProps) {
     return Math.min(264, Math.max(34, props.height - header - footer - 2));
   });
   let searchRef: InputRef | undefined;
-  const selectEffort = (value: string) => {
-    if (props.disabled || composing() || value === props.effort?.value) return;
-    props.onSelectEffort(value);
+  const pendingEffort = signal<string | null>(null);
+  const selectEffort = async (value: string) => {
+    if (props.disabled || pendingEffort() || composing() || value === props.effort?.value) return;
+    pendingEffort.set(value);
     // The slider drops focus when disabled during the adapter round trip.
     // Return to search now, so a later reply never steals focus from a split.
     searchRef?.focus();
+    try { await props.onSelectEffort(value); }
+    finally { pendingEffort.set(null); }
   };
   const optionRefs = new Map<string, ViewRef>();
   const filtered = computed(() => {
@@ -162,11 +165,11 @@ export function ModelPicker(props: ModelPickerProps) {
               <BaseButton
                 testID={"agent-model-option-" + i()}
                 accessibilityLabel={option().label}
-                disabled={props.disabled}
+                disabled={props.disabled || composing()}
                 tooltip={tooltip(option().label.length > 26 ? option().label : undefined, "top", "start")}
                 selected={isCurrent()}
                 onPress={() => {
-                  if (props.disabled) return;
+                  if (props.disabled || composing()) return;
                   if (option().value !== props.model.value) {
                     props.onSelectModel(option().value);
                   }
@@ -205,7 +208,7 @@ export function ModelPicker(props: ModelPickerProps) {
               <>
                 {props.width >= 276 ? <Text class="text-[12px] text-sidebar-control">{t("ext.agentSessions.effort")}</Text> : null}
                 <LevelSlider testID="agent-effort-slider" label={t("ext.agentSessions.effort")}
-                  value={effort().value} options={effortLevels(effort().options)} disabled={props.disabled || composing()}
+                  value={pendingEffort() ?? effort().value} options={effortLevels(effort().options)} disabled={props.disabled || composing()}
                   onChange={selectEffort} />
               </>
             ) : (

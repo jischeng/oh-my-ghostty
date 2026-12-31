@@ -209,7 +209,7 @@ test("Effort previews during a drag and only sends the released step to the adap
 
 test("Effort rolls back after a failed change and search input owns its arrow keys", async () => {
   const command = fixtureCommand.replace("elif cid=='thought_level': ev=val",
-    "elif cid=='thought_level': emit(id=i,error=dict(code=-32001,message='Effort unavailable')); continue");
+    "elif cid=='thought_level': time.sleep(.45); emit(id=i,error=dict(code=-32001,message='Effort unavailable')); continue");
   const app = await workspace({ agentCustomCommand: command });
   const search = "id:agent-model-search";
   try {
@@ -221,10 +221,17 @@ test("Effort rolls back after a failed change and search input owns its arrow ke
     expect(app.count("id:agent-error")).toBe(0);
     await app.clear(search);
     await app.compose(search, "zhong");
+    expect(app.enabled("id:agent-model-option-0")).toBe(false);
+    expect(app.accessibility("id:agent-effort-slider >> role:adjustable")?.disabled).toBe(true);
     await app.keyboard.press("right");
     expect(app.count("id:agent-error")).toBe(0);
     await app.compose(search, "");
-    await app.keyboard.press("right");
+    const slider = "id:agent-effort-slider";
+    const thumb = slider + " >> role:adjustable";
+    expect(app.accessibility(thumb)?.disabled).toBe(false);
+    await app.drag(thumb, { x: app.layout(slider)!.width / 2 - 4 });
+    expect(app.accessibility(thumb)?.disabled).toBe(true);
+    expect(app.texts(slider + "-label")).toEqual(["high"]);
     await app.waitFor("id:agent-error");
     expect(app.texts("id:agent-effort-slider-label")).toEqual(["medium"]);
     expect(app.accessibility("id:agent-model-chip")?.label).toContain("Medium");

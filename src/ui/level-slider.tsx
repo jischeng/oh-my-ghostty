@@ -1,6 +1,6 @@
 // Discrete intensity control. NSH owns focus, keyboard increments, dragging
 // and the accessible value. The decoration never participates in hit testing.
-import { Canvas, computed, effect, linkedSignal, reduceMotion, Shader, shadersAvailable, Text, View } from "nsh";
+import { Canvas, computed, lifecycle, linkedSignal, reduceMotion, Shader, shadersAvailable, signal, Text, View } from "nsh";
 import { Slider } from "nsh/base";
 import { translucent } from "./glass";
 import { MeterRing } from "./marks";
@@ -50,10 +50,12 @@ export function LevelSlider(props: {
   onChange: (value: string) => void;
 }) {
   const current = computed(() => props.options.findIndex(o => o.value === props.value));
-  let pending: number | undefined;
-  const preview = linkedSignal(() => props.disabled && pending != null ? pending : current());
+  const shaderFailed = signal(false);
+  // Changes during a gesture stay local. After release the caller owns
+  // the value, including any pending choice and adapter corrections.
+  const preview = linkedSignal<number | null>(() => { props.disabled; props.value; return null; });
   const last = () => Math.max(0, props.options.length - 1);
-  const index = () => Math.max(0, Math.min(last(), preview()));
+  const index = () => Math.max(0, Math.min(last(), preview() ?? current()));
   const selected = () => props.options[index()] ?? { label: props.value, fraction: 0 };
   const position = () => index() / Math.max(1, last());
   const heat = () => Math.round(position() * (tones.length - 1));
@@ -61,22 +63,19 @@ export function LevelSlider(props: {
   const end = () => color(tones[heat()][1]);
   const white = () => color("icon-glyph");
 
-  // Keep a drag local until release. A refused update must restore the
-  // committed choice even if its index did not change.
-  effect(() => { if (!props.disabled) pending = undefined; });
+  const disabled = () => props.disabled || last() === 0;
   return (
-    <View class="flex-1 min-w-0 h-[26px] rounded-full focus-within:outline-2 focus-within:outline-ring">
+    <View class="flex-1 min-w-0 h-[26px] rounded-full focus-within:outline-2 focus-within:outline-ring"
+      style={{ opacity: disabled() ? .7 : 1 }}>
       <Slider testID={props.testID} class="w-full h-full" trackClass="w-full h-full" indicatorClass="w-full h-full"
         thumbClass="w-1 h-5" accessibilityLabel={props.label + " · " + selected().label}
-        min={0} max={last()} step={1} value={index()} disabled={props.disabled || last() === 0}
-        onChange={e => { if (typeof e.value === "number" && !props.disabled) preview.set(e.value); }}
+        min={0} max={last()} step={1} value={index()} disabled={disabled()}
+        onChange={e => { if (typeof e.value === "number" && !disabled()) preview.set(e.value); }}
         onChangeEnd={e => {
-          if (props.disabled || typeof e.value !== "number" || e.value === current()) return;
+          preview.set(null);
+          if (disabled() || typeof e.value !== "number" || e.value === current()) return;
           const next = props.options[e.value];
-          if (next) {
-            pending = e.value;
-            props.onChange(next.value);
-          }
+          if (next) props.onChange(next.value);
         }} />
       <View class="absolute inset-0 items-center justify-center rounded-full" accessibilityElementsHidden
         style={{ pointerEvents: "none", backgroundColor: translucent(color("foreground"), .06) }}>
@@ -86,9 +85,10 @@ export function LevelSlider(props: {
             "0 0 " + (heat() === 5 ? 14 : 9) + "px " + translucent(end(), heat() === 5 ? .65 : .42) }}>
           <View class="absolute inset-0 rounded-full overflow-hidden" style={{ backgroundColor: start(),
             backgroundImage: "linear-gradient(110deg, " + start() + ", " + end() + ")" }}>
-            {heat() > 0 && shadersAvailable() ? (
+            {heat() > 0 && shadersAvailable() && !shaderFailed() ? (
               <Shader class="absolute inset-0" source={ripple} frameRate={24}
-                paused={reduceMotion() || !duration(motion.hover)} uniforms={{ heat: heat() / 5, start: start(), end: end() }} />
+                paused={disabled() || lifecycle() !== "active" || reduceMotion() || !duration(motion.hover)}
+                uniforms={{ heat: heat() / (tones.length - 1), start: start(), end: end() }} onError={() => shaderFailed.set(true)} />
             ) : null}
             <View class="absolute inset-0 rounded-full" style={{ boxShadow: "inset 0 1px 0 " + translucent(white(), .23) }} />
           </View>

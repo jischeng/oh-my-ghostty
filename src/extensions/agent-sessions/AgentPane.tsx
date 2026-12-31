@@ -299,7 +299,7 @@ export function AgentPane(props: Props) {
                 onSelectModel={value => void chat.configure(current(), value)}
                 onSelectEffort={value => {
                   const c = effortConfig(state().config);
-                  if (c) void chat.configure(c, value);
+                  if (c) return chat.configure(c, value);
                 }}
                 onClose={() => picker.set(null)}
               />

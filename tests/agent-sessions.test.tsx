@@ -192,10 +192,11 @@ test("The composer respects marked text, routes shortcuts and accepts adapter mo
     await app.press("id:agent-model-chip");
     await app.waitFor("id:agent-model-picker");
     await app.waitFor("id:agent-effort-bar");
-    const slider = "id:agent-effort-slider";
-    await app.waitFor(slider);
+    await app.waitFor("id:agent-effort-options");
+    expect(app.accessibility("id:agent-effort-options-1")?.pressed).toBe("true");
     await app.keyboard.press("right");
-    await app.waitUntil(() => app.texts("id:agent-effort-value").includes("High"));
+    await app.waitUntil(() => app.accessibility("id:agent-effort-options-2")?.pressed === "true");
+    expect(app.accessibility("id:agent-model-chip")?.label).toContain("High");
     await app.waitUntil(() => app.enabled("id:agent-model-option-0"));
     await app.type("id:agent-model-search", "opus");
     await app.waitUntil(() => app.count("id:agent-model-option-1") === 0 && app.count("id:agent-model-option-0") === 1);
@@ -529,11 +530,12 @@ test("All 3 chat styles, fold options, context bar and Agents settings (custom a
     await app.press(send);
     await app.waitFor("id:agent-approval", { timeout: 8000 });
     await app.press("id:agent-permission-allow_once");
-    await app.waitFor("id:agent-context-line", { timeout: 8000 });
-    expect(app.count("id:agent-context-pct")).toBe(0);
+    await app.waitFor("id:agent-context-tip", { timeout: 8000 });
+    expect(app.texts("id:agent-context-pct")).toContain("4%");
     expect(app.accessibility("id:agent-context-tip")?.label).toContain("4%");
     expect(app.accessibility("id:agent-context-tip")?.label).toContain("1K");
-    expect(app.layout("id:agent-context-line")!.height).toBeLessThanOrEqual(2);
+    expect(app.accessibility("id:agent-context-tip")?.role).toBe("progressbar");
+    expect(app.layout("id:agent-context-tip")!.y).toBe(app.layout("id:agent-session-permissions")!.y);
     await app.press("id:agent-work-fold");
     await app.waitFor("id:agent-thought-body");
     await app.press("id:agent-thought");
@@ -552,7 +554,7 @@ test("All 3 chat styles, fold options, context bar and Agents settings (custom a
     await app.waitUntil(() => app.count("id:settings-window") === 0);
     await app.waitFor("id:agent-style-console");
     expect(app.count("id:agent-console-gutter")).toBeGreaterThan(0);
-    expect(app.count("id:agent-context-line")).toBe(0);
+    expect(app.count("id:agent-context-tip")).toBe(0);
   } finally {
     app.dispose();
   }

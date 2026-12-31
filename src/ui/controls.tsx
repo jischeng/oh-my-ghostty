@@ -55,6 +55,7 @@ export function PopupSelect<T extends string>(props: {
   onChange: (v: T) => void;
   label: string;
   maxLabelWidth?: number;
+  placement?: "top" | "bottom";
   disabled?: boolean;
   testID?: string;
 }) {
@@ -67,12 +68,12 @@ export function PopupSelect<T extends string>(props: {
       value={props.value}
       items={props.options.map((o) => ({ value: o.value, title: o.label }))}
       onChange={(e) => e.value && props.onChange(e.value as T)}
-      // Below the trigger, its right edge on the trigger's: the trigger sits
+      // Align to the trigger's right edge. In Settings the trigger sits
       // at a row's right end, so the list stays inside the settings card.
       // macOS's default covers the trigger with the chosen row, which put
       // this wider list out past the card's right edge.
       cover={false}
-      placement="bottom"
+      placement={props.placement ?? "bottom"}
       align="end"
       // As wide as its longest item, so each stays on one line (a row is
       // one line tall: a wrapped title ran over the next). The popup takes
@@ -101,22 +102,24 @@ export const segmentTrack = (glass = glassOn()) => `flex-row items-center h-7 ro
 }`;
 
 /** A pill-shaped segmented control (Toolbar layout, Pane style, Animation). */
-export function Segmented<T extends string>(props: { value: T; options: Option<T>[]; onChange: (v: T) => void; label: string; testID?: string; fullWidth?: boolean }) {
+export function Segmented<T extends string>(props: { value: T; options: Option<T>[]; onChange: (v: T) => void; label: string; testID?: string; fullWidth?: boolean; compact?: boolean; disabled?: boolean }) {
   return (
     <ToggleGroup
+      disabled={props.disabled}
       accessibilityLabel={props.label}
       testID={props.testID}
       class={`${segmentTrack()} gap-0.5 ${props.fullWidth ? "w-full" : ""}`}
       style={glassOn() ? { backgroundColor: translucent(color("segment-track"), 0.5) } : undefined}
     >
-      {props.options.map((o) => {
+      {props.options.map((o, i) => {
         const active = () => o.value === props.value;
         return (
           <Toggle
+            testID={props.testID ? props.testID + "-" + i : undefined}
             accessibilityLabel={o.label}
             pressed={active()}
             onChange={() => props.onChange(o.value)}
-            class={`flex-row items-center justify-center gap-1.5 h-6 px-3 rounded-full ${props.fullWidth ? "flex-1" : ""} ${
+            class={`flex-row items-center justify-center gap-1.5 h-6 ${props.compact ? "px-2" : "px-3"} rounded-full ${props.fullWidth ? "flex-1" : ""} ${
               active() ? (glassOn() ? "" : "bg-segment-selected") : glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover"
             }`}
             style={active() && glassOn() ? { ...colorTransition(), ...selectedGlass() } : colorTransition()}
@@ -124,7 +127,7 @@ export function Segmented<T extends string>(props: { value: T; options: Option<T
             {o.icon ? <Icon name={o.icon} size={12} tone="foreground" /> : null}
             {/* Half a point up: the labels are mostly lowercase, so centred
                 by their capitals their body reads low in the pill. */}
-            <Text class="text-[13px] text-foreground" style={{ transform: "translateY(-0.5px)" }}>
+            <Text class={props.compact ? `text-[12px] line-clamp-1 ${active() ? "font-medium text-foreground" : "text-sidebar-control"}` : "text-[13px] text-foreground"} style={{ transform: "translateY(-0.5px)" }}>
               {o.label}
             </Text>
           </Toggle>

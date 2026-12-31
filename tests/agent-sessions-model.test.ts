@@ -12,7 +12,7 @@ import {
   validateCustomAgentId,
   validateMcpServer,
 } from "../src/extensions/agent-sessions/catalog";
-import { formatCompactTokens } from "../src/extensions/agent-sessions/Composer";
+import { contextPercent, formatCompactTokens } from "../src/extensions/agent-sessions/Composer";
 import {
   displayRows,
   effortConfig,
@@ -27,7 +27,7 @@ import {
   timeline,
   type Row,
 } from "../src/extensions/agent-sessions/model";
-import { effortTier } from "../src/extensions/agent-sessions/ModelPicker";
+import { effortFits, effortTier } from "../src/extensions/agent-sessions/ModelPicker";
 import { joinArgs, splitArgs } from "../src/extensions/agent-sessions/Preferences";
 import { Session } from "../src/extensions/agent-sessions/session";
 import { buildTranscriptBlocks } from "../src/extensions/agent-sessions/Transcript";
@@ -176,6 +176,16 @@ test("Built-in catalog, custom agents, PATH probe and MCP filtering follow Tern 
     { name: "s1", url: "https://a.test/mcp" },
     { name: "s1", command: "dup" },
   ])).toEqual([{ name: "s1", enabled: true, agents: [], transport: "http", url: "https://a.test/mcp", headers: {} }]);
+});
+
+test("Context usage and discrete effort stay meaningful at their boundaries", () => {
+  const percent = (used: number) => contextPercent({ used, size: 1000 });
+  expect([0, 1, 10, 40, 998, 1000, 1200].map(percent)).toEqual(["0%", "<1%", "1%", "4%", "99%", "100%", "100%"]);
+  const choices = ["Low", "Medium", "High", "Extra"].map(label => ({ value: label.toLowerCase(), label }));
+  expect(effortFits(choices, 412)).toBe(true);
+  expect(effortFits(choices, 205)).toBe(false);
+  expect(effortFits([...choices, { value: "custom", label: "Large adaptive reasoning budget" }], 412)).toBe(false);
+  expect(effortFits([...choices, ...choices], 412)).toBe(false);
 });
 
 test("Timing, Transcript work folds, token formatting and effort tiers work cleanly", () => {

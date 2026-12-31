@@ -242,7 +242,7 @@ export class Session {
           const used = Math.max(0, u.used);
           const size = u.size;
           this.patch({ contextUsage: { used, size } });
-        }
+        } else this.patch({ contextUsage: null });
         break;
       default: {
         if (this.state().phase !== "working" && this.state().phase !== "loading") return;
@@ -553,6 +553,7 @@ export class Session {
     this.disconnect();
     this.patch({
       phase: "failed",
+      contextUsage: null,
       permissions: [],
       rows: interrupt(finalizeTurnRows(this.state().rows, now), now),
       turnStartedAt: null,

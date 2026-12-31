@@ -12,7 +12,7 @@ export { Icon, type IconTone } from "./icon";
 export { Button, IconButton, PickerButton, Pressable, PreserveInputFocus, ToolbarToggle, type ButtonVariant, type ButtonSize, type IconButtonVariant } from "./button";
 export { Switch, PopupSelect, Segmented, Stepper, Slider, TextField, Tile, SearchField, type Option } from "./controls";
 export { Section, Card, Row, DisclosureRow, Footnote, Value, AppIcon, Caption, ControlStrip, StripCell } from "./form";
-export { Keycap, ShortcutChip, StatusDot, ProgressBar, ShellTile, Badge, Count, ACTIVITY_TONE } from "./marks";
+export { Keycap, ShortcutChip, StatusDot, ProgressBar, MeterRing, LevelMark, ShellTile, Badge, Count, ACTIVITY_TONE } from "./marks";
 export { InspectorHeader, InspectorSectionHeader, InspectorPillSwitch, SidebarMenuButton, InspectorRemoteBadge, InspectorTabs, InspectorContext, InspectorHostLabel, InspectorHeading, InspectorRefresh, InspectorNote, InspectorRow, InspectorGrip } from "./inspector";
 export { TabIcon, tabIconTooltip } from "./tab-icon";
 export {

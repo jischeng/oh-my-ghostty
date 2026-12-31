@@ -4,13 +4,13 @@ import { Menu, type MenuItem } from "nsh/desktop";
 import { appearance } from "../../state/appearance";
 import { t } from "../../state/i18n";
 import { settings } from "../../state/settings";
-import { Button, color, colorTransition, Icon, IconButton, Keycap, Pressable, shadow, StatusDot, tooltip, translucent } from "../../ui";
+import { Button, color, colorTransition, Icon, IconButton, Keycap, LevelMark, MeterRing, Pressable, shadow, StatusDot, tooltip, translucent } from "../../ui";
 import { agentFor } from "./catalog";
 import {
   caption, effortConfig, extraConfig, formatElapsed, modeConfig, modelConfig, selected,
   type Config, type ContextUsage,
 } from "./model";
-import { EffortRing } from "./ModelPicker";
+import { effortTier } from "./ModelPicker";
 import { permissionLabels } from "./permissions";
 import { generating, type Session } from "./session";
 
@@ -35,20 +35,29 @@ function folderBasename(cwd: string): string {
   return idx >= 0 ? clean.slice(idx + 1) : clean;
 }
 
-function ContextMeter(props: { usage: ContextUsage }) {
-  const ratio = () => Math.max(0, Math.min(1, props.usage.used / Math.max(1, props.usage.size)));
-  const percent = () => props.usage.used > 0 && ratio() < .01 ? "<1%" : Math.round(ratio() * 100) + "%";
+export function contextPercent({ used, size }: ContextUsage): string {
+  if (used <= 0) return "0%";
+  if (used < size * .01) return "<1%";
+  if (used >= size) return "100%";
+  return Math.min(99, Math.round(used / size * 100)) + "%";
+}
+
+function ContextMeter(props: { usage: ContextUsage; compact: boolean }) {
+  const ratio = () => props.usage.used / props.usage.size;
+  const percent = () => contextPercent(props.usage);
   const label = () => t("ext.agentSessions.context") + " · " + percent() + "  (" +
     (formatCompactTokens(props.usage.used) || "0") + " / " + formatCompactTokens(props.usage.size) + ")";
-  const ink = () => translucent(color("foreground"), appearance() === "dark" ? .32 : .24);
+  const tone = () => ratio() >= .95 ? "status-error" : ratio() >= .8 ? "status-blocked" : "fg-secondary";
   return (
-    <View testID="agent-context-line" class="absolute left-3 right-3" style={{ top: -1, height: 1 }}>
-      <View class="rounded-full" style={{ width: `${ratio() * 100}%`, height: 1, backgroundColor: ink() }} />
-      <View testID="agent-context-tip" class="absolute items-center justify-center"
-        style={{ left: `${ratio() * 100}%`, marginLeft: -8, top: -7.5, width: 16, height: 16 }}
-        accessibilityLabel={label()} tooltip={tooltip(label(), "top")}>
-        <View class="rounded-full" style={{ width: 5, height: 5, backgroundColor: ink() }} />
-      </View>
+    <View testID="agent-context-tip" role="progressbar" accessibilityLabel={label()}
+      accessibilityValue={{ min: 0, max: props.usage.size, now: Math.min(props.usage.used, props.usage.size), text: percent() }}
+      tooltip={tooltip(label(), "top", "end")} class="h-7 px-1 flex-row items-center gap-1.5 shrink-0">
+      <MeterRing ratio={ratio()} tone={tone()} />
+      {!props.compact ? (
+        <Text testID="agent-context-pct" class="text-[11px] font-medium" style={{ color: color(tone()), fontVariant: ["tabular-nums"] }}>
+          {percent()}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -140,6 +149,10 @@ export function Composer(props: ComposerProps) {
     return raw.replace(/^default \(recommended\)$/i, t("common.default"));
   };
 
+  const modelDetail = () => {
+    const e = effort();
+    return e ? modelLabel() + " · " + t("ext.agentSessions.effortName", { name: selected(e)?.label ?? e.value }) : modelLabel();
+  };
   const modeLabel = () => {
     const m = mode();
     return m ? selected(m)?.label ?? m.value : "";
@@ -231,8 +244,8 @@ export function Composer(props: ComposerProps) {
           {model() ? (
             <BaseButton
               testID="agent-model-chip"
-              accessibilityLabel={t("ext.agentSessions.modelName", { name: modelLabel() })}
-              tooltip={props.pickerOpen ? undefined : tooltip(modelLabel(), "bottom", "start")}
+              accessibilityLabel={t("ext.agentSessions.modelName", { name: modelDetail() })}
+              tooltip={props.pickerOpen ? undefined : tooltip(modelDetail(), "top", "start")}
               selected={props.pickerOpen}
               onPress={() => props.setPickerOpen(!props.pickerOpen)}
               disabled={!ready()}
@@ -242,7 +255,7 @@ export function Composer(props: ComposerProps) {
               style={{ backgroundColor: props.pickerOpen ? color("segment-selected") : chipBg() }}
             >
               {effort() ? (
-                <EffortRing value={effort()!.value} options={effort()!.options} size={13} />
+                <LevelMark level={effortTier(effort()!.value, effort()!.options)} />
               ) : (
                 <Icon name="sparkles" size={12} tone="fg-secondary" />
               )}
@@ -260,7 +273,7 @@ export function Composer(props: ComposerProps) {
               }`}
             >
               <View class="absolute inset-0 rounded-full" style={{ backgroundColor: chipBg() }} />
-              <EffortRing value={effort()!.value} options={effort()!.options} size={13} />
+              <LevelMark level={effortTier(effort()!.value, effort()!.options)} />
               <Text class="text-[12px] font-medium text-foreground line-clamp-1 shrink min-w-0">
                 {selected(effort()!)?.label ?? effort()!.value}
               </Text>
@@ -300,12 +313,12 @@ export function Composer(props: ComposerProps) {
             />
           ) : null}
 
-          <View class="flex-1 min-w-0 flex-row items-center gap-2 pl-1">
+          <View class="flex-1 min-w-0 flex-row items-center gap-2 overflow-hidden">
             {chat.draft().length > 128000 ? (
               <Text class="text-[11px] text-status-error line-clamp-1">{t("ext.agentSessions.messageTooLong")}</Text>
             ) : props.status ? (
               <Text testID="agent-phase" class="text-[11px] text-sidebar-label shrink line-clamp-1">{props.status}</Text>
-            ) : !props.compact && state().rows.length > 0 ? (
+            ) : props.width >= 580 && state().rows.length > 0 ? (
               <View testID="agent-composer-meta" class="flex-row items-center gap-2 min-w-0 shrink" tooltip={tooltip([chat.target.cwd, props.branch].filter(Boolean).join("\n"))}>
                 <View class="flex-row items-center gap-1 min-w-0 shrink">
                   <Icon name="folder" size={11} tone="fg-muted" />
@@ -323,6 +336,9 @@ export function Composer(props: ComposerProps) {
             ) : null}
           </View>
 
+          <If when={settings().agentContextBar ? state().contextUsage : null}>
+            {usage => <ContextMeter usage={usage()} compact={props.width < 460} />}
+          </If>
           <Pressable testID="agent-session-permissions" label={policyLabel()}
             tooltip={[policyLabel(), t(`ext.agentSessions.prefs.${policy}` as const)].join("\n")}
             onPress={props.onSettings}
@@ -368,9 +384,6 @@ export function Composer(props: ComposerProps) {
             </BaseButton>
           )}
         </View>
-        <If when={settings().agentContextBar ? state().contextUsage : null}>
-          {usage => <ContextMeter usage={usage()} />}
-        </If>
       </View>
     </View>
   );

@@ -88,7 +88,7 @@ test("sidebar actions and adaptive file previews share the active pane's title s
   } finally { app.dispose(); }
 }, 60000);
 
-test("Chinese Agent tab keeps the picker open and hands its title back to the terminal", async () => {
+test("Chinese Agent tab keeps its title and draft after closing the picker and pressing Escape", async () => {
   const app = await open("../../App.tsx", {
     width: 1120, height: 730,
     storage: agentSettings({ language: "zh-CN", toolbarLayout: "above", agentPermissionMode: undefined,
@@ -126,7 +126,7 @@ test("Chinese Agent tab keeps the picker open and hands its title back to the te
       expect(app.shows(input)).toBe(true);
     }
     await app.press("id:agent-model-chip");
-    await app.waitFor("id:agent-effort-slider");
+    await app.waitFor("id:agent-effort-options");
     await shot("models");
     await app.press("id:agent-model-option-1");
     await app.waitUntil(() => text("agent-model-chip").includes("Opus"));
@@ -144,7 +144,8 @@ test("Chinese Agent tab keeps the picker open and hands its title back to the te
     await app.waitFor("id:agent-context-tip");
     expect(text("agent-transcript")).toContain("No changes made.");
     expect(app.accessibility("id:agent-context-tip")?.label).toContain("4%");
-    expect(app.layout("id:agent-context-line")!.height).toBe(1);
+    expect(text("agent-context-pct")).toBe("4%");
+    expect(app.layout("id:agent-context-tip")!.y).toBe(app.layout("id:agent-session-permissions")!.y);
     await app.hover("id:agent-context-tip");
     await app.wait(750);
     await shot("context");

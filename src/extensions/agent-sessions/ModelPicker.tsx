@@ -1,7 +1,7 @@
 import { cleanup, computed, effect, keymap, linkedSignal, Scroll, signal, Text, View, type InputRef, type ViewRef } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { t } from "../../state/i18n";
-import { color, frosted, Icon, IconButton, Slider, rowFill, shadow, tooltip, translucent } from "../../ui";
+import { color, frosted, Icon, IconButton, PopupSelect, Segmented, rowFill, shadow, tooltip } from "../../ui";
 import type { Choice, Config } from "./model";
 
 const EFFORT_LADDER = ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -23,45 +23,11 @@ export function effortTier(value: string, options?: readonly Choice[]): number {
   return 2;
 }
 
-/** Compact Tern-style effort ring indicator drawn cleanly with native borders/dots. */
-export function EffortRing(props: { value: string; options?: readonly Choice[]; size?: number }) {
-  const tier = () => effortTier(props.value, props.options);
-  const s = () => props.size ?? 13;
-  const ringTone = () =>
-    tier() === 0 ? color("fg-muted")
-    : tier() >= 3 ? color("primary")
-    : color("foreground");
-  const innerSize = () =>
-    tier() === 0 ? 0
-    : tier() === 1 ? Math.max(3, Math.round(s() * 0.3))
-    : tier() === 2 ? Math.max(5, Math.round(s() * 0.48))
-    : tier() === 3 ? Math.max(7, Math.round(s() * 0.64))
-    : Math.max(8, s() - 4);
-
-  return (
-    <View
-      testID="agent-effort-ring"
-      class="rounded-full items-center justify-center shrink-0"
-      style={{
-        width: s(),
-        height: s(),
-        borderWidth: 1.5,
-        borderColor: tier() === 0 ? translucent(color("fg-muted"), 0.55) : ringTone(),
-      }}
-    >
-      {innerSize() > 0 ? (
-        <View
-          class="rounded-full"
-          style={{
-            width: innerSize(),
-            height: innerSize(),
-            backgroundColor: ringTone(),
-            opacity: tier() === 1 ? 0.65 : tier() === 2 ? 0.8 : 1,
-          }}
-        />
-      ) : null}
-    </View>
-  );
+/** Use the adapter's own names. Keep a compact, labelled menu for long lists or narrow panes. */
+export function effortFits(options: readonly Choice[], width: number): boolean {
+  const required = options.reduce((total, option) =>
+    total + 18 + option.label.replace(/[^\x00-\x7f]/g, "xx").length * 7.5, 4);
+  return options.length <= 5 && required <= width - 116;
 }
 
 export interface ModelPickerProps {
@@ -86,18 +52,11 @@ export function ModelPicker(props: ModelPickerProps) {
   const tight = () => props.height < 164;
   const listHeight = computed(() => {
     const header = tight() ? 32 : 40;
-    const footer = hasEffort() ? (tight() ? 30 : 38) : 0;
-    return Math.min(240, Math.max(34, props.height - header - footer - 2));
+    const footer = hasEffort() ? (tight() ? 35 : 45) : 0;
+    return Math.min(264, Math.max(34, props.height - header - footer - 2));
   });
-  const effortIndex = linkedSignal(() => {
-    const c = props.effort;
-    return c ? Math.max(0, c.options.findIndex(o => o.value === c.value)) : 0;
-  });
-  const effortChoice = () => props.effort?.options[effortIndex()];
-  const commitEffort = (index: number) => {
-    const c = props.effort;
-    const option = c?.options[index];
-    if (c && option && !props.disabled && option.value !== c.value) props.onSelectEffort(option.value);
+  const selectEffort = (value: string) => {
+    if (!props.disabled && !composing() && value !== props.effort?.value) props.onSelectEffort(value);
   };
   const optionRefs = new Map<string, ViewRef>();
   const filtered = computed(() => {
@@ -129,8 +88,8 @@ export function ModelPicker(props: ModelPickerProps) {
     const eff = props.effort;
     if (!eff || eff.options.length < 2 || props.disabled) return;
     const idx = eff.options.findIndex(o => o.value === eff.value);
-    const next = Math.max(0, Math.min(eff.options.length - 1, (idx < 0 ? 0 : idx) + delta));
-    commitEffort(next);
+    const next = idx < 0 ? (delta > 0 ? 0 : eff.options.length - 1) : idx + delta;
+    if (eff.options[next]) selectEffort(eff.options[next].value);
   };
 
   const commit = () => {
@@ -252,29 +211,23 @@ export function ModelPicker(props: ModelPickerProps) {
         </Each>
       </Scroll>
 
-      {props.effort && hasEffort() ? (
-        <View testID="agent-effort-bar" class={`px-3 ${tight() ? "py-1" : "py-2"} border-t border-panel-separator flex-row items-center gap-2 min-w-0`}>
-          <EffortRing value={effortChoice()?.value ?? props.effort.value} options={props.effort.options} size={13} />
-          {!compact() ? <Text class="text-[12px] text-sidebar-control shrink line-clamp-1">{t("ext.agentSessions.effort")}</Text> : null}
-          <View class="flex-1 min-w-0" />
-          <Slider
-            round
-            testID="agent-effort-slider"
-            label={t("ext.agentSessions.effort") + " · " + (effortChoice()?.label ?? "")}
-            min={0}
-            max={props.effort.options.length - 1}
-            step={1}
-            width={Math.min(180, Math.max(48, props.width - (compact() ? 136 : 218)))}
-            value={effortIndex()}
-            disabled={props.disabled}
-            onChange={effortIndex.set}
-            onChangeEnd={commitEffort}
-          />
-          <Text testID="agent-effort-value" class="text-[12px] font-medium text-foreground text-right line-clamp-1 shrink" style={{ width: 74 }}>
-            {effortChoice()?.label}
-          </Text>
-        </View>
-      ) : null}
+      <If when={hasEffort() ? props.effort : undefined}>
+        {effort => (
+          <View testID="agent-effort-bar" class="px-3 border-t border-panel-separator flex-row items-center gap-2 min-w-0"
+            style={{ height: tight() ? 35 : 45 }}>
+            <Text class="flex-1 min-w-0 text-[12px] font-medium text-sidebar-control line-clamp-1">{t("ext.agentSessions.effort")}</Text>
+            {effortFits(effort().options, props.width) ? (
+              <Segmented testID="agent-effort-options" compact
+                value={effort().value} options={effort().options} disabled={props.disabled}
+                label={t("ext.agentSessions.effort")} onChange={selectEffort} />
+            ) : (
+              <PopupSelect testID="agent-effort-select" placement="top" maxLabelWidth={Math.max(30, props.width - 128)}
+                value={effort().value} options={effort().options} disabled={props.disabled}
+                label={t("ext.agentSessions.effort")} onChange={selectEffort} />
+            )}
+          </View>
+        )}
+      </If>
     </View>
   );
 }

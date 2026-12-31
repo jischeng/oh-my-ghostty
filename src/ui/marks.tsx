@@ -2,10 +2,12 @@
 // progress bars, the shell tile and badges.
 
 import { Text, View } from "nsh";
+import { Arc, Plot } from "nsh/base/plot";
+import { translucent } from "./glass";
 import type { Activity } from "../nex/types";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
-import { color, type ColorToken } from "./tokens";
+import { color, duration, motion, type ColorToken } from "./tokens";
 
 /** One key, as the palette's footer and read-only bindings show it. */
 export function Keycap(props: { label: string; muted?: boolean; icon?: IconName }) {
@@ -83,6 +85,31 @@ export function StatusDot(props: { activity: Activity; size?: number }) {
         animationIterationCount: "infinite",
       }}
     />
+  );
+}
+
+/** A non-interactive gauge. Its parent supplies the value and accessible label. */
+export function MeterRing(props: { ratio: number; tone: ColorToken }) {
+  return (
+    <Plot data={[]} interactive={false} accessibilityElementsHidden
+      style={{ width: 15, height: 15, pointerEvents: "none" }}
+      motion={{ update: { duration: duration(motion.popover) } }}>
+      <Arc innerRadius="70%" style={{ fill: translucent(color("foreground"), .17) }} />
+      <Arc innerRadius="70%" cornerRadius={1.2} endAngle={Math.PI * 2 * Math.min(1, Math.max(0, props.ratio))}
+        style={{ fill: color(props.tone) }} />
+    </Plot>
+  );
+}
+
+/** A four-step mark for an ordered choice, distinct from continuous usage. */
+export function LevelMark(props: { level: number }) {
+  return (
+    <View class="flex-row items-end gap-[1px] shrink-0 h-3" accessibilityElementsHidden>
+      {[1, 2, 3, 4].map(i => (
+        <View class="w-[2px] rounded-full" style={{ height: 2 + i * 2.5,
+          backgroundColor: i <= props.level ? color("foreground") : translucent(color("foreground"), .22) }} />
+      ))}
+    </View>
   );
 }
 

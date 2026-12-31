@@ -3,13 +3,14 @@
 
 import { platform, Text, View } from "nsh";
 import { settings } from "../../state/settings";
+import { t } from "../../state/i18n";
 import { openSettings } from "../../state/ui";
 import { Card, DisclosureRow, PopupSelect, Row, Section, shortcutLabel, Value, type Option } from "../../ui";
 import { setVisibleSlots, visibleSlots } from "./controller";
 import { TAB_GROUP_SHORTCUTS, type TabGroupShortcutSpec } from "./model";
 
 const CAPSULE_SLOT_OPTIONS: Option<string>[] = [
-  { value: "0", label: "Auto" },
+  { value: "0", get label() { return t("common.auto"); } },
   { value: "2", label: "2" },
   { value: "3", label: "3" },
   { value: "4", label: "4" },
@@ -52,17 +53,17 @@ export function TabGroupsSettings() {
   return (
     <View testID="page-tab-groups">
       <Section
-        title="Capsule"
-        footnote="Auto adapts to the available sidebar footer width. When you have more groups than visible icons, extra groups slide smoothly into view as you switch or scroll."
+        title={t("ext.tabGroups.capsuleSection")}
+        footnote={t("ext.tabGroups.capsuleFootnote")}
       >
         <Card>
           <Row
             first
-            label="Visible icons"
+            label={t("ext.tabGroups.visibleIcons")}
             control={
               <PopupSelect
                 testID="tab-groups-visible-slots"
-                label="Visible icons"
+                label={t("ext.tabGroups.visibleIcons")}
                 value={String(visibleSlots())}
                 options={CAPSULE_SLOT_OPTIONS}
                 onChange={(v) => setVisibleSlots(Number(v))}
@@ -72,8 +73,8 @@ export function TabGroupsSettings() {
         </Card>
       </Section>
       <Section
-        title="Shortcuts"
-        footnote="Cycle left and right across groups with wrap-around, toggle back to your previous group, or open the group switcher."
+        title={t("ext.tabGroups.shortcutsSection")}
+        footnote={t("ext.tabGroups.shortcutsFootnote")}
       >
         <Card>
           {TAB_GROUP_SHORTCUTS.map((entry, index) => {
@@ -91,7 +92,7 @@ export function TabGroupsSettings() {
                       ))}
                     </View>
                   ) : (
-                    <Value text="Not set" />
+                    <Value text={t("common.notSet")} />
                   )
                 }
               />
@@ -99,7 +100,7 @@ export function TabGroupsSettings() {
           })}
           <DisclosureRow
             testID="tab-groups-customize-shortcuts"
-            label="Customize shortcuts…"
+            label={t("ext.tabGroups.customizeShortcuts")}
             onPress={() => openSettings("shortcuts")}
           />
         </Card>

@@ -8,6 +8,7 @@ import {
   ToolbarToggle, tooltip, type ColorToken, type IconName,
 } from "../../ui";
 import { liveFills } from "../../ui/button";
+import { t } from "../../state/i18n";
 import { resumeAfterPopup } from "../../state/ui";
 import type {
   GoToLineBarProps,
@@ -86,7 +87,7 @@ export function ViewerToolbar(props: {
           ) : null}
           {props.onClose ? (
             <IconButton testID={`${props.id}-close-btn`} icon="close" variant="pane" hintSide="bottom" hintAlign="end"
-              label="Close Viewer" tooltip="Close Viewer (Esc)" onPress={props.onClose} />
+              label={t("ext.viewer.closeViewer")} tooltip={t("ext.viewer.closeViewerTooltip")} onPress={props.onClose} />
           ) : null}
         </View>
       </View>
@@ -148,11 +149,11 @@ export function ViewerFindBar(props: ViewerFindBarProps) {
 
   const hasQuery = () => props.query.length > 0;
   const counter = () => {
-    if (props.error) return "Invalid regex";
+    if (props.error) return t("ext.viewer.invalidRegex");
     if (!hasQuery()) return "";
-    if (props.matchCount === 0) return "No results";
+    if (props.matchCount === 0) return t("common.noResults");
     const total = props.truncated ? `${formatCount(props.matchCount)}+` : formatCount(props.matchCount);
-    if (props.currentMatch == null) return `${total} ${props.matchCount === 1 ? "match" : "matches"}`;
+    if (props.currentMatch == null) return props.matchCount === 1 ? t("find.oneMatch", { count: total }) : t("find.manyMatches", { count: total });
     return `${formatCount(props.currentMatch + 1)}/${total}`;
   };
 
@@ -165,18 +166,18 @@ export function ViewerFindBar(props: ViewerFindBarProps) {
       class={`px-3 py-1 gap-1.5 bg-pane border-b border-separator/70 ${stacked() ? "" : "flex-row items-center"}`}>
       <View class={stacked() ? "min-w-0" : "flex-1 min-w-0"}>
         <SearchField variant="toolbar" inputRef={r => { inputRef = r; }} autoFocus invalid={!!props.error}
-          testID="viewer-find-input" label={props.placeholder ?? "Find in file"} placeholder={props.placeholder ?? "Find…"}
+          testID="viewer-find-input" label={props.placeholder ?? t("ext.viewer.findInFile")} placeholder={props.placeholder ?? t("ext.viewer.findPlaceholder")}
           value={props.query} onChange={props.onQueryChange} onSubmit={props.onNext} clearTestID="viewer-find-clear"
           onFocus={() => focused.set(true)} onBlur={() => focused.set(false)}
           onClear={() => { props.onQueryChange(""); inputRef?.focus(); }} />
       </View>
       <PreserveInputFocus.Provider value={focused}>
         <View class="flex-row items-center gap-0.5 min-w-0">
-          <FindOptionChip testID="viewer-find-case" label="Aa" title="Match Case"
+          <FindOptionChip testID="viewer-find-case" label="Aa" title={t("ext.viewer.matchCase")}
             active={props.caseSensitive} onPress={() => props.onCaseSensitiveChange(!props.caseSensitive)} />
-          <FindOptionChip testID="viewer-find-word" label="W" title="Match Whole Word"
+          <FindOptionChip testID="viewer-find-word" label="W" title={t("ext.viewer.matchWholeWord")}
             active={props.wholeWord} onPress={() => props.onWholeWordChange(!props.wholeWord)} />
-          <FindOptionChip testID="viewer-find-regex" label=".*" title="Use Regular Expression"
+          <FindOptionChip testID="viewer-find-regex" label=".*" title={t("ext.viewer.useRegex")}
             active={props.regex} onPress={() => props.onRegexChange(!props.regex)} />
           <View class={`min-w-0 items-end pr-1 ${stacked() ? "flex-1" : "w-[100px]"}`}>
             {counter() ? (
@@ -185,11 +186,11 @@ export function ViewerFindBar(props: ViewerFindBarProps) {
                 style={{ fontVariant: ["tabular-nums"] }}>{counter()}</Text>
             ) : null}
           </View>
-          <IconButton testID="viewer-find-prev" icon="chevronUp" label="Previous Match" variant="pane" hintAlign="end"
+          <IconButton testID="viewer-find-prev" icon="chevronUp" label={t("find.previousMatch")} variant="pane" hintAlign="end"
             disabled={noMatch()} onPress={props.onPrevious} />
-          <IconButton testID="viewer-find-next" icon="chevronDown" label="Next Match" variant="pane" hintAlign="end"
+          <IconButton testID="viewer-find-next" icon="chevronDown" label={t("find.nextMatch")} variant="pane" hintAlign="end"
             disabled={noMatch()} onPress={props.onNext} />
-          <IconButton testID="viewer-find-close" icon="close" label="Close Find" variant="pane" hintAlign="end"
+          <IconButton testID="viewer-find-close" icon="close" label={t("find.closeFind")} variant="pane" hintAlign="end"
             onPress={props.onClose} />
         </View>
       </PreserveInputFocus.Provider>
@@ -234,7 +235,7 @@ export function GoToLineBar(props: GoToLineBarProps) {
   const submit = () => {
     const parsed = parseLineSpec(raw());
     if (!parsed) {
-      invalid.set("Enter line or line:column");
+      invalid.set(t("ext.viewer.goToLineInvalid"));
       return;
     }
     const max = Math.max(1, props.maxLine);
@@ -248,18 +249,18 @@ export function GoToLineBar(props: GoToLineBarProps) {
     <View testID={props.testID ?? "viewer-goto-bar"} class="px-3 py-1 bg-pane border-b border-separator/70"
       onLayout={e => compact.set(e.bounds.size.width < 500)}>
       <View class="h-7 flex-row items-center gap-2">
-        {compact() ? null : <Text class="text-[12px] font-medium text-fg-secondary">Go to Line</Text>}
+        {compact() ? null : <Text class="text-[12px] font-medium text-fg-secondary">{t("ext.viewer.goToLine")}</Text>}
         <View class={compact() ? "flex-1 min-w-0" : "w-44"}>
-          <TextField testID="viewer-goto-input" label="Go to line number" mono autoFocus selectTextOnFocus
+          <TextField testID="viewer-goto-input" label={t("ext.viewer.goToLine")} mono autoFocus selectTextOnFocus
             inputRef={r => { inputRef = r; }} onFocus={() => focused.set(true)} onBlur={() => focused.set(false)}
             placeholder={`1–${formatCount(Math.max(1, props.maxLine))} (line:col)`} value={raw()}
             onChange={v => { raw.set(v); invalid.set(null); }} onSubmit={submit} />
         </View>
-        <Button testID="viewer-goto-submit" label="Go" size="sm" variant="tinted" onPress={submit} />
+        <Button testID="viewer-goto-submit" label={t("ext.viewer.go")} size="sm" variant="tinted" onPress={submit} />
         {compact() ? null : <Text class="flex-1 text-[11px] text-fg-secondary line-clamp-1">
-          Max {formatCount(Math.max(1, props.maxLine))}
+          {t("ext.viewer.maxLine", { max: formatCount(Math.max(1, props.maxLine)) })}
         </Text>}
-        <IconButton testID="viewer-goto-close" icon="close" variant="pane" hintAlign="end" label="Close Go to Line" onPress={props.onClose} />
+        <IconButton testID="viewer-goto-close" icon="close" variant="pane" hintAlign="end" label={t("ext.viewer.closeGoToLine")} onPress={props.onClose} />
       </View>
       {invalid() ? <Text testID="viewer-goto-error" class="py-1 text-[11px] text-destructive">{invalid()}</Text> : null}
     </View>
@@ -312,7 +313,7 @@ export function ViewerBanner(props: ViewerBannerProps) {
           testID={props.testID ? `${props.testID}-dismiss` : "viewer-banner-dismiss"}
           icon="close"
           size={12}
-          label="Dismiss"
+          label={t("common.dismiss")}
           onPress={props.onDismiss}
         />
       ) : null}

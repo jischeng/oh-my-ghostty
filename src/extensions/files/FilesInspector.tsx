@@ -26,6 +26,7 @@ import {
   type ViewRef,
 } from "nsh";
 import { Button, colorTransition, InspectorNote, middleTruncate, rowFill, tooltip, type IconTone } from "../../ui";
+import { t } from "../../state/i18n";
 import { openSettings, resumeAfterPopup } from "../../state/ui";
 import { createFilesController, filesTargetKey } from "./controller";
 import {
@@ -174,15 +175,15 @@ function unavailableMeta(status: TargetStatus): {
       return {
         icon: "cloudOff",
         tone: "fg-secondary",
-        title: "Unmanaged SSH host",
-        detail: "Add this host in Remote Hosts to enable Files, Git, and Quota.",
+        title: t("ext.files.unmanagedTitle"),
+        detail: t("ext.files.unmanagedDetail"),
       };
     case "server-disconnected":
       return {
         icon: "warning",
         tone: "fg-secondary",
-        title: "Session server offline",
-        detail: status.message ?? "Waiting for the session server…",
+        title: t("ext.files.serverOfflineTitle"),
+        detail: status.message ?? t("ext.files.serverOfflineDetail"),
       };
     case "protocol-unsupported":
       return {
@@ -195,8 +196,8 @@ function unavailableMeta(status: TargetStatus): {
       return {
         icon: "folder",
         tone: "fg-muted",
-        title: "No active terminal",
-        detail: status.message ?? "Select a running terminal to browse its files.",
+        title: t("ext.files.noPaneTitle"),
+        detail: status.message ?? t("ext.files.noPaneDetail"),
       };
     default:
       return {
@@ -215,19 +216,19 @@ function errorMeta(code: DirectoryErrorCode): {
 } {
   switch (code) {
     case "permission-denied":
-      return { icon: "lock", tone: "status-error", title: "Permission denied" };
+      return { icon: "lock", tone: "status-error", title: t("ext.files.permissionDenied") };
     case "not-found":
-      return { icon: "warning", tone: "status-blocked", title: "Directory not found" };
+      return { icon: "warning", tone: "status-blocked", title: t("ext.files.dirNotFound") };
     case "not-a-directory":
-      return { icon: "warning", tone: "status-blocked", title: "Not a directory" };
+      return { icon: "warning", tone: "status-blocked", title: t("ext.files.notADirectory") };
     case "timeout":
-      return { icon: "warning", tone: "status-blocked", title: "Request timed out" };
+      return { icon: "warning", tone: "status-blocked", title: t("ext.files.timedOut") };
     case "output-limit":
-      return { icon: "warning", tone: "status-blocked", title: "Directory listing too large" };
+      return { icon: "warning", tone: "status-blocked", title: t("ext.files.listingTooLarge") };
     case "transport-error":
-      return { icon: "cloudOff", tone: "status-error", title: "Remote command failed" };
+      return { icon: "cloudOff", tone: "status-error", title: t("ext.files.remoteFailed") };
     default:
-      return { icon: "warning", tone: "status-error", title: "Unable to read directory" };
+      return { icon: "warning", tone: "status-error", title: t("ext.files.unableToRead") };
   }
 }
 
@@ -296,10 +297,10 @@ function UnavailableState(props: { status: TargetStatus }) {
       <InspectorNote
         testID="files-unavailable-state"
         icon="cloud"
-        title="Unmanaged SSH host"
-        text="Add this host in Remote Hosts to enable Files, Git, and Quota."
+        title={t("ext.files.unmanagedTitle")}
+        text={t("ext.files.unmanagedDetail")}
         action={{
-          label: "Open Remote Hosts",
+          label: t("workspace.openRemoteHosts"),
           testID: "files-open-remote-hosts",
           onPress: () => openSettings("remote-hosts"),
         }}
@@ -333,12 +334,12 @@ function ShallowLocatePanel(props: {
               }}
             >
               {res().loading
-                ? "Searching subfolders…"
-                : `Subfolders (${res().matches.length}${res().truncated ? "+" : ""})`}
+                ? t("ext.files.searchingSubfolders")
+                : t("ext.files.subfoldersCount", { count: `${res().matches.length}${res().truncated ? "+" : ""}` })}
             </Text>
             <Button
               testID="files-shallow-dismiss"
-              label="Done"
+              label={t("common.done")}
               variant="link"
               size="sm"
               onPress={props.onDismiss}
@@ -354,7 +355,7 @@ function ShallowLocatePanel(props: {
           <If when={!res().loading && !res().error && res().matches.length === 0}>
             <View class="px-2.5 py-2.5">
               <Text class="text-[11px] text-fg-muted">
-                {`No matches in ${res().scannedDirs} scanned folder${res().scannedDirs === 1 ? "" : "s"} (depth ≤ 2).`}
+                {t("ext.files.noSubfolderMatches", { count: res().scannedDirs })}
               </Text>
             </View>
           </If>
@@ -794,7 +795,7 @@ export function FilesInspector(props: FilesInspectorProps) {
       }
       case "copyPath": {
         const res = await ctrl().copyPath(entry.path);
-        if (res.ok) showNotice("Copied path");
+        if (res.ok) showNotice(t("ext.files.copiedPath"));
         break;
       }
       case "copyRelativePath": {

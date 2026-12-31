@@ -19,6 +19,7 @@ import {
   TextField,
   type Option,
 } from "../../../ui";
+import { t } from "../../../state/i18n";
 import {
   MAX_TITLE_MAX_WIDTH,
   MIN_TITLE_MAX_WIDTH,
@@ -44,19 +45,19 @@ import {
 export const DEFAULT_UI_PROVIDER_ID = "default-ai-rename-provider";
 
 const MODE_OPTIONS: Option<TitleNamingMode>[] = [
-  { value: "off", label: "Off" },
-  { value: "native", label: "Agent Only" },
-  { value: "generate", label: "Generate" },
+  { value: "off", get label() { return t("common.off"); } },
+  { value: "native", get label() { return t("ext.aiRename.modeAgentOnly"); } },
+  { value: "generate", get label() { return t("ext.aiRename.modeGenerate"); } },
 ];
 
 const LANGUAGE_OPTIONS: Option<TitleLanguage>[] = [
-  { value: "auto", label: "Auto (Follow UI)" },
-  { value: "zh-CN", label: "Simplified Chinese" },
-  { value: "en", label: "English" },
+  { value: "auto", get label() { return t("ext.aiRename.langAuto"); } },
+  { value: "zh-CN", get label() { return t("ext.aiRename.langZhCn"); } },
+  { value: "en", get label() { return t("ext.aiRename.langEn"); } },
 ];
 
 const PROVIDER_KIND_OPTIONS: Option<AiProviderKind>[] = [
-  { value: "openai", label: "OpenAI-Compatible" },
+  { value: "openai", get label() { return t("ext.aiRename.openaiCompatible"); } },
   { value: "anthropic", label: "Anthropic" },
 ];
 
@@ -228,17 +229,17 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
         />
       </Section>
 
-      <Section title="Naming" subtitle="Use agent titles for panes, tabs and unnamed sessions.">
+      <Section title={t("ext.aiRename.namingSection")} subtitle={t("ext.aiRename.namingSubtitle")}>
         <Card>
           {!props.managed ? (
             <Row
               first
-              label="Enable AI Rename"
-              description="Turn off to stop background naming and requests."
+              label={t("ext.aiRename.enableLabel")}
+              description={t("ext.aiRename.enableDesc")}
               control={
                 <Switch
                   testID="ai-rename-enabled"
-                  label="Enable AI Rename"
+                  label={t("ext.aiRename.enableLabel")}
                   checked={enabled()}
                   onChange={(v) => props.configStore.setEnabled(v)}
                 />
@@ -248,12 +249,12 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
           <Row
             first={props.managed}
             disabled={!enabled()}
-            label="Naming mode"
-            description="Off pauses naming."
+            label={t("ext.aiRename.modeLabel")}
+            description={t("ext.aiRename.modeDesc")}
             control={
               <Segmented<TitleNamingMode>
                 testID="ai-rename-mode"
-                label="Naming mode"
+                label={t("ext.aiRename.modeLabel")}
                 value={cfg().mode}
                 options={MODE_OPTIONS}
                 onChange={(v) => {
@@ -264,12 +265,12 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
           />
           <Row
             disabled={!enabled() || cfg().mode !== "generate"}
-            label="Always prefer AI title"
-            description="Ask your provider to shorten reported titles automatically."
+            label={t("ext.aiRename.alwaysPreferAi")}
+            description={t("ext.aiRename.alwaysPreferAiDesc")}
             control={
               <Switch
                 testID="ai-rename-always-use-ai"
-                label="Always prefer AI title"
+                label={t("ext.aiRename.alwaysPreferAi")}
                 disabled={!enabled() || cfg().mode !== "generate"}
                 checked={cfg().alwaysUseAI}
                 onChange={(v) => props.configStore.setAlwaysUseAI(v)}
@@ -279,17 +280,17 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
         </Card>
       </Section>
 
-      <Section title="Title Style">
+      <Section title={t("ext.aiRename.styleSection")}>
         <Card>
           <Row
             first
             disabled={!enabled()}
-            label="Title language"
-            description="Language for AI titles."
+            label={t("ext.aiRename.titleLanguage")}
+            description={t("ext.aiRename.titleLanguageDesc")}
             control={
               <PopupSelect<TitleLanguage>
                 testID="ai-rename-language"
-                label="Title language"
+                label={t("ext.aiRename.titleLanguage")}
                 disabled={!enabled()}
                 value={cfg().language}
                 options={LANGUAGE_OPTIONS}
@@ -299,12 +300,12 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
           />
           <Row
             disabled={!enabled()}
-            label="Maximum width"
-            description="Wide characters occupy two columns."
+            label={t("ext.aiRename.maxWidth")}
+            description={t("ext.aiRename.maxWidthDesc")}
             control={
               <Stepper
                 testID="ai-rename-max-width"
-                label="Maximum width"
+                label={t("ext.aiRename.maxWidth")}
                 unit="cols"
                 min={MIN_TITLE_MAX_WIDTH}
                 max={MAX_TITLE_MAX_WIDTH}
@@ -321,14 +322,14 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
             <View class="h-px bg-separator" />
             <View class="py-2.5 gap-1.5">
               <View class="gap-0.5">
-                <Text class="text-[13px] text-foreground">Custom prompt</Text>
+                <Text class="text-[13px] text-foreground">{t("ext.aiRename.customPrompt")}</Text>
                 <Text class="text-[11px] text-fg-muted">
-                  Optional style instructions for your AI provider.
+                  {t("ext.aiRename.customPromptDesc")}
                 </Text>
               </View>
               <TextArea
                 testID="ai-rename-custom-prompt"
-                label="Custom prompt"
+                label={t("ext.aiRename.customPrompt")}
                 mono={false}
                 height={68}
                 placeholder="e.g. Prefer module names over verbs"
@@ -343,7 +344,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
       </Section>
 
       <Section
-        title="External AI Provider"
+        title={t("ext.aiRename.providerSection")}
         footnote={platform.os === "macos"
           ? "Changing the endpoint resets consent. Terminal output, commands and drafts stay private."
           : "Disabling AI Rename or quitting clears the API key. Changing the endpoint resets consent. Terminal output, commands and drafts stay private."}
@@ -352,14 +353,14 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
           <Row
             first
             disabled={!canConsent() && !cfg().allowExternalRequests}
-            label="Allow external AI requests"
+            label={t("ext.aiRename.allowExternal")}
             description={canConsent() || cfg().allowExternalRequests
-              ? "Share filtered agent titles, the project folder name and your custom prompt with this provider."
-              : "Save a provider below before enabling requests."}
+              ? t("ext.aiRename.allowExternalDesc")
+              : t("ext.aiRename.allowExternalSaveFirst")}
             control={
               <Switch
                 testID="ai-rename-allow-external"
-                label="Allow external AI requests"
+                label={t("ext.aiRename.allowExternal")}
                 disabled={!enabled() || (!canConsent() && !cfg().allowExternalRequests)}
                 checked={cfg().allowExternalRequests}
                 onChange={(v) => props.configStore.setAllowExternalRequests(v)}
@@ -368,11 +369,11 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
           />
           <Row
             disabled={!enabled()}
-            label="Provider API"
+            label={t("ext.aiRename.providerApi")}
             control={
               <Segmented<AiProviderKind>
                 testID="ai-rename-provider-kind"
-                label="Provider API"
+                label={t("ext.aiRename.providerApi")}
                 value={kind()}
                 options={PROVIDER_KIND_OPTIONS}
                 onChange={(v) => {
@@ -386,12 +387,12 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
           />
           <Row
             disabled={!enabled()}
-            label="Base URL"
-            description="HTTPS or private HTTP."
+            label={t("ext.aiRename.baseUrl")}
+            description={t("ext.aiRename.baseUrlDesc")}
             control={
               <TextField
                 testID="ai-rename-base-url"
-                label="Base URL"
+                label={t("ext.aiRename.baseUrl")}
                 width={260}
                 mono
                 value={baseUrl()}
@@ -408,11 +409,11 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
           />
           <Row
             disabled={!enabled()}
-            label="Model"
+            label={t("ext.aiRename.model")}
             control={
               <TextField
                 testID="ai-rename-model-id"
-                label="Model"
+                label={t("ext.aiRename.model")}
                 width={260}
                 mono
                 value={modelId()}
@@ -428,16 +429,16 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
           />
           <Row
             disabled={!enabled()}
-            label="API key"
-            description={platform.os === "macos" ? "In Keychain." : "In memory only."}
+            label={t("ext.aiRename.apiKey")}
+            description={platform.os === "macos" ? t("ext.aiRename.apiKeyKeychain") : t("ext.aiRename.apiKeyMemory")}
             control={
               <TextField
                 testID="ai-rename-api-key"
-                label="API key"
+                label={t("ext.aiRename.apiKey")}
                 width={260}
                 masked
                 value={draftApiKey()}
-                placeholder={hasSavedKey() ? "Key saved" : "Paste API key"}
+                placeholder={hasSavedKey() ? t("ext.aiRename.keySaved") : t("ext.aiRename.pasteApiKey")}
                 onChange={(v) => {
                   if (!enabled()) return;
                   draftApiKey.set(v);
@@ -488,7 +489,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
             <Button
               testID="ai-rename-clear-key"
               variant="destructive"
-              label="Clear Key"
+              label={t("ext.aiRename.clearKey")}
               disabled={!enabled() || savingProvider()}
               onPress={() => void clearApiKey()}
             />
@@ -497,7 +498,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
             <Button
               testID="ai-rename-test-connection"
               variant="secondary"
-              label={testingConnection() ? "Testing…" : "Test Connection"}
+              label={testingConnection() ? t("ext.aiRename.testing") : t("ext.aiRename.testConnection")}
               disabled={!enabled() || savingProvider() || testingConnection() || providerDirty() || !props.configStore.externalAiReady()}
               onPress={() => void runConnectionTest()}
             />
@@ -505,7 +506,7 @@ export function AiRenameSettingsPage(props: AiRenameSettingsPageProps) {
           <Button
             testID="ai-rename-save-provider"
             variant="primary"
-            label={savingProvider() ? "Saving…" : "Save Provider"}
+            label={savingProvider() ? t("common.saving") : t("ext.aiRename.saveProvider")}
             disabled={!enabled() || savingProvider() || !providerDirty()}
             onPress={() => void saveProvider()}
           />

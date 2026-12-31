@@ -6,8 +6,9 @@
 
 import { cleanup, computed, platform, signal, Text, View, type KeyEvent } from "nsh";
 import { Menu } from "nsh/desktop";
-import { bindingsOf, commands, commandsById, inspectorNumbers, KEYMAPS, SUPER_KEYS, type Command, type CommandGroup } from "../state/commands";
+import { bindingsOf, commandGroupLabel, commands, commandsById, inspectorNumbers, KEYMAPS, SUPER_KEYS, type Command, type CommandGroup } from "../state/commands";
 import { fuzzy } from "../state/fuzzy";
+import { t } from "../state/i18n";
 import { defaultSettings, inspectorModifiers, resetSettings, setSetting, settings, type InspectorModifier } from "../state/settings";
 import { recordingShortcut } from "../state/ui";
 import { Card, Footnote, IconButton, PopupSelect, Row, SearchField, Section, ShortcutChip, shortcutLabel } from "../ui";
@@ -118,7 +119,7 @@ export function CommandRow(props: { c: Command; first: boolean; recording: boole
               <ShortcutChip testID={`chip-${props.c.id}`} label={keys().length ? shortcutLabel(keys()[0]) : null} onPress={props.onRecord} />
             </View>
           )}
-          {overridden() ? <IconButton icon="resetKey" label="Revert to Default" onPress={() => set(undefined)} /> : null}
+          {overridden() ? <IconButton icon="resetKey" label={t("settings.shortcuts.revertDefault")} onPress={() => set(undefined)} /> : null}
         </View>
       }
     />
@@ -128,38 +129,43 @@ export function CommandRow(props: { c: Command; first: boolean; recording: boole
 // The key belongs to a position, not the name of the plugin in it.
 // Cmd+digits (Ctrl+Alt+digits on other platforms) already switch tabs.
 const mac = platform.os === "macos";
-const modifierLabel: Record<InspectorModifier, string> = {
-  alt: mac ? "Option (⌥)" : "Alt", ctrl: mac ? "Control (⌃)" : "Ctrl",
-  "alt+shift": mac ? "Shift + Option" : "Alt + Shift",
-  "ctrl+shift": mac ? "Control + Shift" : "Ctrl + Shift",
-  "cmd+alt": "Option + Command", off: "Off",
-};
-const modifiers = inspectorModifiers.filter(key => mac || key !== "cmd+alt")
-  .map(value => ({ value, label: modifierLabel[value] }));
+function modifierLabelOf(key: InspectorModifier): string {
+  switch (key) {
+    case "alt": return mac ? "Option (⌥)" : "Alt";
+    case "ctrl": return mac ? "Control (⌃)" : "Ctrl";
+    case "alt+shift": return mac ? "Shift + Option" : "Alt + Shift";
+    case "ctrl+shift": return mac ? "Control + Shift" : "Ctrl + Shift";
+    case "cmd+alt": return "Option + Command";
+    case "off": return t("common.off");
+  }
+}
+const modifierOptions = () =>
+  inspectorModifiers.filter(key => mac || key !== "cmd+alt")
+    .map(value => ({ value, label: modifierLabelOf(value) }));
 
 function PanelShortcuts() {
   const toggle = commandsById.get("view.toggleInspector")!;
   const hint = () => {
     const slots = inspectorNumbers();
-    if (!slots.length) return "Enable a panel in Plugins to use number shortcuts.";
-    if (settings().inspectorModifier === "off") return "Switch using the sidebar tabs or the View menu.";
+    if (!slots.length) return t("settings.shortcuts.enablePanelHint");
+    if (settings().inspectorModifier === "off") return t("settings.shortcuts.switchUsingTabs");
     const free = slots.filter(slot => !slot.conflict);
-    return free.length ? free.map(slot => `${shortcutLabel(slot.key)} ${slot.label}`).join("   ·   ") : "These numbers are already in use.";
+    return free.length ? free.map(slot => `${shortcutLabel(slot.key)} ${slot.label}`).join("   ·   ") : t("settings.shortcuts.numbersInUse");
   };
   const note = () => {
     const slots = inspectorNumbers();
     if (!slots.length) return undefined;
     const taken = slots.filter(slot => slot.conflict);
-    if (taken.length) return taken.map(slot => `${shortcutLabel(slot.key)} is used by ${slot.conflict}.`).join(" ");
+    if (taken.length) return taken.map(slot => t("settings.shortcuts.keyUsedBy", { key: shortcutLabel(slot.key) ?? slot.key, title: slot.conflict })).join(" ");
     const key = shortcutLabel(current(toggle)[0]);
-    return "Drag the panel tabs to reorder them." + (key ? ` ${key} toggles the right sidebar.` : "");
+    return t("settings.shortcuts.dragToReorder") + (key ? ` ${t("settings.shortcuts.toggleRightSidebarHint", { key })}` : "");
   };
   return (
-    <Section title="Right Sidebar" footnote={note()}>
+    <Section title={t("settings.shortcuts.rightSidebar")} footnote={note()}>
       <Card>
-        <Row first testID="inspector-number-shortcuts" label="Switch panels by number" description={hint()}
-          control={<PopupSelect testID="inspector-modifier" label="Panel number modifier"
-            disabled={!inspectorNumbers().length} value={settings().inspectorModifier} options={modifiers}
+        <Row first testID="inspector-number-shortcuts" label={t("settings.shortcuts.switchPanels")} description={hint()}
+          control={<PopupSelect testID="inspector-modifier" label={t("settings.shortcuts.panelModifierLabel")}
+            disabled={!inspectorNumbers().length} value={settings().inspectorModifier} options={modifierOptions()}
             onChange={value => setSetting("inspectorModifier", value)} />} />
       </Card>
     </Section>
@@ -173,13 +179,13 @@ export function ShortcutsPage() {
   const matches = (c: Command) => {
     if (c.available && !c.available()) return false;
     const q = query();
-    return !q || fuzzy(q, c.title) || current(c).some(k => k.toLowerCase() === q || shortcutLabel(k)?.toLowerCase() === q);
+    return !q || fuzzy(q, `${c.title} ${c.keywords ?? ""}`) || current(c).some(k => k.toLowerCase() === q || shortcutLabel(k)?.toLowerCase() === q);
   };
   const isPanel = (c: Command) => c.inspectorPanel || c.id === "view.toggleInspector";
-  const showPanels = computed(() => !query() || "right sidebar inspector switch panels by number modifier".includes(query()) ||
-    modifierLabel[settings().inspectorModifier].toLowerCase().includes(query()) ||
+  const showPanels = computed(() => !query() || "right sidebar inspector switch panels by number modifier 右侧栏 面板 数字".includes(query()) ||
+    modifierLabelOf(settings().inspectorModifier).toLowerCase().includes(query()) ||
     commands.some(c => isPanel(c) && matches(c)));
-  const showKeymap = computed(() => !query() || "keymap default omarchy super key".includes(query()));
+  const showKeymap = computed(() => !query() || "keymap default omarchy super key 键位 方案".includes(query()));
   // Leaving the page mid-recording gives the app its shortcuts back.
   cleanup(() => recording.set(null));
   const groups = computed(() => GROUP_ORDER.map(group => ({
@@ -187,27 +193,27 @@ export function ShortcutsPage() {
   })).filter(g => g.list.length));
   return (
     <View testID="page-shortcuts">
-      <SearchField placeholder="Filter Shortcuts..." label="Filter Shortcuts" value={filter()} onChange={(v) => filter.set(v)} testID="shortcuts-filter" />
+      <SearchField placeholder={t("settings.shortcuts.filterPlaceholder")} label={t("settings.shortcuts.filterLabel")} value={filter()} onChange={(v) => filter.set(v)} testID="shortcuts-filter" />
       <View class="mt-1.5 mb-5">
-        <Footnote text="A shortcut recorded here takes priority over the defaults. Search for a key, such as ctrl+shift+t, to see everything bound to it. The first result is the one the key performs." />
+        <Footnote text={t("settings.shortcuts.footnote")} />
       </View>
       {showKeymap() ? (
         <Section
-          title="Keymap"
+          title={t("settings.shortcuts.keymap")}
           footnote={
             settings().keymap === "omarchy"
-              ? "Omarchy's Super keys for panes (its windows) and tabs (its workspaces): Super+Enter splits, Super+W closes, Super+arrows move focus, Super+F finds, Super+O zooms the pane, Super+T and Super+N open a tab and a session, Super+1–9 go to a tab. Everything else keeps its Default key. " + (platform.os === "linux" ? "With Super itself, OMG takes the Super keys from Omarchy while an OMG window is focused; Omarchy has them back in every other window. " : "") + "Super can be Alt, Ctrl, Shift or Ctrl+Shift instead, to leave the Super keys to the system; the stand-in then takes those keys from the shell."
-              : "Omarchy uses Omarchy's Super keys for panes (its windows) and tabs (its workspaces). Everything else keeps its Default key."
+              ? t("settings.shortcuts.omarchyFootnoteActive", { linuxNote: platform.os === "linux" ? t("settings.shortcuts.omarchyLinuxNote") : "" })
+              : t("settings.shortcuts.omarchyFootnoteDefault")
           }
         >
           <Card>
             <Row
               first
-              label="Keymap"
+              label={t("settings.shortcuts.keymap")}
               control={
                 <PopupSelect
                   testID="keymap-select"
-                  label="Keymap"
+                  label={t("settings.shortcuts.keymap")}
                   value={settings().keymap}
                   options={KEYMAPS.map((k) => ({ value: k.id, label: k.name }))}
                   onChange={(v) => setSetting("keymap", v)}
@@ -216,11 +222,11 @@ export function ShortcutsPage() {
             />
             {settings().keymap === "omarchy" ? (
               <Row
-                label="Super key"
+                label={t("settings.shortcuts.superKey")}
                 control={
                   <PopupSelect
                     testID="super-key-select"
-                    label="Super key"
+                    label={t("settings.shortcuts.superKey")}
                     value={settings().superKey}
                     options={SUPER_KEYS}
                     onChange={(v) => setSetting("superKey", v)}
@@ -233,7 +239,7 @@ export function ShortcutsPage() {
       ) : null}
       {showPanels() ? <PanelShortcuts /> : null}
       {groups().map((g) => (
-        <Section title={g.group}>
+        <Section title={commandGroupLabel(g.group)}>
           <Card>
             {g.list.map((c, i) => (
               <CommandRow c={c} first={i === 0} recording={recording() === c.id} onRecord={() => recording.set(c.id)} onStop={() => recording.set(null)} />
@@ -241,7 +247,7 @@ export function ShortcutsPage() {
           </Card>
         </Section>
       ))}
-      {groups().length === 0 && !showPanels() && !showKeymap() ? <Text class="px-2.5 mb-6 text-[13px] text-fg-muted">No shortcuts match.</Text> : null}
+      {groups().length === 0 && !showPanels() && !showKeymap() ? <Text class="px-2.5 mb-6 text-[13px] text-fg-muted">{t("settings.shortcuts.noMatch")}</Text> : null}
     </View>
   );
 }
@@ -250,7 +256,7 @@ export function ShortcutsPage() {
 export function shortcutsMenu() {
   const s = settings();
   return Menu.popup([{
-    label: "Reset All Shortcuts",
+    label: t("settings.shortcuts.resetAll"),
     disabled: !Object.keys(s.shortcuts).length && s.inspectorModifier === defaultSettings.inspectorModifier,
     onSelect: () => resetSettings(["shortcuts", "inspectorModifier"]),
   }]);

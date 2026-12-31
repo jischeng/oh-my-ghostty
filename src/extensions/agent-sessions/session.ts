@@ -1,6 +1,7 @@
 import { signal } from "nsh";
 import type { PaneTarget } from "../../nex/target";
 import type { Activity } from "../../nex/types";
+import { t } from "../../state/i18n";
 import { settings, type McpServerDef } from "../../state/settings";
 import type { ProgramKind } from "../../ui/program";
 import { agentFor, agents, mcpServersForAgent, type AgentSpec } from "./catalog";
@@ -147,13 +148,13 @@ export class Session {
     const s = this.state();
     if (s.permissions.length > 0) {
       const ask = s.permissions[0];
-      return caption(ask.tool.title || `Permission needed (${ask.tool.kind})`, 120);
+      return caption(ask.tool.title || t("ext.agentSessions.permissionNeeded") + " (" + ask.tool.kind + ")", 120);
     }
     if (s.unseenError && s.error) {
       return caption(s.error, 120);
     }
     if (s.phase === "stopping") {
-      return "Stopping…";
+      return t("ext.agentSessions.stopping");
     }
     if (s.phase === "working") {
       for (let i = s.rows.length - 1; i >= 0; i--) {
@@ -162,16 +163,16 @@ export class Session {
         if (row.kind === "tool" && (row.tool.status === "in_progress" || row.tool.status === "pending")) {
           return caption(row.tool.title || row.tool.kind, 120);
         }
-        if (row.kind === "thought") return "Thinking…";
-        if (row.kind === "reply") return "Responding…";
+        if (row.kind === "thought") return t("ext.agentSessions.thinking");
+        if (row.kind === "reply") return t("ext.agentSessions.responding");
       }
-      return "Working…";
+      return t("ext.agentSessions.working");
     }
     if (s.unseenDone) {
       if (s.lastTurnDurationMs != null && s.lastTurnDurationMs >= 1000) {
-        return `Worked for ${formatElapsed(s.lastTurnDurationMs)}`;
+        return t("ext.agentSessions.workedDuration", { time: formatElapsed(s.lastTurnDurationMs) });
       }
-      return "Finished";
+      return t("ext.agentSessions.complete");
     }
     return "";
   }
@@ -268,7 +269,7 @@ export class Session {
         if (this.state().phase !== "working" && this.state().phase !== "loading") return;
         this.received += JSON.stringify(u).length;
         if (this.received > 32 * 1024 * 1024 || this.state().rows.length > 10000) {
-          this.fail("This session reached the display limit. Start a new session.");
+          this.fail(t("ext.agentSessions.displayLimit"));
           return;
         }
         // A single reactive write per frame, even during history replay.
@@ -308,10 +309,10 @@ export class Session {
   }
 
   private async connect() {
-    if (this.disposed) throw new Error("Session ended.");
+    if (this.disposed) throw new Error(t("ext.agentSessions.sessionEnded"));
     if (this.client) return this.client;
     const command = this.command(this.provider()).trim();
-    if (!command) throw new Error("Set a command in Agents settings first.");
+    if (!command) throw new Error(t("ext.agentSessions.missingCommand"));
     const rpc = new Protocol(this.pipes, {
       update: p => this.update(p),
       permission: (id, p) => this.ask(id, p),
@@ -337,7 +338,7 @@ export class Session {
       });
       if (rpc !== this.client) return;
       this.sessionId = string(data.sessionId);
-      if (!this.sessionId) throw new Error("The adapter returned no session ID.");
+      if (!this.sessionId) throw new Error(t("ext.agentSessions.noSessionId"));
       this.patch({ phase: "ready", config: readConfig(data) });
       for (const params of this.early) this.update(params);
       this.early = [];
@@ -376,13 +377,13 @@ export class Session {
       const cancelled = reason === "cancelled" || this.state().phase === "stopping";
       const incomplete = !cancelled && reason !== "end_turn";
       const error = !incomplete ? "" :
-        reason === "refusal" ? "Request declined" :
-        reason === "max_tokens" ? "The agent reached its token limit." :
-        reason === "max_turn_requests" ? "The agent reached its request limit." :
-        "Turn interrupted · " + (caption(reason, 100) || "unknown reason");
+        reason === "refusal" ? t("ext.agentSessions.declined") :
+        reason === "max_tokens" ? t("ext.agentSessions.tokenLimit") :
+        reason === "max_turn_requests" ? t("ext.agentSessions.requestLimit") :
+        t("ext.agentSessions.interruptedTurn", { reason: caption(reason, 100) || t("ext.agentSessions.unknownReason") });
       const settledRows = finalizeTurnRows(this.state().rows, finishedAt);
       const rows = cancelled
-        ? pushText(interrupt(settledRows, finishedAt), "notice", "Stopped", finishedAt)
+        ? pushText(interrupt(settledRows, finishedAt), "notice", t("ext.agentSessions.stopped"), finishedAt)
         : incomplete ? interrupt(settledRows, finishedAt) : settledRows;
       const turnStart = this.state().turnStartedAt;
       const durationMs = turnStart != null ? Math.max(0, finishedAt - turnStart) : null;
@@ -441,7 +442,7 @@ export class Session {
       const rpc = await this.connect();
       if (rpc !== this.client || request !== this.historyRequest) return;
       if (!this.canResume) {
-        this.patch({ phase: this.sessionId ? "ready" : "draft", error: "This agent does not support both session listing and replay." });
+        this.patch({ phase: this.sessionId ? "ready" : "draft", error: t("ext.agentSessions.noHistory") });
         return;
       }
       const page = await rpc.request("session/list", { cwd: this.target.cwd, ...(cursor ? { cursor } : {}) });

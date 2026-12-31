@@ -7,6 +7,7 @@ import { effect, Text, View } from "nsh";
 import { TitleBar } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { diagnosticsOpen } from "../state/ui";
+import { t } from "../state/i18n";
 import { IconButton, ToolbarPill } from "../ui";
 import { NetworkInspector, NetworkPage } from "./NetworkPage";
 import { clearNet, inspectorOpen, refreshNet } from "./state";
@@ -17,17 +18,17 @@ function Header() {
       <View class="flex-1 h-full flex-row items-center gap-3 px-3">
         <View class="flex-1">
           <Text role="header" class="text-[13px] font-bold text-foreground">
-            Network
+            {t("diagnostics.network")}
           </Text>
-          <Text class="text-[11px] text-fg-secondary">Diagnostics</Text>
+          <Text class="text-[11px] text-fg-secondary">{t("diagnostics.subtitle")}</Text>
         </View>
         <ToolbarPill>
-          <IconButton icon="clear" label="Clear Trace" onPress={clearNet} />
+          <IconButton icon="clear" label={t("diagnostics.clearTrace")} onPress={clearNet} />
         </ToolbarPill>
         <ToolbarPill>
           <IconButton
             icon="info"
-            label={inspectorOpen() ? "Hide Inspector" : "Show Inspector"}
+            label={inspectorOpen() ? t("diagnostics.hideInspector") : t("diagnostics.showInspector")}
             pressed={inspectorOpen()}
             onPress={() => inspectorOpen.set(!inspectorOpen())}
             testID="diag-inspector-toggle"
@@ -68,7 +69,7 @@ export function DiagnosticsWindow() {
       id="diagnostics"
       open={diagnosticsOpen()}
       onOpenChange={(e) => diagnosticsOpen.set(e.open)}
-      title="OMG Diagnostics"
+      title={t("diagnostics.title")}
       titleBar={{ style: "hidden", height: 52 }}
       defaultSize={{ width: 960, height: 640 }}
       minSize={{ width: 760, height: 480 }}

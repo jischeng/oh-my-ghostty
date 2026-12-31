@@ -1,3 +1,4 @@
+import { t } from "../../state/i18n";
 import { activityOrder } from "../../nex/activity";
 import { tabPanes, type Activity as PaneActivity, type Model, type PaneInfo, type Status } from "../../nex/types";
 import { paneView } from "../pane";
@@ -5,7 +6,12 @@ import { paneView } from "../pane";
 export type GroupBy = "project" | "host";
 type Connection = Pick<Status, "state" | "generation">;
 type Activity = typeof activityOrder[number];
-export const activityLabels = { Blocked: "Waiting", Error: "Error", Working: "Working", Done: "Done" };
+export const activityLabels = {
+  get Blocked() { return t("ext.agentStatus.waiting"); },
+  get Error() { return t("activity.error"); },
+  get Working() { return t("activity.working"); },
+  get Done() { return t("activity.done"); },
+};
 
 export interface PaneViewStatus {
   activity: PaneActivity;
@@ -74,8 +80,8 @@ export function entries(
       const activity: Activity = viewWins ? viewAct! : (termAct ?? "Working");
       const loc = p.context.location;
       const remote = typeof loc === "object" ? loc.Ssh : null;
-      const host = remote ? "SSH · " + display(remote.host) : "Local";
-      const project = display(p.cwd) || "No directory";
+      const host = remote ? "SSH · " + display(remote.host) : t("common.local");
+      const project = display(p.cwd) || t("ext.agentStatus.noDirectory");
       const key = JSON.stringify([remote?.host ?? null, by === "project" ? p.cwd : null]);
       const group = groups.get(key) ?? [];
       const title = viewWins

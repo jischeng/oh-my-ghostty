@@ -8,6 +8,7 @@ import { computed, openUrl, signal } from "nsh";
 import { checkForUpdate, downloadUpdate, installAndRestart, installOnQuit, shellInfo, type AppUpdate } from "nsh/updater";
 import manifest from "../../nsh.json";
 import { setSetting, settings } from "./settings";
+import { t } from "./i18n";
 import { showToast } from "./toasts";
 
 export type UpdateState =
@@ -43,11 +44,11 @@ export const updateNotice = computed((): UpdateNotice | null => {
   if (!telling()) return null;
   switch (s.kind) {
     case "available":
-      return { text: `OMG ${s.update.version} is available`, busy: false, ready: false, action: s.update.canInstall ? "Update Now" : "Download" };
+      return { text: t("settings.general.updateAvailable", { version: s.update.version }), busy: false, ready: false, action: s.update.canInstall ? t("notices.updateNow") : t("settings.general.download") };
     case "downloading":
-      return { text: s.progress ? `Downloading update… ${Math.round(s.progress * 100)}%` : "Downloading update…", busy: true, ready: false };
+      return { text: s.progress ? t("notices.downloadingPct", { pct: Math.round(s.progress * 100) }) : t("notices.downloadingShort"), busy: true, ready: false };
     case "ready":
-      return { text: "Update ready. Your terminal tabs won't be lost", busy: false, ready: true, action: "Relaunch Now" };
+      return { text: t("notices.updateReadyBanner"), busy: false, ready: true, action: t("notices.relaunchNow") };
     default:
       return null;
   }
@@ -114,7 +115,7 @@ export async function checkForUpdates(opts: { quiet?: boolean } = {}): Promise<v
   }
   if (!updatesAvailableHere()) {
     updateState.set({ kind: "unavailable" });
-    if (!opts.quiet) showToast({ kind: "info", title: "Updates are disabled in this build" }, 3000);
+    if (!opts.quiet) showToast({ kind: "info", title: t("notices.updatesDisabled") }, 3000);
     return;
   }
   busy = true;
@@ -124,7 +125,7 @@ export async function checkForUpdates(opts: { quiet?: boolean } = {}): Promise<v
     setSetting("lastUpdateCheck", Date.now());
     if (!found) {
       updateState.set({ kind: "upToDate" });
-      if (!opts.quiet) showToast({ kind: "success", title: "OMG is up to date" }, 2500);
+      if (!opts.quiet) showToast({ kind: "success", title: t("settings.general.upToDate") }, 2500);
       return;
     }
     if (found.canInstall && settings().autoDownloadUpdates) {
@@ -137,7 +138,7 @@ export async function checkForUpdates(opts: { quiet?: boolean } = {}): Promise<v
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     updateState.set({ kind: "error", message });
-    if (!opts.quiet) showToast({ kind: "error", title: "Couldn't check for updates", body: message }, 5000);
+    if (!opts.quiet) showToast({ kind: "error", title: t("settings.general.checkFailed"), body: message }, 5000);
   } finally {
     busy = false;
   }
@@ -163,7 +164,7 @@ async function download(update: AppUpdate, quiet: boolean): Promise<boolean> {
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     updateState.set({ kind: "error", message });
-    if (!quiet) showToast({ kind: "error", title: "Couldn't download the update", body: message }, 5000);
+    if (!quiet) showToast({ kind: "error", title: t("notices.downloadFailed"), body: message }, 5000);
     return false;
   } finally {
     busy = false;
@@ -189,7 +190,7 @@ export async function installUpdate(): Promise<void> {
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     updateState.set({ kind: "error", message });
-    showToast({ kind: "error", title: "Couldn't install the update", body: message }, 5000);
+    showToast({ kind: "error", title: t("notices.installFailed"), body: message }, 5000);
   }
 }
 
@@ -202,12 +203,12 @@ export function canInstallUpdate(): boolean {
 /** "Last checked 33 minutes ago", as Rex says it. */
 export function lastCheckedLabel(now = Date.now()): string {
   const at = settings().lastUpdateCheck;
-  if (at == null) return "Not checked yet";
+  if (at == null) return t("notices.notCheckedYet");
   const mins = Math.max(0, Math.round((now - at) / 60000));
-  if (mins < 1) return "Last checked just now";
-  if (mins < 60) return `Last checked ${mins} minute${mins === 1 ? "" : "s"} ago`;
+  if (mins < 1) return t("notices.lastCheckedJustNow");
+  if (mins < 60) return mins === 1 ? t("notices.lastCheckedMinOne") : t("notices.lastCheckedMinMany", { n: mins });
   const hours = Math.round(mins / 60);
-  if (hours < 24) return `Last checked ${hours} hour${hours === 1 ? "" : "s"} ago`;
+  if (hours < 24) return hours === 1 ? t("notices.lastCheckedHourOne") : t("notices.lastCheckedHourMany", { n: hours });
   const days = Math.round(hours / 24);
-  return `Last checked ${days} day${days === 1 ? "" : "s"} ago`;
+  return days === 1 ? t("notices.lastCheckedDayOne") : t("notices.lastCheckedDayMany", { n: days });
 }

@@ -27,6 +27,7 @@ import {
   type ManagedSSHHost,
 } from "../state/sshHosts";
 import { showToast } from "../state/toasts";
+import { t } from "../state/i18n";
 import { settingsOpen } from "../state/ui";
 import {
   Button,
@@ -120,7 +121,7 @@ function SSHConfigHostRow(props: {
 }) {
   const hint = () => [props.entry.hostName, props.entry.source].filter(Boolean).join(" · ");
   const accessibilityLabel = () => {
-    const extra = [hint(), props.alreadyAdded ? "Added" : ""].filter(Boolean).join(", ");
+    const extra = [hint(), props.alreadyAdded ? t("settings.remote.added") : ""].filter(Boolean).join(", ");
     return extra ? `${props.entry.alias}, ${extra}` : props.entry.alias;
   };
   return (
@@ -155,7 +156,7 @@ function SSHConfigHostRow(props: {
         ) : null}
       </View>
       {props.alreadyAdded ? (
-        <Text class="text-[10.5px] font-medium text-fg-muted shrink-0">Added</Text>
+        <Text class="text-[10.5px] font-medium text-fg-muted shrink-0">{t("settings.remote.added")}</Text>
       ) : props.selected ? (
         <Icon name="check" size={12} tone="primary" />
       ) : null}
@@ -203,22 +204,22 @@ function AddManagedSSHHostDialog(props: {
   const countCaption = () => {
     const total = allEntries().length;
     const shown = filteredEntries().length;
-    const base = filterQuery().trim() ? `${shown} of ${total}` : `${total}`;
-    return props.catalog?.status === "limited" ? `${base} (limit reached)` : base;
+    const base = filterQuery().trim() ? t("settings.remote.countOf", { shown, total }) : `${total}`;
+    return props.catalog?.status === "limited" ? t("settings.remote.limitReached", { base }) : base;
   };
 
   const submit = () => {
     const host = destination().trim();
     if (!host) {
-      error.set("Enter an SSH alias or user@host[:port].");
+      error.set(t("settings.remote.errEmptyHost"));
       return;
     }
     if (!isSSHDestination(host)) {
-      error.set("Enter one alias or user@host[:port] without spaces or SSH options.");
+      error.set(t("settings.remote.errInvalidHost"));
       return;
     }
     if (isManagedSSHHost(host)) {
-      error.set("This host is already in Managed Remote Hosts.");
+      error.set(t("settings.remote.errAlreadyManaged"));
       return;
     }
     const added = addManagedSSHHost({
@@ -227,7 +228,7 @@ function AddManagedSSHHostDialog(props: {
       icon: icon(),
     });
     if (!added) {
-      error.set("Could not save this SSH host.");
+      error.set(t("settings.remote.errCouldNotSave"));
       return;
     }
     const shouldInstall = untracked(autoInstall) && props.serverReady;
@@ -235,7 +236,7 @@ function AddManagedSSHHostDialog(props: {
     if (shouldInstall) {
       void provisionManagedSSHHost(added.host, { install: true });
     } else {
-      showToast({ kind: "success", title: `Added ${managedHostDisplayName(added)} to sidebar` }, 2400);
+      showToast({ kind: "success", title: t("settings.remote.addedToSidebar", { name: managedHostDisplayName(added) }) }, 2400);
     }
   };
 
@@ -244,7 +245,7 @@ function AddManagedSSHHostDialog(props: {
       testID="ssh-add-host-dialog"
       open
       animation="fade"
-      accessibilityLabel="Add Managed SSH Host"
+      accessibilityLabel={t("settings.remote.addDialogTitle")}
       closeOnBackdropPress={false}
       onOpenChange={(e) => {
         if (!e.open) props.onClose();
@@ -257,10 +258,10 @@ function AddManagedSSHHostDialog(props: {
         <Icon name={icon()} size={26} tone="foreground" />
         <View class="flex-1 gap-0.5">
           <Text role="header" class="text-[17px] font-bold text-foreground">
-            Add Managed SSH Host
+            {t("settings.remote.addDialogTitle")}
           </Text>
           <Text class="text-[13px] text-fg-secondary">
-            Stays in the left sidebar with pre-installed omgd for Files, Git, and Quota.
+            {t("settings.remote.addDialogSubtitle")}
           </Text>
         </View>
       </View>
@@ -268,15 +269,15 @@ function AddManagedSSHHostDialog(props: {
         <View class="rounded-(--radius-card) bg-card px-2.5">
           <Row
             first
-            label="Destination"
+            label={t("settings.remote.destination")}
             control={
               <TextField
                 testID="ssh-add-host-input"
-                label="Destination"
+                label={t("settings.remote.destination")}
                 width={260}
                 autoFocus
                 selectTextOnFocus
-                placeholder="Filter ~/.ssh/config or user@host:22"
+                placeholder={t("settings.remote.destinationPlaceholder")}
                 value={destination()}
                 onChange={(v) => {
                   destination.set(v);
@@ -292,13 +293,13 @@ function AddManagedSSHHostDialog(props: {
               <View class="h-px bg-separator" />
               <View class="flex-row items-center justify-between pt-2 pb-1 px-0.5">
                 <Text class="text-[11px] font-medium text-fg-muted">
-                  From ~/.ssh/config · {countCaption()}
+                  {t("settings.remote.fromSshConfig", { count: countCaption() })}
                 </Text>
                 <IconButton
                   testID="ssh-add-host-refresh"
                   icon="refresh"
                   size={12}
-                  label="Reload ~/.ssh/config"
+                  label={t("settings.remote.reloadSshConfig")}
                   onPress={props.onRefresh}
                 />
               </View>
@@ -330,8 +331,8 @@ function AddManagedSSHHostDialog(props: {
                 <View testID="ssh-add-host-no-match" class="px-1.5 pb-2.5 pt-0.5">
                   <Text class="text-[11.5px] text-fg-muted">
                     {isSSHDestination(destination().trim())
-                      ? `No ~/.ssh/config match — will add “${destination().trim()}” directly.`
-                      : "No matching aliases in ~/.ssh/config."}
+                      ? t("settings.remote.noMatchDirect", { host: destination().trim() })
+                      : t("settings.remote.noMatchingAliases")}
                   </Text>
                 </View>
               )}
@@ -342,14 +343,14 @@ function AddManagedSSHHostDialog(props: {
               <View class="flex-row items-center justify-between py-2 px-0.5">
                 <Text class="text-[11px] text-fg-muted">
                   {props.catalog.status === "unreadable"
-                    ? "Could not read ~/.ssh/config. Enter any alias or user@host[:port]."
-                    : "No hosts in ~/.ssh/config. Enter any alias or user@host[:port]."}
+                    ? t("settings.remote.unreadableSshConfig")
+                    : t("settings.remote.emptySshConfig")}
                 </Text>
                 <IconButton
                   testID="ssh-add-host-refresh"
                   icon="refresh"
                   size={12}
-                  label="Reload ~/.ssh/config"
+                  label={t("settings.remote.reloadSshConfig")}
                   onPress={props.onRefresh}
                 />
               </View>
@@ -360,14 +361,14 @@ function AddManagedSSHHostDialog(props: {
         <View class="rounded-(--radius-card) bg-card px-2.5">
           <Row
             first
-            label="Sidebar Name"
+            label={t("settings.remote.sidebarName")}
             control={
               <TextField
                 testID="ssh-add-host-label"
-                label="Sidebar Name"
+                label={t("settings.remote.sidebarName")}
                 width={260}
                 selectTextOnFocus
-                placeholder="Optional display name"
+                placeholder={t("settings.remote.optionalDisplayName")}
                 value={label()}
                 onChange={(v) => label.set(v)}
                 onSubmit={submit}
@@ -375,7 +376,7 @@ function AddManagedSSHHostDialog(props: {
             }
           />
           <Row
-            label="Icon"
+            label={t("settings.remote.icon")}
             control={
               <ManagedHostIconPicker
                 testID="ssh-add-host-icon"
@@ -385,12 +386,12 @@ function AddManagedSSHHostDialog(props: {
             }
           />
           <Row
-            label="Pre-install omgd"
-            description="Deploy the bundled session runtime over SSH right after adding."
+            label={t("settings.remote.preInstallOmgd")}
+            description={t("settings.remote.preInstallOmgdDesc")}
             control={
               <Switch
                 testID="ssh-add-host-auto-install"
-                label="Pre-install omgd"
+                label={t("settings.remote.preInstallOmgd")}
                 checked={autoInstall()}
                 onChange={(v) => autoInstall.set(v)}
               />
@@ -404,13 +405,13 @@ function AddManagedSSHHostDialog(props: {
           </Text>
         ) : null}
         <Text class="px-2.5 text-[11px] text-fg-muted">
-          Only added hosts run omgd. Plain ssh commands inside local terminals stay untouched.
+          {t("settings.remote.addDialogFootnote")}
         </Text>
       </View>
       <View class="h-[62px] flex-row items-center gap-2.5 px-4 border-t border-separator">
         <View class="flex-1" />
-        <Button testID="ssh-add-host-cancel" label="Cancel" variant="tinted" size="lg" onPress={props.onClose} />
-        <Button testID="ssh-add-host-save" label="Add Host" variant="primary" size="lg" onPress={submit} />
+        <Button testID="ssh-add-host-cancel" label={t("common.cancel")} variant="tinted" size="lg" onPress={props.onClose} />
+        <Button testID="ssh-add-host-save" label={t("settings.remote.addHost")} variant="primary" size="lg" onPress={submit} />
       </View>
     </Dialog>
   );
@@ -431,7 +432,7 @@ function EditManagedSSHHostDialog(props: {
     });
     props.onClose();
     if (updated) {
-      showToast({ kind: "success", title: `Updated ${managedHostDisplayName(updated)}` }, 2200);
+      showToast({ kind: "success", title: t("settings.remote.updatedHost", { name: managedHostDisplayName(updated) }) }, 2200);
     }
   };
 
@@ -440,7 +441,7 @@ function EditManagedSSHHostDialog(props: {
       testID="ssh-edit-host-dialog"
       open
       animation="fade"
-      accessibilityLabel={`Edit ${managedHostDisplayName(props.host)}`}
+      accessibilityLabel={`${t("common.edit")} ${managedHostDisplayName(props.host)}`}
       closeOnBackdropPress={false}
       onOpenChange={(e) => {
         if (!e.open) props.onClose();
@@ -453,7 +454,7 @@ function EditManagedSSHHostDialog(props: {
         <Icon name={icon()} size={26} tone="foreground" />
         <View class="flex-1 gap-0.5">
           <Text role="header" class="text-[17px] font-bold text-foreground">
-            Edit Managed SSH Host
+            {t("settings.remote.editDialogTitle")}
           </Text>
           <Text class="text-[13px] text-fg-secondary line-clamp-1">
             {props.host.host}
@@ -464,15 +465,15 @@ function EditManagedSSHHostDialog(props: {
         <View class="rounded-(--radius-card) bg-card px-2.5">
           <Row
             first
-            label="Destination"
+            label={t("settings.remote.destination")}
             control={<Value text={props.host.host} mono />}
           />
           <Row
-            label="Sidebar Name"
+            label={t("settings.remote.sidebarName")}
             control={
               <TextField
                 testID="ssh-edit-host-label"
-                label="Sidebar Name"
+                label={t("settings.remote.sidebarName")}
                 width={260}
                 autoFocus
                 selectTextOnFocus
@@ -484,7 +485,7 @@ function EditManagedSSHHostDialog(props: {
             }
           />
           <Row
-            label="Icon"
+            label={t("settings.remote.icon")}
             control={
               <ManagedHostIconPicker
                 testID="ssh-edit-host-icon"
@@ -497,8 +498,8 @@ function EditManagedSSHHostDialog(props: {
       </View>
       <View class="h-[62px] flex-row items-center gap-2.5 px-4 border-t border-separator">
         <View class="flex-1" />
-        <Button testID="ssh-edit-host-cancel" label="Cancel" variant="tinted" size="lg" onPress={props.onClose} />
-        <Button testID="ssh-edit-host-save" label="Save" variant="primary" size="lg" onPress={submit} />
+        <Button testID="ssh-edit-host-cancel" label={t("common.cancel")} variant="tinted" size="lg" onPress={props.onClose} />
+        <Button testID="ssh-edit-host-save" label={t("common.save")} variant="primary" size="lg" onPress={submit} />
       </View>
     </Dialog>
   );
@@ -507,8 +508,8 @@ function EditManagedSSHHostDialog(props: {
 function RuntimeCheck(props: { target: PaneTarget; revision: string }) {
   const result = signal<{ target: PaneTarget; revision: string; text: string } | null>(null);
   const label = () => {
-    const t = props.target;
-    return t.location === "Local" ? "" : t.location.Ssh.host;
+    const t_ = props.target;
+    return t_.location === "Local" ? "" : t_.location.Ssh.host;
   };
   const message = () => {
     const r = result();
@@ -517,7 +518,7 @@ function RuntimeCheck(props: { target: PaneTarget; revision: string }) {
   async function check() {
     const { target, revision } = props;
     if (target.location === "Local" || focusedPaneTarget() !== target || !/^[a-f0-9]{1,128}$/i.test(revision)) return;
-    result.set({ target, revision, text: "Checking…" });
+    result.set({ target, revision, text: t("common.checking") });
     // Use only the already attached relay. Never open a new SSH connection
     // (even a config probe could run Match exec). No runtime is executed.
     try {
@@ -527,14 +528,14 @@ function RuntimeCheck(props: { target: PaneTarget; revision: string }) {
         "omg-check", revision,
       ], 5000);
       if (reply) result.set({ target, revision, text: reply.code === 0
-        ? "Matching omgd installed" : "Matching omgd not found at the default path" });
+        ? t("settings.remote.omgdInstalled") : t("settings.remote.omgdNotFound") });
     } catch {
-      result.set({ target, revision, text: "Could not check this connection" });
+      result.set({ target, revision, text: t("settings.remote.couldNotCheck") });
     }
   }
   return (
-    <Row label={label()} description={message() || "Check the active SSH host for this revision."}
-      control={<Button testID="ssh-check" label="Check version" disabled={message() === "Checking…"} onPress={() => void check()} />} />
+    <Row label={label()} description={message() || t("settings.remote.checkActiveSsh")}
+      control={<Button testID="ssh-check" label={t("settings.remote.checkVersion")} disabled={message() === t("common.checking")} onPress={() => void check()} />} />
   );
 }
 
@@ -579,17 +580,17 @@ export function SSHHostsSection() {
   return (
     <>
       <Section
-        title="Managed Remote Hosts"
-        subtitle="Added SSH hosts stay in the left sidebar with pre-installed omgd. Ad-hoc ssh commands remain unmanaged."
+        title={t("settings.remote.managedTitle")}
+        subtitle={t("settings.remote.managedSubtitle")}
         trailing={
           <Button
             testID="ssh-add-host-btn"
-            label="Add SSH Host…"
+            label={t("settings.remote.addSshHost")}
             variant="primary"
             onPress={openAddDialog}
           />
         }
-        footnote="Only added hosts run omgd. OpenSSH config is read-only."
+        footnote={t("settings.remote.managedFootnote")}
       >
         <Card>
           {managedSSHHosts().length === 0 ? (
@@ -597,8 +598,8 @@ export function SSHHostsSection() {
               first
               testID="managed-ssh-empty"
               icon={<Icon name="cloud" size={16} tone="fg-muted" />}
-              label="No managed SSH hosts yet"
-              description="Add a host from ~/.ssh/config or enter user@host[:port] to keep it in the left sidebar."
+              label={t("settings.remote.noManagedHosts")}
+              description={t("settings.remote.noManagedHostsDesc")}
             />
           ) : (
             managedSSHHosts().map((host, i) => {
@@ -610,10 +611,10 @@ export function SSHHostsSection() {
                 managedHostRowSubtitle(host, managedHostStatusSummary(host, inflight(), live()));
               const installLabel = () =>
                 inflight() === "installing"
-                  ? "Installing…"
+                  ? t("settings.plugins.installing")
                   : host.status === "ready" || live() === "Ready"
-                    ? "Update omgd"
-                    : "Install omgd";
+                    ? t("settings.remote.updateOmgd")
+                    : t("settings.remote.installOmgd");
               return (
                 <Row
                   first={i === 0}
@@ -637,23 +638,23 @@ export function SSHHostsSection() {
                       />
                       <Button
                         testID={`managed-ssh-new-tab-${host.host}`}
-                        label="New Tab"
+                        label={t("settings.remote.newTab")}
                         disabled={!serverReady() || connecting()}
                         onPress={() => void openManagedTab(host.host)}
                       />
                       <IconButton
                         testID={`managed-ssh-edit-${host.host}`}
                         icon="pencil"
-                        label={`Edit ${display()}`}
+                        label={`${t("common.edit")} ${display()}`}
                         onPress={() => editingHostKey.set(key)}
                       />
                       <IconButton
                         testID={`managed-ssh-remove-${host.host}`}
                         icon="trash"
-                        label={`Remove ${display()} from sidebar`}
+                        label={`${t("common.remove")} ${display()}`}
                         onPress={() => {
                           removeManagedSSHHost(host.host);
-                          showToast({ kind: "success", title: `Removed ${display()} from sidebar` }, 2400);
+                          showToast({ kind: "success", title: t("settings.remote.removedFromSidebar", { name: display() }) }, 2400);
                         }}
                       />
                     </View>
@@ -665,9 +666,9 @@ export function SSHHostsSection() {
         </Card>
       </Section>
 
-      <Section title="Session Runtime">
+      <Section title={t("settings.remote.sessionRuntime")}>
         <Card>
-          <Row first label="App omgd" description={catalog()?.revision ?? (catalog() ? "Revision unavailable" : "Checking…")} />
+          <Row first label={t("settings.remote.appOmgd")} description={catalog()?.revision ?? (catalog() ? t("settings.remote.revisionUnavailable") : t("common.checking"))} />
           {catalog()?.revision && focusedPaneTarget() && focusedPaneTarget()!.location !== "Local"
             ? <RuntimeCheck target={focusedPaneTarget()!} revision={catalog()!.revision!} /> : null}
         </Card>

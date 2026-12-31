@@ -33,6 +33,7 @@ import {
 } from "../state/sshHosts";
 import type { RemoteHost, RemoteHostIcon } from "../state/remoteHosts";
 import { sidebarSide } from "../state/sidebar";
+import { t } from "../state/i18n";
 import { showToast } from "../state/toasts";
 import {
   color,
@@ -101,7 +102,7 @@ export interface SidebarHostPartition {
 }
 
 export function localHostName(): string {
-  return platform.os === "macos" ? "This Mac" : "This Machine";
+  return platform.os === "macos" ? t("workspace.thisMac") : t("workspace.thisMachine");
 }
 
 /** Deterministic testID-safe slug for a host string (e.g. `dev@cloud:2222` -> `dev-cloud-2222`). */
@@ -148,43 +149,43 @@ export function resolveHostLiveStatus(
   rawHost?: string,
 ): SidebarHostIndicator {
   if (kind === "http") {
-    return { kind: "http", label: "Paired Nex server", pulse: false, spinning: false };
+    return { kind: "http", label: t("workspace.pairedServer"), pulse: false, spinning: false };
   }
   if (inflight === "installing") {
-    return { kind: "installing", label: "Installing omgd…", pulse: false, spinning: true };
+    return { kind: "installing", label: t("workspace.installingOmgd"), pulse: false, spinning: true };
   }
   if (inflight === "checking") {
-    return { kind: "checking", label: "Checking omgd…", pulse: false, spinning: true };
+    return { kind: "checking", label: t("workspace.checkingOmgd"), pulse: false, spinning: true };
   }
   const target = host?.host ?? rawHost ?? "";
   const live = target ? livePaneStateForHost(target, allPanes) : null;
   const rev = host?.omgdRevision ? ` (${shortRevision(host.omgdRevision)})` : "";
   if (live === "Ready") {
-    return { kind: "connected", label: `Connected · omgd ready${rev}`, pulse: false, spinning: false };
+    return { kind: "connected", label: t("workspace.connectedOmgdReady", { rev }), pulse: false, spinning: false };
   }
   if (live === "Connecting") {
-    return { kind: "connecting", label: "Connecting…", pulse: true, spinning: false };
+    return { kind: "connecting", label: t("workspace.connecting"), pulse: true, spinning: false };
   }
   if (live === "Reconnecting") {
-    return { kind: "reconnecting", label: "Reconnecting…", pulse: true, spinning: false };
+    return { kind: "reconnecting", label: t("workspace.reconnecting"), pulse: true, spinning: false };
   }
   if (live === "Attention") {
-    return { kind: "attention", label: "SSH attention required", pulse: false, spinning: false };
+    return { kind: "attention", label: t("workspace.sshAttention"), pulse: false, spinning: false };
   }
   if (host?.status === "ready") {
-    return { kind: "ready", label: `omgd ready${rev} · Idle`, pulse: false, spinning: false };
+    return { kind: "ready", label: t("workspace.omgdReadyIdle", { rev }), pulse: false, spinning: false };
   }
   if (host?.status === "offline") {
     return {
       kind: "offline",
-      label: host.lastError ? `Offline · ${host.lastError}` : "Offline",
+      label: host.lastError ? t("workspace.offlineWithErr", { err: host.lastError }) : t("workspace.offline"),
       pulse: false,
       spinning: false,
     };
   }
   return {
     kind: "uninstalled",
-    label: host?.lastError ? `omgd not installed · ${host.lastError}` : "omgd not installed",
+    label: host?.lastError ? t("workspace.omgdNotInstalledErr", { err: host.lastError }) : t("workspace.omgdNotInstalled"),
     pulse: false,
     spinning: false,
   };
@@ -376,7 +377,7 @@ export function SidebarLocalHostHeader(props: {
   onOpenSettings?: () => void;
 }) {
   const hovered = signal(false);
-  const name = localHostName();
+  const name = () => localHostName();
   const handleNewTab = () => {
     if (props.onNewTab) props.onNewTab();
     else void A.newTab();
@@ -387,16 +388,16 @@ export function SidebarLocalHostHeader(props: {
   };
   const openMenu = () =>
     Menu.popup([
-      { label: "New Local Tab", onSelect: handleNewTab },
+      { label: t("workspace.newLocalTab"), onSelect: handleNewTab },
       { type: "separator" },
-      { label: "Remote Host Settings…", onSelect: handleSettings },
+      { label: t("workspace.remoteHostSettings"), onSelect: handleSettings },
     ]);
 
   return (
     <View
       testID="sidebar-host-local"
       role="header"
-      accessibilityLabel={name}
+      accessibilityLabel={name()}
       class="h-7 flex-row items-center pl-1 gap-1.5 rounded-(--radius-row)"
       style={{
         paddingRight: 5,
@@ -413,7 +414,7 @@ export function SidebarLocalHostHeader(props: {
           hovered() ? "text-foreground" : "text-fg-secondary"
         }`}
       >
-        {name}
+        {name()}
       </Text>
       <View class="w-6 h-6 items-center justify-center shrink-0">
         {hovered() ? (
@@ -421,7 +422,7 @@ export function SidebarLocalHostHeader(props: {
             testID="sidebar-host-local-new"
             variant="pane"
             icon="plus"
-            label={`New Tab on ${name}`}
+            label={t("workspace.newTabOn", { name: name() })}
             onPress={handleNewTab}
           />
         ) : null}
@@ -506,29 +507,29 @@ export function SidebarRemoteHostSection(props: SidebarRemoteHostSectionProps) {
       return;
     }
     removeManagedSSHHost(props.section.host);
-    showToast({ kind: "success", title: `Removed ${props.section.label} from sidebar` }, 2400);
+    showToast({ kind: "success", title: t("settings.remote.removedFromSidebar", { name: props.section.label }) }, 2400);
   };
 
   const openMenu = () => {
     if (props.section.kind === "http") {
       return Menu.popup([
-        { label: "Remote Host Settings…", onSelect: handleOpenSettings },
+        { label: t("workspace.remoteHostSettings"), onSelect: handleOpenSettings },
       ]);
     }
     return Menu.popup([
-      { label: `New Tab on ${props.section.label}`, onSelect: handleNewTab },
+      { label: t("workspace.newTabOn", { name: props.section.label }), onSelect: handleNewTab },
       { type: "separator" },
-      { label: "Install / Update omgd", disabled: busy(), onSelect: handleProvision },
-      { label: "Check omgd Status", disabled: busy(), onSelect: handleCheckStatus },
-      { label: "Remote Host Settings…", onSelect: handleOpenSettings },
+      { label: t("workspace.installUpdateOmgd"), disabled: busy(), onSelect: handleProvision },
+      { label: t("workspace.checkOmgdStatus"), disabled: busy(), onSelect: handleCheckStatus },
+      { label: t("workspace.remoteHostSettings"), onSelect: handleOpenSettings },
       { type: "separator" },
       props.section.managed
-        ? { label: "Remove Host", onSelect: handleRemove }
+        ? { label: t("workspace.removeHost"), onSelect: handleRemove }
         : {
-            label: "Pin to Sidebar",
+            label: t("workspace.pinToSidebar"),
             onSelect: () => {
               addManagedSSHHost(props.section.host);
-              showToast({ kind: "success", title: `Pinned ${props.section.label} to sidebar` }, 2400);
+              showToast({ kind: "success", title: t("workspace.pinnedToSidebar", { name: props.section.label }) }, 2400);
             },
           },
     ]);
@@ -543,18 +544,18 @@ export function SidebarRemoteHostSection(props: SidebarRemoteHostSectionProps) {
   };
 
   const emptyHintLabel = () => {
-    if (props.section.kind === "http") return "Open Remote Hosts";
+    if (props.section.kind === "http") return t("workspace.openRemoteHosts");
     switch (indicator().kind) {
       case "installing":
-        return "Installing omgd…";
+        return t("workspace.installingOmgd");
       case "checking":
-        return "Checking omgd…";
+        return t("workspace.checkingOmgd");
       case "uninstalled":
-        return "Install omgd…";
+        return t("workspace.installOmgdEllipsis");
       case "offline":
-        return "Offline · New tab";
+        return t("workspace.offlineNewTab");
       default:
-        return "New tab";
+        return t("workspace.newTabLower");
     }
   };
 
@@ -612,7 +613,7 @@ export function SidebarRemoteHostSection(props: SidebarRemoteHostSectionProps) {
               testID={`sidebar-host-new-${slug()}`}
               variant="pane"
               icon="plus"
-              label={`New Tab on ${props.section.label}`}
+              label={t("workspace.newTabOn", { name: props.section.label })}
               onPress={handleNewTab}
             />
           ) : props.section.tabCount > 0 ? (
@@ -639,7 +640,7 @@ export function SidebarRemoteHostSection(props: SidebarRemoteHostSectionProps) {
           <View
             testID={`sidebar-host-empty-${slug()}`}
             role="button"
-            accessibilityLabel={`${emptyHintLabel()} on ${props.section.label}`}
+            accessibilityLabel={t("workspace.actionOnHost", { action: emptyHintLabel(), name: props.section.label })}
             class="h-[26px] flex-row items-center pl-4 pr-2 gap-1.5 rounded-(--radius-row)"
             style={{
               backgroundColor: emptyHovered() && !busy() ? subtleHoverFill() : "transparent",

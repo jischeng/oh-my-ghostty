@@ -11,17 +11,18 @@ import success from "../../assets/sounds/success.wav";
 import tap from "../../assets/sounds/tap.wav";
 import warning from "../../assets/sounds/warning.wav";
 import { settings, type Sound } from "./settings";
+import { t } from "./i18n";
 
 const SOURCES: Record<Sound, string> = { attention, warning, error, success, ready, loading, tap };
 
-export const SOUND_OPTIONS: { value: Sound; label: string }[] = [
-  { value: "ready", label: "Chime" },
-  { value: "success", label: "Success" },
-  { value: "attention", label: "Attention" },
-  { value: "warning", label: "Warning" },
-  { value: "error", label: "Error" },
-  { value: "loading", label: "Soft" },
-  { value: "tap", label: "Tap" },
+export const SOUND_OPTIONS: { value: Sound; readonly label: string }[] = [
+  { value: "ready", get label() { return t("settings.notifications.soundChime"); } },
+  { value: "success", get label() { return t("settings.notifications.soundSuccess"); } },
+  { value: "attention", get label() { return t("settings.notifications.soundAttention"); } },
+  { value: "warning", get label() { return t("settings.notifications.soundWarning"); } },
+  { value: "error", get label() { return t("settings.notifications.soundError"); } },
+  { value: "loading", get label() { return t("settings.notifications.soundSoft"); } },
+  { value: "tap", get label() { return t("settings.notifications.soundTap"); } },
 ];
 
 const loaded = new Map<Sound, Promise<Player | null>>();

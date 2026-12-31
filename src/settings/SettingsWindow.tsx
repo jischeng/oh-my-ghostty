@@ -8,6 +8,7 @@ import { TitleBar } from "nsh/base";
 import { Window, type WindowRef } from "nsh/desktop";
 import { Nex } from "nex-native";
 import { mainWindow, ownWindowControls, settingsOpen, settingsPage } from "../state/ui";
+import { t } from "../state/i18n";
 import { AppIcon, color, colorTransition, glassBackdrop, glassOn, Icon, sidebarBevel, glassSurface, IconButton, NavPill, SearchField, secondaryWindowMaterial, WindowControls, type IconName } from "../ui";
 import { InterfacePage, PanesPage, TabsPage } from "./InterfacePages";
 import { ThemesPage } from "./ThemesPage";
@@ -45,22 +46,22 @@ interface ExtensionNavItem {
 }
 
 export const PAGES: PageDef[] = [
-  { id: "general", title: "General", icon: "gear", tone: "general", keywords: "update version check install automatic about github nsh app icon dock status agent activity" },
-  { id: "interface", title: "Interface", icon: "window", tone: "interface", keywords: "appearance color scheme toolbar panes animation" },
-  { id: "tabs", title: "Tabs", icon: "window", tone: "interface", parent: "interface", keywords: "tab icons agent logos theme omg classic pane layout stacked split fill numbers" },
-  { id: "panes", title: "Panes", icon: "window", tone: "interface", parent: "interface", keywords: "padding fade focus follows mouse closing" },
-  { id: "themes", title: "Themes", icon: "palette", tone: "themes", keywords: "color theme dark light tint" },
-  { id: "terminal", title: "Terminal", icon: "terminal", tone: "terminal", keywords: "font cursor blink thickness rounded smooth force contrast palette bold option alt keyboard scrolling selection links" },
-  { id: "terminal:font", title: "Advanced Font Settings", icon: "terminal", tone: "terminal", parent: "terminal", keywords: "character spacing fallback fonts" },
-  { id: "shortcuts", title: "Shortcuts", icon: "command", tone: "shortcuts", keywords: "keys keybinding record right sidebar inspector switch panels number modifier option" },
-  { id: "notifications", title: "Notifications", icon: "bell", tone: "notifications", keywords: "activity sounds status working blocked error done" },
-  { id: "status:working", title: "Working", icon: "bell", tone: "notifications", parent: "notifications" },
-  { id: "status:blocked", title: "Blocked", icon: "bell", tone: "notifications", parent: "notifications" },
-  { id: "status:error", title: "Error", icon: "bell", tone: "notifications", parent: "notifications" },
-  { id: "status:done", title: "Done", icon: "bell", tone: "notifications", parent: "notifications" },
-  { id: "plugins", title: "Plugins", icon: "plug", tone: "plugins", keywords: "rex lua plugin marketplace actions extensions install diffdeck linear jira homemade" },
-  { id: "remote-hosts", title: "Remote Hosts", icon: "globe", tone: "remote", keywords: "server servers host hosts remote ssh omgd aliases favorites pair pairing revoke unpair address" },
-  { id: "developer", title: "Developer", icon: "hammer", tone: "developer", keywords: "diagnostics debug version fps performance frame rate" },
+  { id: "general", get title() { return t("settings.nav.general"); }, icon: "gear", tone: "general", keywords: "general update version check install automatic about github nsh app icon dock status agent activity language locale chinese english 通用 语言 中文 英文 更新 图标 关于" },
+  { id: "interface", get title() { return t("settings.nav.interface"); }, icon: "window", tone: "interface", keywords: "interface appearance color scheme toolbar panes animation 界面 外观 配色 工具栏 窗格 动画" },
+  { id: "tabs", get title() { return t("settings.nav.tabs"); }, icon: "window", tone: "interface", parent: "interface", keywords: "tabs tab icons agent logos theme omg classic pane layout stacked split fill numbers 标签页 图标 编号" },
+  { id: "panes", get title() { return t("settings.nav.panes"); }, icon: "window", tone: "interface", parent: "interface", keywords: "panes padding fade focus follows mouse closing 窗格 内边距 焦点 关闭" },
+  { id: "themes", get title() { return t("settings.nav.themes"); }, icon: "palette", tone: "themes", keywords: "themes color theme dark light tint 主题 深色 浅色 配色" },
+  { id: "terminal", get title() { return t("settings.nav.terminal"); }, icon: "terminal", tone: "terminal", keywords: "terminal font cursor blink thickness rounded smooth force contrast palette bold option alt keyboard scrolling selection links 终端 字体 光标 滚屏 链接" },
+  { id: "terminal:font", get title() { return t("settings.nav.terminalFont"); }, icon: "terminal", tone: "terminal", parent: "terminal", keywords: "advanced font character spacing fallback fonts 高级字体 字符间距 回退字体" },
+  { id: "shortcuts", get title() { return t("settings.nav.shortcuts"); }, icon: "command", tone: "shortcuts", keywords: "shortcuts keys keybinding record right sidebar inspector switch panels number modifier option 快捷键 键位" },
+  { id: "notifications", get title() { return t("settings.nav.notifications"); }, icon: "bell", tone: "notifications", keywords: "notifications activity sounds status working blocked error done 通知 提示音 活动 状态" },
+  { id: "status:working", get title() { return t("settings.nav.statusWorking"); }, icon: "bell", tone: "notifications", parent: "notifications", keywords: "working 运行中" },
+  { id: "status:blocked", get title() { return t("settings.nav.statusBlocked"); }, icon: "bell", tone: "notifications", parent: "notifications", keywords: "blocked 待确认" },
+  { id: "status:error", get title() { return t("settings.nav.statusError"); }, icon: "bell", tone: "notifications", parent: "notifications", keywords: "error 错误" },
+  { id: "status:done", get title() { return t("settings.nav.statusDone"); }, icon: "bell", tone: "notifications", parent: "notifications", keywords: "done 已完成" },
+  { id: "plugins", get title() { return t("settings.nav.plugins"); }, icon: "plug", tone: "plugins", keywords: "plugins rex lua plugin marketplace actions extensions install diffdeck linear jira homemade 插件 扩展" },
+  { id: "remote-hosts", get title() { return t("settings.nav.remoteHosts"); }, icon: "globe", tone: "remote", keywords: "remote hosts server servers host ssh omgd aliases favorites pair pairing revoke unpair address port forward 远程主机 端口转发" },
+  { id: "developer", get title() { return t("settings.nav.developer"); }, icon: "hammer", tone: "developer", keywords: "developer diagnostics debug version fps performance frame rate 开发者 诊断 调试 帧率" },
 ];
 
 const GROUPS = [["general"], ["interface", "themes"], ["terminal", "shortcuts", "notifications"], ["plugins", "remote-hosts", "developer"]];
@@ -123,7 +124,7 @@ function pageOf(id: string): PageDef | undefined {
     if (isExtensionEnabled(ext)) {
       return { id: ext.id, title: ext.title, icon: extensionIcon(ext), tone: "plugins" };
     }
-    return { id: ext.id, title: "Plugins", icon: "plug", tone: "plugins", parent: "plugins" };
+    return { id: ext.id, title: t("settings.nav.plugins"), icon: "plug", tone: "plugins", parent: "plugins" };
   }
   if (id.startsWith("plugin:")) {
     const inExtensions = extensionNavItems().some((item) => item.pageId === id);
@@ -247,7 +248,7 @@ function Sidebar() {
       }}
     >
       <View class="px-3">
-        <SearchField variant="sidebar" placeholder="Search Settings" value={query()} onChange={(v) => query.set(v)} testID="settings-search" />
+        <SearchField variant="sidebar" placeholder={t("settings.searchPlaceholder")} value={query()} onChange={(v) => query.set(v)} testID="settings-search" />
       </View>
       <Scroll class="flex-1 min-h-0" testID="settings-sidebar-scroll">
         <View class="px-2 pb-3">
@@ -269,7 +270,7 @@ function Sidebar() {
                     <View
                       testID="settings-extensions-toggle"
                       role="button"
-                      accessibilityLabel="Extensions"
+                      accessibilityLabel={t("settings.extensions")}
                       accessibilityState={{ expanded: extensionsExpanded() }}
                       class={`group px-2 h-6 flex-row items-center justify-between rounded-[6px] ${
                         !extensionsExpanded() && activeInExtensions()
@@ -286,7 +287,7 @@ function Sidebar() {
                             : "text-fg-muted group-hover:text-fg-secondary"
                         }`}
                       >
-                        Extensions
+                        {t("settings.extensions")}
                       </Text>
                       <View class="flex-row items-center gap-1.5">
                         {!extensionsExpanded() ? (
@@ -319,7 +320,7 @@ function Sidebar() {
           >
             {(list) => (
               <View>
-                {list().length === 0 ? <Text class="text-[12px] text-fg-muted px-2">No Results</Text> : null}
+                {list().length === 0 ? <Text class="text-[12px] text-fg-muted px-2">{t("settings.noResults")}</Text> : null}
                 {list().map((entry) =>
                   entry.kind === "core" ? <SidebarRow page={entry.page} /> : <ExtensionSidebarRow item={entry.item} />,
                 )}
@@ -384,7 +385,7 @@ function DetailTitleBar(props: { title: string }) {
           {props.title}
         </Text>
         {settingsPage() === "shortcuts" ? (
-          <IconButton variant="toolbar" icon="dots" label="Configuration" testID="shortcuts-menu" onPress={() => void shortcutsMenu()} />
+          <IconButton variant="toolbar" icon="dots" label={t("settings.configuration")} testID="shortcuts-menu" onPress={() => void shortcutsMenu()} />
         ) : null}
       </View>
       {ownWindowControls ? <WindowControls class="self-start" maximized={settingsMaximized()} height={32} /> : null}
@@ -458,7 +459,7 @@ export function SettingsWindow() {
     }, 50);
     cleanup(() => clearTimeout(t));
   });
-  const title = () => pageOf(settingsPage())?.title ?? "Settings";
+  const title = () => pageOf(settingsPage())?.title ?? t("settings.title");
   return (
     <Window
       id="settings"
@@ -468,7 +469,7 @@ export function SettingsWindow() {
         settingsWindow.set(r);
       }}
       onOpenChange={(e) => settingsOpen.set(e.open)}
-      title={`Settings - ${title()}`}
+      title={t("settings.windowTitle", { page: title() })}
       // macOS keeps its traffic lights in a hidden title bar; elsewhere the
       // window is frameless and draws its own buttons (32 pt, as the main
       // window's), since the system's grow to the bar's full 52 pt.

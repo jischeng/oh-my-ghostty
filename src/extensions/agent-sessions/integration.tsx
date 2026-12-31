@@ -6,6 +6,7 @@ import { currentSession, currentSessionId, currentTab, focusedPaneId, focusedPan
 import { localDirectory, type Activity } from "../../nex/types";
 import { resolveTarget, type PaneTarget } from "../../nex/target";
 import { notifyPaneActivity } from "../../state/notify";
+import { t } from "../../state/i18n";
 import { settings } from "../../state/settings";
 import { dismissToast, showToast } from "../../state/toasts";
 import { confirmClose, find, openSettings, selectedPanes, terminalRef } from "../../state/ui";
@@ -70,16 +71,16 @@ function open(target: PaneTarget, provider = settings().agentDefault) {
       if (!activity) return;
       const label = agentFor(chat.provider()).label;
       const noticeTitle =
-        kind === "blocked" ? `${label}: Needs permission`
-        : kind === "done" ? `${label}: Finished`
-        : kind === "error" ? `${label}: Session interrupted`
+        kind === "blocked" ? t("ext.agentSessions.needsPermission", { label })
+        : kind === "done" ? t("ext.agentSessions.finished", { label })
+        : kind === "error" ? t("ext.agentSessions.interrupted", { label })
         : undefined;
       clearNotice();
       notice = notifyPaneActivity(id, activity, message || undefined, {
         title: noticeTitle,
         visible: shown() && focusedPaneId() === id,
         action: {
-          label: "Show",
+          label: t("common.show"),
           run: () => {
             const where = tabOfPane(id);
             if (!where || !reveal()) return;
@@ -94,7 +95,7 @@ function open(target: PaneTarget, provider = settings().agentDefault) {
     { onActivityChange: clearNotice },
   );
   const hide = () => shown.set(false);
-  const title = () => chat.state().title || agentFor(chat.provider()).label + " · Agent";
+  const title = () => chat.state().title || t("ext.agentSessions.defaultTab", { name: agentFor(chat.provider()).label });
   const active = () => !!chat.draft() || chat.state().phase !== "draft";
   const change = (replace: boolean) => {
     const run = () => {
@@ -108,10 +109,10 @@ function open(target: PaneTarget, provider = settings().agentDefault) {
     };
     if (!active()) return run();
     confirmClose.set({
-      title: "End this agent session?",
-      body: "This stops the adapter and clears the conversation and draft from this pane. The terminal keeps running.",
+      title: t("ext.agentSessions.endSessionTitle"),
+      body: t("ext.agentSessions.endSessionBody"),
       valid: () => entries().get(id)?.chat === chat && active() && focusedPaneId() === id,
-      confirm: replace ? "End and Start New" : "End Session",
+      confirm: replace ? t("ext.agentSessions.endAndStartNew") : t("ext.agentSessions.endSession"),
       run,
     });
   };
@@ -172,7 +173,7 @@ export async function openNewAgentTab(provider?: string): Promise<boolean> {
       }
     }
   } catch (e) {
-    showToast({ kind: "error", title: "OMG couldn't open a new agent tab", body: String((e as Error)?.message ?? e) });
+    showToast({ kind: "error", title: t("ext.agentSessions.newTabFailed"), body: String((e as Error)?.message ?? e) });
     return false;
   }
   if (paneId == null) return false;
@@ -194,21 +195,21 @@ export function newAgentMenuItems(onBeforeOpen?: () => void): MenuItem[] {
   };
   const items: MenuItem[] = [
     {
-      label: `New Agent (${def.label})`,
+      label: t("ext.agentSessions.newAgentMenu", { label: def.label }),
       onSelect: () => runOpen(def.id),
     },
   ];
   if (available.length > 0) {
     items.push({
-      label: "New Agent with…",
+      label: t("ext.agentSessions.newAgentWith"),
       submenu: [
         ...available.map(a => ({
-          label: a.id === def.id ? `${a.label} (Default)` : a.label,
+          label: a.id === def.id ? t("workspace.shellWithDefault", { name: a.label }) : a.label,
           checked: a.id === def.id,
           onSelect: () => runOpen(a.id),
         })),
         { type: "separator" },
-        { label: "Agents Settings…", onSelect: preferences },
+        { label: t("ext.agentSessions.agentsSettingsMenu"), onSelect: preferences },
       ],
     });
   }
@@ -222,8 +223,8 @@ function toggle() {
   if (target?.location !== "Local") {
     showToast({
       kind: "blocked",
-      title: "Agents needs a verified local pane",
-      body: "SSH and unknown targets are unavailable. No agent was started.",
+      title: t("ext.agentSessions.needsLocalTitle"),
+      body: t("ext.agentSessions.needsLocalBody"),
     });
     return;
   }
@@ -252,7 +253,7 @@ async function quoteSelection() {
   const previous = focused()?.chat.draft() ?? "";
   const excerpt = (previous ? previous + "\n\n" : "") + text.trimEnd().replace(/^/gm, "> ") + "\n\n";
   if (excerpt.length > 128000) {
-    showToast({ kind: "info", title: "Select less text to fit the agent draft." });
+    showToast({ kind: "info", title: t("ext.agentSessions.selectionTooLong") });
     return;
   }
   if (!focused()?.shown()) toggle();
@@ -269,12 +270,12 @@ function activate() {
     const connection = status();
     untracked(() => {
       for (const [id, entry] of all) {
-        const t = entry.chat.target;
+        const target = entry.chat.target;
         const pane = panes.find(p => p.id === id);
-        if (resolveTarget(t, pane, connection) === t) continue;
+        if (resolveTarget(target, pane, connection) === target) continue;
         remove(id);
         if (pane && pane.exited == null) {
-          showToast({ kind: "info", title: "Agent session ended", body: "The pane, host or working directory changed." });
+          showToast({ kind: "info", title: t("ext.agentSessions.sessionEndedTitle"), body: t("ext.agentSessions.sessionEndedBody") });
         }
       }
     });
@@ -316,9 +317,9 @@ function activate() {
 
 export const agentSessions: BuiltIn = {
   id: "agent-sessions",
-  title: "Agents",
+  get title() { return t("ext.agentSessions.title"); },
   setting: "agentSessionsEnabled",
-  description: "Run local ACP agents in panes. Turning this off ends all agent sessions.",
+  get description() { return t("ext.agentSessions.description"); },
   keywords: "acp agents chat claude codex antigravity opencode copilot vibe mcp custom 智能体",
   pane: { icon: "sparkles", command: "agent.toggle", visible: () => !!focused()?.shown(), toggle },
   preferences: Preferences,
@@ -326,10 +327,10 @@ export const agentSessions: BuiltIn = {
   commands: [
     {
       id: "agent.toggle",
-      title: "Toggle Agent",
+      get title() { return t("ext.agentSessions.toggle"); },
       group: "View",
       palette: true,
-      keywords: "acp agent sessions chat codex claude antigravity opencode copilot vibe 智能体 智能体会话",
+      keywords: "toggle agent acp agent sessions chat codex claude antigravity opencode copilot vibe 智能体 智能体会话",
       mac: ["cmd+shift+a"],
       other: ["ctrl+alt+a"],
       enabled: () => focusedPaneId() != null,
@@ -337,10 +338,10 @@ export const agentSessions: BuiltIn = {
     },
     {
       id: "agent.new",
-      title: "New Agent",
+      get title() { return t("ext.agentSessions.new"); },
       group: "Pane",
       palette: true,
-      keywords: "acp agent session chat new 新建智能体 新建智能体会话",
+      keywords: "new agent acp session chat 新建智能体 新建智能体会话",
       enabled: () => focusedPaneTarget()?.location === "Local",
       run: () => {
         const entry = focused();
@@ -350,15 +351,15 @@ export const agentSessions: BuiltIn = {
     },
     {
       id: "agent.newTab",
-      title: "New Agent Tab",
+      get title() { return t("ext.agentSessions.newTab"); },
       group: "Tab",
       palette: true,
-      keywords: "acp agent new tab 新建智能体标签页",
+      keywords: "new agent tab acp 新建智能体标签页",
       run: () => void openNewAgentTab(),
     },
     {
       id: "agent.history",
-      title: "Agent History",
+      get title() { return t("ext.agentSessions.history"); },
       group: "Pane",
       palette: true,
       keywords: "acp agent session history resume restore 历史会话",
@@ -367,11 +368,11 @@ export const agentSessions: BuiltIn = {
     },
     {
       id: "agent.quote",
-      title: "Add Selection to Agent Draft",
+      get title() { return t("ext.agentSessions.quote"); },
       group: "Pane",
       palette: true,
       terminalSelection: true,
-      keywords: "ask acp prompt quote terminal output",
+      keywords: "add selection to agent draft ask acp prompt quote terminal output",
       mac: ["cmd+alt+l"],
       other: ["ctrl+alt+shift+l"],
       enabled: () =>
@@ -383,17 +384,18 @@ export const agentSessions: BuiltIn = {
     },
     {
       id: "agent.settings",
-      title: "Agents Settings...",
+      get title() { return t("ext.agentSessions.settings"); },
       group: "View",
       palette: true,
-      keywords: "acp agent sessions adapter custom mcp",
+      keywords: "agents settings acp adapter custom mcp",
       run: preferences,
     },
     {
       id: "agent.stop",
-      title: "Stop Agent Response",
+      get title() { return t("ext.agentSessions.stop"); },
       group: "Pane",
       palette: true,
+      keywords: "stop agent response",
       enabled: () => focused()?.chat.state().phase === "working",
       run: () => focused()?.chat.cancel(),
     },

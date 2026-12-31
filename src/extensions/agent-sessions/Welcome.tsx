@@ -1,5 +1,6 @@
 import { computed, Scroll, Text, View } from "nsh";
 import { settings } from "../../state/settings";
+import { t } from "../../state/i18n";
 import { Icon, ProgramGlyph, ProgramTile, tooltip, type IconTone } from "../../ui";
 import { shortPath } from "../../workspace/titles";
 import { agentFor } from "./catalog";
@@ -23,11 +24,11 @@ export function Welcome(props: { chat: Session; short: boolean; branch: string }
     const state = props.chat.state();
     if (state.phase !== "ready") {
       return settings().agentReviewMode
-        ? "Connect to review the agent’s mode before sending."
-        : "Type a message or / for commands to begin.";
+        ? t("ext.agentSessions.welcomeConnectHint")
+        : t("ext.agentSessions.welcomeBeginHint");
     }
     const mode = state.config.find(isMode);
-    if (!mode) return "Ready in this folder.";
+    if (!mode) return t("ext.agentSessions.welcomeReadyHint");
     const choice = selected(mode);
     return (choice?.label ?? mode.value) + (choice?.description ? " · " + choice.description : "");
   });

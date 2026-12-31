@@ -5,6 +5,7 @@ import { View, type ViewRef } from "nsh";
 import * as A from "../nex/actions";
 import { canMoveToSession, sessions } from "../nex/client";
 import { appearance } from "../state/appearance";
+import { t } from "../state/i18n";
 import { gapOpen, lifted, tabGrab } from "../state/tabDrag";
 import { duration, glassOn, motion, shadow, TabIcon } from "../ui";
 import { sessionTitle, tabTitleParts } from "./titles";
@@ -101,9 +102,9 @@ export function LiftedTab() {
 
 /** "Move to Session", listing the sessions `tab` is not in. */
 export function moveToSessionItem(tab: number) {
-  const others = sessions().filter((s) => !s.tabs.some((t) => t.id === tab));
+  const others = sessions().filter((s) => !s.tabs.some((tabItem) => tabItem.id === tab));
   return {
-    label: "Move to Session",
+    label: t("workspace.moveToSession"),
     disabled: others.length === 0 || !canMoveToSession(),
     submenu: others.map((s) => ({ label: sessionTitle(s), onSelect: () => void A.moveTabToSession(tab, s.id) })),
   };

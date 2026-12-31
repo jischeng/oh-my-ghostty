@@ -3,6 +3,7 @@
 import { cleanup, computed, effect, keymap, signal, Text, untracked, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
 import { cancelOverlay, find, resumeAfterPopup, terminalRef } from "../state/ui";
+import { t } from "../state/i18n";
 import { color, glassOn, IconButton, PanelFrame, PreserveInputFocus, size, tooltip } from "../ui";
 
 export function FindBar(props: {
@@ -36,8 +37,8 @@ export function FindBar(props: {
   const counter = () => {
     const f = find();
     if (!f?.query) return "";
-    if (!f.count) return "No results";
-    return f.current < 0 ? `${f.count} ${f.count === 1 ? "match" : "matches"}` : `${f.current + 1}/${f.count}`;
+    if (!f.count) return t("common.noResults");
+    return f.current < 0 ? (f.count === 1 ? t("find.oneMatch", { count: f.count }) : t("find.manyMatches", { count: f.count })) : `${f.current + 1}/${f.count}`;
   };
   const inset = () => (props.anchor.w < 280 ? 4 : 10);
   const width = () => Math.max(0, Math.min(320, props.area.w - 8, Math.max(148, props.anchor.w - 2 * inset())));
@@ -61,10 +62,10 @@ export function FindBar(props: {
     <Input
       ref={r => { input = r; }}
       testID="find-input"
-      accessibilityLabel="Find in Terminal"
+      accessibilityLabel={t("find.label")}
       class="flex-1 min-w-0 text-[13px] text-foreground placeholder:text-panel-placeholder"
       style={{ backgroundColor: "transparent", borderWidth: 0, padding: 0, caretColor: color("link") }}
-      placeholder="Find"
+      placeholder={t("find.placeholder")}
       autoFocus
       autoCorrect={false}
       autoCapitalize="none"
@@ -87,7 +88,7 @@ export function FindBar(props: {
               <View class="w-6 h-6 shrink-0 items-center justify-center">
                 {query() ? (
                   <IconButton testID="find-clear" icon="errorCircle" size={12} focusable={false}
-                    label="Clear search" hintAlign="end" hintSide="bottom" onPress={clear} />
+                    label={t("find.clearSearch")} hintAlign="end" hintSide="bottom" onPress={clear} />
                 ) : null}
               </View>
             </View>
@@ -104,11 +105,11 @@ export function FindBar(props: {
                   {counter()}
                 </Text>
               </View>
-              <IconButton testID="find-previous" variant="plain" icon="chevronUp" label="Previous Match" hintAlign="end"
+              <IconButton testID="find-previous" variant="plain" icon="chevronUp" label={t("find.previousMatch")} hintAlign="end"
                 disabled={!matches()} onPress={() => step(true)} />
-              <IconButton testID="find-next" variant="plain" icon="chevronDown" label="Next Match" hintAlign="end"
+              <IconButton testID="find-next" variant="plain" icon="chevronDown" label={t("find.nextMatch")} hintAlign="end"
                 disabled={!matches()} onPress={() => step(false)} />
-              <IconButton testID="find-close" variant="plain" icon="close" label="Close Find" tooltip="Close Find (Esc)" hintAlign="end" onPress={cancelOverlay} />
+              <IconButton testID="find-close" variant="plain" icon="close" label={t("find.closeFind")} tooltip={t("find.closeFindTooltip")} hintAlign="end" onPress={cancelOverlay} />
             </View>
           </View>
         ) : (
@@ -116,7 +117,7 @@ export function FindBar(props: {
             {field}
             {query() ? (
               <IconButton testID="find-clear" icon="errorCircle" size={12} focusable={false}
-                label="Clear search" hintAlign="end" hintSide="bottom" onPress={clear} />
+                label={t("find.clearSearch")} hintAlign="end" hintSide="bottom" onPress={clear} />
             ) : null}
             <Text
               testID="find-count"
@@ -128,11 +129,11 @@ export function FindBar(props: {
               {counter()}
             </Text>
             <View class="w-px h-4 bg-panel-separator mx-0.5 shrink-0" />
-            <IconButton testID="find-previous" variant="plain" icon="chevronUp" label="Previous Match" hintAlign="end"
+            <IconButton testID="find-previous" variant="plain" icon="chevronUp" label={t("find.previousMatch")} hintAlign="end"
               disabled={!matches()} onPress={() => step(true)} />
-            <IconButton testID="find-next" variant="plain" icon="chevronDown" label="Next Match" hintAlign="end"
+            <IconButton testID="find-next" variant="plain" icon="chevronDown" label={t("find.nextMatch")} hintAlign="end"
               disabled={!matches()} onPress={() => step(false)} />
-            <IconButton testID="find-close" variant="plain" icon="close" label="Close Find" tooltip="Close Find (Esc)" hintAlign="end" onPress={cancelOverlay} />
+            <IconButton testID="find-close" variant="plain" icon="close" label={t("find.closeFind")} tooltip={t("find.closeFindTooltip")} hintAlign="end" onPress={cancelOverlay} />
           </View>
         )}
       </PreserveInputFocus.Provider>

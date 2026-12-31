@@ -1,5 +1,6 @@
 import { cleanup, computed, effect, keymap, linkedSignal, Scroll, signal, Text, View, type InputRef, type ViewRef } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
+import { t } from "../../state/i18n";
 import { color, frosted, Icon, IconButton, Pressable, rowFill, shadow, tooltip, translucent } from "../../ui";
 import type { Choice, Config } from "./model";
 
@@ -166,8 +167,8 @@ export function ModelPicker(props: ModelPickerProps) {
         <Input
           ref={r => { searchRef = r; }}
           testID="agent-model-search"
-          accessibilityLabel="Search models"
-          placeholder="Search models…"
+          accessibilityLabel={t("ext.agentSessions.modelSearch")}
+          placeholder={t("ext.agentSessions.modelSearch") + "…"}
           value={query()}
           autoCorrect={false}
           autoCapitalize="none"
@@ -181,16 +182,16 @@ export function ModelPicker(props: ModelPickerProps) {
           onSubmit={commit}
         />
         {query() ? (
-          <IconButton icon="errorCircle" size={12} label="Clear model search" onPress={() => { query.set(""); searchRef?.focus(); }} />
+          <IconButton icon="errorCircle" size={12} label={t("ext.agentSessions.clearModels")} onPress={() => { query.set(""); searchRef?.focus(); }} />
         ) : null}
-        <IconButton icon="close" size={13} label="Close model picker" variant="plain" onPress={props.onClose} />
+        <IconButton icon="close" size={13} label={t("ext.agentSessions.closeModels")} variant="plain" onPress={props.onClose} />
       </View>
 
       {/* Model options list */}
       <Scroll testID="agent-model-options" style={{ maxHeight: listHeight() }} contentClass="p-1.5 gap-0.5">
         {!filtered().length ? (
           <View class="px-3 py-4 items-center">
-            <Text class="text-[12px] text-sidebar-label">No matching models</Text>
+            <Text class="text-[12px] text-sidebar-label">{t("ext.agentSessions.noModels")}</Text>
           </View>
         ) : null}
         <Each of={filtered()} key={o => o.value}>
@@ -243,7 +244,7 @@ export function ModelPicker(props: ModelPickerProps) {
         >
           <View class="flex-row items-center gap-1.5 shrink-0">
             <EffortRing value={props.effort.value} options={props.effort.options} size={13} />
-            {!compact() ? <Text class="text-[11px] font-medium text-sidebar-control">{props.effort.label || "Thinking"}</Text> : null}
+            {!compact() ? <Text class="text-[11px] font-medium text-sidebar-control">{props.effort.label || t("ext.agentSessions.effort")}</Text> : null}
           </View>
           <Scroll horizontal scrollbar={false} class="flex-1 min-w-0 h-6" contentClass="flex-row items-center justify-end gap-1 grow">
             <Each of={props.effort.options} key={o => o.value}>

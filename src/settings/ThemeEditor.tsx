@@ -15,6 +15,7 @@ import { cleanup, effect, Scroll, signal, Text, untracked, View, windowSize } fr
 import { AlertDialog, Dialog } from "nsh/base";
 import { closeThemeEditor, saveCustomTheme, setDraftPreview, themeEditor, type ThemeEditorState } from "../state/customThemes";
 import { setSetting } from "../state/settings";
+import { t } from "../state/i18n";
 import type { TerminalTheme } from "../state/themes";
 import { appearanceFor } from "../state/themeImport";
 import { Button, ColorSwatchButton, Icon, IconBadge, shadow, Switch, TextField } from "../ui";
@@ -22,22 +23,31 @@ import { Button, ColorSwatchButton, Icon, IconBadge, shadow, Switch, TextField }
 type ColorKey = "background" | "foreground" | "cursor" | "cursorText" | "selection" | "selectionText";
 
 /** The Terminal swatches, in pairs as Rex groups them. */
-const TERMINAL: { key: ColorKey; label: string }[][] = [
+const terminalPairs = (): { key: ColorKey; label: string }[][] => [
   [
-    { key: "background", label: "Background" },
-    { key: "foreground", label: "Text" },
+    { key: "background", label: t("settings.themes.editor.background") },
+    { key: "foreground", label: t("settings.themes.editor.text") },
   ],
   [
-    { key: "cursor", label: "Cursor" },
-    { key: "cursorText", label: "Cursor Text" },
+    { key: "cursor", label: t("settings.themes.editor.cursor") },
+    { key: "cursorText", label: t("settings.themes.editor.cursorText") },
   ],
   [
-    { key: "selection", label: "Selection" },
-    { key: "selectionText", label: "Selected Text" },
+    { key: "selection", label: t("settings.themes.editor.selection") },
+    { key: "selectionText", label: t("settings.themes.editor.selectedText") },
   ],
 ];
 
-const ANSI_NAMES = ["Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White"];
+const ansiNames = () => [
+  t("settings.themes.editor.ansiBlack"),
+  t("settings.themes.editor.ansiRed"),
+  t("settings.themes.editor.ansiGreen"),
+  t("settings.themes.editor.ansiYellow"),
+  t("settings.themes.editor.ansiBlue"),
+  t("settings.themes.editor.ansiMagenta"),
+  t("settings.themes.editor.ansiCyan"),
+  t("settings.themes.editor.ansiWhite"),
+];
 
 function sameColors(a: TerminalTheme, b: TerminalTheme): boolean {
   return (
@@ -65,7 +75,7 @@ function AnsiRow(props: { title: string; offset: number; theme: TerminalTheme; o
     <View class="gap-1.5">
       <GroupTitle text={props.title} />
       <View class="flex-row gap-1.5">
-        {ANSI_NAMES.map((name, i) => (
+        {ansiNames().map((name, i) => (
           <ColorSwatchButton
             testID={`swatch-ansi-${props.offset + i}`}
             group={props.title}
@@ -113,11 +123,11 @@ function EditorSheet(props: { state: ThemeEditorState }) {
 
   const revert = async () => {
     const { action } = await AlertDialog.show({
-      title: isNew ? "Revert to the starting colors?" : `Revert “${original.name}”?`,
-      description: "Your changes in this editor will be lost.",
+      title: isNew ? t("settings.themes.editor.revertNewTitle") : t("settings.themes.editor.revertExistingTitle", { name: original.name }),
+      description: t("settings.themes.editor.revertDesc"),
       actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "revert", label: "Revert", role: "destructive" },
+        { id: "cancel", label: t("common.cancel"), role: "cancel" },
+        { id: "revert", label: t("common.revert"), role: "destructive" },
       ],
     });
     if (action === "revert") draft.set({ ...original, ansi: [...original.ansi] });
@@ -128,7 +138,7 @@ function EditorSheet(props: { state: ThemeEditorState }) {
       testID="theme-editor"
       open
       animation="fade"
-      accessibilityLabel={isNew ? "New Theme" : `Edit ${original.name}`}
+      accessibilityLabel={isNew ? t("settings.themes.editor.newTitle") : t("settings.themes.editor.editTitle", { name: original.name })}
       closeOnBackdropPress={false}
       onOpenChange={(e) => {
         if (!e.open) closeThemeEditor();
@@ -147,16 +157,16 @@ function EditorSheet(props: { state: ThemeEditorState }) {
         </View>
         <TextField
           testID="theme-name"
-          label="Theme name"
+          label={t("settings.themes.editor.themeName")}
           large
           autoFocus
           width={264}
           value={draft().name}
-          onChange={(v) => draft.update((t) => ({ ...t, name: v }))}
+          onChange={(v) => draft.update((t_) => ({ ...t_, name: v }))}
           onSubmit={save}
         />
         <View class="flex-1" />
-        <IconBadge icon={mode() === "dark" ? "moon" : "sun"} label={mode() === "dark" ? "Dark Theme" : "Light Theme"} />
+        <IconBadge icon={mode() === "dark" ? "moon" : "sun"} label={mode() === "dark" ? t("settings.themes.editor.darkTheme") : t("settings.themes.editor.lightTheme")} />
       </View>
 
       {/* Body: the colours. */}
@@ -164,18 +174,18 @@ function EditorSheet(props: { state: ThemeEditorState }) {
         <View class="px-5 pt-4 pb-5 gap-2">
           <View class="flex-row items-center px-2.5 h-7">
             <Text role="header" class="flex-1 text-[13px] font-bold text-foreground">
-              Colors
+              {t("settings.themes.editor.colors")}
             </Text>
             <View class="flex-row items-center gap-2">
-              <Text class="text-[13px] text-foreground">Preview</Text>
-              <Switch testID="theme-preview" label="Preview" checked={preview()} onChange={(v) => preview.set(v)} />
+              <Text class="text-[13px] text-foreground">{t("settings.themes.editor.preview")}</Text>
+              <Switch testID="theme-preview" label={t("settings.themes.editor.preview")} checked={preview()} onChange={(v) => preview.set(v)} />
             </View>
           </View>
           <View class="rounded-(--radius-card) bg-card p-2.5 gap-3.5">
             <View class="gap-1.5">
-              <GroupTitle text="Terminal" />
+              <GroupTitle text={t("settings.themes.editor.terminal")} />
               <View class="flex-row gap-5">
-                {TERMINAL.map((pair) => (
+                {terminalPairs().map((pair) => (
                   <View class="flex-row gap-[7px]">
                     {pair.map((c) => (
                       <ColorSwatchButton
@@ -190,18 +200,18 @@ function EditorSheet(props: { state: ThemeEditorState }) {
                 ))}
               </View>
             </View>
-            <AnsiRow title="ANSI Standard" offset={0} theme={draft()} onChange={setAnsi} />
-            <AnsiRow title="ANSI Bright" offset={8} theme={draft()} onChange={setAnsi} />
+            <AnsiRow title={t("settings.themes.editor.ansiStandard")} offset={0} theme={draft()} onChange={setAnsi} />
+            <AnsiRow title={t("settings.themes.editor.ansiBright")} offset={8} theme={draft()} onChange={setAnsi} />
           </View>
         </View>
       </Scroll>
 
       {/* Footer: Revert... on the left, Cancel and Save & Apply on the right. */}
       <View class="h-[62px] flex-row items-center gap-2.5 px-4 border-t border-separator">
-        <Button testID="theme-revert" label="Revert..." variant="tinted" size="lg" disabled={!dirty()} onPress={() => void revert()} />
+        <Button testID="theme-revert" label={t("settings.themes.editor.revertEllipsis")} variant="tinted" size="lg" disabled={!dirty()} onPress={() => void revert()} />
         <View class="flex-1" />
-        <Button testID="theme-cancel" label="Cancel" variant="tinted" size="lg" onPress={closeThemeEditor} />
-        <Button testID="theme-save" label="Save & Apply" variant="primary" size="lg" disabled={!canSave()} onPress={save} />
+        <Button testID="theme-cancel" label={t("common.cancel")} variant="tinted" size="lg" onPress={closeThemeEditor} />
+        <Button testID="theme-save" label={t("settings.themes.editor.saveApply")} variant="primary" size="lg" disabled={!canSave()} onPress={save} />
       </View>
     </Dialog>
   );

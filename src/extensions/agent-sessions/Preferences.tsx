@@ -12,6 +12,7 @@ import {
   type McpServerDef,
   type McpTransportKind,
 } from "../../state/settings";
+import { t } from "../../state/i18n";
 import {
   Badge,
   Button,
@@ -119,7 +120,7 @@ function retransport(server: McpServerDef, next: McpTransportKind): McpServerDef
 }
 
 function servedLabel(agentIds: readonly string[], catalog: readonly AgentSpec[]): string {
-  if (!agentIds.length) return "All agents";
+  if (!agentIds.length) return t("ext.agentSessions.prefs.allAgents");
   return agentIds
     .map(id => catalog.find(a => a.id === id)?.label ?? id)
     .join(", ");
@@ -168,7 +169,7 @@ function CustomAgentRow(props: {
     if (!props.agent().command.trim()) return null;
     const path = agentResolvedPath(customAgentSpec(props.agent()));
     if (path === undefined) return null;
-    return path ? <Badge label="Installed" tone="success" /> : <Badge label="Not found" tone="neutral" />;
+    return path ? <Badge label={t("ext.agentSessions.prefs.installed")} tone="success" /> : <Badge label={t("ext.agentSessions.prefs.notFound")} tone="neutral" />;
   };
   return (
     <View testID={`agent-custom-${props.index}`}>
@@ -178,8 +179,8 @@ function CustomAgentRow(props: {
           <View class="flex-1">
             <TextField
               testID={`agent-custom-name-${props.index}`}
-              label="Agent name"
-              placeholder="My Agent"
+              label={t("ext.agentSessions.prefs.agentName")}
+              placeholder={t("ext.agentSessions.prefs.myAgent")}
               value={props.agent().name}
               onChange={v => props.onChange({ name: v })}
             />
@@ -187,7 +188,7 @@ function CustomAgentRow(props: {
           <View class="w-[140px]">
             <TextField
               testID={`agent-custom-id-${props.index}`}
-              label="Agent ID"
+              label={t("ext.agentSessions.prefs.agentId")}
               placeholder="my-agent"
               mono
               value={props.agent().id}
@@ -198,7 +199,7 @@ function CustomAgentRow(props: {
           <IconButton
             testID={`agent-custom-remove-${props.index}`}
             icon="trash"
-            label={`Remove ${props.agent().name.trim() || "custom agent"}`}
+            label={t("ext.agentSessions.prefs.removeName", { name: props.agent().name.trim() || t("ext.agentSessions.prefs.customAgent") })}
             onPress={props.onRemove}
           />
         </View>
@@ -206,7 +207,7 @@ function CustomAgentRow(props: {
           <View class="flex-1">
             <TextField
               testID={`agent-custom-command-${props.index}`}
-              label="Command"
+              label={t("ext.agentSessions.prefs.command")}
               placeholder="/path/to/agent"
               mono
               value={props.agent().command}
@@ -216,7 +217,7 @@ function CustomAgentRow(props: {
           <View class="flex-1">
             <TextField
               testID={`agent-custom-args-${props.index}`}
-              label="Arguments"
+              label={t("ext.agentSessions.prefs.args")}
               placeholder="--acp"
               mono
               value={argsText()}
@@ -257,7 +258,7 @@ function McpServerRow(props: {
     const choices = [...cat.map(a => ({ id: a.id, label: a.label })), ...unknown];
     const items: MenuItem[] = [
       {
-        label: "All agents",
+        label: t("ext.agentSessions.prefs.allAgents"),
         checked: listed.length === 0,
         onSelect: () => props.onChange({ ...props.server(), agents: [] }),
       },
@@ -283,7 +284,7 @@ function McpServerRow(props: {
           <View class="flex-1">
             <TextField
               testID={`agent-mcp-name-${props.index}`}
-              label="Server name"
+              label={t("ext.agentSessions.prefs.serverName")}
               placeholder="server-1"
               value={props.server().name}
               onChange={v => props.onChange({ ...props.server(), name: v })}
@@ -291,7 +292,7 @@ function McpServerRow(props: {
           </View>
           <PopupSelect
             testID={`agent-mcp-transport-${props.index}`}
-            label="Transport"
+            label={t("ext.agentSessions.prefs.transport")}
             value={props.server().transport}
             options={[
               { value: "stdio" as McpTransportKind, label: transportLabel("stdio") },
@@ -306,14 +307,14 @@ function McpServerRow(props: {
           />
           <Switch
             testID={`agent-mcp-enabled-${props.index}`}
-            label={`Enable ${props.server().name.trim() || "MCP server"}`}
+            label={t("ext.agentSessions.prefs.enableName", { name: props.server().name.trim() || t("ext.agentSessions.prefs.mcpServer") })}
             checked={props.server().enabled}
             onChange={enabled => props.onChange({ ...props.server(), enabled })}
           />
           <IconButton
             testID={`agent-mcp-remove-${props.index}`}
             icon="trash"
-            label={`Remove ${props.server().name.trim() || "MCP server"}`}
+            label={t("ext.agentSessions.prefs.removeName", { name: props.server().name.trim() || t("ext.agentSessions.prefs.mcpServer") })}
             onPress={props.onRemove}
           />
         </View>
@@ -322,7 +323,7 @@ function McpServerRow(props: {
             <View class="flex-1">
               <TextField
                 testID={`agent-mcp-command-${props.index}`}
-                label="Command"
+                label={t("ext.agentSessions.prefs.command")}
                 placeholder="npx"
                 mono
                 value={props.server().command ?? ""}
@@ -332,7 +333,7 @@ function McpServerRow(props: {
             <View class="flex-1">
               <TextField
                 testID={`agent-mcp-args-${props.index}`}
-                label="Arguments"
+                label={t("ext.agentSessions.prefs.args")}
                 placeholder="-y @modelcontextprotocol/server-filesystem ."
                 mono
                 value={argsText()}
@@ -354,11 +355,11 @@ function McpServerRow(props: {
           />
         )}
         <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-[11px] text-sidebar-label shrink-0">Target agents</Text>
+          <Text class="text-[11px] text-sidebar-label shrink-0">{t("ext.agentSessions.prefs.targetAgents")}</Text>
           <PickerButton
             testID={`agent-mcp-agents-${props.index}`}
-            label="Target agents"
-            hint="Choose which agents receive this MCP server"
+            label={t("ext.agentSessions.prefs.targetAgents")}
+            hint={t("ext.agentSessions.prefs.chooseTargets")}
             value={servedLabel(props.server().agents, props.catalog())}
             align="end"
             onPress={openAgentsMenu}
@@ -451,8 +452,9 @@ export function Preferences() {
     const cache = agentProbeCache();
     return catalog().map(a => {
       const path = agentResolvedPath(a, cache);
-      const suffix = !a.command.trim() ? " (Not configured)" : path === null ? " (Not found)" : "";
-      return { value: a.id, label: `${a.label}${suffix}` };
+      const label = !a.command.trim() ? t("ext.agentSessions.prefs.unconfigured", { name: a.label })
+        : path === null ? t("ext.agentSessions.prefs.unavailable", { name: a.label }) : a.label;
+      return { value: a.id, label };
     });
   });
 
@@ -460,7 +462,7 @@ export function Preferences() {
     const cur = customList();
     const id = nextCustomAgentId(cur);
     customKeys.update(keys => [...keys, ++uidSeq]);
-    writeCustomAgents([...cur, { id, name: "My Agent", command: "", args: [], env: {} }]);
+    writeCustomAgents([...cur, { id, name: t("ext.agentSessions.prefs.myAgent"), command: "", args: [], env: {} }]);
   };
 
   const updateCustomAgent = (index: number, patch: Partial<CustomAgentDef>) => {
@@ -510,23 +512,23 @@ export function Preferences() {
     const path = agentResolvedPath(spec, agentProbeCache());
     if (typeof path === "string") return `${spec.command} · ${path}`;
     if (path === null) return spec.command;
-    return probing() ? `${spec.command} · Checking…` : spec.command;
+    return probing() ? `${spec.command} · ${t("common.checking")}` : spec.command;
   };
 
   return (
     <View testID="page-agent-sessions">
       <Section
-        title="Sessions"
-        footnote="A new tab starts the adapter only when you connect, send or open history."
+        title={t("ext.agentSessions.prefs.defaultSection")}
+        footnote={t("ext.agentSessions.prefs.defaultFootnote")}
       >
         <Card>
           <Row
             first
-            label="Default agent"
-            description="Used for new agent tabs and panes."
+            label={t("ext.agentSessions.prefs.defaultAgent")}
+            description={t("ext.agentSessions.prefs.defaultAgentDesc")}
             control={
               <PopupSelect
-                label="Default agent"
+                label={t("ext.agentSessions.prefs.defaultAgent")}
                 testID="agent-default"
                 maxLabelWidth={174}
                 value={agentFor(s().agentDefault).id}
@@ -538,46 +540,46 @@ export function Preferences() {
         </Card>
       </Section>
 
-      <Section title="Chat">
+      <Section title={t("ext.agentSessions.prefs.chatSection")}>
         <Card>
           <Row
             first
-            label="Chat style"
-            description="Layout of messages and tool calls."
+            label={t("ext.agentSessions.prefs.chatStyle")}
+            description={t("ext.agentSessions.prefs.chatStyleDesc")}
             control={
               <Segmented
                 testID="agent-chat-style"
-                label="Chat style"
+                label={t("ext.agentSessions.prefs.chatStyle")}
                 value={s().agentChatStyle}
                 options={[
-                  { value: "reader" as AgentChatStyle, label: "Reader" },
-                  { value: "spine" as AgentChatStyle, label: "Spine" },
-                  { value: "console" as AgentChatStyle, label: "Console" },
+                  { value: "reader" as AgentChatStyle, label: t("ext.agentSessions.prefs.styleReader") },
+                  { value: "spine" as AgentChatStyle, label: t("ext.agentSessions.prefs.styleSpine") },
+                  { value: "console" as AgentChatStyle, label: t("ext.agentSessions.prefs.styleConsole") },
                 ]}
                 onChange={v => setSetting("agentChatStyle", v)}
               />
             }
           />
           <Row
-            label="Fold work"
-            description="Group related tools and thoughts."
+            label={t("ext.agentSessions.prefs.foldWork")}
+            description={t("ext.agentSessions.prefs.foldWorkDesc")}
             control={
               <Switch
                 testID="agent-fold-work"
-                label="Fold work"
+                label={t("ext.agentSessions.prefs.foldWork")}
                 checked={s().agentFoldWork}
                 onChange={on => setSetting("agentFoldWork", on)}
               />
             }
           />
           <Row
-            label="Fold finished work"
+            label={t("ext.agentSessions.prefs.foldFinished")}
             disabled={!s().agentFoldWork}
-            description="Collapse completed tool steps automatically."
+            description={t("ext.agentSessions.prefs.foldFinishedDesc")}
             control={
               <Switch
                 testID="agent-fold-finished"
-                label="Fold finished work"
+                label={t("ext.agentSessions.prefs.foldFinished")}
                 disabled={!s().agentFoldWork}
                 checked={s().agentFoldFinished}
                 onChange={on => setSetting("agentFoldFinished", on)}
@@ -585,26 +587,26 @@ export function Preferences() {
             }
           />
           <Row
-            label="Fold thinking"
-            description="Show thinking as a compact expandable row."
+            label={t("ext.agentSessions.prefs.foldThinking")}
+            description={t("ext.agentSessions.prefs.foldThinkingDesc")}
             control={
               <Switch
                 testID="agent-fold-thinking"
-                label="Fold thinking"
+                label={t("ext.agentSessions.prefs.foldThinking")}
                 checked={s().agentFoldThinking}
                 onChange={on => setSetting("agentFoldThinking", on)}
               />
             }
           />
           <Row
-            label="Thought lines"
+            label={t("ext.agentSessions.prefs.thoughtLines")}
             disabled={!s().agentFoldThinking}
-            description="Lines to preview during folded thinking."
+            description={t("ext.agentSessions.prefs.thoughtLinesDesc")}
             control={
               <Stepper
                 testID="agent-thought-lines"
                 disabled={!s().agentFoldThinking}
-                label="Thought lines"
+                label={t("ext.agentSessions.prefs.thoughtLines")}
                 min={1}
                 max={5}
                 step={1}
@@ -615,28 +617,28 @@ export function Preferences() {
             }
           />
           <Row
-            label="Context bar"
-            description="Show context used and total capacity."
+            label={t("ext.agentSessions.prefs.contextBar")}
+            description={t("ext.agentSessions.prefs.contextBarDesc")}
             control={
               <Switch
                 testID="agent-context-bar"
-                label="Context bar"
+                label={t("ext.agentSessions.prefs.contextBar")}
                 checked={s().agentContextBar}
                 onChange={on => setSetting("agentContextBar", on)}
               />
             }
           />
           <Row
-            label="Diff layout"
-            description="How file diffs appear inside expanded tool calls."
+            label={t("ext.agentSessions.prefs.diffLayout")}
+            description={t("ext.agentSessions.prefs.diffLayoutDesc")}
             control={
               <Segmented
                 testID="agent-diff-layout"
-                label="Diff layout"
+                label={t("ext.agentSessions.prefs.diffLayout")}
                 value={s().agentDiffLayout}
                 options={[
-                  { value: "inline" as AgentDiffLayout, label: "Inline" },
-                  { value: "split" as AgentDiffLayout, label: "Split" },
+                  { value: "inline" as AgentDiffLayout, label: t("ext.agentSessions.prefs.diffInline") },
+                  { value: "split" as AgentDiffLayout, label: t("ext.agentSessions.prefs.diffSplit") },
                 ]}
                 onChange={v => setSetting("agentDiffLayout", v)}
               />
@@ -646,28 +648,28 @@ export function Preferences() {
       </Section>
 
       <Section
-        title="ACP Agents"
+        title={t("ext.agentSessions.prefs.acpSection")}
         trailing={
           <Button
             testID="agent-probe-refresh"
             size="sm"
             icon="refresh"
-            label={probing() ? "Checking…" : "Refresh"}
+            label={probing() ? t("common.checking") : t("common.refresh")}
             disabled={probing()}
             onPress={() => void runProbe()}
           />
         }
-        footnote="Adapters run as your user in the pane’s directory. Only requests sent by the adapter can be reviewed here. The adapter controls its own files, history and network access."
+        footnote={t("ext.agentSessions.prefs.acpFootnote")}
       >
         <Card>
           <Row
             first
-            label="Connect before the first message"
-            description="Check the agent’s mode and model before sending. If off, Send connects and uses its defaults."
+            label={t("ext.agentSessions.prefs.connectBeforeFirst")}
+            description={t("ext.agentSessions.prefs.connectBeforeFirstDesc")}
             control={
               <Switch
                 checked={s().agentReviewMode}
-                label="Connect before the first message"
+                label={t("ext.agentSessions.prefs.connectBeforeFirst")}
                 testID="agent-review-mode"
                 onChange={on => setSetting("agentReviewMode", on)}
               />
@@ -685,14 +687,14 @@ export function Preferences() {
                 control={
                   <View class="flex-row items-center gap-2">
                     {path() !== undefined ? (
-                      <Badge label={found() ? "Installed" : "Not found"} tone={found() ? "success" : "neutral"} />
+                      <Badge label={found() ? t("ext.agentSessions.prefs.installed") : t("ext.agentSessions.prefs.notFound")} tone={found() ? "success" : "neutral"} />
                     ) : null}
                     <Button
                       variant="link"
                       size="sm"
                       testID={"agent-install-" + spec.id}
                       icon={copied() === spec.id ? "check" : "copy"}
-                      label={copied() === spec.id ? "Copied" : "Copy install"}
+                      label={copied() === spec.id ? t("common.copied") : t("ext.agentSessions.prefs.copyInstall")}
                       tooltip={spec.install}
                       onPress={() => void copyInstall(spec)}
                     />
@@ -705,17 +707,17 @@ export function Preferences() {
       </Section>
 
       <Section
-        title="Custom Agents"
-        trailing={<Button testID="agent-custom-add" size="sm" icon="plus" label="Add" onPress={addCustomAgent} />}
-        footnote="Commands that speak ACP over stdio. Use a trusted executable name or absolute path. Double-quote arguments with spaces. No shell expansion. Settings are saved in plain text, so keep credentials out of them."
+        title={t("ext.agentSessions.prefs.customSection")}
+        trailing={<Button testID="agent-custom-add" size="sm" icon="plus" label={t("common.add")} onPress={addCustomAgent} />}
+        footnote={t("ext.agentSessions.prefs.customFootnote")}
       >
         <Card>
           {customList().length === 0 ? (
             <Row
               first
               testID="agent-custom-empty"
-              label="No custom agents"
-              description="Add your own ACP-compatible command to use it alongside built-in agents."
+              label={t("ext.agentSessions.prefs.noCustomAgents")}
+              description={t("ext.agentSessions.prefs.noCustomAgentsDesc")}
             />
           ) : (
             <Each of={customKeys()} key={k => k}>
@@ -734,17 +736,17 @@ export function Preferences() {
       </Section>
 
       <Section
-        title="MCP Servers"
-        trailing={<Button testID="agent-mcp-add" size="sm" icon="plus" label="Add" onPress={addMcpServer} />}
-        footnote="Enabled servers are passed to ACP session/new and session/load for matching agents."
+        title={t("ext.agentSessions.prefs.mcpSection")}
+        trailing={<Button testID="agent-mcp-add" size="sm" icon="plus" label={t("common.add")} onPress={addMcpServer} />}
+        footnote={t("ext.agentSessions.prefs.mcpFootnote")}
       >
         <Card>
           {mcpList().length === 0 ? (
             <Row
               first
               testID="agent-mcp-empty"
-              label="No MCP servers"
-              description="Add stdio, HTTP, or SSE MCP servers to expose tools to your ACP agents."
+              label={t("ext.agentSessions.prefs.noMcpServers")}
+              description={t("ext.agentSessions.prefs.noMcpServersDesc")}
             />
           ) : (
             <Each of={mcpKeys()} key={k => k}>

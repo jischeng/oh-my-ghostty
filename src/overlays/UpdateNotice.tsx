@@ -4,6 +4,7 @@
 
 import { View } from "nsh";
 import { settings } from "../state/settings";
+import { t } from "../state/i18n";
 import { dismissUpdateNotice, installUpdate, updateNotice } from "../state/updates";
 import { Button, glassOn, Icon, IconButton, Marquee, PanelFrame } from "../ui";
 
@@ -26,7 +27,7 @@ export function UpdateNotice() {
             </View>
             {n().action ? <Button testID="update-notice-action" variant="success" label={n().action!} onPress={() => void installUpdate()} /> : null}
             <View class="w-1.5" />
-            <IconButton testID="update-notice-close" icon="close" variant="filled" label="Dismiss" onPress={dismissUpdateNotice} />
+            <IconButton testID="update-notice-close" icon="close" variant="filled" label={t("common.dismiss")} onPress={dismissUpdateNotice} />
           </View>
         </PanelFrame>
       )}

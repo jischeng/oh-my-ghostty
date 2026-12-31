@@ -26,6 +26,7 @@ import { setSetting, settings } from "../state/settings";
 import { dragTabLeave, dragTabOver, dropTab, grabTab, isDraggedTab, liftedTab, measureTabsBar, registerTabsBar, tabGrab, tabShiftStyle } from "../state/tabDrag";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { toggleActivity } from "../state/inbox";
+import { t } from "../state/i18n";
 import { mainWindow, openPalette, overlay, ownWindowControls, windowMaximized } from "../state/ui";
 import { color, colorTransition, glassOn, selectedGlass, tooltip, translucent, Icon, IconButton, ProgressBar, shortcutLabel, TabIcon, tabIconTooltip, WindowControls } from "../ui";
 import { sessionTitle, tabProgress, tabTitle, tabTitleParts, tabPaneSummary, tabTooltip } from "./titles";
@@ -52,7 +53,7 @@ function SessionPill(props: { below: boolean }) {
       ref={(r) => { pillEl = r; }}
       testID="session-pill"
       role="button"
-      accessibilityLabel={`Sessions: ${sessionTitle(currentSession())}`}
+      accessibilityLabel={t("workspace.sessionsLabel", { name: sessionTitle(currentSession()) })}
       accessibilityState={{ expanded: open() }}
       tooltip={tooltip(hint("session.change"), props.below ? "top" : "bottom")}
       class={`h-[30px] flex-row items-center justify-center gap-2 rounded-full ${named() ? "px-2.5" : "w-[30px]"} ${
@@ -124,12 +125,12 @@ function TabPill(props: { tab: TabInfo; index: number; step: number; viewport: n
 
   const menu = () =>
     Menu.popup([
-      { label: "Rename Tab…", onSelect: () => openPalette({ kind: "renameTab", tab: props.tab.id }) },
-      { label: props.tab.muted ? "Unmute Tab" : "Mute Tab", onSelect: () => A.muteTab(props.tab.id, !props.tab.muted) },
+      { label: t("workspace.renameTab"), onSelect: () => openPalette({ kind: "renameTab", tab: props.tab.id }) },
+      { label: props.tab.muted ? t("workspace.unmuteTab") : t("workspace.muteTab"), onSelect: () => A.muteTab(props.tab.id, !props.tab.muted) },
       { type: "separator" },
-      { label: "Move Tab Left", shortcut: bindingsOf(commandsById.get("tab.moveBackward")!)[0], disabled: props.index === 0, onSelect: () => A.moveTab(props.tab.id, props.index - 1) },
+      { label: t("workspace.moveTabLeft"), shortcut: bindingsOf(commandsById.get("tab.moveBackward")!)[0], disabled: props.index === 0, onSelect: () => A.moveTab(props.tab.id, props.index - 1) },
       {
-        label: "Move Tab Right",
+        label: t("workspace.moveTabRight"),
         shortcut: bindingsOf(commandsById.get("tab.moveForward")!)[0],
         disabled: props.index >= (currentSession()?.tabs.length ?? 1) - 1,
         onSelect: () => A.moveTab(props.tab.id, props.index + 1),
@@ -137,8 +138,8 @@ function TabPill(props: { tab: TabInfo; index: number; step: number; viewport: n
       ...tabMenuItems(props.tab.id),
       moveToSessionItem(props.tab.id),
       { type: "separator" },
-      { label: "Close Other Tabs", disabled: (currentSession()?.tabs.length ?? 1) < 2, onSelect: () => closeOthers(props.tab.id) },
-      { label: "Close Tab", shortcut: bindingsOf(commandsById.get("tab.close")!)[0], onSelect: () => requestCloseTab(props.tab.id) },
+      { label: t("workspace.closeOtherTabs"), disabled: (currentSession()?.tabs.length ?? 1) < 2, onSelect: () => closeOthers(props.tab.id) },
+      { label: t("workspace.closeTab"), shortcut: bindingsOf(commandsById.get("tab.close")!)[0], onSelect: () => requestCloseTab(props.tab.id) },
     ]);
 
   const pillStyle = () => {
@@ -209,8 +210,8 @@ function TabPill(props: { tab: TabInfo; index: number; step: number; viewport: n
           </View>
         ) : hovered() ? (
           <IconButton testID={`tab-close-${props.index}`} hintSide={props.below ? "top" : "bottom"}
-            variant={tiny() ? "compactTab" : "tab"} icon="close" label="Close Tab" onPress={() => requestCloseTab(props.tab.id)} />
-        ) : props.tab.muted ? <Icon name="bellOff" size={12} tone="fg-secondary" label="Muted" /> : null}
+            variant={tiny() ? "compactTab" : "tab"} icon="close" label={t("workspace.closeTab")} onPress={() => requestCloseTab(props.tab.id)} />
+        ) : props.tab.muted ? <Icon name="bellOff" size={12} tone="fg-secondary" label={t("workspace.muted")} /> : null}
       </View>
       {divided() ? (
         <View
@@ -320,7 +321,7 @@ export function Toolbar(props: { position?: "above" | "below" }) {
               hintSide={side()} hintAlign="end"
               testID="toolbar-activity"
               icon="eye"
-              label={hint("view.toggleActivity") || "Show Activity"}
+              label={hint("view.toggleActivity") || t("workspace.showActivity")}
               pressed={overlay()?.kind === "activity"}
               onPress={toggleActivity}
             />
@@ -342,7 +343,7 @@ export function Toolbar(props: { position?: "above" | "below" }) {
                 hintSide={side()} hintAlign="end"
                 testID="toolbar-new-tab-shell"
                 icon="chevronDown"
-                label={agentsEnabled() ? "New Agent or Shell Tab" : "New Tab with Shell"}
+                label={agentsEnabled() ? t("workspace.newAgentOrShellTab") : t("workspace.newTabWithShell")}
                 onPress={() => newTabMenu(agentsEnabled())}
               />
             ) : null}
@@ -363,7 +364,7 @@ function newTabMenu(includeAgents: boolean) {
   if (includeAgents) {
     items.push(
       {
-        label: "New Tab",
+        label: t("palette.newTab"),
         shortcut: bindingsOf(commandsById.get("tab.new")!)[0],
         onSelect: () => void A.newTab(),
       },
@@ -377,14 +378,14 @@ function newTabMenu(includeAgents: boolean) {
     const isDefault = (id: string) => current === id || (current === "auto" && shells[0]?.id === id);
     items.push(
       ...shells.map((c) => ({
-        label: isDefault(c.id) ? `${c.name} (Default)` : c.name,
+        label: isDefault(c.id) ? t("workspace.shellWithDefault", { name: c.name }) : c.name,
         onSelect: () => newTabWithShell(c.id),
       })),
       { type: "separator" },
       {
-        label: "Default Shell",
+        label: t("workspace.defaultShellMenu"),
         submenu: [
-          { label: `Automatic (${shells[0]?.name ?? "PowerShell"})`, checked: current === "auto", onSelect: () => setSetting("shell", "auto") },
+          { label: t("workspace.automaticShell", { name: shells[0]?.name ?? "PowerShell" }), checked: current === "auto", onSelect: () => setSetting("shell", "auto") },
           ...shells.map((c) => ({ label: c.name, checked: current === c.id, onSelect: () => setSetting("shell", c.id) })),
         ],
       },

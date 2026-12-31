@@ -2,10 +2,27 @@ import { computed, Scroll, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { focusedPaneId } from "../../nex/client";
 import { confirmClose } from "../../state/ui";
+import { t, tEn } from "../../state/i18n";
 import { Button, color, Icon, IconButton, translucent } from "../../ui";
 import { caption, type Permission } from "./model";
 import type { Session } from "./session";
 import { ToolDetail } from "./Transcript";
+
+function toolKind(kind: string) {
+  switch (kind) {
+    case "read": return t("ext.agentSessions.toolKind.read");
+    case "edit": return t("ext.agentSessions.toolKind.edit");
+    case "delete": return t("ext.agentSessions.toolKind.delete");
+    case "move": return t("ext.agentSessions.toolKind.move");
+    case "search": return t("ext.agentSessions.toolKind.search");
+    case "execute": return t("ext.agentSessions.toolKind.execute");
+    case "think": return t("ext.agentSessions.toolKind.think");
+    case "fetch": return t("ext.agentSessions.toolKind.fetch");
+    case "switch_mode": return t("ext.agentSessions.toolKind.switch_mode");
+    case "other": return t("ext.agentSessions.toolKind.other");
+    default: return kind;
+  }
+}
 
 // Replaces the composer during a request. Keep approvals outside the recycled
 // transcript. No keyboard binding or default option can grant permission on
@@ -18,24 +35,29 @@ export function Approval(props: { chat: Session; request: Permission; height: nu
     const run = () => props.chat.answer(request, option.id);
     if (option.kind !== "allow_always") return run();
     confirmClose.set({
-      title: "Remember this permission?",
-      body: caption(request.tool.title, 120) + "\n" + option.name + ". The agent controls the scope and duration.",
+      title: t("ext.agentSessions.rememberPermissionTitle"),
+      body: caption(request.tool.title, 120) + "\n" + t("ext.agentSessions.permissionScope", { option: label(option) }),
       valid: () => props.chat.state().permissions[0] === request && props.chat.target.pane === focusedPaneId(),
-      confirm: "Allow and Remember",
+      confirm: t("ext.agentSessions.allowAndRemember"),
       run,
     });
   };
 
-  const badge = (kind: string) =>
-    kind === "allow_always" ? "Always allow"
-    : kind === "reject_always" ? "Always reject"
-    : kind === "allow_once" ? "Allow once"
-    : "Reject once";
+  const badgeKey = (kind: string) =>
+    kind === "allow_always" ? "ext.agentSessions.alwaysAllow"
+    : kind === "reject_always" ? "ext.agentSessions.alwaysReject"
+    : kind === "allow_once" ? "ext.agentSessions.allowOnce"
+    : "ext.agentSessions.rejectOnce";
 
-  const label = (o: Option) =>
-    /^(yes|no)$/i.test(o.name) || o.name.toLowerCase() === badge(o.kind).toLowerCase()
-      ? badge(o.kind)
-      : badge(o.kind) + " · " + o.name;
+  // Standard ACP labels often arrive in English even when the UI is Chinese.
+  // Keep any additional scope the adapter asks the user to review.
+  const label = (o: Option) => {
+    const key = badgeKey(o.kind);
+    const badge = t(key);
+    const name = o.name.trim().toLowerCase();
+    return /^(yes|no)$/.test(name) || name === badge.toLowerCase() || name === tEn(key).toLowerCase()
+      ? badge : badge + " · " + o.name;
+  };
 
   const actions = computed(() => {
     const options = props.request.options;
@@ -44,7 +66,7 @@ export function Approval(props: { chat: Session; request: Permission; height: nu
     const available = props.width - 26;
     const total = options.reduce((n, o) => n + 30 + label(o).replace(/[^\x00-\x7f]/g, "xx").length * 8, 0);
     if (total <= available) return { shown: options, more: [] as Option[] };
-    const once = options.filter(o => o.kind.endsWith("_once") && label(o) === badge(o.kind));
+    const once = options.filter(o => o.kind.endsWith("_once") && label(o) === t(badgeKey(o.kind)));
     const shown = available >= 252 ? once.slice(0, 2) : [];
     return { shown, more: options.filter(o => !shown.includes(o)) };
   });
@@ -68,10 +90,10 @@ export function Approval(props: { chat: Session; request: Permission; height: nu
             <Icon name="hand" tone="status-blocked" size={12} />
           </View>
           <Text class="flex-1 text-[13px] font-semibold text-foreground line-clamp-1">
-            {pendingCount() > 1 ? `1 of ${pendingCount()} permissions` : "Permission needed"}
-            <Text class="font-normal text-sidebar-label">{" · " + props.request.tool.kind}</Text>
+            {pendingCount() > 1 ? t("ext.agentSessions.permissionsCount", { count: pendingCount() }) : t("ext.agentSessions.permissionNeeded")}
+            <Text class="font-normal text-sidebar-label">{" · " + toolKind(props.request.tool.kind)}</Text>
           </Text>
-          <IconButton icon="stop" label="Stop response" testID="agent-stop" variant="pane" onPress={() => props.chat.cancel()} />
+          <IconButton icon="stop" label={t("ext.agentSessions.stopResponse")} testID="agent-stop" variant="pane" onPress={() => props.chat.cancel()} />
         </View>
         <Scroll testID="agent-permission-details" style={{ maxHeight: Math.min(220, Math.max(48, props.height - 172)) }}>
           <View class="gap-1.5 pr-1">
@@ -95,9 +117,9 @@ export function Approval(props: { chat: Session; request: Permission; height: nu
           </Each>
           {actions().more.length ? (
             actions().shown.length ? (
-              <IconButton testID="agent-permission-more" variant="pane" icon="dots" label="More permission options" onPress={more} />
+              <IconButton testID="agent-permission-more" variant="pane" icon="dots" label={t("ext.agentSessions.morePermissions")} onPress={more} />
             ) : (
-              <Button testID="agent-permission-more" size="md" label="Review options" variant="quiet" onPress={more} />
+              <Button testID="agent-permission-more" size="md" label={t("ext.agentSessions.reviewOptions")} variant="quiet" onPress={more} />
             )
           ) : null}
         </View>

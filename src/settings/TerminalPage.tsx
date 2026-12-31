@@ -38,6 +38,7 @@ import {
   terminalFamilies,
 } from "../ui";
 import { addCustomShell, removeCustomShell, shellChoices, shellsChoosable, updateCustomShell } from "../state/shell";
+import { t } from "../state/i18n";
 import type { CustomShell } from "../state/settings";
 import { goTo } from "./SettingsWindow";
 
@@ -183,22 +184,22 @@ function CustomShellRow(props: { shell: CustomShell }) {
       <View class="h-px bg-separator" />
       <View class="flex-row items-center gap-2 py-2" style={{ minHeight: 39 }}>
         <TextField
-          label="Shell name"
-          placeholder="Name"
+          label={t("settings.terminal.shellName")}
+          placeholder={t("settings.terminal.namePlaceholder")}
           width={128}
           value={props.shell.name}
           onChange={(v) => updateCustomShell(props.shell.id, { name: v })}
         />
         <View class="flex-1">
           <TextField
-            label="Shell command line"
+            label={t("settings.terminal.shellCommandLine")}
             placeholder={'"C:\\Program Files\\Git\\bin\\bash.exe" --login -i'}
             mono
             value={props.shell.command}
             onChange={(v) => updateCustomShell(props.shell.id, { command: v })}
           />
         </View>
-        <IconButton icon="close" label={`Remove ${props.shell.name.trim() || "shell"}`} onPress={() => removeCustomShell(props.shell.id)} />
+        <IconButton icon="close" label={t("settings.terminal.removeShell", { name: props.shell.name.trim() || "shell" })} onPress={() => removeCustomShell(props.shell.id)} />
       </View>
     </View>
   );
@@ -210,25 +211,25 @@ export function TerminalPage() {
     <View testID="page-terminal">
       {/* Windows only: macOS and Linux start the login shell. */}
       <If when={shellsChoosable}>
-        <Section footnote="New tabs and panes start this shell. Open a tab with another one from the ⌄ beside + in the toolbar, or New Tab with Shell… in the Command Palette.">
+        <Section footnote={t("settings.terminal.shellFootnote")}>
           <Card>
             <Row
               first
-              label="Default shell"
+              label={t("settings.terminal.defaultShell")}
               control={
                 <PopupSelect
-                  label="Default shell"
+                  label={t("settings.terminal.defaultShell")}
                   testID="terminal-shell"
                   value={s().shell}
-                  options={[{ value: "auto", label: `Automatic (${shellChoices()[0]?.name ?? "PowerShell"})` }, ...shellChoices().map((c) => ({ value: c.id, label: c.name }))]}
+                  options={[{ value: "auto", label: t("settings.terminal.automaticShell", { name: shellChoices()[0]?.name ?? "PowerShell" }) }, ...shellChoices().map((c) => ({ value: c.id, label: c.name }))]}
                   onChange={(v) => setSetting("shell", v)}
                 />
               }
             />
             <Row
-              label="Custom shells"
-              description="Offered beside the shells found here: a name and the command line that starts it."
-              control={<Button testID="custom-shell-add" label="Add" icon="plus" onPress={() => addCustomShell()} />}
+              label={t("settings.terminal.customShells")}
+              description={t("settings.terminal.customShellsDesc")}
+              control={<Button testID="custom-shell-add" label={t("common.add")} icon="plus" onPress={() => addCustomShell()} />}
             />
             <Each of={s().customShells} key={(c) => c.id}>
               {(c) => <CustomShellRow shell={c()} />}
@@ -236,11 +237,11 @@ export function TerminalPage() {
           </Card>
         </Section>
       </If>
-      <Section title="Typography">
+      <Section title={t("settings.terminal.typography")}>
         <Card class="pb-1">
           <Row
             first
-            label="Terminal font"
+            label={t("settings.terminal.terminalFont")}
             control={
               <View class="flex-row items-center gap-3">
                 <Text class="text-[13px] text-foreground line-clamp-1" style={{ fontFamily: s().fontFamily || DEFAULT_FAMILY }}>
@@ -248,23 +249,23 @@ export function TerminalPage() {
                 </Text>
                 <FontPicker
                   testID="terminal-font-choose"
-                  label="Choose Terminal Font"
+                  label={t("settings.terminal.chooseFont")}
                   value={s().fontFamily}
                   families={installedMonospacedFamilies()}
                   allFamilies={installedFamilies()}
                   limit={150}
-                  defaultLabel={`Default (${DEFAULT_FAMILY})`}
+                  defaultLabel={t("settings.terminal.defaultFont", { name: DEFAULT_FAMILY })}
                   onChange={(v) => setSetting("fontFamily", v)}
                 />
               </View>
             }
           />
           <ControlStrip>
-            <StripCell first caption="Font size" width={118}>
-              <Stepper label="Font size" unit="pt" min={6} max={48} width={64} value={s().fontSize} onChange={(v) => setSetting("fontSize", v)} />
+            <StripCell first caption={t("settings.terminal.fontSize")} width={118}>
+              <Stepper label={t("settings.terminal.fontSize")} unit="pt" min={6} max={48} width={64} value={s().fontSize} onChange={(v) => setSetting("fontSize", v)} />
             </StripCell>
-            <StripCell caption="Line height" width={118}>
-              <Stepper label="Line height" unit="%" min={80} max={200} width={64} value={100 + s().lineHeight} onChange={(v) => setSetting("lineHeight", v - 100)} />
+            <StripCell caption={t("settings.terminal.lineHeight")} width={118}>
+              <Stepper label={t("settings.terminal.lineHeight")} unit="%" min={80} max={200} width={64} value={100 + s().lineHeight} onChange={(v) => setSetting("lineHeight", v - 100)} />
             </StripCell>
           </ControlStrip>
           <FontPreview />
@@ -272,40 +273,40 @@ export function TerminalPage() {
       </Section>
       <View class="-mt-3 mb-6">
         <Card>
-          <DisclosureRow first label="Advanced font settings" onPress={() => goTo("terminal:font")} testID="advanced-font" />
+          <DisclosureRow first label={t("settings.terminal.advancedFont")} onPress={() => goTo("terminal:font")} testID="advanced-font" />
         </Card>
       </View>
-      <Section title="Colors">
+      <Section title={t("settings.terminal.colors")}>
         <Card>
           <Row
             first
-            label="Improve text contrast"
-            description="Adjust unreadable text against its background."
-            control={<Switch testID="improve-contrast" label="Improve text contrast" checked={s().improveContrast} onChange={(v) => setSetting("improveContrast", v)} />}
+            label={t("settings.terminal.improveContrast")}
+            description={t("settings.terminal.improveContrastDesc")}
+            control={<Switch testID="improve-contrast" label={t("settings.terminal.improveContrast")} checked={s().improveContrast} onChange={(v) => setSetting("improveContrast", v)} />}
           />
           <Row
-            label="Force theme palette for text"
-            description="Map text colors to the nearest theme color."
+            label={t("settings.terminal.forceThemePalette")}
+            description={t("settings.terminal.forceThemePaletteDesc")}
             control={
               <Switch
                 testID="force-theme-palette"
-                label="Force theme palette for text"
+                label={t("settings.terminal.forceThemePalette")}
                 checked={s().forceThemePalette}
                 onChange={(v) => setSetting("forceThemePalette", v)}
               />
             }
           />
           <Row
-            label="Bold text uses bright colors"
+            label={t("settings.terminal.boldBrightColors")}
             control={
               <PopupSelect
                 testID="bold-bright-colors"
-                label="Bold text uses bright colors"
+                label={t("settings.terminal.boldBrightColors")}
                 value={s().boldBrightColors}
                 options={[
-                  { value: "off" as BoldBrightColors, label: "Off" },
-                  { value: "ansi" as BoldBrightColors, label: "Standard ANSI" },
-                  { value: "always" as BoldBrightColors, label: "Always" },
+                  { value: "off" as BoldBrightColors, label: t("common.off") },
+                  { value: "ansi" as BoldBrightColors, label: t("settings.terminal.standardAnsi") },
+                  { value: "always" as BoldBrightColors, label: t("settings.terminal.always") },
                 ]}
                 onChange={(v) => setSetting("boldBrightColors", v)}
               />
@@ -313,50 +314,50 @@ export function TerminalPage() {
           />
         </Card>
       </Section>
-      <Section title="Cursor">
+      <Section title={t("settings.terminal.cursor")}>
         <Card>
           <CursorPreview />
           <Row
             first
-            label="Cursor style"
+            label={t("settings.terminal.cursorStyle")}
             control={
               <Segmented
                 testID="cursor-style"
-                label="Cursor style"
+                label={t("settings.terminal.cursorStyle")}
                 value={s().cursorStyle}
                 options={[
-                  { value: "block" as CursorStyle, label: "Block", icon: "cursorBlock" },
-                  { value: "bar" as CursorStyle, label: "Bar", icon: "cursorBar" },
-                  { value: "underline" as CursorStyle, label: "Underline", icon: "cursorUnderline" },
+                  { value: "block" as CursorStyle, label: t("settings.terminal.cursorBlock"), icon: "cursorBlock" },
+                  { value: "bar" as CursorStyle, label: t("settings.terminal.cursorBar"), icon: "cursorBar" },
+                  { value: "underline" as CursorStyle, label: t("settings.terminal.cursorUnderline"), icon: "cursorUnderline" },
                 ]}
                 onChange={(v) => setSetting("cursorStyle", v)}
               />
             }
           />
           <Row
-            label="Blink speed"
+            label={t("settings.terminal.blinkSpeed")}
             control={
               <PopupSelect
                 testID="cursor-blink"
-                label="Blink speed"
+                label={t("settings.terminal.blinkSpeed")}
                 value={s().cursorBlink}
                 options={[
-                  { value: "off" as CursorBlink, label: "Off" },
-                  { value: "slow" as CursorBlink, label: "Slow" },
-                  { value: "normal" as CursorBlink, label: "Normal" },
-                  { value: "fast" as CursorBlink, label: "Fast" },
+                  { value: "off" as CursorBlink, label: t("common.off") },
+                  { value: "slow" as CursorBlink, label: t("settings.terminal.blinkSlow") },
+                  { value: "normal" as CursorBlink, label: t("settings.terminal.blinkNormal") },
+                  { value: "fast" as CursorBlink, label: t("settings.terminal.blinkFast") },
                 ]}
                 onChange={(v) => setSetting("cursorBlink", v)}
               />
             }
           />
           <Row
-            label="Adjust thickness"
+            label={t("settings.terminal.adjustThickness")}
             control={
               <View class="flex-row items-center gap-3">
                 <Slider
                   testID="cursor-thickness"
-                  label="Adjust thickness"
+                  label={t("settings.terminal.adjustThickness")}
                   width={150}
                   min={1}
                   max={6}
@@ -369,42 +370,42 @@ export function TerminalPage() {
             }
           />
           <Row
-            label="Rounded corners"
-            control={<Switch testID="cursor-rounded" label="Rounded corners" checked={s().cursorRounded} onChange={(v) => setSetting("cursorRounded", v)} />}
+            label={t("settings.terminal.roundedCorners")}
+            control={<Switch testID="cursor-rounded" label={t("settings.terminal.roundedCorners")} checked={s().cursorRounded} onChange={(v) => setSetting("cursorRounded", v)} />}
           />
           <Row
-            label="Smooth movement"
+            label={t("settings.terminal.smoothMovement")}
             control={
               <Switch
                 testID="cursor-smooth-movement"
-                label="Smooth movement"
+                label={t("settings.terminal.smoothMovement")}
                 checked={s().cursorSmoothMovement}
                 onChange={(v) => setSetting("cursorSmoothMovement", v)}
               />
             }
           />
           <Row
-            label="Force style"
-            description="Ignore program requests to change cursor shape."
-            control={<Switch testID="cursor-force-style" label="Force style" checked={s().forceCursorStyle} onChange={(v) => setSetting("forceCursorStyle", v)} />}
+            label={t("settings.terminal.forceStyle")}
+            description={t("settings.terminal.forceStyleDesc")}
+            control={<Switch testID="cursor-force-style" label={t("settings.terminal.forceStyle")} checked={s().forceCursorStyle} onChange={(v) => setSetting("forceCursorStyle", v)} />}
           />
         </Card>
       </Section>
       <If when={platform.os === "macos"}>
-        <Section title="Keyboard" footnote="Automatic sends Alt on U.S. layouts and types special keys elsewhere.">
+        <Section title={t("settings.terminal.keyboard")} footnote={t("settings.terminal.keyboardFootnote")}>
           <Card>
             <Row
               first
-              label="Option key"
+              label={t("settings.terminal.optionKey")}
               control={
                 <PopupSelect
                   testID="option-as-alt"
-                  label="Option key"
+                  label={t("settings.terminal.optionKey")}
                   value={s().optionAsAlt}
                   options={[
-                    { value: "auto" as OptionAsAlt, label: "Automatic (by keyboard layout)" },
-                    { value: "alt" as OptionAsAlt, label: "Alt (Meta)" },
-                    { value: "special" as OptionAsAlt, label: "Special characters" },
+                    { value: "auto" as OptionAsAlt, label: t("settings.terminal.optionAuto") },
+                    { value: "alt" as OptionAsAlt, label: t("settings.terminal.optionAlt") },
+                    { value: "special" as OptionAsAlt, label: t("settings.terminal.optionSpecial") },
                   ]}
                   onChange={(v) => setSetting("optionAsAlt", v)}
                 />
@@ -413,37 +414,37 @@ export function TerminalPage() {
           </Card>
         </Section>
       </If>
-      <Section title="Scrolling" footnote="Move through terminal history smoothly with a trackpad or Magic Mouse. Programs that handle scrolling themselves still scroll by line.">
+      <Section title={t("settings.terminal.scrolling")} footnote={t("settings.terminal.scrollingFootnote")}>
         <Card>
           <Row
             first
-            label="Smooth scrolling"
-            control={<Switch testID="smooth-scrolling" label="Smooth scrolling" checked={s().smoothScrolling} onChange={(v) => setSetting("smoothScrolling", v)} />}
+            label={t("settings.terminal.smoothScrolling")}
+            control={<Switch testID="smooth-scrolling" label={t("settings.terminal.smoothScrolling")} checked={s().smoothScrolling} onChange={(v) => setSetting("smoothScrolling", v)} />}
           />
         </Card>
       </Section>
-      <Section title="Selection">
+      <Section title={t("settings.terminal.selection")}>
         <Card>
           <SelectionPreview />
-          <Row first label="Copy on selection" control={<Switch label="Copy on selection" checked={s().copyOnSelect} onChange={(v) => setSetting("copyOnSelect", v)} />} />
+          <Row first label={t("settings.terminal.copyOnSelect")} control={<Switch label={t("settings.terminal.copyOnSelect")} checked={s().copyOnSelect} onChange={(v) => setSetting("copyOnSelect", v)} />} />
         </Card>
       </Section>
       <Section
-        title="Links"
-        footnote={`${platform.os === "macos" ? "⌘" : "Ctrl"}-click a link to open it. Web, mail, and file links open directly. Other links, such as ssh://, launch the app registered for them, and any program in a terminal can print one.`}
+        title={t("settings.terminal.links")}
+        footnote={t("settings.terminal.linksFootnote", { mod: platform.os === "macos" ? "⌘" : "Ctrl" })}
       >
         <Card>
           <Row
             first
-            label="Links that open apps"
+            label={t("settings.terminal.linksOpenApps")}
             control={
               <PopupSelect
-                label="Links that open apps"
+                label={t("settings.terminal.linksOpenApps")}
                 value={s().linkHandling}
                 options={[
-                  { value: "askFirst" as LinkHandling, label: "Ask First" },
-                  { value: "alwaysOpen" as LinkHandling, label: "Always Open" },
-                  { value: "neverOpen" as LinkHandling, label: "Never Open" },
+                  { value: "askFirst" as LinkHandling, label: t("settings.terminal.askFirst") },
+                  { value: "alwaysOpen" as LinkHandling, label: t("settings.terminal.alwaysOpen") },
+                  { value: "neverOpen" as LinkHandling, label: t("settings.terminal.neverOpen") },
                 ]}
                 onChange={(v) => setSetting("linkHandling", v)}
               />
@@ -469,9 +470,9 @@ export function AdvancedFontPage() {
           <FontPreview />
           <Row
             first
-            label="Character spacing"
+            label={t("settings.terminal.charSpacing")}
             control={
-              <Stepper label="Character spacing" unit="pt" min={-2} max={8} step={0.5} width={64} value={s().characterSpacing} onChange={(v) => setSetting("characterSpacing", v)} />
+              <Stepper label={t("settings.terminal.charSpacing")} unit="pt" min={-2} max={8} step={0.5} width={64} value={s().characterSpacing} onChange={(v) => setSetting("characterSpacing", v)} />
             }
           />
         </Card>
@@ -480,13 +481,13 @@ export function AdvancedFontPage() {
         <Card>
           <Row
             first
-            label="Fallback fonts"
-            description="Used in order for characters the terminal font doesn't have, such as Chinese, Japanese and Korean."
+            label={t("settings.terminal.fallbackFonts")}
+            description={t("settings.terminal.fallbackFontsDesc")}
             control={
               <FontPicker
                 testID="fallback-font-add"
-                label="Add Fallback Font"
-                buttonLabel="Add…"
+                label={t("settings.terminal.addFallbackFont")}
+                buttonLabel={t("settings.terminal.addEllipsis")}
                 value=""
                 suggested={fallbackChoices().suggested.filter(offered)}
                 families={fallbackChoices().families.filter(offered)}
@@ -498,7 +499,7 @@ export function AdvancedFontPage() {
           {fallbacks().map((f) => (
             <Row
               label={f}
-              control={<IconButton icon="close" label={`Remove ${f}`} onPress={() => setSetting("fallbackFonts", fallbacks().filter((x) => x !== f))} />}
+              control={<IconButton icon="close" label={t("settings.terminal.removeFont", { name: f })} onPress={() => setSetting("fallbackFonts", fallbacks().filter((x) => x !== f))} />}
             />
           ))}
         </Card>

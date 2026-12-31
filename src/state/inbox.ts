@@ -27,6 +27,7 @@ import { markPaneViewSeen, paneView, paneViewActivityMessage } from "../extensio
 import { state as tabGroupsState } from "../extensions/tab-groups/controller";
 import { groupIcon, initialGroups, type Group, type Groups, type TabGroupIconName } from "../extensions/tab-groups/model";
 import { fuzzyFilter } from "./fuzzy";
+import { t } from "./i18n";
 import { settings, type Settings, type StatusKind } from "./settings";
 import { setSidebarVisible, sidebarOpen, sidebarRoom } from "./sidebar";
 import { hostKey, managedHostDisplayName, managedSSHHosts, type ManagedSSHHost } from "./sshHosts";
@@ -199,11 +200,11 @@ export interface InboxStoreOptions {
   persistDebounceMs?: number;
 }
 
-const SECTION_TITLES: Record<InboxBucket, string> = {
-  attention: "Needs Attention",
-  working: "Working",
-  done: "Done",
-  idle: "Idle",
+const SECTION_TITLES: Record<InboxBucket, () => string> = {
+  attention: () => t("inbox.needsAttention"),
+  working: () => t("activity.working"),
+  done: () => t("activity.done"),
+  idle: () => t("activity.idle"),
 };
 
 const SECTION_ORDER: readonly InboxBucket[] = ["attention", "working", "done", "idle"];
@@ -284,12 +285,12 @@ export function shouldRecordAcknowledgment(
 /** Compact Rex-style relative age: `now`, `8m`, `2h`, `1d`. */
 export function formatInboxAge(timestampMs: number, nowMs = Date.now()): string {
   const diff = Math.max(0, nowMs - timestampMs);
-  if (diff < 60_000) return "now";
+  if (diff < 60_000) return t("inbox.ageNow");
   const minutes = Math.floor(diff / 60_000);
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60) return t("inbox.ageMinutes", { value: minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  return `${Math.floor(hours / 24)}d`;
+  if (hours < 24) return t("inbox.ageHours", { value: hours });
+  return t("inbox.ageDays", { value: Math.floor(hours / 24) });
 }
 
 /** OMG 0.x `TabInboxModel.holding`: preserves tab row positions while the pointer
@@ -1855,7 +1856,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
           subtitle = sName || cleanText(shortRemotePath(pane.cwd, remoteHost, pane.title)) || hostLabel;
         }
       } else {
-        subtitle = sName || cleanText(baseName(pane.cwd)) || "Local";
+        subtitle = sName || cleanText(baseName(pane.cwd)) || t("common.local");
       }
 
       if (rep) {
@@ -2065,7 +2066,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             id,
             kind: "status",
             bucket: id,
-            title: SECTION_TITLES[id],
+            title: SECTION_TITLES[id](),
             items: buckets[id],
           });
         }

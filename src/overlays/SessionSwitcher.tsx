@@ -10,6 +10,7 @@ import * as A from "../nex/actions";
 import { currentSessionId, sessions } from "../nex/client";
 import { bindingsOf, commandsById } from "../state/commands";
 import { fuzzyFilter } from "../state/fuzzy";
+import { t } from "../state/i18n";
 import { settings } from "../state/settings";
 import { sessionTitle } from "../workspace/titles";
 import { barHeight, sidebarHidden, sidebarOpen, sidebarSide } from "../workspace/Sidebar";
@@ -68,7 +69,7 @@ export function SessionSwitcher() {
     const exact = sessions().some((s) => sessionTitle(s).toLowerCase() === q.toLowerCase());
     out.push({
       key: "new",
-      label: q && !exact ? `New Session “${q}”` : "New Session",
+      label: q && !exact ? t("switcher.newSessionNamed", { name: q }) : t("switcher.newSession"),
       icon: "stackPlus",
       shortcut: shortcutLabel(bindingsOf(commandsById.get("session.new")!)[0]),
       run: () => {
@@ -132,7 +133,7 @@ export function SessionSwitcher() {
           <View onPress={() => {}}>
             <PanelSearch
               testID="switcher-input"
-              placeholder="Filter or create…"
+              placeholder={t("switcher.placeholder")}
               value={query()}
               onChange={(v) => {
                 query.set(v);

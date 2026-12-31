@@ -2,6 +2,7 @@ import { cleanup, computed, effect, Scroll, signal, Text, View, windowSize, type
 import { Button as BaseButton, Input, Popover } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { appearance } from "../../state/appearance";
+import { t } from "../../state/i18n";
 import { settings } from "../../state/settings";
 import { Button, color, colorTransition, Icon, IconButton, Keycap, Pressable, shadow, StatusDot, tooltip, translucent } from "../../ui";
 import { agentFor } from "./catalog";
@@ -54,7 +55,7 @@ function ContextMeter(props: { usage: ContextUsage }) {
   return (
     <View testID="agent-context-bar" class="px-3.5 pt-2 pb-0.5 gap-1">
       <View class="flex-row items-center gap-1.5">
-        <Text class="text-[11px] text-sidebar-label">Context</Text>
+        <Text class="text-[11px] text-sidebar-label">{t("ext.agentSessions.context")}</Text>
         <Text testID="agent-context-pct" class={`text-[11px] font-medium ${labelClass()}`} style={{ fontVariant: ["tabular-nums"] }}>
           {pctLabel()}
         </Text>
@@ -97,8 +98,8 @@ function WorkingRow(props: { chat: Session }) {
     return formatElapsed(Math.max(0, Math.max(now(), started) - started));
   };
   const label = () => {
-    if (props.chat.state().phase === "stopping") return "Stopping…";
-    return props.chat.activityMessage() || "Working…";
+    if (props.chat.state().phase === "stopping") return t("ext.agentSessions.stopping");
+    return props.chat.activityMessage() || t("ext.agentSessions.working");
   };
 
   return (
@@ -165,7 +166,7 @@ export function Composer(props: ComposerProps) {
     const m = model();
     if (!m) return "";
     const raw = selected(m)?.label ?? m.value;
-    return raw.replace(/^default \(recommended\)$/i, "Default");
+    return raw.replace(/^default \(recommended\)$/i, t("common.default"));
   };
 
   const modeLabel = () => {
@@ -257,7 +258,7 @@ export function Composer(props: ComposerProps) {
         <Input
           ref={r => props.onInputRef(r)}
           testID="agent-input"
-          accessibilityLabel="Message agent"
+          accessibilityLabel={t("ext.agentSessions.messageAgent")}
           multiline
           submitBehavior="submit"
           autoCorrect={false}
@@ -274,7 +275,7 @@ export function Composer(props: ComposerProps) {
             lineHeight: 21,
             caretColor: color("link"),
           }}
-          placeholder={isGenerating() ? "Draft a follow-up…" : props.compact ? "Message agent…" : "Ask " + caption(agentFor(chat.provider()).label, 38) + "…"}
+          placeholder={isGenerating() ? t("ext.agentSessions.draftFollowUp") : props.compact ? t("ext.agentSessions.messagePlaceholder") : t("ext.agentSessions.askPlaceholder", { name: caption(agentFor(chat.provider()).label, 38) })}
           value={chat.draft()}
           onChange={e => chat.draft.set(e.value)}
           onCompositionChange={e => props.onCompositionChange(e.composing)}
@@ -312,7 +313,7 @@ export function Composer(props: ComposerProps) {
               trigger={
                 <BaseButton
                   testID="agent-model-chip"
-                  accessibilityLabel={"Model: " + modelLabel()}
+                  accessibilityLabel={t("ext.agentSessions.modelName", { name: modelLabel() })}
                   tooltip={props.pickerOpen ? undefined : tooltip(modelLabel(), "bottom", "start")}
                   selected={props.pickerOpen}
                   disabled={!ready()}
@@ -348,8 +349,8 @@ export function Composer(props: ComposerProps) {
           ) : effort() ? (
             <Pressable
               testID="agent-effort-chip"
-              label={"Thinking: " + (selected(effort()!)?.label ?? effort()!.value)}
-              tooltip="Cycle thinking level"
+              label={t("ext.agentSessions.effortName", { name: selected(effort()!)?.label ?? effort()!.value })}
+              tooltip={t("ext.agentSessions.cycleEffort")}
               onPress={cycleEffort}
               class={`h-7 px-2 rounded-full flex-row items-center gap-1.5 max-w-[160px] min-w-0 shrink ${
                 !ready() ? "opacity-50" : "hover:bg-tab-hover active:bg-toolbar-pressed"
@@ -367,7 +368,7 @@ export function Composer(props: ComposerProps) {
           {mode() ? (
             <Pressable
               testID="agent-mode-chip"
-              label={"Mode: " + modeLabel()}
+              label={t("ext.agentSessions.modeName", { name: modeLabel() })}
               tooltip={[modeLabel(), selected(mode()!)?.description].filter(Boolean).join("\n")}
               onPress={openModeMenu}
               class={`h-7 px-2 rounded-full flex-row items-center gap-1 max-w-[160px] min-w-0 shrink ${
@@ -387,7 +388,7 @@ export function Composer(props: ComposerProps) {
               variant="plain"
               icon="gear"
               size={13}
-              label="More session options"
+              label={t("ext.agentSessions.moreOptions")}
               disabled={!ready()}
               onPress={openExtrasMenu}
             />
@@ -396,7 +397,7 @@ export function Composer(props: ComposerProps) {
           {/* Pre-connect button before session starts (when not in review mode) */}
           {!config().length && props.canChoose && props.adapter && !props.firstConnect ? (
             <Button
-              label="Connect"
+              label={t("ext.agentSessions.connect")}
               size="sm"
               variant="quiet"
               icon="plug"
@@ -408,7 +409,7 @@ export function Composer(props: ComposerProps) {
           {/* The welcome panel already names the folder and branch. */}
           <View class="flex-1 min-w-0 flex-row items-center gap-2 pl-1">
             {chat.draft().length > 128000 ? (
-              <Text class="text-[11px] text-status-error line-clamp-1">Message too long</Text>
+              <Text class="text-[11px] text-status-error line-clamp-1">{t("ext.agentSessions.messageTooLong")}</Text>
             ) : !props.compact && state().rows.length > 0 ? (
               <View testID="agent-composer-meta" class="flex-row items-center gap-2 min-w-0 shrink" tooltip={tooltip([chat.target.cwd, props.branch].filter(Boolean).join("\n"))}>
                 <View class="flex-row items-center gap-1 min-w-0 shrink">
@@ -431,8 +432,8 @@ export function Composer(props: ComposerProps) {
           {isGenerating() ? (
             <BaseButton
               testID="agent-stop"
-              accessibilityLabel="Stop response"
-              tooltip={tooltip("Stop response (Esc)")}
+              accessibilityLabel={t("ext.agentSessions.stopResponse")}
+              tooltip={tooltip(t("ext.agentSessions.stopResponse") + " (Esc)")}
               disabled={state().phase === "stopping"}
               onPress={() => chat.cancel()}
               class={`w-7 h-7 shrink-0 rounded-full items-center justify-center bg-destructive-bg ${
@@ -443,10 +444,10 @@ export function Composer(props: ComposerProps) {
               <Icon name="stop" size={11} tone="destructive" />
             </BaseButton>
           ) : props.needsCommand ? (
-            <Button label="Set command" size="sm" variant="tinted" onPress={props.onSettings} />
+            <Button label={t("ext.agentSessions.setCommand")} size="sm" variant="tinted" onPress={props.onSettings} />
           ) : props.firstConnect ? (
             <Button
-              label="Connect"
+              label={t("ext.agentSessions.connect")}
               icon="plug"
               size="md"
               variant="primary"
@@ -457,7 +458,7 @@ export function Composer(props: ComposerProps) {
           ) : (
             <BaseButton
               testID="agent-send"
-              accessibilityLabel="Send message"
+              accessibilityLabel={t("ext.agentSessions.sendMessage")}
               disabled={!props.canSend}
               onPress={props.onSend}
               class={`w-7 h-7 shrink-0 rounded-full items-center justify-center ${

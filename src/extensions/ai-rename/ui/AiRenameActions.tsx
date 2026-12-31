@@ -4,6 +4,7 @@
 
 import { signal, Text, View } from "nsh";
 import { Badge, Button, Card, Icon, Row, Section, type IconName, type IconTone } from "../../../ui";
+import { t } from "../../../state/i18n";
 import type {
   AiRenameErrorCode,
   AiRenameRuntimeStatus,
@@ -274,9 +275,9 @@ export function AiRenameActions(props: AiRenameActionsProps) {
   };
 
   const tabBadge = () => {
-    if (!props.enabled()) return { label: "Disabled", tone: "neutral" as const };
-    if (props.isCurrentTabLocked?.()) return { label: "Manual Lock", tone: "accent" as const };
-    return { label: "Auto", tone: "success" as const };
+    if (!props.enabled()) return { label: t("common.disabled"), tone: "neutral" as const };
+    if (props.isCurrentTabLocked?.()) return { label: t("ext.aiRename.manualLock"), tone: "accent" as const };
+    return { label: t("common.auto"), tone: "success" as const };
   };
 
   const content = (
@@ -286,8 +287,8 @@ export function AiRenameActions(props: AiRenameActionsProps) {
           <Row
             first
             testID="ai-rename-current-tab-row"
-            label="Current tab"
-            description={props.currentTabLabel() ?? "No active tab"}
+            label={t("ext.aiRename.currentTab")}
+            description={props.currentTabLabel() ?? t("ext.aiRename.noActiveTab")}
             control={
               <View testID="ai-rename-tab-lock-badge">
                 <Badge label={tabBadge().label} tone={tabBadge().tone} />
@@ -298,14 +299,14 @@ export function AiRenameActions(props: AiRenameActionsProps) {
         <Row
           first={!props.currentTabLabel}
           disabled={!canRegenerate()}
-          label="Regenerate current title"
-          description="Needs a reported title and provider."
+          label={t("ext.aiRename.regenerateRow")}
+          description={t("ext.aiRename.regenerateRowDesc")}
           control={
             <Button
               testID="ai-rename-action-regenerate"
               variant="primary"
               icon={regenerating() ? "spinner" : "sparkles"}
-              label={regenerating() ? "Regenerating…" : "Regenerate Title"}
+              label={regenerating() ? t("ext.aiRename.regenerating") : t("ext.aiRename.regenerateBtn")}
               disabled={!canRegenerate()}
               onPress={() => void handleRegenerate()}
             />
@@ -313,14 +314,14 @@ export function AiRenameActions(props: AiRenameActionsProps) {
         />
         <Row
           disabled={!props.enabled() || !locked()}
-          label="Restore automatic naming"
-          description="Remove the visible manual name."
+          label={t("ext.aiRename.restoreRow")}
+          description={t("ext.aiRename.restoreRowDesc")}
           control={
             <Button
               testID="ai-rename-action-restore-auto"
               variant="secondary"
               icon="resetKey"
-              label={restoring() ? "Restoring…" : "Restore Auto-Naming"}
+              label={restoring() ? t("ext.aiRename.restoring") : t("ext.aiRename.restore")}
               disabled={!canRestore()}
               onPress={() => void handleRestore()}
             />
@@ -343,8 +344,8 @@ export function AiRenameActions(props: AiRenameActionsProps) {
 
   return (
     <Section
-      title={props.sectionTitle ?? "Quick Actions"}
-      footnote="Restore clears a tab name first, then a pane name if you use it again."
+      title={props.sectionTitle ?? t("ext.aiRename.quickActions")}
+      footnote={t("ext.aiRename.quickActionsFootnote")}
     >
       {content}
     </Section>

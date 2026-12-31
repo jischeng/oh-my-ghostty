@@ -5,6 +5,7 @@
 
 import { computed, Scroll, Text, View, windowSize } from "nsh";
 import { Button, color, colorTransition, glassOn, Icon, IconButton, middleTruncate } from "../../ui";
+import { t } from "../../state/i18n";
 import type { GuardReason, QueueItem, QuickInputQueueProps } from "./types";
 
 function collapseSingleLine(text: string, maxChars: number): string {
@@ -20,7 +21,7 @@ function statusMeta(item: QueueItem, isEditing: boolean): {
 } {
   if (isEditing) {
     return {
-      label: "Editing",
+      label: t("ext.quickInput.statusEditing"),
       dotColor: () => color("link"),
       textClass: "text-link",
       pulse: false,
@@ -28,7 +29,7 @@ function statusMeta(item: QueueItem, isEditing: boolean): {
   }
   if (item.requiresConfirmation) {
     return {
-      label: "Confirm",
+      label: t("ext.quickInput.statusConfirm"),
       dotColor: () => color("status-blocked"),
       textClass: "text-status-blocked",
       pulse: false,
@@ -37,14 +38,14 @@ function statusMeta(item: QueueItem, isEditing: boolean): {
   switch (item.status) {
     case "dispatching":
       return {
-        label: "Sending…",
+        label: t("ext.quickInput.statusSending"),
         dotColor: () => color("status-working"),
         textClass: "text-status-working",
         pulse: true,
       };
     case "paused":
       return {
-        label: "Paused",
+        label: t("ext.quickInput.statusPaused"),
         dotColor: () => color("status-blocked"),
         textClass: "text-status-blocked",
         pulse: false,
@@ -58,7 +59,7 @@ function statusMeta(item: QueueItem, isEditing: boolean): {
       };
     case "failed":
       return {
-        label: "Failed",
+        label: t("ext.quickInput.statusFailed"),
         dotColor: () => color("status-error"),
         textClass: "text-status-error",
         pulse: false,
@@ -76,19 +77,19 @@ function statusMeta(item: QueueItem, isEditing: boolean): {
 function shortBlockLabel(reason: GuardReason | null): string {
   switch (reason) {
     case "password-input":
-      return "Password";
+      return t("ext.quickInput.statusPassword");
     case "post-restart-unconfirmed":
-      return "Confirm";
+      return t("ext.quickInput.statusConfirm");
     case "pane-reconnecting":
     case "pane-connecting":
     case "pane-disconnected":
     case "server-disconnected":
     case "pane-session-gone":
-      return "Offline";
+      return t("ext.quickInput.statusOffline");
     case "agent-not-foreground":
-      return "No agent";
+      return t("ext.quickInput.statusNoAgent");
     default:
-      return "Blocked";
+      return t("ext.quickInput.statusBlocked");
   }
 }
 
@@ -129,7 +130,7 @@ export function QuickInputQueue(props: QuickInputQueueProps) {
               class="text-[11px] font-semibold text-foreground"
               style={{ fontVariant: ["tabular-nums"] }}
             >
-              {`Queue · ${props.items.length}`}
+              {t("ext.quickInput.queueCount", { count: props.items.length })}
             </Text>
             {!props.expanded && firstPreview() ? (
               <Text class="flex-1 min-w-0 line-clamp-1 text-[11px] text-fg-secondary">
@@ -150,17 +151,17 @@ export function QuickInputQueue(props: QuickInputQueueProps) {
               testID="quick-input-queue-confirm"
               size="sm"
               variant="tinted"
-              label={automatic() ? "Confirm & Resume" : "Confirm Queue"}
+              label={automatic() ? t("ext.quickInput.confirmResume") : t("ext.quickInput.confirmQueue")}
               onPress={() => props.controller.confirmRestoredQueue()}
             />
           ) : null) : !automatic() ? (
-            <Text class="text-[11px] text-fg-secondary">Manual</Text>
+            <Text class="text-[11px] text-fg-secondary">{t("ext.quickInput.manual")}</Text>
           ) : hasPaused() ? (
             <Button
               testID="quick-input-queue-resume"
               size="sm"
               variant="tinted"
-              label="Resume"
+              label={t("ext.quickInput.resume")}
               onPress={() => props.controller.resumeQueue()}
             />
           ) : (
@@ -170,7 +171,7 @@ export function QuickInputQueue(props: QuickInputQueueProps) {
               icon="stop"
               size={11}
               disabled={hasDispatching()}
-              label="Pause Queue"
+              label={t("ext.quickInput.pauseQueue")}
               onPress={() => props.controller.pauseQueue()}
             />
           )}

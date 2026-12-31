@@ -1,5 +1,6 @@
 import { cleanup, effect, linkedSignal, Scroll, Text, View } from "nsh";
 import { Button } from "../../ui";
+import { t } from "../../state/i18n";
 import { prepareDraft, requestDraft, type DraftModel, type DraftPreview, type StagedSource } from "./commitDraft";
 
 type Step =
@@ -48,7 +49,7 @@ export function CommitDraft(props: {
       if (controller.signal.aborted) return;
       step.set({ kind: "review", preview });
     } catch {
-      if (!controller.signal.aborted) step.set({ kind: "error", message: "No staged text available. Refresh Git and review your changes." });
+      if (!controller.signal.aborted) step.set({ kind: "error", message: t("ext.git.noStagedText") });
     }
   }
 
@@ -66,7 +67,7 @@ export function CommitDraft(props: {
       props.apply(subject);
     } catch {
       // Provider messages can contain echoed source, paths and credentials.
-      if (!controller.signal.aborted) step.set({ kind: "error", message: "No draft applied. Check Git and your model settings." });
+      if (!controller.signal.aborted) step.set({ kind: "error", message: t("ext.git.noDraftApplied") });
     }
   }
 
@@ -74,7 +75,7 @@ export function CommitDraft(props: {
     <View class={props.full ? "flex-1 min-h-0 gap-1" : "gap-1"} testID="commit-draft">
       <If when={step()} else={
         <View class="flex-row">
-          <Button size="sm" variant="quiet" testID="commit-draft-preview" label="Preview AI draft…" onPress={() => void review()} />
+          <Button size="sm" variant="quiet" testID="commit-draft-preview" label={t("ext.git.previewAiDraft")} onPress={() => void review()} />
         </View>
       }>
         {(state) => (
@@ -90,9 +91,9 @@ export function CommitDraft(props: {
             ) : null}
             <Text testID="commit-draft-status" class="text-[11px] text-fg-secondary">{message(state())}</Text>
             <View class="flex-row justify-end gap-2">
-              <Button size="sm" variant="quiet" testID="commit-draft-cancel" label="Dismiss" onPress={cancel} />
+              <Button size="sm" variant="quiet" testID="commit-draft-cancel" label={t("common.dismiss")} onPress={cancel} />
               {state().kind === "review" ? (
-                <Button size="sm" testID="commit-draft-send" label="Send excerpt" variant="tinted" onPress={() => void send()} />
+                <Button size="sm" testID="commit-draft-send" label={t("ext.git.sendExcerpt")} variant="tinted" onPress={() => void send()} />
               ) : null}
             </View>
           </>
@@ -108,12 +109,15 @@ function previewText(step: Step) {
 
 function message(step: Step) {
   if (step.kind === "error") return step.message;
-  if (step.kind === "reading") return "Reading the index…";
-  if (step.kind === "sending") return "Generating a draft…";
+  if (step.kind === "reading") return t("ext.git.readingIndex");
+  if (step.kind === "sending") return t("ext.git.generatingDraft");
   if (step.kind === "review") {
     const preview = step.preview;
-    return preview.included + " of " + preview.total + " staged files · Filtered excerpt" +
-      (preview.truncated ? " (shortened)" : "") + ". Check for secrets. This request may incur charges.";
+    return t("ext.git.excerptSummary", {
+      included: preview.included,
+      total: preview.total,
+      shortened: preview.truncated ? t("ext.git.shortened") : "",
+    });
   }
   return "";
 }

@@ -7,9 +7,15 @@ import {
   Count, InspectorNote, InspectorPillSwitch, InspectorRow, InspectorSectionHeader,
   ProgressBar, StatusDot, tooltip,
 } from "../../ui";
+import { t } from "../../state/i18n";
 import { activityLabels, entries, stillHere, type Entry, type GroupBy } from "./model";
 
-const choices = [{ value: "project", label: "Project" }, { value: "host", label: "Host" }] as const;
+const choices = [
+  { value: "project", get label() { return t("ext.agentStatus.project"); } },
+  { value: "host", get label() { return t("ext.agentStatus.host"); } },
+] as const;
+
+/** Persist group selection across Inspector tab switches. */
 const savedGroup = signal<GroupBy>("project");
 
 function GroupHeading(props: { item: Entry; by: GroupBy }) {
@@ -42,7 +48,7 @@ function StatusEntry(props: { item: Entry; by: GroupBy; onPress: () => void }) {
     .filter(Boolean).join("\n");
   return (
     <InspectorRow testID={"agent-status-pane-" + row().pane} multiline
-      label={"Go to " + row().title + " · " + row().host} tooltip={hint()}
+      label={t("ext.agentStatus.goTo", { title: row().title, host: row().host })} tooltip={hint()}
       selected={selected()} onPress={props.onPress}>
       <View class="flex-1 min-w-0 gap-1">
         <View class="flex-row items-center gap-1.5 min-w-0">
@@ -90,13 +96,13 @@ export function AgentStatus() {
     <View class="flex-1 min-h-0" testID="agent-status-inspector">
       <InspectorSectionHeader
         testID="agent-status-header"
-        title="Agents"
+        title={t("ext.agentStatus.label")}
         count={rows().length}
         countID="agent-status-count"
         trailing={
           <InspectorPillSwitch
             testID="agent-status-group"
-            label="Group by"
+            label={t("ext.agentStatus.groupBy")}
             value={savedGroup()}
             options={choices}
             onChange={(value) => savedGroup.set(value)}
@@ -116,10 +122,10 @@ export function AgentStatus() {
         <InspectorNote
           testID="agent-status-empty"
           icon="sparkles"
-          title={status().state === "connected" ? "No active agents" : undefined}
+          title={status().state === "connected" ? t("ext.agentStatus.emptyTitle") : undefined}
           text={status().state === "connected"
-            ? "Active conversations and terminal jobs appear here."
-            : "Waiting for the session server…"}
+            ? t("ext.agentStatus.emptyText")
+            : t("ext.quota.waitingServer")}
         />
       )}
     </View>

@@ -2,6 +2,7 @@ import { cleanup, computed, effect, List, Scroll, signal, Text, untracked, View,
 import { onPaneEvent, focusedPaneId } from "../../nex/client";
 import { inspectorOpen } from "../../inspector/state";
 import { GitActions } from "./GitActions";
+import { t } from "../../state/i18n";
 import { windowFocused } from "../../state/ui";
 import {
   color, colorTransition, Icon, IconButton, InspectorHeading,
@@ -13,8 +14,16 @@ import { reviewable, type CheckedRepository } from "./actions";
 import { gitModel, type GitSource, type GitState } from "./model";
 import { sanitizeGitError, type Change, type Commit, type PatchLine, type Repository } from "./repository";
 
-const areas = { staged: "Staged", working: "Unstaged", untracked: "Untracked", conflict: "Conflicts" };
-const tabs = [{ value: "changes", label: "Changes" }, { value: "history", label: "History" }] as const;
+const areas = {
+  get staged() { return t("ext.git.staged"); },
+  get working() { return t("ext.git.unstaged"); },
+  get untracked() { return t("ext.git.untracked"); },
+  get conflict() { return t("ext.git.conflicts"); },
+};
+const tabs = [
+  { value: "changes", get label() { return t("ext.git.changes"); } },
+  { value: "history", get label() { return t("ext.git.history"); } },
+] as const;
 type Page = typeof tabs[number]["value"];
 const readable = (s: string) => s.replace(/[\x00-\x1f\x7f]/g, (c) => JSON.stringify(c).slice(1, -1));
 const filename = (file: string) => file.slice(file.lastIndexOf("/") + 1);
@@ -412,8 +421,8 @@ export function GitInspector(props: {
   const emptyPatch = () => {
     const item = data().selection;
     return item && "directory" in item && item.directory
-      ? "Nested repository. Open this folder in a terminal to inspect its changes."
-      : "No textual changes";
+      ? t("ext.git.nestedRepo")
+      : t("ext.git.noTextChanges");
   };
   const title = () => {
     const item = data().selection;
@@ -451,7 +460,7 @@ export function GitInspector(props: {
               {data().repo && !data().selection ? (
                 <InspectorPillSwitch
                   testID="git-tabs"
-                  label="Git view"
+                  label={t("ext.git.viewLabel")}
                   value={page()}
                   options={tabs}
                   onChange={switchPage}
@@ -460,7 +469,7 @@ export function GitInspector(props: {
               <InspectorRefresh
                 testID="git-refresh-slot"
                 buttonTestID="git-refresh"
-                label="Refresh Git"
+                label={t("ext.git.refresh")}
                 isRefreshing={!!data().loading}
                 onPress={() => { const item = data().selection; if (item) void controller?.select(item); else void reload(); }}
               />
@@ -473,26 +482,26 @@ export function GitInspector(props: {
       ) : !data().repo && data().notGitRepo ? (
         <Note
           icon="gitBranch"
-          title="Not a Git repository"
-          text="Switch to a pane inside a Git project to view changes and history."
+          title={t("ext.git.notRepoTitle")}
+          text={t("ext.git.notRepoText")}
         />
       ) : !data().repo && data().error ? (
-        <Note error title="Git unavailable" text={sanitizeGitError(data().error!) || "Could not read Git status for this folder."} />
+        <Note error title={t("ext.git.unavailableTitle")} text={sanitizeGitError(data().error!) || t("ext.git.unavailableText")} />
       ) : !data().repo ? (
-        showColdLoading() ? <Note text="Reading repository…" /> : <View class="flex-1" />
+        showColdLoading() ? <Note text={t("ext.git.readingRepo")} /> : <View class="flex-1" />
       ) : data().selection ? (
         <View class="flex-1 min-h-0">
           <View class="flex-row items-center h-8 px-2 gap-1 border-b border-separator/45">
-            <IconButton variant="tab" icon="chevronLeft" testID="git-back" label="Back to Git" onPress={() => controller?.back()} />
+            <IconButton variant="tab" icon="chevronLeft" testID="git-back" label={t("ext.git.back")} onPress={() => controller?.back()} />
             <Text class="flex-1 font-medium text-[12px] text-foreground line-clamp-1" style={{ userSelect: "text", textOverflow: "ellipsis-middle" }} tooltip={tooltip(title(), "bottom", "end")}>{title()}</Text>
             {props.openDiff && data().patch?.length ? (
-              <IconButton variant="tab" testID="git-expand" hintAlign="end" icon="maximize" label="Open Diff in Editor" onPress={() => {
+              <IconButton variant="tab" testID="git-expand" hintAlign="end" icon="maximize" label={t("ext.git.openDiff")} onPress={() => {
                 const { owner, repo, selection } = data();
                 if (owner && repo && selection) props.openDiff?.(owner, repo, selection);
               }} />
             ) : null}
           </View>
-          {data().error ? <Note error text={data().error!} /> : data().loading ? <Note text="Loading diff…" /> :
+          {data().error ? <Note error text={data().error!} /> : data().loading ? <Note text={t("ext.git.loadingDiff")} /> :
             data().patch?.length ? <Patch lines={data().patch!} /> : <Note text={emptyPatch()} />}
         </View>
       ) : (
@@ -503,7 +512,7 @@ export function GitInspector(props: {
                 <History position={position.history} commits={data().history!}
                   onScrollSave={() => saveCache(props.source, untracked(data))}
                   select={(item) => void controller?.select(item)} />
-              ) : data().loading ? <Note text="Reading history…" /> : <Note text="No commits yet" />
+              ) : data().loading ? <Note text={t("ext.git.readingHistory")} /> : <Note text={t("ext.git.noCommits")} />
             ) : data().repo!.changes.length ? (
               <Changes
                 position={position.changes}
@@ -513,7 +522,7 @@ export function GitInspector(props: {
                 onScrollSave={() => saveCache(props.source, untracked(data))}
                 select={(item) => void controller?.select(item)}
               />
-            ) : <Note text="Working tree clean" />}
+            ) : <Note text={t("ext.git.cleanTree")} />}
         </View>
       )}
       {props.source?.operate && page() === "changes" ? (

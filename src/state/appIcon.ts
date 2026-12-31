@@ -6,6 +6,7 @@ import { paneView } from "../extensions/pane";
 import { focusedPaneId, model, status } from "../nex/client";
 import { createActivityIcon, type AppIconId } from "./appIconPolicy";
 import { settings, type StatusKind } from "./settings";
+import { t } from "./i18n";
 import { settingsOpen, windowFocused } from "./ui";
 import omg from "../../assets/icon/omg.png";
 import success from "../../assets/icon/omg-success.png";
@@ -19,10 +20,10 @@ interface AppIconDef {
 }
 
 export const APP_ICONS: AppIconDef[] = [
-  { id: "omg", label: "Default", image: omg },
-  { id: "omg-success", label: "Success", image: success },
-  { id: "omg-error", label: "Error", image: error },
-  { id: "omg-asking", label: "Waiting", image: asking },
+  { id: "omg", get label() { return t("settings.general.iconDefault"); }, image: omg },
+  { id: "omg-success", get label() { return t("settings.general.iconSuccess"); }, image: success },
+  { id: "omg-error", get label() { return t("settings.general.iconError"); }, image: error },
+  { id: "omg-asking", get label() { return t("settings.general.iconWaiting"); }, image: asking },
 ];
 
 export function appIconDef(id = settings().appIcon): AppIconDef {

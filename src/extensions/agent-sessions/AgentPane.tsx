@@ -4,6 +4,7 @@ import { focusPane, runPaneCommand } from "../../nex/actions";
 import { focusedPaneId } from "../../nex/client";
 import type { PaneTarget } from "../../nex/target";
 import { settings } from "../../state/settings";
+import { t } from "../../state/i18n";
 import { dialogsOpen, editorOpen, find, overlay, windowFocused } from "../../state/ui";
 import { Button, IconButton, PopupSelect, tooltip } from "../../ui";
 import { Approval } from "./Approval";
@@ -76,11 +77,11 @@ export function AgentPane(props: Props) {
   const agentName = () => agentFor(provider()).label;
   const statusLabel = () => {
     switch (state().phase) {
-      case "starting": return "Connecting…";
-      case "listing": return "Finding sessions…";
-      case "loading": return "Loading session…";
-      case "configuring": return "Updating…";
-      case "failed": return "Disconnected";
+      case "starting": return t("ext.agentSessions.connecting");
+      case "listing": return t("ext.agentSessions.listing");
+      case "loading": return t("ext.agentSessions.loadingSession");
+      case "configuring": return t("ext.agentSessions.updating");
+      case "failed": return t("ext.agentSessions.disconnected");
       default: return "";
     }
   };
@@ -91,12 +92,12 @@ export function AgentPane(props: Props) {
   const contentWidth = () => Math.min(measure(), Math.max(0, width() - 2 * inset()));
 
   const actions = () => void Menu.popup([
-    { label: "New Agent Session", onSelect: props.fresh },
-    { label: history() ? "Back to Conversation" : "Show History", disabled: !history() && !chat.canBrowse(),
+    { label: t("ext.agentSessions.newAgentSession"), onSelect: props.fresh },
+    { label: history() ? t("ext.agentSessions.backToChat") : t("ext.agentSessions.showHistory"), disabled: !history() && !chat.canBrowse(),
       onSelect: () => history() ? chat.closeHistory() : void chat.history() },
-    { label: "Agents Settings…", onSelect: props.settings },
+    { label: t("ext.agentSessions.agentsSettingsMenu"), onSelect: props.settings },
     { type: "separator" },
-    { label: "End Agent Session…", onSelect: props.end },
+    { label: t("ext.agentSessions.endAgentSession"), onSelect: props.end },
   ]);
 
   let input: InputRef | undefined;
@@ -173,7 +174,7 @@ export function AgentPane(props: Props) {
         {canChoose() && !history() ? (
           <View class="min-w-0 shrink">
             <PopupSelect
-              label="Choose agent"
+              label={t("ext.agentSessions.chooseAgent")}
               maxLabelWidth={Math.max(32, width() - (small() ? 132 : 212) - (statusLabel() ? 82 : 0))}
               testID="agent-provider"
               value={agentFor(provider()).id}
@@ -197,21 +198,21 @@ export function AgentPane(props: Props) {
             <IconButton
               variant="pane"
               icon="history"
-              label="Sessions in this folder"
+              label={t("ext.agentSessions.sessionsInFolder")}
               testID="agent-show-history"
               pressed={history()}
               disabled={!history() && !chat.canBrowse()}
               onPress={() => history() ? chat.closeHistory() : void chat.history()}
             />
-            <IconButton variant="pane" icon="plus" label="New agent session" testID="agent-new" onPress={props.fresh} />
-            <IconButton variant="pane" icon="gear" label="Agents settings" testID="agent-settings" onPress={props.settings} />
-            <IconButton variant="pane" icon="terminal" label="Show terminal and keep conversation" testID="agent-hide" onPress={props.hide} />
-            <IconButton variant="pane" icon="close" label="End agent session" testID="agent-end" onPress={props.end} />
+            <IconButton variant="pane" icon="plus" label={t("ext.agentSessions.newAgentSession")} testID="agent-new" onPress={props.fresh} />
+            <IconButton variant="pane" icon="gear" label={t("ext.agentSessions.settings")} testID="agent-settings" onPress={props.settings} />
+            <IconButton variant="pane" icon="terminal" label={t("ext.agentSessions.showTerminal")} testID="agent-hide" onPress={props.hide} />
+            <IconButton variant="pane" icon="close" label={t("ext.agentSessions.endSession")} testID="agent-end" onPress={props.end} />
           </View>
         ) : (
           <View class="flex-row items-center gap-0.5 shrink-0">
-            <IconButton variant="pane" icon="dots" label="Agent session actions" onPress={actions} />
-            <IconButton variant="pane" icon="terminal" label="Show terminal and keep conversation" testID="agent-hide" onPress={props.hide} />
+            <IconButton variant="pane" icon="dots" label={t("ext.agentSessions.sessionActions")} onPress={actions} />
+            <IconButton variant="pane" icon="terminal" label={t("ext.agentSessions.showTerminal")} testID="agent-hide" onPress={props.hide} />
           </View>
         )}
       </View>
@@ -240,8 +241,8 @@ export function AgentPane(props: Props) {
               <Text class="text-[12px] text-status-error" style={{ userSelect: "text" }}>{state().error}</Text>
             </Scroll>
             <View class="flex-row gap-2 items-center">
-              <Button label="Agents settings" size="sm" variant="link" onPress={props.settings} />
-              {locked() ? <Button label="New session" size="sm" variant="quiet" onPress={props.fresh} /> : null}
+              <Button label={t("ext.agentSessions.settings")} size="sm" variant="link" onPress={props.settings} />
+              {locked() ? <Button label={t("ext.agentSessions.newAgentSession")} size="sm" variant="quiet" onPress={props.fresh} /> : null}
             </View>
           </View>
         ) : null}

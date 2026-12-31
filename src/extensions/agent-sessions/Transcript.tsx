@@ -1,6 +1,7 @@
 import { cleanup, Clipboard, computed, effect, List, openUrl, Scroll, signal, Text, View, type ListRef } from "nsh";
 import { DiffView, TextView } from "nsh/base";
 import { appearance } from "../../state/appearance";
+import { t } from "../../state/i18n";
 import { settings, type AgentChatStyle } from "../../state/settings";
 import { showToast } from "../../state/toasts";
 import { color, Icon, IconButton, Pressable, tooltip, translucent, type IconName } from "../../ui";
@@ -11,7 +12,7 @@ import { AgentMark } from "./Welcome";
 export { AgentMark };
 
 function copy(text: string) {
-  void Clipboard.writeText(text).then(() => showToast({ kind: "success", title: "Copied" }, 1400));
+  void Clipboard.writeText(text).then(() => showToast({ kind: "success", title: t("common.copied") }, 1400));
 }
 
 function formatClock(ms?: number): string {
@@ -65,7 +66,7 @@ function Markdown(props: { text: string; live: boolean; mono?: boolean }) {
       onLinkPress={({ url }) => {
         if (!/^https?:\/\//i.test(url) || settings().linkHandling === "neverOpen") return;
         if (settings().linkHandling === "alwaysOpen") openUrl(url);
-        else showToast({ kind: "info", title: "Open link?", body: url, action: { label: "Open", run: () => openUrl(url) } });
+        else showToast({ kind: "info", title: t("ext.agentSessions.openLink"), body: url, action: { label: t("common.open"), run: () => openUrl(url) } });
       }}
     />
   );
@@ -90,7 +91,7 @@ function Change(props: { edit: Edit }) {
         </Text>
       </View>
       {large() ? (
-        <Text class="p-2 text-[12px] text-fg-secondary">Change too large for an inline diff.</Text>
+        <Text class="p-2 text-[12px] text-fg-secondary">{t("ext.agentSessions.diffTooLarge")}</Text>
       ) : (
         <DiffView
           testID="agent-diff"
@@ -344,11 +345,11 @@ function statusTone(status: string) {
 }
 
 function statusWord(status: string) {
-  return status === "completed" ? "Done"
-    : status === "in_progress" ? "Running"
-    : status === "pending" ? "Pending"
-    : status === "failed" ? "Failed"
-    : status === "cancelled" ? "Stopped"
+  return status === "completed" ? t("activity.done")
+    : status === "in_progress" ? t("ext.agentSessions.running")
+    : status === "pending" ? t("ext.agentSessions.pending")
+    : status === "failed" ? t("ext.agentSessions.failed")
+    : status === "cancelled" ? t("ext.agentSessions.stopped")
     : status;
 }
 
@@ -359,27 +360,27 @@ function FramelessToolRow(props: {
   style: AgentChatStyle;
   nested?: boolean;
 }) {
-  const t = () => props.tool;
-  const hasDetail = () => !!(t().input || t().output || t().paths.length || t().edits.length);
-  const tone = () => statusTone(t().status);
+  const tool = () => props.tool;
+  const hasDetail = () => !!(tool().input || tool().output || tool().paths.length || tool().edits.length);
+  const tone = () => statusTone(tool().status);
   const isConsole = () => props.style === "console";
   const dur = () =>
-    t().startedAt != null && t().endedAt != null ? formatElapsed(t().endedAt! - t().startedAt!) : "";
+    tool().startedAt != null && tool().endedAt != null ? formatElapsed(tool().endedAt! - tool().startedAt!) : "";
 
   const rowContent = () => (
     <View class="flex-1 flex-row items-center gap-2 min-w-0">
       {props.style === "reader" ? (
         <Icon
-          name={Object.hasOwn(toolIcons, t().kind) ? toolIcons[t().kind] : "hammer"}
+          name={Object.hasOwn(toolIcons, tool().kind) ? toolIcons[tool().kind] : "hammer"}
           size={13}
-          tone={t().status === "failed" ? "status-error" : t().status === "in_progress" ? "status-working" : "fg-muted"}
+          tone={tool().status === "failed" ? "status-error" : tool().status === "in_progress" ? "status-working" : "fg-muted"}
         />
       ) : null}
       <Text class={`flex-1 min-w-0 ${isConsole() ? "font-mono text-[12px]" : "text-[12.5px]"} text-foreground line-clamp-1`} style={{ textOverflow: "ellipsis-middle" }}>
-        {t().title}
+        {tool().title}
       </Text>
-      {t().edits.length ? (
-        <Text class={`${isConsole() ? "font-mono" : ""} text-[11px] text-link shrink-0`}>Diff</Text>
+      {tool().edits.length ? (
+        <Text class={`${isConsole() ? "font-mono" : ""} text-[11px] text-link shrink-0`}>{t("ext.agentSessions.diff")}</Text>
       ) : null}
       {dur() ? (
         <Text class={`${isConsole() ? "font-mono" : ""} text-[11px] text-sidebar-label shrink-0`} style={{ fontVariant: ["tabular-nums"] }}>
@@ -388,15 +389,15 @@ function FramelessToolRow(props: {
       ) : null}
       {!isConsole() ? (
         <Icon
-          name={t().status === "completed" ? "check" : t().status === "failed" ? "warning" : "dot"}
+          name={tool().status === "completed" ? "check" : tool().status === "failed" ? "warning" : "dot"}
           size={11}
           tone={tone()}
         />
       ) : null}
       <Text testID="agent-tool-status" class={`${isConsole() ? "font-mono" : ""} text-[11px] shrink-0 ${
-        t().status === "failed" ? "text-status-error" : "text-sidebar-label"
+        tool().status === "failed" ? "text-status-error" : "text-sidebar-label"
       }`}>
-        {statusWord(t().status)}
+        {statusWord(tool().status)}
       </Text>
       {hasDetail() ? (
         <Icon name={props.expanded ? "chevronDown" : "chevronRight"} size={11} tone="fg-muted" />
@@ -409,7 +410,7 @@ function FramelessToolRow(props: {
       {hasDetail() ? (
         <Pressable
           testID="agent-tool"
-          label={t().title}
+          label={tool().title}
           onPress={props.toggle}
           class="min-h-7 py-1 pl-1.5 -ml-1.5 flex-row items-center rounded-[6px] hover:bg-tab-hover"
         >
@@ -423,12 +424,12 @@ function FramelessToolRow(props: {
           testID="agent-tool-details"
           class={`${props.nested ? "ml-4" : "ml-5"} mt-1 mb-1.5 pl-3 border-l border-separator gap-2`}
         >
-          {t().title.length > 56 ? (
+          {tool().title.length > 56 ? (
             <Text class="text-[12px] font-medium text-foreground" style={{ userSelect: "text" }}>
-              {t().title}
+              {tool().title}
             </Text>
           ) : null}
-          <ToolDetail tool={t()} />
+          <ToolDetail tool={tool()} />
         </View>
       </If>
     </View>
@@ -454,8 +455,8 @@ function ThoughtBlock(props: {
     return formatElapsed(Math.max(0, props.endedAt - props.startedAt));
   };
   const label = () => {
-    if (props.live) return "Thinking…";
-    return dur() ? `Thought for ${dur()}` : "Thought";
+    if (props.live) return t("ext.agentSessions.thinking");
+    return dur() ? t("ext.agentSessions.thoughtDuration", { time: dur() }) : t("ext.agentSessions.thought");
   };
 
   return (
@@ -508,12 +509,15 @@ function WorkFoldHeader(props: {
 }) {
   const b = () => props.block;
   const isConsole = () => props.style === "console";
-  const toolNoun = () => `${b().toolCount} ${b().toolCount === 1 ? "tool" : "tools"}`;
+  const toolNoun = () => b().toolCount === 1
+    ? t("ext.agentSessions.singleTool")
+    : t("ext.agentSessions.toolCount", { total: b().toolCount });
   const heading = () => {
-    if (props.waiting) return `Waiting for approval · ${toolNoun()}`;
-    if (b().live) return `Working… · ${toolNoun()}`;
-    if (b().durationMs != null) return `Worked for ${formatElapsed(b().durationMs!)} · ${toolNoun()}`;
-    return `Worked · ${toolNoun()}`;
+    const label = props.waiting ? t("ext.agentSessions.waiting")
+      : b().live ? t("ext.agentSessions.working")
+      : b().durationMs != null ? t("ext.agentSessions.workedDuration", { time: formatElapsed(b().durationMs!) })
+      : t("ext.agentSessions.worked");
+    return label + " · " + toolNoun();
   };
 
   return (
@@ -680,7 +684,7 @@ function Entry(props: {
                 variant="plain"
                 size={11}
                 testID="agent-copy-user"
-                label="Copy message"
+                label={t("ext.agentSessions.copyMessage")}
                 onPress={() => copy(blk.text)}
               />
               {time ? (
@@ -700,11 +704,11 @@ function Entry(props: {
             onMouseLeave={() => hovered.set(false)}
           >
             <View class="flex-row items-center gap-2">
-              <Text class="text-[12px] font-semibold text-foreground">You</Text>
+              <Text class="text-[12px] font-semibold text-foreground">{t("ext.agentSessions.you")}</Text>
               {time ? <Text class="text-[11px] text-sidebar-label" style={{ fontVariant: ["tabular-nums"] }}>{time}</Text> : null}
               <View class="flex-1" />
               <View style={{ opacity: hovered() ? 1 : 0.94 }}>
-                <IconButton icon="copy" variant="plain" size={11} testID="agent-copy-user" label="Copy message" onPress={() => copy(blk.text)} />
+                <IconButton icon="copy" variant="plain" size={11} testID="agent-copy-user" label={t("ext.agentSessions.copyMessage")} onPress={() => copy(blk.text)} />
               </View>
             </View>
             <Text testID="agent-user" class="text-[14px] text-foreground" style={{ userSelect: "text", lineHeight: 21 }}>
@@ -727,7 +731,7 @@ function Entry(props: {
             </Text>
             <View class="flex-row items-center gap-1 shrink-0" style={{ opacity: hovered() ? 1 : 0.94 }}>
               {time ? <Text class="font-mono text-[10px] text-sidebar-label">{time}</Text> : null}
-              <IconButton icon="copy" variant="plain" size={11} testID="agent-copy-user" label="Copy message" onPress={() => copy(blk.text)} />
+              <IconButton icon="copy" variant="plain" size={11} testID="agent-copy-user" label={t("ext.agentSessions.copyMessage")} onPress={() => copy(blk.text)} />
             </View>
           </View>
         </View>
@@ -753,7 +757,7 @@ function Entry(props: {
               variant="plain"
               size={12}
               testID="agent-copy"
-              label="Copy response"
+              label={t("ext.agentSessions.copyResponse")}
               onPress={() => copy(blk.text)}
             />
             {durText ? (
@@ -821,7 +825,7 @@ function Entry(props: {
       return (
         <View testID="agent-plan" class="gap-1.5 pl-3 py-1.5 border-l-2 border-primary/70 my-1">
           <Text class={`${isConsole() ? "font-mono" : ""} text-[12px] font-semibold text-foreground`}>
-            {"Plan · " + done + "/" + blk.steps.length}
+            {t("ext.agentSessions.plan") + " · " + done + "/" + blk.steps.length}
           </Text>
           <Each of={blk.steps} key={(_, i) => i}>
             {step => (
@@ -935,7 +939,7 @@ export function Transcript(props: { chat: Session; compact: boolean }) {
           <IconButton
             variant="plain"
             icon="arrowDown"
-            label="Jump to latest"
+            label={t("ext.agentSessions.jumpLatest")}
             testID="agent-latest"
             onPress={() => { away.set(false); list?.scrollToEnd({ animated: false }); }}
           />

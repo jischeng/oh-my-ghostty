@@ -7,10 +7,9 @@ import { settings } from "../../state/settings";
 import { Button, color, colorTransition, Icon, IconButton, Keycap, LevelMark, MeterRing, Pressable, shadow, StatusDot, tooltip, translucent } from "../../ui";
 import { agentFor } from "./catalog";
 import {
-  caption, effortConfig, extraConfig, formatElapsed, modeConfig, modelConfig, selected,
+  caption, effortConfig, effortTier, extraConfig, formatElapsed, modeConfig, modelConfig, selected,
   type Config, type ContextUsage,
 } from "./model";
-import { effortFraction } from "./ModelPicker";
 import { permissionLabels } from "./permissions";
 import { generating, type Session } from "./session";
 
@@ -156,6 +155,10 @@ export function Composer(props: ComposerProps) {
     return raw.replace(/^default \(recommended\)$/i, t("common.default"));
   };
 
+  const effortLevel = () => {
+    const e = effort();
+    return e ? effortTier(e.value, e.options) : 0;
+  };
   const modelDetail = () => {
     const e = effort();
     return e ? modelLabel() + " · " + t("ext.agentSessions.effortName", { name: selected(e)?.label ?? e.value }) : modelLabel();
@@ -263,7 +266,7 @@ export function Composer(props: ComposerProps) {
               style={{ backgroundColor: props.picker === "model" ? color("segment-selected") : chipBg() }}
             >
               {effort() ? (
-                <LevelMark level={Math.round(4 * effortFraction(effort()!.value, effort()!.options))} />
+                <LevelMark level={effortLevel()} />
               ) : (
                 <Icon name="sparkles" size={12} tone="fg-secondary" />
               )}
@@ -281,7 +284,7 @@ export function Composer(props: ComposerProps) {
               }`}
             >
               <View class="absolute inset-0 rounded-full" style={{ backgroundColor: chipBg() }} />
-              <LevelMark level={Math.round(4 * effortFraction(effort()!.value, effort()!.options))} />
+              <LevelMark level={effortLevel()} />
               <Text class="text-[12px] font-medium text-foreground line-clamp-1 shrink min-w-0">
                 {selected(effort()!)?.label ?? effort()!.value}
               </Text>

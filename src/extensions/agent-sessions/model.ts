@@ -92,6 +92,31 @@ export const extraConfig = (config: readonly Config[]) =>
   config.filter(c => !isMode(c) && !isModel(c) && !isEffort(c));
 export const selected = (c: Config) => c.options.find(o => o.value === c.value);
 
+// Preserve the adapter's order for selection. The tiny ring describes the
+// named effort even when different models expose a different subset.
+const effortNames = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+function effortRank(value: string) {
+  const key = value.trim().toLowerCase();
+  return key === "none" ? 0 : effortNames.indexOf(key);
+}
+
+export function effortLevels(options: readonly Choice[]) {
+  return options.map(({ value, label }, i) => {
+    const rank = effortRank(value);
+    const fraction = rank >= 0 ? rank / (effortNames.length - 1) : i / Math.max(1, options.length - 1);
+    return { value, fraction, label: effortRank(label) >= 0 ? label.toLowerCase() : label };
+  });
+}
+
+/** The model chip has four bars. Show a neutral mark for an unknown current value. */
+export function effortTier(value: string, options: readonly Choice[]): number {
+  const rank = effortRank(value);
+  if (rank >= 0) return [0, 1, 1, 2, 3, 4, 4][rank];
+  const i = options.findIndex(o => o.value === value);
+  return i < 0 || options.length < 2 ? 2 : Math.round(i * 4 / (options.length - 1));
+}
+
 /** Compact elapsed time for "Worked for Xs" / "Thought for Xs". */
 export function formatElapsed(ms: number): string {
   const clamped = Math.max(0, ms);

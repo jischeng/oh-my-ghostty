@@ -16,6 +16,8 @@ import { contextPercent, formatCompactTokens } from "../src/extensions/agent-ses
 import {
   displayRows,
   effortConfig,
+  effortLevels,
+  effortTier,
   extraConfig,
   finalizeTurnRows,
   formatElapsed,
@@ -27,7 +29,7 @@ import {
   timeline,
   type Row,
 } from "../src/extensions/agent-sessions/model";
-import { effortFits, effortFraction } from "../src/extensions/agent-sessions/ModelPicker";
+import { effortFits } from "../src/extensions/agent-sessions/ModelPicker";
 import { joinArgs, splitArgs } from "../src/extensions/agent-sessions/Preferences";
 import { Session } from "../src/extensions/agent-sessions/session";
 import { buildTranscriptBlocks } from "../src/extensions/agent-sessions/Transcript";
@@ -194,11 +196,13 @@ test("Timing, Transcript work folds, token formatting and effort tiers work clea
   expect(formatElapsed(125_000)).toBe("2m 5s");
   expect(formatCompactTokens(1_000_000)).toBe("1M");
   expect(formatCompactTokens(200_000)).toBe("200K");
-  const named = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-  expect(named.map(v => effortFraction(v, []))).toEqual([0, 1/6, 2/6, .5, 4/6, 5/6, 1]);
+  const named = ["off", "minimal", "low", "medium", "high", "xhigh", "max"].map(value => ({ value, label: value }));
+  expect(effortLevels(named).map(o => o.fraction)).toEqual([0, 1/6, 2/6, .5, 4/6, 5/6, 1]);
+  expect(named.map(o => effortTier(o.value, named))).toEqual([0, 1, 1, 2, 3, 4, 4]);
   const custom = ["弱", "中", "强"].map(value => ({ value, label: value }));
-  expect(custom.map(o => effortFraction(o.value, custom))).toEqual([0, .5, 1]);
-  expect(effortFraction("unknown", custom)).toBe(.5);
+  expect(effortLevels(custom).map(o => o.fraction)).toEqual([0, .5, 1]);
+  expect(effortLevels(custom).map(o => o.label)).toEqual(["弱", "中", "强"]);
+  expect(effortTier("unknown", custom)).toBe(2);
 
   let rows: Row[] = [{ id: 1, kind: "user", text: "Fix bug", startedAt: 1000 }];
   rows = timeline(rows, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking..." } }, false, 1200);

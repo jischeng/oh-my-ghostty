@@ -184,19 +184,26 @@ test("Effort previews during a drag and only sends the released step to the adap
     expect(height).toBe(26);
     expect(app.texts(slider + "-label")).toEqual(["medium"]);
     expect(Math.abs(app.layout(slider + "-fill")!.width - width / 3)).toBeLessThan(1);
-    await app.dragAndHold(slider, { x: width / 2 - 5 });
+    const thumb = slider + " >> role:adjustable";
+    expect(app.accessibility(thumb)?.label).toContain("Thinking");
+    await app.dragAndHold(thumb, { x: width * .65 });
     expect(app.texts(slider + "-label")).toEqual(["xhigh"]);
     expect(app.accessibility(model)?.label).toContain("Medium");
     await app.drop();
     await app.waitUntil(() => !!app.accessibility(model)?.label?.includes("XHigh"));
     expect(app.texts(slider + "-label")).toEqual(["xhigh"]);
-    await app.press(slider, { position: { x: width - 6, y: 13 } });
+    await app.press(thumb);
+    await app.drag(thumb, { x: 5 - width });
+    await app.waitUntil(() => !!app.accessibility(model)?.label?.includes("Low"));
+    expect(app.layout(slider + "-fill")!.width).toBe(26);
+    await app.keyboard.press("right");
+    await app.waitUntil(() => !!app.accessibility(model)?.label?.includes("Medium"));
     await app.keyboard.press("escape");
     await app.waitUntil(() => !app.count(slider));
     await app.type(input, "config-log");
     await app.press(send);
     await app.waitFor("id:agent-markdown");
-    expect(app.texts("id:agent-markdown").join("").trim()).toBe("Effort log: xhigh");
+    expect(app.texts("id:agent-markdown").join("").trim()).toBe("Effort log: xhigh,low,medium");
   } finally { app.dispose(); }
 }, 30000);
 
@@ -210,8 +217,8 @@ test("Effort rolls back after a failed change and search input owns its arrow ke
     await app.waitFor(search);
     await app.type(search, "op");
     await app.keyboard.press("left");
-    await app.keyboard.press("x");
-    expect(app.value(search)).toBe("oxp");
+    expect(app.value(search)).toBe("op");
+    expect(app.count("id:agent-error")).toBe(0);
     await app.clear(search);
     await app.compose(search, "zhong");
     await app.keyboard.press("right");

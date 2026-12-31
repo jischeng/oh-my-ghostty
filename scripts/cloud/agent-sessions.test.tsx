@@ -45,7 +45,7 @@ test("agent welcome, model/effort picker, conversation styles, approval, diff, h
     await shot("01-welcome-picker");
     const slider = "id:agent-effort-slider";
     const rail = app.layout(slider)!;
-    await app.press(slider, { position: { x: rail.width - 6, y: rail.height / 2 } });
+    await app.drag(slider + " >> role:adjustable", { x: rail.width / 2 - 5 });
     await app.waitUntil(() => app.texts(slider + "-label").includes("high"));
     await app.waitUntil(() => !!app.accessibility("id:agent-model-chip")?.label?.includes("High"));
     await shot("01-welcome-picker-high");

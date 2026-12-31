@@ -2,25 +2,7 @@ import { cleanup, computed, effect, keymap, linkedSignal, Scroll, signal, Text, 
 import { Button as BaseButton, Input } from "nsh/base";
 import { t } from "../../state/i18n";
 import { color, frosted, Icon, IconButton, LevelSlider, PopupSelect, rowFill, shadow, tooltip } from "../../ui";
-import type { Choice, Config } from "./model";
-
-const steps = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-
-/** The badge describes the named level. Track positions follow the adapter's order. */
-export function effortFraction(value: string, options: readonly Choice[]): number {
-  const name = value.trim().toLowerCase();
-  if (name === "none") return 0;
-  const step = steps.indexOf(name);
-  if (step >= 0) return step / (steps.length - 1);
-  const index = options.findIndex(o => o.value === value);
-  return index < 0 || options.length < 2 ? .5 : index / (options.length - 1);
-}
-
-/** Keep localized and custom names intact, including labels that differ from the wire value. */
-function effortLevels(options: readonly Choice[]) {
-  return options.map(({ value, label }) => ({ value, fraction: effortFraction(value, options),
-    label: steps.includes(label.toLowerCase()) ? label.toLowerCase() : label }));
-}
+import { effortLevels, type Choice, type Config } from "./model";
 
 /** Leave room for every stop and for the widest value in the fixed center badge. */
 export function effortFits(options: readonly Choice[], width: number): boolean {
@@ -54,8 +36,13 @@ export function ModelPicker(props: ModelPickerProps) {
     const footer = hasEffort() ? (tight() ? 35 : 45) : 0;
     return Math.min(264, Math.max(34, props.height - header - footer - 2));
   });
+  let searchRef: InputRef | undefined;
   const selectEffort = (value: string) => {
-    if (!props.disabled && !composing() && value !== props.effort?.value) props.onSelectEffort(value);
+    if (props.disabled || composing() || value === props.effort?.value) return;
+    props.onSelectEffort(value);
+    // The slider drops focus when disabled during the adapter round trip.
+    // Return to search now, so a later reply never steals focus from a split.
+    searchRef?.focus();
   };
   const optionRefs = new Map<string, ViewRef>();
   const filtered = computed(() => {
@@ -77,7 +64,6 @@ export function ModelPicker(props: ModelPickerProps) {
     return currentInList >= 0 ? currentInList : 0;
   });
 
-  let searchRef: InputRef | undefined;
   effect(() => {
     const timer = setTimeout(() => searchRef?.focus(), 0);
     cleanup(() => clearTimeout(timer));
@@ -212,7 +198,8 @@ export function ModelPicker(props: ModelPickerProps) {
 
       <If when={hasEffort() ? props.effort : undefined}>
         {effort => (
-          <View testID="agent-effort-bar" class="px-3 border-t border-panel-separator flex-row items-center gap-3 min-w-0"
+          <View testID="agent-effort-bar"
+            class={`border-t border-panel-separator flex-row items-center min-w-0 ${props.width >= 276 ? "pl-[18px] pr-[14px] gap-3.5" : "px-3 gap-2"}`}
             style={{ height: tight() ? 35 : 45 }}>
             {effortFits(effort().options, props.width) && effort().options.some(o => o.value === effort().value) ? (
               <>

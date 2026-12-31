@@ -1,6 +1,6 @@
 // Discrete intensity control. NSH owns focus, keyboard increments, dragging
 // and the accessible value. The decoration never participates in hit testing.
-import { computed, effect, linkedSignal, reduceMotion, Shader, shadersAvailable, Text, View } from "nsh";
+import { Canvas, computed, effect, linkedSignal, reduceMotion, Shader, shadersAvailable, Text, View } from "nsh";
 import { Slider } from "nsh/base";
 import { translucent } from "./glass";
 import { MeterRing } from "./marks";
@@ -22,18 +22,20 @@ struct Uniforms { heat: f32, start: vec4f, end: vec4f }
 fn shade(uv: vec2f) -> vec4f {
   let p = uv * nsh.size;
   let t = nsh.time * 0.65;
-  let x = p.x * 0.046 - t;
-  let y = p.y * 0.29 + 0.72 * sin(x + t) + 0.32 * cos(x * 2.4 + t);
-  let field = sin(y + sin(x * 1.6 + y * 0.42) + t) + 0.6 * cos(x * 1.2 - y * 0.8) + 0.24 * sin(3.6*x + 1.8*y);
-  let crest = 1.0 / (1.0 + 90.0 * field * field);
-  var blend = smoothstep(0.0, 1.0, uv.x + 0.07 * field);
-  var light = (0.04 + uniforms.heat * 0.35) * crest + 0.18 * pow(uv.x, 14.0);
+  let x = p.x * 0.048 - t;
+  let y = p.y * 0.34 + sin(x * 0.9 + t) + 0.45 * cos(x * 2.5 - t);
+  let warp = 1.2 * cos(y * 0.85 + x - t) + 0.65 * sin(2.7 * x + y * 0.63 + t);
+  let field = sin(y + warp * 0.75) + 0.81 * cos(x * 1.6 - y * 0.47 + warp) + 0.25 * cos(4.2 * x - y);
+  let crest = 1.0 / (1.0 + 74.0 * field * field);
+  var blend = smoothstep(0.0, 1.0, uv.x + 0.09 * field);
+  var light = 0.68 * uniforms.heat * uniforms.heat * crest + 0.18 * pow(uv.x, 14.0);
   if (uniforms.heat > 0.99) {
-    blend = smoothstep(-1.55, 1.2, field + 0.55 - 0.9 * uv.y);
-    let grid = (p + vec2f(-t * 6.0, t * 4.0)) / 8.0;
+    blend = smoothstep(-1.7, 1.4, field * 0.68 + 1.05 - uv.y);
+    let grid = (p + vec2f(-t * 6.0, t * 4.0)) / 7.0;
     let seed = fract(sin(dot(floor(grid), vec2f(12.31, 47.12))) * 4375.37);
     let dist = length(fract(grid) - vec2f(0.5));
-    light += step(0.74, seed) * (1.0 - smoothstep(0.07, 0.19, dist)) * (0.8 + 0.2 * sin(t * 5.0 + seed * 30.0));
+    let spark = step(0.78, seed) * (1.0 - smoothstep(0.09, 0.22, dist));
+    light = light * 0.18 + spark * (0.86 + 0.14 * sin(t * 5.0 + seed * 30.0));
   }
   let dye = mix(uniforms.start.rgb, uniforms.end.rgb, blend);
   return vec4f(mix(dye, vec3f(1.0), min(light, 1.0)), 1.0);
@@ -50,9 +52,9 @@ export function LevelSlider(props: {
   const current = computed(() => props.options.findIndex(o => o.value === props.value));
   let pending: number | undefined;
   const preview = linkedSignal(() => props.disabled && pending != null ? pending : current());
-  const last = () => props.options.length - 1;
+  const last = () => Math.max(0, props.options.length - 1);
   const index = () => Math.max(0, Math.min(last(), preview()));
-  const selected = () => props.options[index()];
+  const selected = () => props.options[index()] ?? { label: props.value, fraction: 0 };
   const position = () => index() / Math.max(1, last());
   const heat = () => Math.round(position() * (tones.length - 1));
   const start = () => color(tones[heat()][0]);
@@ -65,8 +67,8 @@ export function LevelSlider(props: {
   return (
     <View class="flex-1 min-w-0 h-[26px] rounded-full focus-within:outline-2 focus-within:outline-ring">
       <Slider testID={props.testID} class="w-full h-full" trackClass="w-full h-full" indicatorClass="w-full h-full"
-        thumbClass="w-1 h-full" accessibilityLabel={props.label + " · " + selected().label}
-        min={0} max={last()} step={1} value={index()} disabled={props.disabled}
+        thumbClass="w-1 h-5" accessibilityLabel={props.label + " · " + selected().label}
+        min={0} max={last()} step={1} value={index()} disabled={props.disabled || last() === 0}
         onChange={e => { if (typeof e.value === "number" && !props.disabled) preview.set(e.value); }}
         onChangeEnd={e => {
           if (props.disabled || typeof e.value !== "number" || e.value === current()) return;
@@ -77,8 +79,8 @@ export function LevelSlider(props: {
           }
         }} />
       <View class="absolute inset-0 items-center justify-center rounded-full" accessibilityElementsHidden
-        style={{ pointerEvents: "none", backgroundColor: translucent(color("foreground"), .06),
-          boxShadow: "inset 0 0 0 1px " + translucent(color("foreground"), .07) }}>
+        style={{ pointerEvents: "none", backgroundColor: translucent(color("foreground"), .06) }}>
+        <View class="absolute inset-0 rounded-full border" style={{ borderColor: translucent(color("foreground"), .07) }} />
         <View testID={props.testID + "-fill"} class="absolute left-0 h-full rounded-full min-w-[26px]"
           style={{ width: `${position() * 100}%`, boxShadow: heat() < 3 ? undefined :
             "0 0 " + (heat() === 5 ? 14 : 9) + "px " + translucent(end(), heat() === 5 ? .65 : .42) }}>
@@ -91,16 +93,19 @@ export function LevelSlider(props: {
             <View class="absolute inset-0 rounded-full" style={{ boxShadow: "inset 0 1px 0 " + translucent(white(), .23) }} />
           </View>
         </View>
-        <Each of={props.options.slice(1)} key={o => o.value}>
-          {(_, i) => (
-            <View class="absolute bottom-1 w-[3px] h-[3px] rounded-full" style={{ left: `${(i() + 1) / last() * 100}%`,
-              marginLeft: -14.5, backgroundColor: i() < index() ? translucent(white(), .62) : color("sidebar-label") }} />
-          )}
-        </Each>
-        <View class="h-[18px] max-w-full px-2 gap-1.5 rounded-full flex-row items-center bg-level-label"
-          style={{ boxShadow: "inset 0 0 0 1px " + translucent(white(), .18) }}>
+        {/* Each tick is centered inside the rounded end of that level. */}
+        <Canvas class="absolute inset-0" draw={(ctx, { width, height }) => {
+          for (let step = 1; step <= last(); step++) {
+            ctx.fillStyle = step <= index() ? translucent(white(), .62) : color("sidebar-label");
+            ctx.beginPath();
+            ctx.arc(step / last() * width - height / 2, height - 5.5, 1.5, 0, 2 * Math.PI);
+            ctx.fill();
+          }
+        }} />
+        <View class="h-[18px] max-w-full px-[7px] gap-1.5 rounded-full flex-row items-center bg-level-label border"
+          style={{ borderColor: translucent(white(), .18) }}>
           <MeterRing size={10} ratio={selected().fraction} track="icon-glyph" tone="icon-glyph" />
-          <Text testID={props.testID + "-label"} class="font-mono text-[11.5px] text-icon-glyph line-clamp-1 shrink min-w-0">
+          <Text testID={props.testID + "-label"} class="font-mono font-normal text-[11.5px] text-icon-glyph line-clamp-1 shrink min-w-0">
             {selected().label}
           </Text>
         </View>

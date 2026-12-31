@@ -1,4 +1,4 @@
-// A read-only view above the live workspace. The owner supplies the content
+// A read-only view occupying the workspace content column. The owner supplies the content
 // and closes it on unmount. No dummy tab, split, PTY or persisted focus.
 import { cleanup, computed, effect, keymap, signal, untracked, View, type JSX, type ViewRef } from "nsh";
 import { focusedPaneTarget } from "../nex/client";
@@ -8,10 +8,12 @@ import { dialogsOpen, editorOpen, overlay } from "../state/ui";
 import { glassOn, paneGlassEdge } from "../ui";
 
 interface Editor {
+  key: number;
   target: PaneTarget;
   render: () => JSX.Element;
 }
 
+let serial = 0;
 const editor = signal<Editor | null>(null);
 
 export function closeEditor() {
@@ -23,11 +25,11 @@ export function closeEditor() {
 // owns the overlay, Escape and the lifetime of the exact captured target.
 export function openEditor(target: PaneTarget, render: Editor["render"]) {
   if (target !== focusedPaneTarget()) return;
-  editor.set({ target, render });
+  editor.set({ key: ++serial, target, render });
   editorOpen.set(true);
 }
 
-function Content(props: { item: Editor; top: number }) {
+function Content(props: { item: Editor }) {
   let ref: ViewRef | undefined;
   const compact = computed(() => settings().paneStyle === "compact");
   // Bind once, before the viewer mounts. Rebinding when the palette closes
@@ -47,13 +49,10 @@ function Content(props: { item: Editor; top: number }) {
   });
   return (
     <View
-      class={`absolute left-0 right-0 bottom-0 bg-pane overflow-hidden ${
-        compact()
-          ? props.top > 0 ? "border-t border-pane-border" : ""
-          : `rounded-(--radius-pane) ${glassOn() ? "p-px" : "border border-pane-border"}`
+      class={`absolute inset-0 bg-pane overflow-hidden ${
+        compact() ? "" : `rounded-(--radius-pane) ${glassOn() ? "p-px" : "border border-pane-border"}`
       }`}
       style={{
-        top: props.top,
         boxShadow: !compact() && glassOn() ? paneGlassEdge() : undefined,
       }}
       testID="extension-editor"
@@ -65,6 +64,8 @@ function Content(props: { item: Editor; top: number }) {
   );
 }
 
-export function EditorHost(props: { top: number }) {
-  return <If when={editor()}>{item => <Content item={item()} top={props.top} />}</If>;
+export function EditorHost() {
+  // A second file is a new document. Resizing the same document must keep
+  // its find box, selection and scroll position.
+  return <Each of={editor() ? [editor()!] : []} key={e => e.key}>{item => <Content item={item()} />}</Each>;
 }

@@ -60,12 +60,30 @@ test("a filtered file hands Find and Escape to the preview without losing its fi
       expect(app.value(search)).toBe("beta");
       await app.waitUntil(() => /^(1 match|1\/1)$/.test(app.texts("id:viewer-find-count").join("")));
       expect(app.count("id:find-input")).toBe(0);
-      expect(app.value(filter)).toBe("preview");
+      const frame = app.layout("id:extension-editor")!;
+      const content = app.layout("id:inspector-content")!;
+      expect(frame.y).toBe(content.y);
+      expect(frame.width).toBe(content.width);
+      expect(app.shows("id:inspector")).toBe(i === 1);
+      if (i === 0) {
+        // Resizing the same preview must not replace the viewer or its find state.
+        await app.setViewport(1160, 760);
+        await app.waitFor("id:inspector");
+        expect(app.value(search)).toBe("beta");
+        expect(app.value(filter)).toBe("preview");
+        await app.setViewport(520, 320);
+        await app.waitUntil(() => !app.shows("id:inspector"));
+        expect(app.value(search)).toBe("beta");
+      } else {
+        expect(app.value(filter)).toBe("preview");
+        expect(frame.x + frame.width).toBeLessThanOrEqual(app.layout("id:inspector")!.x + 1);
+      }
       await app.keyboard.press("escape");
       await app.waitUntil(() => !app.shows(search));
       expect(app.count("id:extension-editor")).toBe(1);
-      await app.keyboard.press("escape");
+      await app.keyboard.press(i === 0 ? "escape" : mac ? "cmd+w" : "ctrl+shift+w");
       await app.waitUntil(() => !app.shows("id:extension-editor"));
+      await app.waitFor(filter);
       expect(app.value(filter)).toBe("preview");
       expect(app.count("id:pane-terminal")).toBe(1);
     }

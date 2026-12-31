@@ -3,7 +3,7 @@ import { inPaneView } from "../extensions/pane";
 import { panePanels, bottomPanels, builtins, enabled, movePanel, panels, preferredPanel, selectedPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
 import { InspectorButton, WorkspaceButtonsInset } from "./InspectorButton";
 import { bottomPanelFocused, editorOpen, find, windowMaximized } from "../state/ui";
-import { color, frosted, glassOn, IconButton, InspectorGrip, InspectorHeader, inspectorLayout, paneGlassEdge, PreserveInputFocus, shadow, shortcutLabel, sidebarBevel, size, WindowControls } from "../ui";
+import { color, frosted, glassOn, IconButton, InspectorGrip, InspectorHeader, inspectorLayout, paneGlassEdge, PreserveInputFocus, shadow, shortcutLabel, sidebarBevel, size, WindowControls, WorkspaceHeader } from "../ui";
 import { createDrawerMotion, drawerAnimationsReady, SidebarDrawer } from "../ui/sidebar-drawer";
 import { EditorHost } from "../extensions/editor";
 import { inspectorNumbers } from "../state/commands";
@@ -37,7 +37,7 @@ function BottomPanel(props: { ext: BuiltIn }) {
 }
 
 /** The host owns layout and focus. Only mount a provider while visible. */
-export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolean; windowControls?: boolean }) {
+export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolean; leadingInset?: number; windowControls?: boolean }) {
   const options = computed(() => panels().map((p, i) => {
     const number = inspectorNumbers()[i];
     return { value: p.id, label: p.inspector!.label, icon: p.inspector!.icon,
@@ -47,7 +47,7 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
   // outside the header. Compact panes start at the window edge.
   const edge = () => settings().paneStyle === "compact" ? 0 : 1;
   const titleBar = () => !!props.titleBar || settings().toolbarBehavior === "hidden";
-  const showButton = () => titleBar() && !!preferredPanel() && settings().onboarded &&
+  const showButton = () => !(editorOpen() && overlay()) && titleBar() && !!preferredPanel() && settings().onboarded &&
     (props.windowControls || settings().paneHeaderBehavior !== "hidden");
   const top = () => titleBar() ? size.paneHeader + edge() : 0;
   const room = signal(0);
@@ -85,6 +85,7 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
   const docked = () => !!visiblePanel() && !overlay();
   const dockedMounted = () => drawer.mounted() && !overlay();
   const paneInset = () => (drawer.expanded() && !overlay() ? 0 : buttonsWidth());
+  const header = { leading: () => props.leadingInset ?? 0, trailing: paneInset, draggable: titleBar };
   const compact = computed(() => settings().paneStyle === "compact");
   const surfaceWidthHint = computed(() => Math.max(0, width() - (compact() || overlay() ? 0 : size.paneInset)));
   // Mirror the left sidebar's material when docked (transparent over the
@@ -133,6 +134,9 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
             <If when={enabled(ext) && !inPaneView()}><BottomPanel ext={ext} /></If>
           ))}
         </View>
+        <WorkspaceHeader.Provider value={header}>
+          <EditorHost />
+        </WorkspaceHeader.Provider>
       </View>
       <If when={drawer.mounted()}>
         <SidebarDrawer
@@ -144,7 +148,7 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
           style={{
             // Temporarily uncover terminal Find without destroying a tree,
             // filter or scroll position. Docked panels can stay in place.
-            display: overlay() && find() ? "none" : "flex",
+            display: overlay() && (find() || editorOpen()) ? "none" : "flex",
             top: overlay() ? top() : undefined,
             bottom: overlay() ? bottomHeight() : undefined,
           }}
@@ -196,7 +200,6 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
           </View>
         </SidebarDrawer>
       </If>
-      <EditorHost top={top()} />
       <View class={`absolute right-0 flex-row items-center ${props.windowControls && room() < 600 ? "bg-chrome rounded-(--radius-field)" : ""}`} testID="workspace-buttons"
         style={{ top: edge() }} onLayout={e => buttonsWidth.set(e.bounds.size.width)}>
         {showButton() ? (

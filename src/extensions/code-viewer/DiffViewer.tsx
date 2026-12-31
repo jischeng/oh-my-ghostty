@@ -13,7 +13,7 @@ import {
   type DiffStats,
   type DiffViewRef,
 } from "nsh/base";
-import { Icon, IconButton, InspectorHeading, InspectorRow, InspectorTabs, Pressable, ToolbarToggle, tooltip, type IconName } from "../../ui";
+import { headerRoom, Icon, IconButton, InspectorHeading, InspectorRow, InspectorTabs, Pressable, ToolbarToggle, tooltip, type IconName } from "../../ui";
 import {
   decideHighlight,
   detectLanguage,
@@ -600,8 +600,9 @@ export function DiffViewer(props: DiffViewerProps) {
   const autoCollapsedToUnified = computed(
     () => layoutPreference() === "auto" && isNarrow(),
   );
-  const isCompactToolbar = computed(() => containerWidth() < 960);
-  const stackToolbar = computed(() => containerWidth() < 680);
+  const room = headerRoom(containerWidth);
+  const isCompactToolbar = computed(() => room() < 960);
+  const stackToolbar = computed(() => room() < 680);
 
   // Classify non-renderable special states (never show an empty blank canvas!).
   interface SpecialNotice {

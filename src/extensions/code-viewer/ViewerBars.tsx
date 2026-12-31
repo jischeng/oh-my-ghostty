@@ -5,7 +5,7 @@
 import { cleanup, keymap, signal, Scroll, Text, View, type InputRef, type JSX } from "nsh";
 import {
   Button, Icon, IconButton, InspectorHostLabel, InspectorRefresh, Pressable, PreserveInputFocus, ProgressBar, SearchField, size, TextField,
-  ToolbarToggle, tooltip, type ColorToken, type IconName,
+  ToolbarToggle, tooltip, WorkspaceHeader, type ColorToken, type IconName,
 } from "../../ui";
 import { liveFills } from "../../ui/button";
 import { t } from "../../state/i18n";
@@ -67,9 +67,11 @@ export function ViewerToolbar(props: {
   loading?: boolean;
   onClose?: () => void;
 }) {
+  const header = WorkspaceHeader();
   return (
     <View testID={`${props.id}-toolbar`} class="bg-pane border-b border-separator/70 px-3">
-      <View class="flex-row items-center min-w-0 gap-2" style={{ height: size.paneHeader }}>
+      <View class="flex-row items-center min-w-0 gap-2" desktop={{ windowDrag: header.draggable() || undefined }}
+        style={{ height: size.paneHeader, paddingLeft: header.leading(), paddingRight: header.trailing() }}>
         <Icon name={props.icon} size={14} tone="fg-secondary" />
         <View class="flex-1 min-w-0 flex-row items-center gap-1.5 overflow-hidden">
           <Text testID={`${props.id}-title`} role="header" class="shrink min-w-0 text-[13px] font-semibold text-foreground line-clamp-1"

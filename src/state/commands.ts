@@ -5,6 +5,7 @@
 
 import { computed, platform, untracked } from "nsh";
 import { Clipboard, keymap } from "nsh";
+import { closeEditor } from "../extensions/editor";
 import { inPaneView } from "../extensions/pane";
 import { panels, toggleInspectorCommand } from "../extensions/builtins";
 import { extensionCommands, reactiveArray, reactiveMap } from "../extensions/registry";
@@ -13,7 +14,7 @@ import * as A from "../nex/actions";
 import { canMoveToSession, currentSession, currentSessionId, currentTab, focusedPaneId, focusedPaneTarget, paneInfo, sessions, tabOfPane } from "../nex/client";
 import { layoutPanes } from "../nex/types";
 import { closeInbox, inboxOpen, openActivity, toggleActivity } from "./inbox";
-import { bottomPanelFocused, closeOverlay, diagnosticsOpen, editorOpen, find, hoveredPane, mainWindow, openPalette, overlay, openSettings, terminalHasKeyboard, terminalRef } from "./ui";
+import { bottomPanelFocused, closeOverlay, confirmClose, dialogsOpen, diagnosticsOpen, editorOpen, find, hoveredPane, mainWindow, openPalette, overlay, openSettings, terminalHasKeyboard, terminalRef } from "./ui";
 import { DEFAULT_FONT_SIZE, setSetting, settings, type SuperKey } from "./settings";
 import { showToast } from "./toasts";
 import { t, tEn } from "./i18n";
@@ -80,8 +81,13 @@ const frontSecondary = () => {
 const canClose = () => frontSecondary() != null || hasPane();
 function closeFront() {
   const win = frontSecondary();
-  if (win) win.close();
-  else if (pane() != null) requestClosePane(pane()!);
+  if (win) return win.close();
+  if (dialogsOpen() || confirmClose()) return;
+  if (overlay()) return closeOverlay();
+  if (editorOpen()) return closeEditor();
+  const id = pane();
+  if (id == null) return;
+  requestClosePane(id);
 }
 /** The focused pane floats above its tab. */
 const floating = () => {

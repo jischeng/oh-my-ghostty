@@ -5,7 +5,7 @@
 import { cleanup, Clipboard, computed, effect, keymap, platform, signal, Text, untracked, View } from "nsh";
 import { Editor, type EditorRef, type EditorSearch, type EditorSearchResult, type EditorSelection } from "nsh/base";
 import { appearance } from "../../state/appearance";
-import { tooltip } from "../../ui";
+import { headerRoom, tooltip } from "../../ui";
 import { decideHighlight, detectLanguage } from "./diffModel";
 import { loadFileBounded, resolveViewerSource } from "./source";
 import { MarkdownDocument } from "../../ui/markdown";
@@ -575,10 +575,11 @@ export function CodeViewer(props: CodeViewerProps) {
     return slash > 0 ? sanitizeInlineText(p.slice(0, slash + 1)) : "";
   });
 
-  const compactToolbar = computed(() => containerWidth() < 600);
+  const room = headerRoom(containerWidth);
+  const compactToolbar = computed(() => room() < 600);
   // Below this width even a short filename competes with seven icons.
   // Keep Copy, Reload and Close in the title row, as the diff viewer does.
-  const stackToolbar = computed(() => containerWidth() < 380);
+  const stackToolbar = computed(() => room() < 380);
   const toolLabels = () => !compactToolbar() || (stackToolbar() && containerWidth() >= 248);
   const canRenderEditor = computed(() => activeText() !== null && !loadError() && !staleNotice());
   const fontSize = () => props.fontSize ?? 13;

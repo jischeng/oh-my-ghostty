@@ -5,6 +5,7 @@
 // here first.
 
 export * from "./tokens";
+export { WorkspaceHeader, headerRoom } from "./workspace-header";
 export { tooltip } from "./tooltip";
 export { icons, iconUri, type IconName } from "./icons";
 export { Icon, type IconTone } from "./icon";

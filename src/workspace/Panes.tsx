@@ -3,7 +3,7 @@
 // placed from the server's layout. Dividers between them resize the split
 // on the server. The focused pane's terminal has the keyboard.
 
-import { cleanup, Clipboard, computed, effect, keymap, LayoutAnimation, openUrl, signal, Text, untracked, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, LayoutAnimation, openUrl, signal, Text, untracked, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { NexTerminal, type NexTerminalRef } from "nex-native";
 import * as A from "../nex/actions";
@@ -17,7 +17,7 @@ import { measureTabTargets, setPaneDragHandlers, tabDropKey, tabTargetAt } from 
 import { requestClosePane } from "../state/closing";
 import { BASE_LINE, blinkPeriod, settings } from "../state/settings";
 import { showToast } from "../state/toasts";
-import { confirmClose, dialogsOpen, workspaceInputCovered, find, openPalette, overlay, paneInputCovered, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, hoveredPane } from "../state/ui";
+import { dialogsOpen, workspaceInputCovered, find, openPalette, overlay, paneInputCovered, panesCovered, registerTerminal, selectedPanes, settingsOpen, terminalFocused, terminalRef, unregisterTerminal, windowFocused, hoveredPane } from "../state/ui";
 import { color, colorTransition, duration, motion, glassAlpha, glassOn, IconButton, shortcutLabel, terminalFamilies, translucent, AppMark, Button, popTransition, paneGlassEdge, radius, paneGlassOutline, paneGlassGlow, glassGlow, GLOW_DEPTH, ProgramGlyph, shadow, tooltip } from "../ui";
 import { WorkspaceButtonsInset } from "../inspector/InspectorButton";
 import { acknowledgeSource } from "../nex/activity";
@@ -741,15 +741,6 @@ export function PaneArea(props: { leadingInset?: number; titleBar?: boolean }) {
       if (panesCovered()) return;
       setTimeout(() => { if (p === focusedPaneId() && !dialogsOpen() && !panesCovered()) terminalRef(p)?.focus(); }, 0);
     });
-  });
-
-  // Keep Escape in the foreground plugin, without stealing it from a
-  // terminal, its IME, the Inspector, a file preview or a modal.
-  effect(() => {
-    const id = focusedPaneId();
-    const view = id == null ? undefined : visibleView(id);
-    if (!view || view.composing() || !windowFocused() || workspaceInputCovered() || dialogsOpen() || confirmClose()) return;
-    cleanup(keymap.bind("escape", () => { view.dismiss("escape"); }, { when: "always", overFocused: true }));
   });
 
   // Also acknowledge unacknowledged terminal/view reports when the window

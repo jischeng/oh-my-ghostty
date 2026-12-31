@@ -1,8 +1,9 @@
-import { cleanup, computed, signal, untracked, View, type JSX } from "nsh";
-import { inPaneView } from "../extensions/pane";
+import { cleanup, computed, effect, keymap, signal, untracked, View, type JSX } from "nsh";
+import { focusedPaneId } from "../nex/client";
+import { inPaneView, visibleView } from "../extensions/pane";
 import { panePanels, bottomPanels, builtins, enabled, movePanel, panels, preferredPanel, selectedPanel, visiblePanel, type BuiltIn } from "../extensions/builtins";
 import { InspectorButton, WorkspaceButtonsInset } from "./InspectorButton";
-import { bottomPanelFocused, editorOpen, find, windowMaximized } from "../state/ui";
+import { bottomPanelFocused, confirmClose, dialogsOpen, editorOpen, find, windowFocused, windowMaximized, workspaceInputCovered } from "../state/ui";
 import { color, frosted, glassOn, IconButton, InspectorGrip, InspectorHeader, inspectorLayout, paneGlassEdge, PreserveInputFocus, shadow, shortcutLabel, sidebarBevel, size, WindowControls, WorkspaceHeader } from "../ui";
 import { createDrawerMotion, drawerAnimationsReady, SidebarDrawer } from "../ui/sidebar-drawer";
 import { EditorHost } from "../extensions/editor";
@@ -55,6 +56,22 @@ export function InspectorHost(props: { children?: JSX.Element; titleBar?: boolea
   const resizing = signal(false);
   // Leave space for the terminal and its title bar. Overlay in narrow windows.
   const overlay = computed(() => room() < 600);
+  // One Escape owner for the workspace. Focused tools, previews and dialogs
+  // handle their own keys. A floating drawer covers the foreground pane,
+  // while a docked inspector stays open beside it.
+  effect(() => {
+    if (!windowFocused() || workspaceInputCovered() || dialogsOpen() || confirmClose()) return;
+    const id = focusedPaneId();
+    const view = id == null ? undefined : visibleView(id);
+    if (view?.composing()) return;
+    const floating = overlay() && !!visiblePanel();
+    if (!floating && !view) return;
+    cleanup(keymap.bind("escape", () => {
+      if (floating) setInspectorVisible(false);
+      else view?.dismiss("escape");
+    }, { when: "always", overFocused: true }));
+  });
+
   // Pin the controls to the workspace, even when the inspector opens.
   // Reserve their actual width on whichever side is underneath them.
   const buttonsWidth = signal(0);

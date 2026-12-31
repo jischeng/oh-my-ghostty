@@ -44,7 +44,7 @@ function open(target: PaneTarget, provider = settings().agentDefault, dedicated 
   const hide = () => view?.hide();
   const view = host.mount(target, { chat, fresh: () => change(true) }, {
     name: agentFor(provider).label,
-    dedicated, title, active, persistent: true,
+    dedicated, title, active,
     program: () => chat.program(),
     activity: () => chat.activity(),
     activityAt: () => chat.state().activityAt,

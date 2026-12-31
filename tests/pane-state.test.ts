@@ -69,9 +69,9 @@ test("hide restores shell identity immediately, activity navigation respects ori
   } finally { paneView(id)?.detach(); }
 });
 
-test("persistent views keep Escape for foreground content while explicit close keeps its semantics", () => {
+test("pane views keep Escape for foreground content while explicit close keeps its semantics", () => {
   const base: PaneContent = {
-    name: "Agent", dedicated: false, persistent: true, valid: () => true,
+    name: "Agent", dedicated: false, valid: () => true,
     program: () => "codex", title: () => "chat", active: () => false,
     activity: () => "Idle", render: () => null,
   };
@@ -90,12 +90,6 @@ test("persistent views keep Escape for foreground content while explicit close k
     expect(dedicated.dismiss("close")).toBe(false);
     expect(dedicated.visible()).toBe(true);
   } finally { dedicated.detach(); }
-
-  const transient = mountPaneView(pane.id, { ...base, name: "Preview", persistent: false });
-  try {
-    expect(transient.dismiss("escape")).toBe(true);
-    expect(transient.visible()).toBe(false);
-  } finally { transient.detach(); }
 });
 
 test("each activity keeps its own title and age across a foreground switch", () => {

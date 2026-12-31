@@ -69,7 +69,8 @@ Use the system UI font at 13 for body text, 11 for captions and 15 bold for page
 | `IconButton` | `nsh/base` Button | toolbar, pane, plain, capsule; pressed, dim, disabled |
 | `Switch` | `nsh/base` Switch | — |
 | `PopupSelect` | `nsh/base` Select | Rex's value + ⌃⌄ badge pop-up |
-| `Segmented` | `ToggleGroup` / `Toggle` | text or icon + text |
+| `Segmented` | `ToggleGroup` / `Toggle` | text or icon + text, compact for short choices in a popup |
+| `MeterRing` / `LevelMark` | `nsh/base/plot` arcs / native views | continuous usage with a numeric value, stepped intensity for discrete levels |
 | `Stepper` | `NumberInput` | with unit |
 | `Slider` | `nsh/base` Slider | — |
 | `TextField` | `Input` | normal, mono, large |
@@ -87,7 +88,7 @@ Native context menus (tab, pane, terminal) use `Menu.popup` from `nsh/desktop`, 
 
 ## Inspector
 
-The docked Inspector shares the left sidebar ground. Below 600 pt of workspace width it overlays the terminal. Keep the drawer, toggle and plugin switcher in the host. Only the currently active panel is mounted. Disable or reorder plugins without changing the saved positions of disabled entries.
+The docked Inspector shares the left sidebar ground. Below 600 pt of workspace width it overlays the workspace. Escape dismisses the floating drawer before reaching the pane. Docked panels, tabs and splits stay open. Keep the drawer, toggle and plugin switcher in the host. Only the currently active panel is mounted. Disable or reorder plugins without changing the saved positions of disabled entries.
 
 The following measurements are relative to the Inspector surface, excluding the pane gutter. Use `inspectorLayout` from `src/ui/tokens.ts`. The two 32 pt rows and the start of the body occupy 74 pt in total for the standard one-line layout.
 

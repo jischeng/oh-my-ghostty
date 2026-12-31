@@ -164,6 +164,36 @@ test("default permission selection persists and only takes effect for new sessio
   } finally { app.dispose(); }
 }, 30000);
 
+test("Escape closes a floating inspector before the active turn and keeps a docked inspector and Agent open", async () => {
+  const app = await workspace();
+  try {
+    await app.waitFor(model);
+    await app.type(input, "hold");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:agent-stop");
+    await app.setViewport(520, 360);
+    await app.press("id:git-toggle");
+    await app.waitFor("id:git-inspector");
+    await app.keyboard.press("cmd+shift+p");
+    await app.waitFor("id:palette-input");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:palette-input"));
+    expect(app.shows("id:git-inspector")).toBe(true);
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:inspector"));
+    expect(app.shows("id:agent-stop")).toBe(true);
+    await app.keyboard.press("escape");
+    await app.waitFor("Stopped");
+    await app.setViewport(1112, 720);
+    await app.press("id:git-toggle");
+    await app.waitFor("id:git-inspector");
+    await app.type(input, "keep");
+    await app.keyboard.press("escape");
+    expect(app.shows("id:git-inspector")).toBe(true);
+    expect(app.value(input)).toBe("keep");
+  } finally { app.dispose(); }
+}, 30000);
+
 test("Escape keeps a dedicated Agent tab visible, while Cmd+W still closes it normally", async () => {
   const app = await workspace({}, false);
   try {

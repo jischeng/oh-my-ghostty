@@ -32,9 +32,6 @@ export interface PaneContent {
   /** A dedicated pane closes like a normal split. An attached view returns
    * to the shell without closing an existing terminal. */
   dedicated: boolean;
-  /** Persistent views keep their foreground content on Escape. Local menus,
-   * search/history, IME and stopping the current turn still take it first. */
-  persistent?: boolean;
   valid: () => boolean;
   title: () => string;
   program: () => ProgramKind;
@@ -96,8 +93,10 @@ export function mountPaneView(pane: number, content: PaneContent): PaneView {
     dismiss(reason) {
       // A stale or composing view must never pass a close through to the PTY.
       if (!current() || !view.visible() || composing() || dismissInner?.(reason)) return true;
-      if (reason === "escape" && view.persistent) return true;
-      if (reason === "close" && view.dedicated) return false;
+      // Attached and dedicated views are peers of the terminal. Escape may
+      // dismiss their local UI, but only an explicit close may leave the view.
+      if (reason === "escape") return true;
+      if (view.dedicated) return false;
       view.hide();
       return true;
     },

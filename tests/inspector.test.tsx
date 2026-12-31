@@ -160,7 +160,8 @@ test("a newly registered Inspector inherits the same toolbar, action centers and
     await app.waitFor("id:sample-mode-menu");
     await app.press("id:sample-mode-menu");
     await app.chooseMenuItem("All");
-    expect(app.texts("id:sample-mode-menu").join("")).toContain("All");
+    // On AppKit the menu dismisses before its callback updates the label.
+    await app.waitUntil(() => app.texts("id:sample-mode-menu").join("") === "All");
     expect(action.x + action.width / 2).toBe(close.x + close.width / 2);
     expect(action.width).toBe(24);
     expect(close.width).toBe(28);

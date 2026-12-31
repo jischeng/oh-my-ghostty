@@ -284,7 +284,8 @@ test("minimum 520 × 320 window with sidebar and a pinned Quick Input draft", as
     await app.screenshot(root + "min-" + name + ".png");
   };
   const inside = (id: string) => {
-    const rect = app.layout("id:" + id)!;
+    const rect = app.layout("id:" + id);
+    if (!rect) throw new Error(`Missing ${id} in the minimum window (focused=${app.window("main").state()?.focused})`);
     expect(rect.x).toBeGreaterThanOrEqual(0);
     expect(rect.y).toBeGreaterThanOrEqual(0);
     expect(rect.x + rect.width).toBeLessThanOrEqual(520);
@@ -313,7 +314,8 @@ test("minimum 520 × 320 window with sidebar and a pinned Quick Input draft", as
     await shot("draft");
     const dock = app.layout("id:agent-composer")!;
     await app.press("id:agent-model-chip");
-    await app.waitFor("id:agent-model-picker");
+    await app.waitFor("id:agent-model-search");
+    await app.waitFor("id:agent-effort-bar");
     await shot("picker");
     inside("agent-model-search");
     inside("agent-effort-bar");

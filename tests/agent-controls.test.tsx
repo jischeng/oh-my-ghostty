@@ -52,7 +52,7 @@ test("Sandbox negotiates read-only when advertised and refuses edits without a p
   const command = fixtureCommand.replace("value='review'", "value='read-only'").replace("name='Review'", "name='Read Only'");
   const app = await workspace({ agentPermissionMode: undefined, agentCustomCommand: command });
   try {
-    await app.waitUntil(() => app.texts("id:agent-mode-chip").includes("Read Only"));
+    await app.waitUntil(() => app.texts("id:agent-mode-chip").join(" ").includes("Read Only"));
     expect(app.enabled("id:agent-mode-chip")).toBe(false);
     await app.type(input, "approve");
     await app.keyboard.press("enter");

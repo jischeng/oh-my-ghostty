@@ -16,7 +16,8 @@ export const titleProvider = signal<((pane: PaneInfo) => string | null) | null>(
 
 function displayName(p: PaneInfo, source?: PaneSource): string | null {
   const view = source === "terminal" ? undefined : source === "view" ? paneView(p.id) : visibleView(p.id);
-  return p.name || view?.title() || titleProvider()?.(p) || null;
+  const cliTitle = source === "terminal" && p.activity !== "Idle" ? p.program_status?.title?.trim() : null;
+  return p.name || view?.title() || titleProvider()?.(p) || cliTitle || null;
 }
 
 /** Never infer an automatic session name from its spelling. Older servers

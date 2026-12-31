@@ -111,6 +111,7 @@ test("Chinese Agent tab keeps the picker open and hands its title back to the te
     expect(text("tab-1")).not.toContain("智能体");
     expect(text("agent-welcome")).toBe("Custom");
     expect(text("agent-session-permissions")).toContain("Sandbox");
+    expect(text("agent-mode-chip")).toContain("工作模式 · Ask");
     await app.hover("id:agent-welcome");
     await shot("welcome");
     for (const key of ["escape", close]) {
@@ -167,3 +168,50 @@ test("Chinese Agent tab keeps the picker open and hands its title back to the te
     throw error;
   } finally { app.dispose(); }
 }, 60000);
+
+test("Chinese CLI notification reveals its terminal while the Agent approval stays pending", async () => {
+  const app = await open("../../App.tsx", {
+    width: 1140, height: 726,
+    storage: agentSettings({ language: "zh-CN", colorScheme: "dark", playSounds: false,
+      systemNotifications: false, animationStyle: "off" }),
+  });
+  const pty = "id:pane-terminal";
+  const reports = () => app.texts("id:activity-popover").join(" ");
+  try {
+    await app.waitFor(pty, { timeout: 20000 });
+    // A terminal run titled 'CLI review' asks for confirmation after the
+    // Agent has taken focus. Both reports belong to the same pane.
+    await app.type(pty,
+      "printf '\\033]7501;state=working:app=codex:title=Q0xJIHJldmlldw==\\007'; sleep 4; " +
+      "printf '\\033]7501;state=blocked:app=codex:title=Q0xJIHJldmlldw==:msg=Q0xJIGNvbmZpcm1hdGlvbg==\\007'; sleep 20");
+    await app.keyboard.press("enter");
+    await app.press("id:agent-sessions-toggle");
+    await app.waitFor("id:agent-model-chip");
+    await app.type("id:agent-input", "approve");
+    await app.press("id:agent-send");
+    await app.waitFor("id:agent-approval");
+    await app.waitUntil(() => app.texts("id:toast").join(" ").includes("CLI confirmation"), { timeout: 9000 });
+    expect(app.texts("id:toast").join(" ")).toContain("待确认");
+    expect(app.texts("id:pane-title").join(" ")).toContain("Review the retry policy");
+    await app.screenshot(".nsh/workspace-zh-cli-notice.png");
+    await app.press("id:toast");
+    await app.waitFor(pty);
+    expect(app.count("id:agent-approval")).toBe(0);
+    expect(app.texts("id:pane-title").join(" ")).not.toContain("Review the retry policy");
+    await app.press("id:toolbar-activity");
+    await app.waitFor("id:activity-popover");
+    expect(reports()).toContain("CLI review");
+    expect(reports()).toContain("CLI confirmation");
+    expect(reports()).toContain("Update retry limit");
+    await app.screenshot(".nsh/workspace-zh-both.png");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:agent-approval");
+    await app.press("id:agent-permission-reject_once");
+    await app.waitFor("id:agent-markdown");
+    await app.keyboard.press("escape");
+    await app.waitFor(pty);
+    await app.press("id:toolbar-activity");
+    await app.waitFor("id:activity-popover");
+    expect(reports()).toContain("CLI confirmation");
+  } finally { app.dispose(); }
+}, 40000);

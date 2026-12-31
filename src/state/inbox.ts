@@ -1074,11 +1074,11 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         serverState: st.state,
       });
       const liveMessage = viewWins ? viewMessage : cleanText(pane.activity_message);
-      const programHint = cleanText(pane.program_status?.app) || cleanText(pane.program) || prev?.programHint || null;
+      const programHint = viewWins ? null : cleanText(pane.program_status?.app) || cleanText(pane.program) || prev?.programHint || null;
 
-      // On first discovery of an already-active pane, estimate when it became active
-      // from `last_output_ms` so pre-existing runs reflect realistic ages (e.g. `6h`).
-      const discoveredAt = !viewWins && firstSight && pane.last_output_ms > 0 ? Math.max(0, ts - pane.last_output_ms) : ts;
+      // A newly observed plugin can share a pane with a long-running shell.
+      const ageMs = viewWins ? view?.ageMs : pane.last_output_ms;
+      const discoveredAt = firstSight && ageMs != null && ageMs > 0 ? Math.max(0, ts - ageMs) : ts;
 
       if (live === "Working") {
         if (!prev) {

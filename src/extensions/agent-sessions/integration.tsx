@@ -47,6 +47,7 @@ function open(target: PaneTarget, provider = settings().agentDefault, dedicated 
     dedicated, title, active,
     program: () => chat.program(),
     activity: () => chat.activity(),
+    activityAt: () => chat.state().activityAt,
     activityMessage: () => chat.activityMessage(),
     activityId: () => chat.state().permissions[0]?.id,
     notificationTitle(activity) {

@@ -19,6 +19,8 @@ export interface PaneReport {
   activity: Activity;
   /** A bell is a terminal event even when both activity reports are idle. */
   bell?: boolean;
+  /** Elapsed time since this source produced output, as of this snapshot. */
+  ageMs?: number;
   message?: string | null;
   title?: string | null;
 }
@@ -38,11 +40,13 @@ export function paneIsShown(tab: TabInfo, id: number): boolean {
 export const foregroundSource = (view: Pick<ViewReport, "visible"> | null | undefined): PaneSource =>
   view && view.visible !== false ? "view" : "terminal";
 
-export type ReportingPane = Pick<PaneInfo, "id" | "activity" | "activity_message" | "program_status" | "bell">;
+export type ReportingPane = Pick<PaneInfo, "id" | "activity" | "activity_message" | "program_status" | "bell">
+  & Partial<Pick<PaneInfo, "last_output_ms">>;
 
 /** OSC 7501 and protocol-backed views adapt to the same host report. */
 export function terminalReport(p: ReportingPane): PaneReport {
-  return { activity: p.activity, bell: p.bell, message: p.activity_message, title: p.program_status?.title };
+  return { activity: p.activity, bell: p.bell, ageMs: p.last_output_ms,
+    message: p.activity_message, title: p.program_status?.title };
 }
 
 export interface SourcedReport {

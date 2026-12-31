@@ -1271,7 +1271,7 @@
       "cycleEffort": "Cycle thinking level",
       "modelName": "Model: %{name}",
       "currentPermission": "Session permissions · %{name}",
-      "modeName": "Mode: %{name}",
+      "modeName": "Mode · %{name}",
       "effortName": "Thinking: %{name}",
       "effort": "Thinking",
       "modelSearch": "Search models",

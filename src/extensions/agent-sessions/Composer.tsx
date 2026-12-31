@@ -144,6 +144,7 @@ export function Composer(props: ComposerProps) {
     const m = mode();
     return m ? selected(m)?.label ?? m.value : "";
   };
+  const workMode = () => t("ext.agentSessions.modeName", { name: modeLabel() });
 
   // The adapter's mode (often also called Ask) and the host's approval
   // policy can differ. Keep the effective policy bound to this session.
@@ -270,8 +271,8 @@ export function Composer(props: ComposerProps) {
           {mode() ? (
             <Pressable
               testID="agent-mode-chip"
-              label={t("ext.agentSessions.modeName", { name: modeLabel() })}
-              tooltip={[t("ext.agentSessions.modeName", { name: modeLabel() }), selected(mode()!)?.description].filter(Boolean).join("\n")}
+              label={workMode()}
+              tooltip={[workMode(), selected(mode()!)?.description].filter(Boolean).join("\n")}
               disabled={!ready() || !chat.canConfigure(mode())}
               onPress={() => showModeMenu(chat)}
               class={`h-7 px-2 rounded-full flex-row items-center gap-1 max-w-[160px] min-w-[60px] shrink ${
@@ -279,7 +280,9 @@ export function Composer(props: ComposerProps) {
               }`}
             >
               <View class="absolute inset-0 rounded-full" style={{ backgroundColor: chipBg() }} />
-              <Text class="text-[12px] font-medium text-sidebar-item line-clamp-1 min-w-0 shrink" style={{ textOverflow: "ellipsis-middle" }}>{modeLabel()}</Text>
+              <Text class="text-[12px] font-medium text-sidebar-item line-clamp-1 min-w-0 shrink" style={{ textOverflow: "ellipsis-middle" }}>
+                {props.compact ? modeLabel() : workMode()}
+              </Text>
               <Icon name="chevronDown" size={11} tone="sidebar-control" />
             </Pressable>
           ) : null}

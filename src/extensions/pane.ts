@@ -39,6 +39,8 @@ export interface PaneContent {
   active: () => boolean;
   activity: () => Activity;
   activityMessage?: () => string;
+  /** Last meaningful output from this instance, independent of the underlying PTY. */
+  activityAt?: () => number;
   /** Stable identity of a request, even when the next request has identical copy. */
   activityId?: () => string | number | undefined;
   notificationTitle?: (activity: Activity) => string | undefined;
@@ -134,7 +136,12 @@ export function visibleView(pane: number) {
 
 export function viewReport(id: number): ViewReport | undefined {
   const v = paneView(id);
-  return v && { key: v.key, activity: v.activity(), activityId: v.activityId?.(), title: v.title(), message: v.activityMessage?.(), visible: v.visible() };
+  if (!v) return;
+  const at = v.activityAt?.();
+  return {
+    key: v.key, activity: v.activity(), activityId: v.activityId?.(), visible: v.visible(),
+    title: v.title(), message: v.activityMessage?.(), ageMs: at == null ? undefined : Math.max(0, Date.now() - at),
+  };
 }
 
 export function paneState(p: ReportingPane) {

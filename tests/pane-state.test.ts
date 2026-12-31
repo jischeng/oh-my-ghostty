@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
-import { foreground, mountPaneView, paneState, paneView, revealSource, visibleView, type PaneContent } from "../src/extensions/pane";
-import { resolvePaneState, transitionPresentation } from "../src/nex/paneState";
+import { foreground, mountPaneView, paneState, paneView, revealSource, viewReport, visibleView, type PaneContent } from "../src/extensions/pane";
+import { paneReports, resolvePaneState, transitionPresentation } from "../src/nex/paneState";
 import { createActivityIcon } from "../src/state/appIconPolicy";
 import type { Activity, Model, PaneInfo } from "../src/nex/types";
 import { paneTitle, tabPaneTitleParts } from "../src/workspace/titles";
@@ -67,6 +67,30 @@ test("hide restores shell identity immediately, activity navigation respects ori
     expect(transitionPresentation("detached", "reveal")).toBe("detached");
     expect(foreground(id)).toBe("terminal");
   } finally { paneView(id)?.detach(); }
+});
+
+test("each activity keeps its own title and age across a foreground switch", () => {
+  const shell: PaneInfo = { ...pane, activity: "Working", last_output_ms: 300000,
+    title: "Terminal title", program_status: { app: "codex", title: "CLI review" } };
+  const at = Date.now() - 7500;
+  const view = mountPaneView(shell.id, {
+    name: "Chat", dedicated: false, valid: () => true, active: () => true, render: () => null,
+    title: () => "Review logs", program: () => "claude", activity: () => "Working", activityAt: () => at,
+  });
+  try {
+    for (const visible of [true, false]) {
+      if (!visible) view.hide();
+      const reports = paneReports(shell, viewReport(shell.id));
+      expect(reports.find(r => r.source === "terminal")?.report).toMatchObject({ title: "CLI review", ageMs: 300000 });
+      const plugin = reports.find(r => r.source === "view")!.report;
+      expect(plugin.title).toBe("Review logs");
+      expect(plugin.ageMs!).toBeGreaterThanOrEqual(7500);
+      expect(plugin.ageMs!).toBeLessThan(300000);
+      expect(paneTitle(shell)).toBe(visible ? "Review logs" : "Terminal title");
+      expect(paneTitle(shell, undefined, "terminal")).toBe("CLI review");
+      expect(paneTitle({ ...shell, name: "Pinned" }, undefined, "terminal")).toBe("Pinned");
+    }
+  } finally { view.detach(); }
 });
 
 test("Dock acknowledgement is independent for two identical reports and a replacement view", () => {

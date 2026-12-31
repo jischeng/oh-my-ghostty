@@ -40,6 +40,8 @@ export interface SessionView {
   agentInfo: AgentInfo | null;
   /** Wall-clock ms when the current turn started (`null` when not working). */
   turnStartedAt: number | null;
+  /** Last stream, permission or phase update, in wall-clock milliseconds. */
+  activityAt: number;
   /** Elapsed ms of the most recently completed turn (for "Worked for Xs"). */
   lastTurnDurationMs: number | null;
   /** Unacknowledged successful turn completion (`end_turn`), cleared by `markSeen()` or next turn. */
@@ -68,6 +70,7 @@ const initial = (): SessionView => ({
   commands: [],
   contextUsage: null,
   agentInfo: null,
+  activityAt: Date.now(),
   turnStartedAt: null,
   lastTurnDurationMs: null,
   unseenDone: false,
@@ -195,7 +198,11 @@ export class Session {
   }
 
   private patch(patch: Partial<SessionView>) {
-    if (!this.disposed) this.state.update(s => ({ ...s, ...patch }));
+    if (this.disposed) return;
+    this.state.update(s => ({
+      ...s, ...patch,
+      activityAt: patch.rows || patch.permissions || patch.phase ? Date.now() : s.activityAt,
+    }));
   }
 
   private flush() {

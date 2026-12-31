@@ -212,7 +212,9 @@ function ActivityRow(props: { item: ActivityItem; selected: boolean; onPress: ()
         ) : (
           <View class="w-2 h-2 rounded-full" style={{ backgroundColor: color(tone()) }} />
         )}
-        <Text class={`text-[11px] ${sub()}`} style={{ fontVariant: ["tabular-nums"] }}>{age(props.item.pane.last_output_ms)}</Text>
+        {props.item.report.ageMs != null ? (
+          <Text class={`text-[11px] ${sub()}`} style={{ fontVariant: ["tabular-nums"] }}>{age(props.item.report.ageMs)}</Text>
+        ) : null}
       </View>
     </PanelItem>
   );

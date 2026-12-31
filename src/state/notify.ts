@@ -18,7 +18,7 @@ import { paneTitle } from "../workspace/titles";
 
 export interface NotifyActivityOptions {
   source?: PaneSource;
-  /** Override toast title (defaults to `${paneTitle}: ${kind}`). */
+  /** A plugin can supply more specific wording for its own notices. */
   title?: string;
   /** Optional toast action button (e.g. "Show" to reveal a hidden in-pane view). */
   action?: Toast["action"];
@@ -64,7 +64,8 @@ export function notifyPaneActivity(
   const source = options?.source ?? "terminal";
   const visible = inView(paneId, source);
   const title = paneTitle(paneInfo(paneId), undefined, source);
-  const toastTitle = options?.title ?? `${title}: ${kind}`;
+  const label = t(`activity.${kind}` as const);
+  const toastTitle = options?.title ?? `${title} · ${label}`;
   const cleanMsg = message?.trim() || undefined;
   let toastId: number | undefined;
   if (activity !== "Working" && !visible) {
@@ -78,7 +79,7 @@ export function notifyPaneActivity(
   }
   const chime = conf.playSound && kind !== "working" && !visible && willPlay();
   if (s.systemNotifications && conf.systemNotification && !visible) {
-    system(`${title} — ${kind}`, cleanMsg ?? "", chime);
+    system(`${title} — ${label}`, cleanMsg ?? "", chime);
   }
   if (chime) playSound(conf.sound);
   return toastId;

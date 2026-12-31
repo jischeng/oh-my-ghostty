@@ -1271,7 +1271,7 @@
       "cycleEffort": "切换推理强度",
       "modelName": "模型：%{name}",
       "currentPermission": "本次会话权限 · %{name}",
-      "modeName": "模式：%{name}",
+      "modeName": "工作模式 · %{name}",
       "effortName": "推理强度：%{name}",
       "effort": "推理强度",
       "modelSearch": "搜索模型",

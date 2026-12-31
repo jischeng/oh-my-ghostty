@@ -178,7 +178,9 @@ function PaneCard(props: {
   });
   const headerRoom = () => props.w - (props.leadingInset ?? 0) - (props.trailingInset ?? 0);
   const viewActions = computed(() => view()?.actions?.() ?? []);
-  const fullWidth = () => ACTIONS_WIDTH + 24 * viewActions().length;
+  // A plugin title also identifies its session. Keep enough space for it
+  // before expanding the secondary controls out of the overflow menu.
+  const fullWidth = () => ACTIONS_WIDTH + (view() ? 48 : 0) + 24 * viewActions().length;
   const paneMenu = () => {
     const v = view();
     if (!v) return terminalMenu(props.id, !!selectedPanes()[props.id], false);
@@ -368,7 +370,8 @@ function PaneCard(props: {
             <View class="flex-row items-center">
               {view() && headerRoom() >= 126 ? (
                 <Each of={viewActions().filter(a => a.compact).slice(0, 1)} key={a => a.id}>
-                  {a => <IconButton testID={a().id} variant="pane" hintSide="bottom" icon={a().icon} label={a().label} onPress={() => a().run()} />}
+                  {a => <IconButton testID={a().id} variant="pane" hintSide="bottom" icon={a().icon} label={a().label}
+                    disabled={a().disabled} pressed={a().pressed} onPress={() => a().run()} />}
                 </Each>
               ) : null}
               <IconButton variant="pane" icon="dots" label={t("workspace.paneActions")} testID="pane-actions"

@@ -1,7 +1,7 @@
 import { cleanup, effect, Scroll, Text, View, type ViewRef } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "../../state/i18n";
-import { color, frosted, Keycap, rowFill, shadow, tooltip } from "../../ui";
+import { color, frosted, Keycap, rowFill, shadow } from "../../ui";
 import type { AgentCommand } from "./model";
 
 export interface Suggestion extends AgentCommand {
@@ -34,8 +34,7 @@ export function SlashMenu(props: {
             const detail = () => command().description || t("ext.agentSessions.slash.adapter");
             return (
               <Button testID={"agent-command-" + command().name}
-                accessibilityLabel={label() + " · " + detail()} selected={active()}
-                tooltip={tooltip([label(), command().hint, detail()].filter(Boolean).join("\n"), "top", "start")}
+                accessibilityLabel={[label(), command().hint, detail()].filter(Boolean).join(" · ")} selected={active()}
                 onPress={() => props.onChoose(command())}
                 class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-2 min-w-0"
                 style={{ backgroundColor: rowFill(active()) }}
@@ -43,13 +42,13 @@ export function SlashMenu(props: {
                 <View ref={r => { if (r) refs.set(command().name, r); else refs.delete(command().name); }}
                   class="absolute inset-0" style={{ pointerEvents: "none" }} />
                 <View class={`min-w-0 flex-1 ${compact() ? "gap-0.5" : "flex-row items-center gap-3"}`}>
-                  <View class="min-w-0 flex-row items-center gap-1.5" style={{ width: compact() ? undefined : 146, maxWidth: compact() ? "100%" : "50%" }}>
-                    <Text class="font-medium text-[13px] text-foreground line-clamp-1 shrink">{label()}</Text>
-                    {command().hint ? <Text class="text-[11px] text-fg-muted line-clamp-1 shrink">{command().hint}</Text> : null}
+                  <View class="min-w-0 flex-row flex-wrap items-center gap-x-1.5" style={{ width: compact() ? undefined : 146, maxWidth: compact() ? "100%" : "50%" }}>
+                    <Text class="font-medium text-[13px] text-foreground shrink">{label()}</Text>
+                    {command().hint ? <Text class="text-[11px] text-fg-muted shrink">{command().hint}</Text> : null}
                   </View>
-                  <Text class="text-[12px] text-sidebar-label line-clamp-1 shrink">{detail()}</Text>
+                  <Text class="text-[12px] text-sidebar-label shrink">{detail()}</Text>
                 </View>
-                {active() ? <Keycap label="↵" /> : null}
+                <View class="w-5 items-center shrink-0">{active() ? <Keycap label="↵" /> : null}</View>
               </Button>
             );
           }}

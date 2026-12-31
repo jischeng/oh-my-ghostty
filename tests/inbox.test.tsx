@@ -1401,6 +1401,13 @@ test("remote empty-session subtitle fallback uses shortRemotePath instead of loc
 // ---------------------------------------------------------------------------
 
 const HARNESS_RELATIVE = "./inbox.harness.tsx";
+// Assertions below exercise English menu labels and relative timestamps,
+// independently of the language of the AppKit or GTK host.
+const inboxStorage = (overrides: Partial<Settings> = {}) => ({
+  "nex.settings.v1": JSON.stringify({
+    ...defaultSettings, language: "en", onboarded: true, animationStyle: "off", ...overrides,
+  } satisfies Partial<Settings>),
+});
 
 test("Rex-inspired InboxSidebar renders compact header, all-open-tabs Idle bucket, 44px tab rows, split badge, non-truncating progress%, dots, and dismiss-to-Idle without layout shift", async () => {
   const app = await open(HARNESS_RELATIVE, {
@@ -1408,13 +1415,7 @@ test("Rex-inspired InboxSidebar renders compact header, all-open-tabs Idle bucke
     width: 640,
     height: 560,
     colorScheme: "dark",
-    storage: {
-      "nex.settings.v1": JSON.stringify({
-        ...defaultSettings,
-        onboarded: true,
-        animationStyle: "off",
-      } satisfies Partial<Settings>),
-    },
+    storage: inboxStorage(),
   });
   try {
     await app.waitFor("id:inbox-sidebar");
@@ -1516,13 +1517,7 @@ test("InboxSidebar header switches Group / Host / Status, toggles Updated / Crea
     width: 640,
     height: 560,
     colorScheme: "dark",
-    storage: {
-      "nex.settings.v1": JSON.stringify({
-        ...defaultSettings,
-        onboarded: true,
-        animationStyle: "off",
-      } satisfies Partial<Settings>),
-    },
+    storage: inboxStorage(),
   });
   try {
     await app.waitFor("id:inbox-header");
@@ -1580,7 +1575,7 @@ test("InboxSidebar header switches Group / Host / Status, toggles Updated / Crea
 }, 45000);
 
 test("Inbox fits both sort labels across the compact boundary and keeps the list still when filtering", async () => {
-  const app = await open(HARNESS_RELATIVE, { platform: "macos", width: 680, height: 600 });
+  const app = await open(HARNESS_RELATIVE, { platform: "macos", storage: inboxStorage(), width: 680, height: 600 });
   try {
     await app.waitFor("id:inbox-header");
     const rect = (id: string) => app.layout("id:inbox-" + id)!;
@@ -1614,14 +1609,7 @@ test("InboxSidebar keyboard navigation (arrows, Enter, /, filter, Esc) and empty
     width: 640,
     height: 560,
     colorScheme: "light",
-    storage: {
-      "nex.settings.v1": JSON.stringify({
-        ...defaultSettings,
-        onboarded: true,
-        animationStyle: "off",
-        interfaceStyle: "classic",
-      } satisfies Partial<Settings>),
-    },
+    storage: inboxStorage({ interfaceStyle: "classic" }),
   });
   try {
     await app.waitFor("id:inbox-sidebar");
@@ -1677,13 +1665,7 @@ test("InboxSidebar holds row order while pointer hovers the list and settles onc
     width: 640,
     height: 560,
     colorScheme: "dark",
-    storage: {
-      "nex.settings.v1": JSON.stringify({
-        ...defaultSettings,
-        onboarded: true,
-        animationStyle: "off",
-      } satisfies Partial<Settings>),
-    },
+    storage: inboxStorage(),
   });
   try {
     await app.waitFor("id:inbox-row-12");
@@ -1707,7 +1689,7 @@ test("InboxSidebar holds row order while pointer hovers the list and settles onc
 }, 45000);
 
 test("Inbox preserves manual scroll on a background update and reveals the next keyboard selection", async () => {
-  const app = await open(HARNESS_RELATIVE, { platform: "macos", width: 740, height: 210 });
+  const app = await open(HARNESS_RELATIVE, { platform: "macos", storage: inboxStorage(), width: 740, height: 210 });
   try {
     await app.waitFor("id:inbox-row-11");
     const row = (id: number) => app.layout("id:inbox-row-" + id)!;

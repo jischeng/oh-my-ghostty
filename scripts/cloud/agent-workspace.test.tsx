@@ -111,6 +111,7 @@ test("Chinese Agent tab keeps the picker open and hands its title back to the te
     expect(text("tab-1")).not.toContain("智能体");
     expect(text("agent-welcome")).toBe("Custom");
     expect(text("agent-session-permissions")).toContain("Sandbox");
+    await app.hover("id:agent-welcome");
     await shot("welcome");
     for (const key of ["escape", close]) {
       await app.press("id:agent-model-chip");
@@ -131,6 +132,9 @@ test("Chinese Agent tab keeps the picker open and hands its title back to the te
     await app.type(input, "/");
     await app.waitFor("id:agent-command-review");
     expect(text("agent-command-model")).toContain("选择模型和思考强度");
+    await app.hover("id:agent-command-mode");
+    await app.wait(750);
+    expect(app.accessibility("id:agent-command-review")?.label).toContain("[path]");
     await shot("slash");
     await app.keyboard.press("escape");
     await app.clear(input);

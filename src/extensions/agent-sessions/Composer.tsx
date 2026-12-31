@@ -274,7 +274,7 @@ export function Composer(props: ComposerProps) {
               tooltip={[t("ext.agentSessions.modeName", { name: modeLabel() }), selected(mode()!)?.description].filter(Boolean).join("\n")}
               disabled={!ready() || !chat.canConfigure(mode())}
               onPress={() => showModeMenu(chat)}
-              class={`h-7 px-2 rounded-full flex-row items-center gap-1 max-w-[160px] min-w-0 shrink ${
+              class={`h-7 px-2 rounded-full flex-row items-center gap-1 max-w-[160px] min-w-[60px] shrink ${
                 !ready() ? "opacity-50" : "hover:bg-tab-hover active:bg-toolbar-pressed"
               }`}
             >

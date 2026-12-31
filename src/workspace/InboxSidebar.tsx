@@ -236,20 +236,22 @@ function InboxRow(props: {
 }) {
   const hovered = signal(false);
   let el: ViewRef | undefined;
-  let initialized = false;
+  const lit = computed(() => props.item.active);
+  let wasActive = untracked(lit);
+  let hadCursor = untracked(() => props.cursor);
 
+  // Reports rebuild the row data. Only a change of selection should scroll
+  // the list, even if the cursor moves onto an already active tab.
   effect(() => {
-    const selected = props.cursor || props.item.active;
-    if (!initialized) {
-      initialized = true;
-      return;
-    }
-    if (selected) {
+    const active = lit();
+    const cursor = props.cursor;
+    if ((active && !wasActive) || (cursor && !hadCursor)) {
       el?.reveal({ vertical: "nearest", animated: false });
     }
+    wasActive = active;
+    hadCursor = cursor;
   });
 
-  const lit = () => props.item.active;
   const dotTone = () => statusDotTone(props.item);
   const subtitle = () => rowSubtitle(props.item);
   const ageText = () => formatInboxAge(props.item.timestamp, props.nowMs);

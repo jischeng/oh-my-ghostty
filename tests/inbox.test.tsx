@@ -1705,6 +1705,30 @@ test("InboxSidebar holds row order while pointer hovers the list and settles onc
   }
 }, 45000);
 
+test("Inbox preserves manual scroll on a background update and reveals the next keyboard selection", async () => {
+  const app = await open(HARNESS_RELATIVE, { platform: "macos", width: 740, height: 210 });
+  try {
+    await app.waitFor("id:inbox-row-11");
+    const row = (id: number) => app.layout("id:inbox-row-" + id)!;
+    const top = app.layout("id:inbox-list")!.y;
+    await app.hover("id:inbox-list");
+    await app.scroll("id:inbox-list", 2000);
+    await app.waitUntil(() => row(11).y + row(11).height < top);
+    const bottomRow = row(14).y;
+    await app.keyboard.press("ctrl+shift+b");
+    await app.waitUntil(() => app.texts("id:inbox-age-13")[0] === "now");
+    expect(row(14).y).toBe(bottomRow);
+
+    await app.keyboard.press("up");
+    await app.waitUntil(() => row(10).y >= top - 1);
+    await app.scroll("id:inbox-list", 2000);
+    await app.waitUntil(() => row(11).y + row(11).height < top);
+    // The cursor moves from 10 to 11, which is already the active tab.
+    await app.keyboard.press("down");
+    await app.waitUntil(() => row(11).y >= top - 1);
+  } finally { app.dispose(); }
+}, 20000);
+
 test("cancelled and acknowledged failed Agent turns stay out of Done and never persist prompt titles", async () => {
   const pane = makePane(7, {progress: null});
   const storage = makeMemoryStorage();

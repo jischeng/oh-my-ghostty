@@ -697,12 +697,16 @@ test("ActivityPopover and Toolbar + menu show ACP agent status and New Agent ent
     await app.type(input, "approve");
     await app.press(send);
     await app.waitFor("id:agent-approval", { timeout: 8000 });
-
+    await app.press("id:agent-hide");
+    await app.waitFor(terminal);
     await app.press("id:toolbar-activity");
     await app.waitFor("id:activity-popover", { timeout: 5000 });
     const popText = app.texts("id:activity-popover").join(" ");
     expect(popText).toContain("Review the retry policy");
     expect(popText).toContain("Update retry limit");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:agent-approval");
+    expect(app.texts("id:agent-approval").join(" ")).toContain("Update retry limit");
   } finally {
     app.dispose();
   }

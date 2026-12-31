@@ -104,6 +104,8 @@ test("agent welcome, model/effort picker, conversation styles, approval, diff, h
     await app.type(input, "slow-block");
     await app.keyboard.press("enter");
     await app.waitFor("id:agent-working", { timeout: 5000 });
+    await app.press("id:agent-hide");
+    await app.waitFor("id:pane-terminal");
     await app.press("id:sidebar-tab-1");
     await app.waitFor("id:toolbar-activity-dot", { timeout: 6000 });
     await app.press("id:toolbar-activity");
@@ -117,11 +119,11 @@ test("agent welcome, model/effort picker, conversation styles, approval, diff, h
     await app.waitFor("id:agent-status-list");
     expect(app.texts("id:agent-status-list").join(" ")).toContain("Update retry limit");
     await shot("08-agents");
-    await app.press("id:agent-status-close");
+    await app.press("id:agent-status-title");
     await app.waitUntil(() => !app.count("id:agent-status-list"));
-    await app.press("id:toolbar-activity");
-    await app.press("id:sidebar-tab-0");
     await app.waitFor("id:agent-approval");
+    expect(app.texts("id:agent-approval").join(" ")).toContain("Update retry limit");
+    await app.press("id:toolbar-activity");
     await app.press("id:agent-permission-allow_once");
     await app.waitFor("id:agent-markdown");
 

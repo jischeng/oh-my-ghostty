@@ -357,7 +357,7 @@ function SessionGroup(props: SectionSession) {
         title={sessionTitle(props.session)} label={t("workspace.sessionLabel", { name: sessionTitle(props.session) })}
         selected={current()} collapsed={folded()} dragging={liftedTab() != null}
         count={props.session.tabs.length} countID={`sidebar-session-count-${props.index}`}
-        create={{ id: `sidebar-session-new-${props.index}`, icon: "circlePlus", label: t("workspace.newTabInSession"), run: add }}
+        create={{ id: `sidebar-session-new-${props.index}`, label: t("workspace.newTabInSession"), run: add }}
         onSelect={select} onToggle={toggle} onMenu={() => void menu()} />
       <If when={!folded()}>
       {/* Without tabs it is as high as with its last tab dragged away. */}

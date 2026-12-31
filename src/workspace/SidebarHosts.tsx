@@ -401,7 +401,7 @@ function SidebarLocalHostHeader(props: {
   return (
     <SidebarSectionHeader testID="sidebar-host-local" icon="laptop"
       title={localHostName()} label={localHostName()} collapsed={props.folds.has()}
-      create={{ id: "sidebar-host-local-new", icon: "stackPlus", label: t("workspace.newLocalTab"), run: create }}
+      create={{ id: "sidebar-host-local-new", label: t("workspace.newLocalTab"), run: create }}
       onToggle={() => props.folds.toggle()}
       onMenu={() => void Menu.popup([
         { label: t("workspace.newLocalTab"), onSelect: create },
@@ -555,7 +555,7 @@ export function SidebarRemoteHostSection(props: SidebarRemoteHostSectionProps) {
         count={props.section.tabCount || undefined} countID={`sidebar-host-count-${slug()}`}
         status={<HostStatusMark indicator={indicator()} testID={`sidebar-host-status-${slug()}`} />}
         create={props.section.kind === "ssh" ? {
-          id: `sidebar-host-new-${slug()}`, icon: "stackPlus",
+          id: `sidebar-host-new-${slug()}`,
           label: t("workspace.newTabOn", { name: props.section.label }), run: handleNewTab,
         } : undefined}
         onToggle={toggle} onMenu={() => void openMenu()} />

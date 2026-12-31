@@ -21,7 +21,7 @@ export function SidebarSectionHeader(props: {
   onSelect?: () => void;
   onToggle: () => void;
   onMenu: () => void;
-  create?: { id: string; icon: IconName; label: string; run: () => void };
+  create?: { id: string; label: string; run: () => void };
 }) {
   const hover = signal(false);
   const hot = () => hover() && !props.dragging;
@@ -42,7 +42,7 @@ export function SidebarSectionHeader(props: {
       </View>
       <View class="flex-row items-center justify-end shrink-0 w-12">
         {hot() && props.create ? (
-          <IconButton variant="tab" testID={props.create.id} icon={props.create.icon}
+          <IconButton variant="tab" testID={props.create.id} icon="circlePlus"
             label={props.create.label} onPress={props.create.run} focusable={false} />
         ) : props.status}
         <View class="w-6 h-6 items-center justify-center shrink-0">

@@ -121,8 +121,10 @@ for line in sys.stdin:
 `;
 
 export const fixtureCommand = 'python3 -I -u -c "exec(' + JSON.stringify(source).replace(/"/g, '\\"') + ')"';
+// Most flow tests assert English menus. Native hosts inherit the desktop language
+// unless the fixture pins it. Locale tests override this with zh-CN or auto.
 export const agentSettings = (extra: object = {}) => ({
   "nex.settings.v1": JSON.stringify({ onboarded: true, askFullDiskAccess: false, revision: 9,
     toolbarLayout: "above", sidebarVisible: false, keymap: "default", agentDefault: "custom",
-    agentCustomCommand: fixtureCommand, ...extra }),
+    agentCustomCommand: fixtureCommand, language: "en", ...extra }),
 });

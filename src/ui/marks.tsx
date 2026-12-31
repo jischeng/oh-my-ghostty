@@ -1,7 +1,7 @@
 // Small marks: keycaps and shortcut chips, status dots and activity words,
 // progress bars, the shell tile and badges.
 
-import { Text, View } from "nsh";
+import { reduceMotion, Text, View } from "nsh";
 import { Arc, Plot } from "nsh/base/plot";
 import { translucent } from "./glass";
 import type { Activity } from "../nex/types";
@@ -89,13 +89,13 @@ export function StatusDot(props: { activity: Activity; size?: number }) {
 }
 
 /** A non-interactive gauge. Its parent supplies the value and accessible label. */
-export function MeterRing(props: { ratio: number; tone: ColorToken }) {
+export function MeterRing(props: { ratio: number; tone: ColorToken; size?: number; track?: ColorToken }) {
   return (
     <Plot data={[]} interactive={false} accessibilityElementsHidden
-      style={{ width: 15, height: 15, pointerEvents: "none" }}
-      motion={{ update: { duration: duration(motion.popover) } }}>
-      <Arc innerRadius="70%" style={{ fill: translucent(color("foreground"), .17) }} />
-      <Arc innerRadius="70%" cornerRadius={1.2} endAngle={Math.PI * 2 * Math.min(1, Math.max(0, props.ratio))}
+      style={{ width: props.size ?? 15, height: props.size ?? 15, pointerEvents: "none" }}
+      motion={{ update: { duration: reduceMotion() ? 0 : duration(motion.popover) } }}>
+      <Arc innerRadius="70%" style={{ fill: translucent(color(props.track ?? "foreground"), props.track ? .3 : .17) }} />
+      <Arc innerRadius="70%" endAngle={props.ratio < .01 ? 0 : Math.PI * 2 * Math.min(1, props.ratio)}
         style={{ fill: color(props.tone) }} />
     </Plot>
   );

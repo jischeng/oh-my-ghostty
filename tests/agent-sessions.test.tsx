@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { agentSettings } from "./agent-sessions.fixture";
+import { agentSettings, fixtureCommand } from "./agent-sessions.fixture";
 
 const toggle = "id:agent-sessions-toggle";
 const input = "id:agent-input";
@@ -168,6 +168,66 @@ test("A missing agent preserves a draft and never falls through to the shell", a
   } finally { app.dispose(); }
 }, 30000);
 
+test("Effort previews during a drag and only sends the released step to the adapter", async () => {
+  const command = fixtureCommand
+    .replace("waiting=set()", "waiting=set(); changes=[]")
+    .replace("name='High')", "name='High'),dict(value='xhigh',name='XHigh')")
+    .replace("elif cid=='thought_level': ev=val", "elif cid=='thought_level': changes.append(val); ev=val")
+    .replace("if q=='exit'", "if q=='config-log': txt('Effort log: '+','.join(changes)); done(); continue\\n  if q=='exit'");
+  const app = await workspace({ agentCustomCommand: command });
+  const slider = "id:agent-effort-slider";
+  const model = "id:agent-model-chip";
+  try {
+    await app.press(model);
+    await app.waitFor(slider);
+    const { width, height } = app.layout(slider)!;
+    expect(height).toBe(26);
+    expect(app.texts(slider + "-label")).toEqual(["medium"]);
+    expect(Math.abs(app.layout(slider + "-fill")!.width - width / 3)).toBeLessThan(1);
+    await app.dragAndHold(slider, { x: width / 2 - 5 });
+    expect(app.texts(slider + "-label")).toEqual(["xhigh"]);
+    expect(app.accessibility(model)?.label).toContain("Medium");
+    await app.drop();
+    await app.waitUntil(() => !!app.accessibility(model)?.label?.includes("XHigh"));
+    expect(app.texts(slider + "-label")).toEqual(["xhigh"]);
+    await app.press(slider, { position: { x: width - 6, y: 13 } });
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.count(slider));
+    await app.type(input, "config-log");
+    await app.press(send);
+    await app.waitFor("id:agent-markdown");
+    expect(app.texts("id:agent-markdown").join("").trim()).toBe("Effort log: xhigh");
+  } finally { app.dispose(); }
+}, 30000);
+
+test("Effort rolls back after a failed change and search input owns its arrow keys", async () => {
+  const command = fixtureCommand.replace("elif cid=='thought_level': ev=val",
+    "elif cid=='thought_level': emit(id=i,error=dict(code=-32001,message='Effort unavailable')); continue");
+  const app = await workspace({ agentCustomCommand: command });
+  const search = "id:agent-model-search";
+  try {
+    await app.press("id:agent-model-chip");
+    await app.waitFor(search);
+    await app.type(search, "op");
+    await app.keyboard.press("left");
+    await app.keyboard.press("x");
+    expect(app.value(search)).toBe("oxp");
+    await app.clear(search);
+    await app.compose(search, "zhong");
+    await app.keyboard.press("right");
+    expect(app.count("id:agent-error")).toBe(0);
+    await app.compose(search, "");
+    await app.keyboard.press("right");
+    await app.waitFor("id:agent-error");
+    expect(app.texts("id:agent-effort-slider-label")).toEqual(["medium"]);
+    expect(app.accessibility("id:agent-model-chip")?.label).toContain("Medium");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.count(search));
+    await app.keyboard.press("x");
+    expect(app.value(input)).toBe("x");
+  } finally { app.dispose(); }
+}, 30000);
+
 test("The composer respects marked text, routes shortcuts and accepts adapter mode/model/effort changes", async () => {
   const app = await workspace();
   try {
@@ -192,10 +252,11 @@ test("The composer respects marked text, routes shortcuts and accepts adapter mo
     await app.press("id:agent-model-chip");
     await app.waitFor("id:agent-model-picker");
     await app.waitFor("id:agent-effort-bar");
-    await app.waitFor("id:agent-effort-options");
-    expect(app.accessibility("id:agent-effort-options-1")?.pressed).toBe("true");
+    await app.waitFor("id:agent-effort-slider");
+    expect(app.texts("id:agent-effort-slider-label")).toEqual(["medium"]);
     await app.keyboard.press("right");
-    await app.waitUntil(() => app.accessibility("id:agent-effort-options-2")?.pressed === "true");
+    await app.waitUntil(() => app.texts("id:agent-effort-slider-label").includes("high"));
+    await app.waitUntil(() => app.enabled("id:agent-model-option-0"));
     expect(app.accessibility("id:agent-model-chip")?.label).toContain("High");
     await app.waitUntil(() => app.enabled("id:agent-model-option-0"));
     await app.type("id:agent-model-search", "opus");

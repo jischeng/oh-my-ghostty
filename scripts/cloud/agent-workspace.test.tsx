@@ -126,7 +126,7 @@ test("Chinese Agent tab keeps its title and draft after closing the picker and p
       expect(app.shows(input)).toBe(true);
     }
     await app.press("id:agent-model-chip");
-    await app.waitFor("id:agent-effort-options");
+    await app.waitFor("id:agent-effort-slider");
     await shot("models");
     await app.press("id:agent-model-option-1");
     await app.waitUntil(() => text("agent-model-chip").includes("Opus"));

@@ -27,7 +27,7 @@ import {
   timeline,
   type Row,
 } from "../src/extensions/agent-sessions/model";
-import { effortFits, effortTier } from "../src/extensions/agent-sessions/ModelPicker";
+import { effortFits, effortFraction } from "../src/extensions/agent-sessions/ModelPicker";
 import { joinArgs, splitArgs } from "../src/extensions/agent-sessions/Preferences";
 import { Session } from "../src/extensions/agent-sessions/session";
 import { buildTranscriptBlocks } from "../src/extensions/agent-sessions/Transcript";
@@ -183,9 +183,9 @@ test("Context usage and discrete effort stay meaningful at their boundaries", ()
   expect([0, 1, 10, 40, 998, 1000, 1200].map(percent)).toEqual(["0%", "<1%", "1%", "4%", "99%", "100%", "100%"]);
   const choices = ["Low", "Medium", "High", "Extra"].map(label => ({ value: label.toLowerCase(), label }));
   expect(effortFits(choices, 412)).toBe(true);
-  expect(effortFits(choices, 205)).toBe(false);
+  expect(effortFits(choices, 205)).toBe(true);
   expect(effortFits([...choices, { value: "custom", label: "Large adaptive reasoning budget" }], 412)).toBe(false);
-  expect(effortFits([...choices, ...choices], 412)).toBe(false);
+  expect(effortFits([...choices, ...choices, ...choices], 412)).toBe(false);
 });
 
 test("Timing, Transcript work folds, token formatting and effort tiers work cleanly", () => {
@@ -194,10 +194,11 @@ test("Timing, Transcript work folds, token formatting and effort tiers work clea
   expect(formatElapsed(125_000)).toBe("2m 5s");
   expect(formatCompactTokens(1_000_000)).toBe("1M");
   expect(formatCompactTokens(200_000)).toBe("200K");
-  expect(effortTier("low")).toBe(1);
-  expect(effortTier("medium")).toBe(2);
-  expect(effortTier("high")).toBe(3);
-  expect(effortTier("max")).toBe(4);
+  const named = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  expect(named.map(v => effortFraction(v, []))).toEqual([0, 1/6, 2/6, .5, 4/6, 5/6, 1]);
+  const custom = ["弱", "中", "强"].map(value => ({ value, label: value }));
+  expect(custom.map(o => effortFraction(o.value, custom))).toEqual([0, .5, 1]);
+  expect(effortFraction("unknown", custom)).toBe(.5);
 
   let rows: Row[] = [{ id: 1, kind: "user", text: "Fix bug", startedAt: 1000 }];
   rows = timeline(rows, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking..." } }, false, 1200);

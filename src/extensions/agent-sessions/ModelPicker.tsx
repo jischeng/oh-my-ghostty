@@ -1,33 +1,32 @@
 import { cleanup, computed, effect, keymap, linkedSignal, Scroll, signal, Text, View, type InputRef, type ViewRef } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { t } from "../../state/i18n";
-import { color, frosted, Icon, IconButton, PopupSelect, Segmented, rowFill, shadow, tooltip } from "../../ui";
+import { color, frosted, Icon, IconButton, LevelSlider, PopupSelect, rowFill, shadow, tooltip } from "../../ui";
 import type { Choice, Config } from "./model";
 
-const EFFORT_LADDER = ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"];
+const steps = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
-/** Maps an effort value or index to a normalized 0..4 visual intensity tier. */
-export function effortTier(value: string, options?: readonly Choice[]): number {
-  const norm = value.trim().toLowerCase();
-  const ladderIdx = EFFORT_LADDER.indexOf(norm);
-  if (ladderIdx === 0 || ladderIdx === 1) return 0;
-  if (ladderIdx === 2) return 1;
-  if (ladderIdx === 3) return 1;
-  if (ladderIdx === 4) return 2;
-  if (ladderIdx === 5) return 3;
-  if (ladderIdx >= 6) return 4;
-  if (options && options.length > 1) {
-    const idx = options.findIndex(o => o.value === value);
-    if (idx >= 0) return Math.round((idx / (options.length - 1)) * 4);
-  }
-  return 2;
+/** The badge describes the named level. Track positions follow the adapter's order. */
+export function effortFraction(value: string, options: readonly Choice[]): number {
+  const name = value.trim().toLowerCase();
+  if (name === "none") return 0;
+  const step = steps.indexOf(name);
+  if (step >= 0) return step / (steps.length - 1);
+  const index = options.findIndex(o => o.value === value);
+  return index < 0 || options.length < 2 ? .5 : index / (options.length - 1);
 }
 
-/** Use the adapter's own names. Keep a compact, labelled menu for long lists or narrow panes. */
+/** Keep localized and custom names intact, including labels that differ from the wire value. */
+function effortLevels(options: readonly Choice[]) {
+  return options.map(({ value, label }) => ({ value, fraction: effortFraction(value, options),
+    label: steps.includes(label.toLowerCase()) ? label.toLowerCase() : label }));
+}
+
+/** Leave room for every stop and for the widest value in the fixed center badge. */
 export function effortFits(options: readonly Choice[], width: number): boolean {
-  const required = options.reduce((total, option) =>
-    total + 18 + option.label.replace(/[^\x00-\x7f]/g, "xx").length * 7.5, 4);
-  return options.length <= 5 && required <= width - 116;
+  const available = width - (width < 276 ? 26 : 98);
+  return options.length > 1 && options.length <= 8 && available >= options.length * 28 &&
+    options.every(o => 32 + o.label.replace(/[^\x00-\x7f]/g, "xx").length * 7 <= available * .65);
 }
 
 export interface ModelPickerProps {
@@ -213,17 +212,22 @@ export function ModelPicker(props: ModelPickerProps) {
 
       <If when={hasEffort() ? props.effort : undefined}>
         {effort => (
-          <View testID="agent-effort-bar" class="px-3 border-t border-panel-separator flex-row items-center gap-2 min-w-0"
+          <View testID="agent-effort-bar" class="px-3 border-t border-panel-separator flex-row items-center gap-3 min-w-0"
             style={{ height: tight() ? 35 : 45 }}>
-            <Text class="flex-1 min-w-0 text-[12px] font-medium text-sidebar-control line-clamp-1">{t("ext.agentSessions.effort")}</Text>
-            {effortFits(effort().options, props.width) ? (
-              <Segmented testID="agent-effort-options" compact
-                value={effort().value} options={effort().options} disabled={props.disabled}
-                label={t("ext.agentSessions.effort")} onChange={selectEffort} />
+            {effortFits(effort().options, props.width) && effort().options.some(o => o.value === effort().value) ? (
+              <>
+                {props.width >= 276 ? <Text class="text-[12px] text-sidebar-control">{t("ext.agentSessions.effort")}</Text> : null}
+                <LevelSlider testID="agent-effort-slider" label={t("ext.agentSessions.effort")}
+                  value={effort().value} options={effortLevels(effort().options)} disabled={props.disabled || composing()}
+                  onChange={selectEffort} />
+              </>
             ) : (
-              <PopupSelect testID="agent-effort-select" placement="top" maxLabelWidth={Math.max(30, props.width - 128)}
-                value={effort().value} options={effort().options} disabled={props.disabled}
-                label={t("ext.agentSessions.effort")} onChange={selectEffort} />
+              <>
+                <Text class="flex-1 min-w-0 text-[12px] text-sidebar-control line-clamp-1">{t("ext.agentSessions.effort")}</Text>
+                <PopupSelect testID="agent-effort-select" placement="top" maxLabelWidth={Math.max(30, props.width - 128)}
+                  value={effort().value} options={effort().options} disabled={props.disabled || composing()}
+                  label={t("ext.agentSessions.effort")} onChange={selectEffort} />
+              </>
             )}
           </View>
         )}

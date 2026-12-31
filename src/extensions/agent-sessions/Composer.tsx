@@ -10,7 +10,7 @@ import {
   caption, effortConfig, extraConfig, formatElapsed, modeConfig, modelConfig, selected,
   type Config, type ContextUsage,
 } from "./model";
-import { effortTier } from "./ModelPicker";
+import { effortFraction } from "./ModelPicker";
 import { permissionLabels } from "./permissions";
 import { generating, type Session } from "./session";
 
@@ -263,7 +263,7 @@ export function Composer(props: ComposerProps) {
               style={{ backgroundColor: props.picker === "model" ? color("segment-selected") : chipBg() }}
             >
               {effort() ? (
-                <LevelMark level={effortTier(effort()!.value, effort()!.options)} />
+                <LevelMark level={Math.round(4 * effortFraction(effort()!.value, effort()!.options))} />
               ) : (
                 <Icon name="sparkles" size={12} tone="fg-secondary" />
               )}
@@ -281,7 +281,7 @@ export function Composer(props: ComposerProps) {
               }`}
             >
               <View class="absolute inset-0 rounded-full" style={{ backgroundColor: chipBg() }} />
-              <LevelMark level={effortTier(effort()!.value, effort()!.options)} />
+              <LevelMark level={Math.round(4 * effortFraction(effort()!.value, effort()!.options))} />
               <Text class="text-[12px] font-medium text-foreground line-clamp-1 shrink min-w-0">
                 {selected(effort()!)?.label ?? effort()!.value}
               </Text>

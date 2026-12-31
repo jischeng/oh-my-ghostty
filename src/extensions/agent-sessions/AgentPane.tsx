@@ -291,7 +291,7 @@ export function AgentPane(props: Props) {
             <View class="absolute" style={{ left: menuLeft(), bottom: menuBottom() }}>
               <ModelPicker
                 composing={composing}
-                width={Math.min(412, contentWidth())}
+                width={Math.min(600, contentWidth())}
                 height={menuHeight()}
                 model={current()}
                 effort={effortConfig(state().config)}

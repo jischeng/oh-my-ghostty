@@ -69,10 +69,10 @@ Use the system UI font at 13 for body text, 11 for captions and 15 bold for page
 | `IconButton` | `nsh/base` Button | toolbar, pane, plain, capsule; pressed, dim, disabled |
 | `Switch` | `nsh/base` Switch | — |
 | `PopupSelect` | `nsh/base` Select | Rex's value + ⌃⌄ badge pop-up |
-| `Segmented` | `ToggleGroup` / `Toggle` | text or icon + text, compact for short choices in a popup |
+| `Segmented` | `ToggleGroup` / `Toggle` | text or icon + text |
 | `MeterRing` / `LevelMark` | `nsh/base/plot` arcs / native views | continuous usage with a numeric value, stepped intensity for discrete levels |
 | `Stepper` | `NumberInput` | with unit |
-| `Slider` | `nsh/base` Slider | — |
+| `Slider` / `LevelSlider` | `nsh/base` Slider | numeric range or ordered levels with a centered label and a 26 pt track |
 | `TextField` | `Input` | normal, mono, large |
 | `Tile` | View (radio) | accent ring when selected |
 | `Section` / `Card` / `Row` / `DisclosureRow` / `Footnote` / `Value` / `AppIcon` | — | inset-grouped forms |
@@ -177,6 +177,7 @@ Durations come from `motion` and pass through `duration()` (Snappy ×1, Natural 
 | Tab bar | Hover reveals Close in its reserved slot. Selecting a tab brings it into view. | instant | — |
 | Inspector | Hover shows the short neutral grip. The terminal follows the drag directly. | colour and opacity | `motion.hover` |
 | Sidebar | a subtle fill and brighter text on hover, fixed 24 pt slot for Close and activity, tooltip towards the terminal | instant, delayed tooltip | `tab-hover` / `glass-hover` |
+| Level slider | Drag previews a level. Release commits it. | Low-rate ripples while the picker is open, still under reduced motion or Off. The gradient remains without shaders. | 24 fps |
 | Activity marks (working) | pulse | keyframe `pulse` | 1400 ms loop |
 | Switch | knob slides | transform transition | spring(700, 38) |
 | Popovers (palette, switcher, activity, notices, dialogs) | appear | opacity + scale transition on mount (`PanelFrame`) | `motion.popover` × animation style |

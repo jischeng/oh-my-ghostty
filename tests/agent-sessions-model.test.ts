@@ -311,7 +311,12 @@ test("Session activity state machine enforces Blocked > Error > Working > Done >
   expect(session.activity()).toBe("Blocked");
   expect(session.activityMessage()).toBe("Run tests");
 
-  session.answer(session.state().permissions[0], "yes");
+  const pending = session.state().permissions[0];
+  await session.setPermissionMode("yolo");
+  expect(session.state().permissionMode).toBe("ask");
+  expect(session.state().permissions[0]).toBe(pending);
+  expect(sent.some(m => m.id === "perm-1")).toBe(false);
+  session.answer(pending, "yes");
   expect(session.activity()).toBe("Working");
 
   emit({ method: "session/update", params: { sessionId: "s-1", update: { sessionUpdate: "usage_update", used: 250000, size: 1000000 } } });

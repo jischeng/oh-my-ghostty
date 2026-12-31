@@ -1194,7 +1194,7 @@
       "stopping": "Stopping…",
       "prefs": {
         "defaultSection": "Sessions",
-        "defaultFootnote": "New sessions connect automatically. Permissions apply to requests the adapter sends to OMG in new sessions. They do not isolate the process.",
+        "defaultFootnote": "New sessions connect automatically. Change permissions in the composer for one session. Only requests sent to OMG are covered. The adapter process is not isolated.",
         "defaultAgent": "Default agent",
         "defaultAgentDesc": "Used for new agent tabs and panes.",
         "chatSection": "Chat",
@@ -1270,6 +1270,15 @@
       "sendMessage": "Send message",
       "cycleEffort": "Cycle thinking level",
       "modelName": "Model: %{name}",
+      "sessionPermission": "Permissions for this session",
+      "permissionSummary": {
+        "sandbox": "Ask for reads and searches. Deny other actions.",
+        "ask": "Review each request.",
+        "auto": "Allow one-time reads and searches. Ask otherwise.",
+        "yolo": "Allow one-time edits and commands automatically."
+      },
+      "configNotConfirmed": "The adapter did not confirm the setting. Check the current mode and try again.",
+      "restoreModeFailed": "Could not restore the adapter’s previous mode. Check its permissions before retrying.",
       "currentPermission": "Session permissions · %{name}",
       "modeName": "Mode · %{name}",
       "effortName": "Thinking: %{name}",
@@ -1333,7 +1342,7 @@
         "new": "Start a new conversation in this pane",
         "config": "Open agent settings and default permissions"
       },
-      "readOnlyRequired": "The adapter could not keep read-only mode. Please retry or review the default permission setting.",
+      "readOnlyRequired": "The adapter could not keep read-only mode. Check this session’s permissions and try again.",
       "sandboxDenied": "Request denied by Sandbox"
     },
     "aiRename": {

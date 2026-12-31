@@ -4,7 +4,7 @@ import { focusedPaneId } from "../../nex/client";
 import type { PaneTarget } from "../../nex/target";
 import { settings } from "../../state/settings";
 import { t } from "../../state/i18n";
-import { confirmClose, dialogsOpen, editorOpen, overlay, windowFocused, workspaceInputCovered } from "../../state/ui";
+import { confirmClose, dialogsOpen, windowFocused, workspaceInputCovered } from "../../state/ui";
 import { Button } from "../../ui";
 import type { PaneInput } from "../pane";
 import { Approval } from "./Approval";
@@ -13,6 +13,7 @@ import { Composer, showModeMenu } from "./Composer";
 import { History } from "./History";
 import { effortConfig, modeConfig, modelConfig } from "./model";
 import { ModelPicker } from "./ModelPicker";
+import { PermissionPicker } from "./PermissionPicker";
 import { SlashMenu, type Suggestion } from "./SlashMenu";
 import { idle, type Session } from "./session";
 import { Transcript } from "./Transcript";
@@ -64,8 +65,9 @@ export function AgentPane(props: Props) {
   const canSend = () => !!draft().trim() && draft().length <= 128000 && !busy() && !locked() && !composing() && !needsCommand();
   const showComposer = computed(() => !ask() && !history() && !locked());
   const model = computed(() => modelConfig(state().config));
-  const canPick = computed(() => focused() && showComposer() && !!model() && !editorOpen() && !overlay());
-  const pickerOpen = linkedSignal(() => { canPick(); return false; });
+  const canPick = computed(() => focused() && showComposer() && !workspaceInputCovered());
+  const picker = linkedSignal<"model" | "permission" | null>(() => { canPick(); return null; });
+  const pickerOpen = () => picker() === "model" ? !!model() : picker() === "permission" && chat.canChangePermission();
   const statusLabel = () => {
     switch (state().phase) {
       case "starting": return t("ext.agentSessions.connecting");
@@ -88,10 +90,18 @@ export function AgentPane(props: Props) {
   // window focus on macOS, which used to immediately dismiss the picker.
   const cardHeight = signal(84);
   const bottom = () => cardHeight() + (compact() ? 10 : 16);
-  const menuBottom = () => Math.max(0, Math.min(bottom() + 8, height() - 108));
-  const menuHeight = () => Math.max(86, height() - menuBottom() - 6);
+  const menuBottom = () => Math.max(0, Math.min(bottom() + 8, height() - 110));
+  const menuHeight = () => Math.max(0, height() - menuBottom() - 6);
   const menuLeft = () => (width() - contentWidth()) / 2;
   const dismissed = linkedSignal(() => { draft(); return false; });
+  const setPicker = async (kind: "model" | "permission" | null) => {
+    // A click on a control in another split can reach it before the pane
+    // receives focus. Do not put a menu over a different keyboard target.
+    if (kind && !focused()) await focusPane(chat.target.pane);
+    if (kind && !canPick()) return;
+    dismissed.set(true);
+    picker.set(kind);
+  };
   const suggestions = computed<Suggestion[]>(() => {
     if (!canFocus() || !showComposer() || composing() || pickerOpen() || dismissed() || !/^\/[^\s]*$/.test(draft())) return [];
     const query = draft().slice(1).toLowerCase();
@@ -100,7 +110,7 @@ export function AgentPane(props: Props) {
       if (!list.some(c => c.name.toLowerCase() === name)) list.push({ name, description, run });
     };
     if (state().phase === "ready") {
-      if (model()) add("model", t("ext.agentSessions.slash.model"), () => pickerOpen.set(true));
+      if (model()) add("model", t("ext.agentSessions.slash.model"), () => setPicker("model"));
       if (chat.canConfigure(modeConfig(state().config))) add("mode", t("ext.agentSessions.slash.mode"), () => showModeMenu(chat));
     }
     if (chat.canBrowse()) add("sessions", t("ext.agentSessions.slash.sessions"), () => void chat.history());
@@ -166,7 +176,7 @@ export function AgentPane(props: Props) {
 
   props.input.onDismiss(reason => {
     if (pickerOpen()) {
-      pickerOpen.set(false);
+      picker.set(null);
       input?.focus();
     } else if (suggestions().length) {
       dismissed.set(true);
@@ -235,8 +245,8 @@ export function AgentPane(props: Props) {
               focused={canFocus()}
               branch={branch()}
               composing={composing()}
-              pickerOpen={pickerOpen()}
-              setPickerOpen={pickerOpen.set}
+              picker={pickerOpen() ? picker() : null}
+              setPicker={setPicker}
               status={statusLabel()}
               needsCommand={needsCommand()}
               canSend={canSend()}
@@ -251,10 +261,27 @@ export function AgentPane(props: Props) {
           )}
         </If>
       </View>
-      <If when={pickerOpen() ? model() : null}>
+      <If when={picker() === "permission" && pickerOpen()}>
+        {() => (
+          <View testID="agent-permission-layer" class="absolute inset-0">
+            <View testID="agent-permission-dismiss" class="absolute inset-0" onPress={() => picker.set(null)} />
+            <View class="absolute" style={{ right: menuLeft(), bottom: menuBottom() }}>
+              <PermissionPicker width={Math.min(346, contentWidth())} height={menuHeight()}
+                value={state().permissionMode} focused={canFocus() && !composing()}
+                onClose={() => picker.set(null)}
+                choose={value => {
+                  if (!canFocus() || composing() || picker() !== "permission") return;
+                  picker.set(null);
+                  void chat.setPermissionMode(value);
+                }} />
+            </View>
+          </View>
+        )}
+      </If>
+      <If when={picker() === "model" ? model() : null}>
         {current => (
           <View testID="agent-model-layer" class="absolute inset-0">
-            <View testID="agent-model-dismiss" class="absolute inset-0" onPress={() => pickerOpen.set(false)} />
+            <View testID="agent-model-dismiss" class="absolute inset-0" onPress={() => picker.set(null)} />
             <View class="absolute" style={{ left: menuLeft(), bottom: menuBottom() }}>
               <ModelPicker
                 composing={composing}
@@ -268,7 +295,7 @@ export function AgentPane(props: Props) {
                   const c = effortConfig(state().config);
                   if (c) void chat.configure(c, value);
                 }}
-                onClose={() => pickerOpen.set(false)}
+                onClose={() => picker.set(null)}
               />
             </View>
           </View>

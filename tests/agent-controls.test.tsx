@@ -135,13 +135,230 @@ test("slash keyboard navigation, local commands and dismissal preserve the draft
   } finally { app.dispose(); }
 }, 30000);
 
+const permissions = "id:agent-session-permissions";
+const picker = "id:agent-permission-picker";
+const choice = (value: string) => "id:agent-permission-choice-" + value;
+
+test("closing the permissions menu leaves the policy and draft alone and restores input focus", async () => {
+  const app = await workspace({ agentPermissionMode: "sandbox" });
+  const policy = () => app.texts(permissions).join(" ");
+  try {
+    await app.waitFor(model);
+    await app.type(input, "draft");
+    await app.press(permissions);
+    await app.waitFor(picker);
+    expect(app.count("id:settings-window")).toBe(0);
+    expect(app.accessibility(choice("sandbox"))?.checked).toBe("true");
+    await app.keyboard.press("end");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.count(picker));
+    expect(policy()).toBe("Sandbox");
+    await app.keyboard.press("x");
+    expect(app.value(input)).toBe("draftx");
+    await app.clear(input);
+    await app.type(input, "/");
+    await app.waitFor("id:agent-slash-menu");
+    await app.press(permissions);
+    await app.waitFor(picker);
+    expect(app.count("id:agent-slash-menu")).toBe(0);
+    await app.press("id:agent-permission-dismiss", { position: { x: 5, y: 5 } });
+    await app.waitUntil(() => !app.count(picker));
+    expect(app.value(input)).toBe("/");
+    expect(policy()).toBe("Sandbox");
+    await app.clear(input);
+    for (const key of ["tab", "shift+tab", "cmd+w"]) {
+      await app.press(permissions);
+      await app.waitFor(picker);
+      await app.keyboard.press("end");
+      await app.keyboard.press(key);
+      await app.waitUntil(() => !app.count(picker));
+      expect(policy()).toBe("Sandbox");
+      expect(app.shows(input)).toBe(true);
+    }
+  } finally { app.dispose(); }
+}, 30000);
+
+test("permission choices apply to subsequent requests but not defaults or a different ACP session", async () => {
+  const app = await workspace({ agentPermissionMode: "sandbox" });
+  const policy = () => app.texts(permissions).join(" ");
+  const select = async (value: string, label: string) => {
+    await app.press(permissions);
+    await app.waitFor(picker);
+    await app.press(choice(value));
+    await app.waitUntil(() => !app.count(picker) && policy() === label && app.enabled(permissions));
+  };
+  try {
+    await app.waitFor(model);
+    await app.press(permissions);
+    await app.waitFor(picker);
+    await app.keyboard.press("end");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => policy() === "YOLO" && app.enabled(permissions));
+    expect(app.count("id:agent-user")).toBe(0);
+    await app.type(input, "approve");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.texts().join(" ").includes("three attempts") && app.enabled(permissions));
+    expect(app.count("id:agent-approval")).toBe(0);
+    await select("auto", "Auto");
+    await app.type(input, "read-request");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.texts().join(" ").includes("Read decision yes") && app.enabled(permissions));
+    await app.type(input, "approve");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:agent-approval");
+    expect(app.count(permissions)).toBe(0);
+    await app.press("id:agent-permission-reject_once");
+    await app.waitUntil(() => app.texts().join(" ").includes("No changes made.") && app.enabled(permissions));
+    await select("ask", "Ask");
+    await app.type(input, "hold");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:agent-stop");
+    expect(app.enabled(permissions)).toBe(false);
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => app.enabled(permissions));
+    await select("yolo", "YOLO");
+    await app.press("id:agent-hide");
+    await app.waitFor(terminal);
+    await app.press(toggle);
+    await app.waitFor(input);
+    expect(policy()).toBe("YOLO");
+    expect(JSON.parse(app.storage()["nex.settings.v1"]).agentPermissionMode).toBe("sandbox");
+    await app.press("id:agent-show-history");
+    await app.waitFor("id:agent-resume-0");
+    await app.press("id:agent-resume-0");
+    await app.waitUntil(() => policy() === "Sandbox" && app.enabled(permissions));
+    await app.type(input, "approve");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.texts().join(" ").includes("No changes made."));
+    expect(app.count("id:agent-approval")).toBe(0);
+  } finally { app.dispose(); }
+}, 40000);
+
+test("a permission menu belongs to just one split and follows keyboard focus", async () => {
+  const app = await workspace();
+  const left = permissions + " >> nth=0";
+  const right = permissions + " >> nth=1";
+  try {
+    await app.waitFor(model);
+    await app.keyboard.press("cmd+d");
+    await app.waitFor(terminal);
+    await app.keyboard.press("cmd+shift+a");
+    await app.waitUntil(() => app.count(model) === 2 && app.enabled(right));
+    await app.press(right);
+    await app.waitFor(picker);
+    await app.keyboard.press("end");
+    await app.keyboard.press("cmd+alt+left");
+    await app.waitUntil(() => !app.count(picker));
+    expect(app.texts(right)).toContain("Ask");
+    await app.press(left);
+    await app.waitFor(choice("yolo"));
+    await app.press(choice("yolo"));
+    await app.waitUntil(() => app.texts(left).includes("YOLO"));
+    expect(app.texts(right)).toContain("Ask");
+    await app.setViewport(520, 320);
+    await app.press(right);
+    await app.waitFor(picker);
+    expect(app.accessibility(choice("ask"))?.checked).toBe("true");
+    expect(app.layout(picker)!.clipped).toBe(false);
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.count(picker));
+    await app.keyboard.press("escape");
+    expect(app.count(input)).toBe(2);
+    expect(app.accessibility(left)?.label).toContain("YOLO");
+    expect(app.accessibility(right)?.label).toContain("Ask");
+  } finally { app.dispose(); }
+}, 30000);
+
+test("leaving Sandbox restores only an explicitly negotiated option and preserves the ACP session", async () => {
+  const command = fixtureCommand.replace("value='review'", "value='read-only'").replace("name='Review'", "name='Read Only'");
+  const app = await workspace({ agentPermissionMode: "ask", agentCustomCommand: command });
+  const mode = "id:agent-mode-chip";
+  const select = async (value: string) => {
+    await app.press(permissions);
+    await app.waitFor(choice(value));
+    await app.press(choice(value));
+    await app.waitUntil(() => !app.count(picker) && app.enabled(permissions));
+  };
+  try {
+    await app.waitFor(model);
+    await app.type(input, "before");
+    await app.press("id:agent-send");
+    await app.waitUntil(() => app.texts().join(" ").includes("Round 1"));
+    await app.type(input, "after");
+    await select("sandbox");
+    expect(app.texts(mode).join(" ")).toContain("Read Only");
+    expect(app.enabled(mode)).toBe(false);
+    await select("auto");
+    expect(app.texts(mode).join(" ")).toContain("Ask");
+    expect(app.enabled(mode)).toBe(true);
+    expect(app.value(input)).toBe("after");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.texts().join(" ").includes("Round 2 · after"));
+    await app.press(mode);
+    await app.chooseMenuItem("Read Only");
+    await app.waitUntil(() => app.texts(mode).join(" ").includes("Read Only"));
+    await select("sandbox");
+    await select("ask");
+    expect(app.texts(mode).join(" ")).toContain("Read Only");
+  } finally { app.dispose(); }
+}, 30000);
+
+test("a refused read-only negotiation keeps the last confirmed policy and draft", async () => {
+  const command = fixtureCommand.replace("value='review'", "value='read-only'").replace("if cid=='mode': mv=val", "if cid=='mode': mv='ask'");
+  const app = await workspace({ agentPermissionMode: "ask", agentCustomCommand: command });
+  try {
+    await app.waitFor(model);
+    await app.type(input, "private draft");
+    await app.press(permissions);
+    await app.press(choice("sandbox"));
+    await app.waitFor("id:agent-error");
+    expect(app.texts(permissions)).toContain("Ask");
+    expect(app.value(input)).toBe("private draft");
+    expect(app.count("id:agent-user")).toBe(0);
+  } finally { app.dispose(); }
+}, 30000);
+
+test("an unconfirmed Sandbox exit keeps the draft, original read-only choice and actual edit denial", async () => {
+  const command = fixtureCommand.replace("value='review'", "value='read-only'")
+    .replace("if cid=='mode': mv=val", "if cid=='mode': mv='read-only'");
+  const app = await workspace({ agentPermissionMode: "sandbox", agentCustomCommand: command });
+  try {
+    await app.waitUntil(() => app.enabled(permissions));
+    await app.type(input, "approve");
+    await app.press(permissions);
+    await app.press(choice("yolo"));
+    await app.waitFor("id:agent-error");
+    expect(app.texts(permissions)).toContain("Sandbox");
+    expect(app.value(input)).toBe("approve");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.texts().join(" ").includes("No changes made."));
+    expect(app.count("id:agent-approval")).toBe(0);
+  } finally { app.dispose(); }
+}, 30000);
+
+test("an incomplete adapter reply cannot erase the previously advertised read-only requirement", async () => {
+  const command = fixtureCommand.replace("value='review'", "value='read-only'")
+    .replace("if cid=='mode': mv=val", "if cid=='mode': emit(id=i,result={}); continue");
+  const app = await workspace({ agentPermissionMode: "ask", agentCustomCommand: command });
+  try {
+    await app.waitFor(model);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await app.press(permissions);
+      await app.press(choice("sandbox"));
+      await app.waitUntil(() => app.enabled(permissions) && app.shows("id:agent-error"));
+      expect(app.texts(permissions)).toContain("Ask");
+      expect(app.shows("id:agent-mode-chip")).toBe(true);
+      expect(app.shows(model)).toBe(true);
+    }
+  } finally { app.dispose(); }
+}, 30000);
+
 test("default permission selection persists and only takes effect for new sessions", async () => {
   const app = await workspace({ agentPermissionMode: undefined });
   try {
     await app.waitFor(model);
-    const permissions = "id:agent-session-permissions";
     expect(app.texts(permissions)).toContain("Sandbox");
-    await app.press(permissions);
+    await app.press("id:agent-settings");
     const select = "id:agent-permission-mode";
     await app.waitFor(select);
     expect(app.texts(select).join(" ")).toContain("Sandbox");

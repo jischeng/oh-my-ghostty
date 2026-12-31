@@ -79,6 +79,7 @@ import {
   Search,
   Server,
   Settings,
+  Shield,
   Sparkles,
   Square,
   Sun,
@@ -86,6 +87,7 @@ import {
   Trash2,
   TriangleAlert,
   X,
+  Zap,
   Play,
 } from "nsh-icon-lucide";
 
@@ -173,6 +175,8 @@ export const icons = {
   errorCircle: CircleX,
   doneCircle: CircleCheck,
   hand: Hand,
+  shield: Shield,
+  zap: Zap,
   spinner: LoaderCircle,
   sparkles: Sparkles,
   link: Link,

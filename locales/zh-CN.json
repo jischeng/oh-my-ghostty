@@ -1194,7 +1194,7 @@
       "stopping": "停止中…",
       "prefs": {
         "defaultSection": "会话",
-        "defaultFootnote": "新建时自动连接。权限策略适用于新会话中适配器向 OMG 提交的请求，不提供系统级进程隔离。",
+        "defaultFootnote": "新会话自动连接。可在输入框中单独调整本次权限。策略只适用于适配器提交给 OMG 的请求，不提供系统级进程隔离。",
         "defaultAgent": "默认智能体",
         "defaultAgentDesc": "用于新建的智能体标签页和窗格。",
         "chatSection": "对话视图",
@@ -1270,6 +1270,15 @@
       "sendMessage": "发送消息",
       "cycleEffort": "切换推理强度",
       "modelName": "模型：%{name}",
+      "sessionPermission": "本次会话权限",
+      "permissionSummary": {
+        "sandbox": "只确认读取和搜索，拒绝其他操作。",
+        "ask": "逐项确认所有请求。",
+        "auto": "自动允许单次读取和搜索，其他操作需确认。",
+        "yolo": "自动允许单次请求，包括写文件和执行命令。"
+      },
+      "configNotConfirmed": "适配器未确认更改，请检查当前模式后重试。",
+      "restoreModeFailed": "无法恢复适配器之前的工作模式，请核对权限后重试。",
       "currentPermission": "本次会话权限 · %{name}",
       "modeName": "工作模式 · %{name}",
       "effortName": "推理强度：%{name}",
@@ -1333,7 +1342,7 @@
         "new": "在当前窗格新建会话",
         "config": "打开智能体设置和默认权限"
       },
-      "readOnlyRequired": "适配器未能保持只读模式。请重试或在设置中检查默认权限。",
+      "readOnlyRequired": "适配器未能保持只读模式，请检查本次会话权限后重试。",
       "sandboxDenied": "Sandbox 已拒绝此请求"
     },
     "aiRename": {

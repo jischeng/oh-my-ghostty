@@ -47,12 +47,12 @@ function ContextMeter(props: { usage: ContextUsage; compact: boolean }) {
   const percent = () => contextPercent(props.usage);
   const label = () => t("ext.agentSessions.context") + " · " + percent() + "  (" +
     (formatCompactTokens(props.usage.used) || "0") + " / " + formatCompactTokens(props.usage.size) + ")";
-  const tone = () => ratio() >= .95 ? "status-error" : ratio() >= .8 ? "status-blocked" : "fg-secondary";
+  const tone = () => ratio() >= .95 ? "status-error" : ratio() >= .8 ? "status-blocked" : "sidebar-control";
   return (
     <View testID="agent-context-tip" role="progressbar" accessibilityLabel={label()}
       accessibilityValue={{ min: 0, max: props.usage.size, now: Math.min(props.usage.used, props.usage.size), text: percent() }}
       tooltip={tooltip(label(), "top", "end")} class="h-7 px-1 flex-row items-center gap-1.5 shrink-0">
-      <MeterRing ratio={ratio()} tone={tone()} />
+      <MeterRing ratio={ratio()} tone={ratio() < .8 ? "primary" : tone()} />
       {!props.compact ? (
         <Text testID="agent-context-pct" class="text-[11px] font-medium" style={{ color: color(tone()), fontVariant: ["tabular-nums"] }}>
           {percent()}
@@ -116,8 +116,8 @@ export interface ComposerProps {
   focused: boolean;
   branch: string;
   composing: boolean;
-  pickerOpen: boolean;
-  setPickerOpen: (open: boolean) => void;
+  picker: "model" | "permission" | null;
+  setPicker: (picker: "model" | "permission" | null) => void;
   status: string;
   needsCommand: boolean;
   canSend: boolean;
@@ -138,7 +138,14 @@ export function Composer(props: ComposerProps) {
   const model = computed(() => modelConfig(config()));
   const effort = computed(() => effortConfig(config()));
   const mode = computed(() => modeConfig(config()));
-  const extras = computed(() => extraConfig(config()).filter(c => chat.canConfigure(c)));
+  // Preserve the send and permission targets in a split. Fold the mode
+  // into the existing options menu before squeezing out the model name.
+  const otherOptions = computed(() => extraConfig(config()).filter(c => chat.canConfigure(c)));
+  const foldMode = () => props.width < (otherOptions().length ? 326 : 264);
+  const extras = computed(() => {
+    const m = mode();
+    return foldMode() && m && chat.canConfigure(m) ? [m, ...otherOptions()] : otherOptions();
+  });
   const isConsole = () => settings().agentChatStyle === "console";
   const isGenerating = () => generating(state().phase);
   const ready = () => state().phase === "ready";
@@ -161,12 +168,13 @@ export function Composer(props: ComposerProps) {
 
   // The adapter's mode (often also called Ask) and the host's approval
   // policy can differ. Keep the effective policy bound to this session.
-  const policy = chat.permissionMode;
-  const policyLabel = () => t("ext.agentSessions.currentPermission", { name: permissionLabels[policy] });
+  const policy = () => state().permissionMode;
+  const policyIcons = { sandbox: "shield", ask: "hand", auto: "zap", yolo: "warning" } as const;
+  const policyLabel = () => t("ext.agentSessions.currentPermission", { name: permissionLabels[policy()] });
   const openExtrasMenu = () => {
     const list = extras();
     if (!list.length || !ready()) return;
-    props.setPickerOpen(false);
+    props.setPicker(null);
     const items: MenuItem[] = list.map((c: Config) => ({
       label: c.label,
       submenu: c.options.map(o => ({
@@ -239,20 +247,20 @@ export function Composer(props: ComposerProps) {
         />
 
         {/* Bottom bar inside composer: Model/Effort chip, Mode chip, Extra gear, cwd/branch meta, Send/Stop */}
-        <View testID="agent-composer-actions" class="px-2.5 pb-2.5 pt-0.5 flex-row items-center gap-1.5 min-w-0">
+        <View testID="agent-composer-actions" class={`pb-2.5 pt-0.5 flex-row items-center min-w-0 ${props.width < 300 ? "px-1.5 gap-1" : "px-2.5 gap-1.5"}`}>
           {/* Model Chip (with effort indicator when available) */}
           {model() ? (
             <BaseButton
               testID="agent-model-chip"
               accessibilityLabel={t("ext.agentSessions.modelName", { name: modelDetail() })}
-              tooltip={props.pickerOpen ? undefined : tooltip(modelDetail(), "top", "start")}
-              selected={props.pickerOpen}
-              onPress={() => props.setPickerOpen(!props.pickerOpen)}
+              tooltip={props.picker === "model" ? undefined : tooltip(modelDetail(), "top", "start")}
+              selected={props.picker === "model"}
+              onPress={() => props.setPicker("model")}
               disabled={!ready()}
               class={`h-7 px-2 rounded-full flex-row items-center gap-1.5 max-w-[220px] min-w-0 shrink focus-visible:outline-2 focus-visible:outline-ring ${
                 !ready() ? "opacity-50" : "hover:bg-tab-hover active:bg-toolbar-pressed"
               }`}
-              style={{ backgroundColor: props.pickerOpen ? color("segment-selected") : chipBg() }}
+              style={{ backgroundColor: props.picker === "model" ? color("segment-selected") : chipBg() }}
             >
               {effort() ? (
                 <LevelMark level={effortTier(effort()!.value, effort()!.options)} />
@@ -281,13 +289,13 @@ export function Composer(props: ComposerProps) {
           ) : null}
 
           {/* Independent Mode Chip */}
-          {mode() ? (
+          {mode() && !foldMode() ? (
             <Pressable
               testID="agent-mode-chip"
               label={workMode()}
               tooltip={[workMode(), selected(mode()!)?.description].filter(Boolean).join("\n")}
               disabled={!ready() || !chat.canConfigure(mode())}
-              onPress={() => showModeMenu(chat)}
+              onPress={() => { props.setPicker(null); showModeMenu(chat); }}
               class={`h-7 px-2 rounded-full flex-row items-center gap-1 max-w-[160px] min-w-[60px] shrink ${
                 !ready() ? "opacity-50" : "hover:bg-tab-hover active:bg-toolbar-pressed"
               }`}
@@ -340,14 +348,19 @@ export function Composer(props: ComposerProps) {
             {usage => <ContextMeter usage={usage()} compact={props.width < 460} />}
           </If>
           <Pressable testID="agent-session-permissions" label={policyLabel()}
-            tooltip={[policyLabel(), t(`ext.agentSessions.prefs.${policy}` as const)].join("\n")}
-            onPress={props.onSettings}
-            class="h-7 px-1.5 rounded-full flex-row items-center gap-1 shrink-0 hover:bg-tab-hover active:bg-toolbar-pressed">
-            <Icon name={policy === "yolo" ? "warning" : "hand"} size={12} tone={policy === "yolo" ? "status-blocked" : "fg-secondary"} />
-            {props.width >= 390 || policy === "yolo" ? (
-              <Text class={policy === "yolo" ? "text-[12px] text-status-blocked" : "text-[12px] text-fg-secondary"}>
-                {permissionLabels[policy]}
-              </Text>
+            tooltip={props.picker ? undefined : [policyLabel(), t(`ext.agentSessions.prefs.${policy()}` as const)].join("\n")}
+            hintAlign="end" selected={props.picker === "permission"}
+            disabled={!chat.canChangePermission() || props.composing}
+            onPress={() => props.setPicker("permission")}
+            class="h-7 px-1.5 rounded-full flex-row items-center gap-1 shrink-0 hover:bg-tab-hover active:bg-toolbar-pressed focus-visible:outline-2 focus-visible:outline-ring">
+            <Icon name={policyIcons[policy()]} size={14} tone={policy() === "yolo" ? "status-blocked" : "sidebar-control"} />
+            {props.width >= 390 || (policy() === "yolo" && props.width >= 310) ? (
+              <>
+                <Text class={policy() === "yolo" ? "text-[12px] text-status-blocked" : "text-[12px] text-sidebar-control"}>
+                  {permissionLabels[policy()]}
+                </Text>
+                <Icon name="chevronDown" size={11} tone="sidebar-control" />
+              </>
             ) : null}
           </Pressable>
 

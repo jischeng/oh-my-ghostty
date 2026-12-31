@@ -217,6 +217,17 @@ test("long names, many models, narrow viewports and approval controls stay reach
     await app.waitFor("id:agent-markdown");
     await capture("finished");
     check("send");
+    check("context-tip");
+    check("session-permissions");
+    await app.press("id:agent-session-permissions");
+    await app.waitFor("id:agent-permission-picker");
+    await capture("policies");
+    check("permission-picker");
+    check("permission-choice-yolo");
+    await app.keyboard.press("end");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.count("id:agent-permission-picker"));
+    expect(app.accessibility("id:agent-session-permissions")?.label).toContain("Ask");
 
     // A multiline draft leaves less room above the card. Reopening must reveal the selected row.
     const draft = "Continue reviewing the release notes and compare all the changes. ".repeat(4);
@@ -229,6 +240,10 @@ test("long names, many models, narrow viewports and approval controls stay reach
     expect(rect("model-picker").y + rect("model-picker").height).toBeLessThanOrEqual(rect("composer").y + 1);
     expect(rect("model-option-14").y + rect("model-option-14").height)
       .toBeLessThanOrEqual(rect("model-options").y + rect("model-options").height + 1);
+    await app.press("id:agent-effort-select");
+    await app.waitFor("text:High reasoning effort");
+    await app.press("text:High reasoning effort");
+    await app.waitUntil(() => !!app.accessibility("id:agent-model-chip")?.label?.includes("High reasoning effort"));
     await app.type("id:agent-model-search", "opus");
     await app.waitUntil(() => !app.count("id:agent-model-option-1"));
     await app.keyboard.press("enter");

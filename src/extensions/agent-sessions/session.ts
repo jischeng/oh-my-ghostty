@@ -1,8 +1,8 @@
-import { signal } from "nsh";
+import { signal, type Signal } from "nsh";
 import type { PaneTarget } from "../../nex/target";
 import type { Activity } from "../../nex/types";
 import { t } from "../../state/i18n";
-import { settings, type AgentPermissionMode, type McpServerDef } from "../../state/settings";
+import { agentPermissionModes, settings, type AgentPermissionMode, type McpServerDef } from "../../state/settings";
 import type { ProgramKind } from "../../ui/program";
 import { agentFor, agents, mcpServersForAgent, type AgentSpec } from "./catalog";
 import {
@@ -32,6 +32,7 @@ export interface SessionView {
   title: string;
   rows: Row[];
   permissions: Permission[];
+  permissionMode: AgentPermissionMode;
   config: Config[];
   commands: AgentCommand[];
   /** Structured context window usage from `usage_update`. */
@@ -61,7 +62,8 @@ export interface SessionOptions {
   mcpServers?: (provider: string) => readonly McpServerDef[];
 }
 
-const initial = (): SessionView => ({
+const initial = (permissionMode: AgentPermissionMode): SessionView => ({
+  permissionMode,
   phase: "draft",
   title: "",
   rows: [],
@@ -86,7 +88,7 @@ export const generating = (phase: Phase) => phase === "working" || phase === "st
 // Lifetime is the pane and its immutable target, never the tab's view.
 // Keep only the adapter's opaque id in memory, no local transcript database.
 export class Session {
-  readonly state = signal<SessionView>(initial());
+  readonly state: Signal<SessionView>;
   readonly draft = signal("");
   readonly provider = signal("codex");
   private client?: Protocol;
@@ -99,9 +101,9 @@ export class Session {
   private received = 0;
   private disposed = false;
   private drafts = new Map<string, string>();
-  readonly permissionMode: AgentPermissionMode;
+  private readonly defaultPermission: AgentPermissionMode;
   private readonly answered = new Set<Id>();
-  private readOnly = new Map<string, string>();
+  private readOnly = new Map<string, { value: string; previous: string }>();
 
   constructor(
     readonly target: PaneTarget,
@@ -110,7 +112,8 @@ export class Session {
     private command: (provider: string) => string,
     private options?: SessionOptions,
   ) {
-    this.permissionMode = options?.permissionMode ?? settings().agentPermissionMode;
+    this.defaultPermission = options?.permissionMode ?? settings().agentPermissionMode;
+    this.state = signal(initial(this.defaultPermission));
     this.provider.set(agentFor(provider).value);
   }
 
@@ -269,7 +272,7 @@ export class Session {
       return;
     }
     this.answered.add(id);
-    const decision = decidePermission(this.permissionMode, request);
+    const decision = decidePermission(s.permissionMode, request);
     if ("answer" in decision) {
       this.client?.answer(id, decision.answer);
       if (decision.denied) {
@@ -313,40 +316,92 @@ export class Session {
   }
 
   canConfigure(option?: Config) {
-    return !!option && (this.permissionMode !== "sandbox" || (!this.readOnly.has(option.id) && !readOnlyChoice(option)));
+    return !!option && (this.state().permissionMode !== "sandbox" || (!this.readOnly.has(option.id) && !readOnlyChoice(option)));
   }
 
-  private setOption(rpc: Protocol, option: Config, value: string) {
-    return rpc.request(option.legacy ? "session/set_" + option.legacy : "session/set_config_option",
+  private async applyOption(rpc: Protocol, option: Config, value: string) {
+    const data = await rpc.request(option.legacy ? "session/set_" + option.legacy : "session/set_config_option",
       { sessionId: this.sessionId, ...(option.legacy ? { [option.legacy + "Id"]: value } : { configId: option.id, value }) });
+    if (rpc !== this.client) return;
+    // Legacy set_mode/set_model acknowledge with an empty object. Modern
+    // set_config_option must report the resulting configuration. Never erase
+    // an advertised read-only choice on a malformed or incomplete response.
+    const config = option.legacy
+      ? this.state().config.map(c => c.id === option.id ? { ...c, value } : c)
+      : readConfig(data);
+    if (!config.some(c => c.id === option.id)) throw new Error(t("ext.agentSessions.configNotConfirmed"));
+    this.patch({ config });
   }
 
   private async restrict(rpc: Protocol) {
     this.readOnly.clear();
-    if (this.permissionMode !== "sandbox") return;
     for (const candidate of this.state().config) {
       const target = readOnlyChoice(candidate);
       if (!target) continue;
       const option = this.state().config.find(c => c.id === candidate.id);
-      if (!option) throw new Error(t("ext.agentSessions.readOnlyRequired"));
-      this.readOnly.set(option.id, target.value);
-      if (option.value === target.value) continue;
-      const data = await this.setOption(rpc, option, target.value);
+      if (!option || !option.options.some(o => o.value === target.value)) throw new Error(t("ext.agentSessions.readOnlyRequired"));
+      this.readOnly.set(option.id, { value: target.value, previous: candidate.value });
+      if (option.value !== target.value) await this.applyOption(rpc, option, target.value);
       if (rpc !== this.client) return;
-      this.patch({ config: option.legacy
-        ? this.state().config.map(c => c.id === option.id ? { ...c, value: target.value } : c)
-        : readConfig(data) });
     }
     if (!this.restrictionsMet()) throw new Error(t("ext.agentSessions.readOnlyRequired"));
   }
 
   private restrictionsMet() {
-    if (this.permissionMode !== "sandbox") return true;
     const config = this.state().config;
-    for (const [id, value] of this.readOnly) {
+    for (const [id, { value }] of this.readOnly) {
       if (!config.some(c => c.id === id && c.value === value)) return false;
     }
     return config.every(c => (readOnlyChoice(c)?.value ?? c.value) === c.value);
+  }
+
+  // Restore only settings OMG changed for this ACP session. Never guess a
+  // writable mode or override read-only if it was already the user's choice.
+  private async restoreOptions(rpc: Protocol) {
+    for (const [id, { value, previous }] of this.readOnly) {
+      if (previous === value) continue;
+      const option = this.state().config.find(c => c.id === id);
+      if (option?.value === previous) continue;
+      if (option?.value !== value || !option.options.some(o => o.value === previous)) {
+        throw new Error(t("ext.agentSessions.restoreModeFailed"));
+      }
+      await this.applyOption(rpc, option, previous);
+      if (rpc !== this.client) return;
+    }
+    // Changing one adapter option may reset an earlier one.
+    for (const [id, { previous }] of this.readOnly) {
+      if (!this.state().config.some(c => c.id === id && c.value === previous)) {
+        throw new Error(t("ext.agentSessions.restoreModeFailed"));
+      }
+    }
+    this.readOnly.clear();
+  }
+
+  canChangePermission() {
+    const s = this.state();
+    return !this.disposed && idle(s.phase) && !s.permissions.length && !s.history && (s.phase !== "failed" || !s.rows.length);
+  }
+
+  async setPermissionMode(mode: AgentPermissionMode) {
+    const s = this.state();
+    if (!this.canChangePermission() || !agentPermissionModes.includes(mode) || mode === s.permissionMode) return;
+    const rpc = this.client;
+    if (!rpc || !this.sessionId || (mode !== "sandbox" && s.permissionMode !== "sandbox")) {
+      this.patch({ permissionMode: mode });
+      return;
+    }
+    this.patch({ phase: "configuring", error: "" });
+    try {
+      if (mode === "sandbox") await this.restrict(rpc);
+      else await this.restoreOptions(rpc);
+      if (rpc === this.client) this.patch({ phase: "ready", permissionMode: mode });
+    } catch (e) {
+      if (rpc !== this.client) return;
+      // Keep the last confirmed policy. A partially restored Sandbox is
+      // checked again before sending, just like an unsolicited mode change.
+      if (mode === "sandbox") this.readOnly.clear();
+      this.patch({ phase: "ready", error: messageOf(e) });
+    }
   }
 
   private async prepare() {
@@ -364,7 +419,7 @@ export class Session {
       this.patch({ config: readConfig(data) });
       for (const params of this.early) this.update(params);
       this.early = [];
-      await this.restrict(rpc);
+      if (this.state().permissionMode === "sandbox") await this.restrict(rpc);
       if (rpc !== this.client) return;
       this.patch({ phase: "ready" });
     } catch (e) { this.fail(messageOf(e)); }
@@ -378,7 +433,7 @@ export class Session {
     if (!this.sessionId) await this.prepare();
     const rpc = this.client;
     if (!send || !rpc || this.state().phase !== "ready" || !this.sessionId) return;
-    if (!this.restrictionsMet()) return this.fail(t("ext.agentSessions.readOnlyRequired"));
+    if (this.state().permissionMode === "sandbox" && !this.restrictionsMet()) return this.fail(t("ext.agentSessions.readOnlyRequired"));
     this.answered.clear();
     if (this.draft().trim() === text) this.draft.set("");
     const startedAt = Date.now();
@@ -504,7 +559,9 @@ export class Session {
     this.draft.set(this.drafts.get(item.id) ?? "");
     this.sessionId = item.id;
     this.received = 0;
-    this.state.set({ ...initial(), agentInfo: prior.agentInfo, phase: "loading", title: item.title });
+    // A different ACP session must not inherit a temporary override (especially YOLO).
+    this.readOnly.clear();
+    this.state.set({ ...initial(this.defaultPermission), agentInfo: prior.agentInfo, phase: "loading", title: item.title });
     try {
       const data = await rpc.request("session/load", {
         sessionId: item.id,
@@ -514,7 +571,7 @@ export class Session {
       if (rpc !== this.client) return;
       this.flush();
       this.patch({ config: data.configOptions || data.modes || data.models ? readConfig(data) : this.state().config });
-      await this.restrict(rpc);
+      if (this.state().permissionMode === "sandbox") await this.restrict(rpc);
       if (rpc !== this.client) return;
       this.patch({ phase: "ready" });
     } catch (e) {
@@ -533,9 +590,8 @@ export class Session {
         !option.options.some(o => o.value === value)) return;
     this.patch({ phase: "configuring", error: "", unseenError: false });
     try {
-      const result = await this.setOption(rpc, option, value);
-      if (rpc === this.client) this.patch({ phase: "ready", config: option.legacy
-        ? this.state().config.map(c => c.id === option.id ? { ...c, value } : c) : readConfig(result) });
+      await this.applyOption(rpc, option, value);
+      if (rpc === this.client) this.patch({ phase: "ready" });
     } catch (e) { if (this.client === rpc) this.patch({ phase: "ready", error: messageOf(e) }); }
   }
 
@@ -545,6 +601,7 @@ export class Session {
     this.client = undefined;
     this.sessionId = "";
     this.early = [];
+    this.readOnly.clear();
   }
 
   private fail(error: string) {

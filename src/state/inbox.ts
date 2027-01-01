@@ -11,8 +11,8 @@
 //   and `updatedAt` (most recent meaningful status/activity/focus update),
 //   persisted in bounded `nex.inbox.v1` storage without ever leaking ephemeral
 //   message bodies to disk.
-// - Supports persisted grouping (`status` | `group` | `host`) and sorting
-//   (`updated` | `created`) via `nex.inbox.prefs.v1`.
+// - Persists combinations of Status, Group and Host along with the time
+//   sort (`updated` | `created`) in `nex.inbox.prefs.v1`.
 // - Keeps `attentionCount()` strictly scoped to `Needs Attention` + unread
 //   `Done` on unmuted tabs so the `[👁]` attention dot stays quiet and meaningful.
 // - Dismissing / clearing `Done` resets completed status back to `Idle` while
@@ -26,7 +26,7 @@ import { sshTarget, tabPanes, type Activity, type Model, type PaneEvent, type Pa
 import { viewReport } from "../extensions/pane";
 import { state as tabGroupsState } from "../extensions/tab-groups/controller";
 import { groupIcon, initialGroups, type Group, type Groups, type TabGroupIconName } from "../extensions/tab-groups/model";
-import { fuzzyFilter } from "./fuzzy";
+import { fuzzy } from "./fuzzy";
 import { t } from "./i18n";
 import { settings, type Settings, type StatusKind } from "./settings";
 import { setSidebarVisible, sidebarOpen, sidebarRoom } from "./sidebar";
@@ -34,7 +34,7 @@ import { hostKey, managedHostDisplayName, managedSSHHosts, type ManagedSSHHost }
 import { cancelOverlay, closeOverlay, editorOpen, overlay, windowFocused } from "./ui";
 import type { IconName } from "../ui";
 import { isRemoteWrapper, isShellPromptTitle } from "../ui/program";
-import { hostSlug, localHostName } from "../workspace/SidebarHosts";
+import { localHostName } from "../workspace/SidebarHosts";
 import {
   baseName,
   isRemoteShellTitle,
@@ -57,11 +57,14 @@ const PERSIST_DEBOUNCE_MS = 150;
 export type InboxBucket = "attention" | "working" | "done" | "idle";
 export type InboxEffectiveState = "Blocked" | "Error" | "Bell" | "Working" | "Done" | "Idle";
 export type InboxActiveState = Exclude<InboxEffectiveState, "Idle">;
-export type InboxGroupBy = "status" | "group" | "host";
+/** Fixed outer-to-inner order, independent of the order the controls were pressed. */
+const GROUP_ORDER = ["status", "group", "host"] as const;
+export type InboxGroupBy = typeof GROUP_ORDER[number];
+export type InboxGrouping = readonly InboxGroupBy[];
 export type InboxSortBy = "updated" | "created";
 
 export interface InboxPrefs {
-  groupBy: InboxGroupBy;
+  groupBy: InboxGrouping;
   sortBy: InboxSortBy;
 }
 
@@ -110,7 +113,7 @@ export interface InboxItem {
   title: string;
   /** Display-only context for two otherwise identical rows. */
   titleHint?: string;
-  /** Secondary row line: session name (or `host · session` across hosts when not grouped by host). */
+  /** Session or path before the sidebar adds any inline grouping labels. */
   subtitle: string;
   /** Activity detail or notification message, if any. */
   message: string;
@@ -149,9 +152,9 @@ export type InboxSectionIcon =
   | { kind: "ui"; name: IconName };
 
 export interface InboxSection {
-  /** Stable section ID (`attention`/`working`/`done`/`idle`, `group-<id>`, `host-local`, `host-<slug>`). */
+  /** Stable section ID (`flat`, `attention`/`working`/`done`/`idle`, `group-<id>`, `host-local`, `host-<key>`). */
   id: string;
-  kind: InboxGroupBy;
+  kind: InboxGroupBy | "flat";
   bucket?: InboxBucket;
   title: string;
   icon?: InboxSectionIcon;
@@ -192,7 +195,7 @@ export interface InboxStoreOptions {
   storage?: InboxStorageAdapter | null;
   storageKey?: string;
   prefsStorageKey?: string;
-  initialGroupBy?: InboxGroupBy;
+  initialGroupBy?: InboxGroupBy | InboxGrouping;
   initialSortBy?: InboxSortBy;
   now?: () => number;
   maxRecords?: number;
@@ -398,12 +401,12 @@ export function filterInboxSections(sections: readonly InboxSection[], query: st
   if (!q) return sections.slice();
   const filtered: InboxSection[] = [];
   for (const section of sections) {
-    const matches = fuzzyFilter(
+    // A filter narrows the current view without splitting its clusters or
+    // overriding the selected time order with a fuzzy relevance score.
+    const matches = section.items.filter(item => fuzzy(
       q,
-      section.items,
-      (item) =>
-        `${item.title} ${item.titleHint ?? ""} ${item.tab.name ?? ""} ${item.message} ${item.subtitle} ${item.sessionName} ${item.groupName} ${item.hostLabel} ${item.remoteHost ?? ""} ${item.pane.cwd}`,
-    ).map((m) => m.item);
+      `${item.title} ${item.titleHint ?? ""} ${item.tab.name ?? ""} ${item.message} ${item.subtitle} ${item.sessionName} ${item.groupName} ${item.hostLabel} ${item.remoteHost ?? ""} ${item.pane.cwd}`,
+    ));
     if (matches.length > 0) {
       filtered.push({ ...section, items: matches });
     }
@@ -563,8 +566,11 @@ function formatCommandDuration(ms: number): string {
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
 }
 
-function isValidGroupBy(value: unknown): value is InboxGroupBy {
-  return value === "status" || value === "group" || value === "host";
+/** Keep v1 single-field preferences. An explicit empty list means a flat timeline. */
+function parseGrouping(value: unknown): InboxGrouping | undefined {
+  const fields = Array.isArray(value) ? value : [value];
+  if (!fields.every(field => GROUP_ORDER.some(key => key === field))) return undefined;
+  return GROUP_ORDER.filter(key => fields.includes(key));
 }
 
 function isValidSortBy(value: unknown): value is InboxSortBy {
@@ -577,7 +583,7 @@ function parsePersistedPrefs(text: string | null): Partial<InboxPrefs> | null {
     const parsed = JSON.parse(text);
     if (!parsed || typeof parsed !== "object") return null;
     const out: Partial<InboxPrefs> = {};
-    if (isValidGroupBy(parsed.groupBy)) out.groupBy = parsed.groupBy;
+    out.groupBy = parseGrouping(parsed.groupBy);
     if (isValidSortBy(parsed.sortBy)) out.sortBy = parsed.sortBy;
     return out;
   } catch {
@@ -726,7 +732,7 @@ export interface InboxStore {
   readonly open: Accessor<boolean>;
   readonly focusRequest: Accessor<number>;
   readonly filter: Accessor<string>;
-  readonly groupBy: Accessor<InboxGroupBy>;
+  readonly groupBy: Accessor<InboxGrouping>;
   readonly sortBy: Accessor<InboxSortBy>;
   readonly sections: Accessor<InboxSection[]>;
   readonly allSections: Accessor<InboxSection[]>;
@@ -742,7 +748,7 @@ export interface InboxStore {
   closeInbox(): void;
   toggle(): void;
   setFilter(query: string): void;
-  setGroupBy(groupBy: InboxGroupBy): void;
+  setGroupBy(groupBy: InboxGroupBy | InboxGrouping): void;
   setSortBy(sortBy: InboxSortBy): void;
   toggleSortBy(): void;
   requestFocus(): void;
@@ -764,8 +770,8 @@ export interface InboxStore {
   dismiss(paneId: number): void;
   /** Dismiss every tracked pane in a tab (resets live tab back to Idle). */
   dismissTab(tabId: number): void;
-  /** Reset every tab currently in the Done bucket back to Idle. */
-  clearDone(): void;
+  /** Reset Done to Idle, optionally restricted to the visible tabs. */
+  clearDone(scope?: ReadonlySet<number>): void;
   /** Jump to a pane (across sessions and Tab Groups) without closing Inbox mode. */
   jumpTo(paneId: number): void;
   /** Jump straight to the most urgent (or focused) pane inside a tab without closing Inbox mode. */
@@ -783,7 +789,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
   const storageKey = options.storageKey ?? INBOX_STORAGE_KEY;
   const prefsStorageKey = options.prefsStorageKey ?? INBOX_PREFS_STORAGE_KEY;
   const persistDebounceMs = options.persistDebounceMs ?? PERSIST_DEBOUNCE_MS;
-  const defaultGroupBy: InboxGroupBy = options.initialGroupBy ?? "status";
+  const defaultGroupBy: InboxGrouping = parseGrouping(options.initialGroupBy) ?? ["status"];
   const defaultSortBy: InboxSortBy = options.initialSortBy ?? "updated";
   const isModelReceived = options.modelReceived ?? (() => true);
   const isWindowFocused = options.windowFocused ?? (() => true);
@@ -797,7 +803,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
   const openSig = signal(false);
   const focusReqSig = signal(0);
   const filterSig = signal("");
-  const groupBySig = signal<InboxGroupBy>(defaultGroupBy);
+  const groupBySig = signal<InboxGrouping>(defaultGroupBy);
   const sortBySig = signal<InboxSortBy>(defaultSortBy);
   const recordsSig = signal<Map<number, InboxRecord>>(new Map());
   const tabMetaSig = signal<Map<number, InboxTabMeta>>(new Map());
@@ -867,8 +873,9 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
 
   function persistPrefs(): void {
     if (!options.storage) return;
-    const prefs: InboxPrefs = {
-      groupBy: untracked(groupBySig),
+    const fields = untracked(groupBySig);
+    const prefs = {
+      groupBy: fields.length === 1 ? fields[0] : fields,
       sortBy: untracked(sortBySig),
     };
     pendingWrite = pendingWrite
@@ -1550,11 +1557,11 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     dismissPaneIds(paneIds);
   }
 
-  function clearDone(): void {
+  function clearDone(scope?: ReadonlySet<number>): void {
     const ids: number[] = [];
     for (const section of untracked(allSections)) {
       for (const item of section.items) {
-        if (item.bucket !== "done") continue;
+        if (item.bucket !== "done" || (scope && !scope.has(item.tabId))) continue;
         for (const paneId of tabPanes(item.tab)) ids.push(paneId);
       }
     }
@@ -1681,7 +1688,10 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     const m = options.model();
     const recs = recordsSig();
     const tabsMeta = tabMetaSig();
-    const activeGroupBy = groupBySig();
+    const grouping = groupBySig();
+    const activeGroupBy = grouping[0];
+    const inlineGroup = grouping.indexOf("group") > 0;
+    const inlineHost = grouping.indexOf("host") > 0;
     const activeSortBy = sortBySig();
     const focusedId = options.focusedPaneId();
     const provider = getTitleProvider();
@@ -1722,9 +1732,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
       rep: PaneCandidate | null;
       pane: PaneInfo;
       remoteHost: string | null;
-      hostKeyId: string | null;
       hostLabel: string;
-      hostIcon: IconName;
       groupId: number;
       groupName: string;
       groupIcon: TabGroupIconName;
@@ -1732,7 +1740,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     }
 
     const tabAggregates: TabAggregate[] = [];
-    const distinctRemoteHosts = new Set<string>();
+    const remoteHosts = new Map<string, string>();
     let hasLocal = false;
 
     const candidateRecency = (c: PaneCandidate): number =>
@@ -1799,18 +1807,14 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
           }
         }
 
-        let hostKeyId: string | null = null;
         let hostLabel: string;
-        let hostIcon: IconName;
         if (remoteHost) {
-          hostKeyId = hostKey(remoteHost);
-          const managed = managedByKey.get(hostKeyId) ?? null;
+          const key = hostKey(remoteHost);
+          const managed = managedByKey.get(key);
           hostLabel = managed ? managedHostDisplayName(managed) : remoteHost;
-          hostIcon = managed?.icon ?? "cloud";
-          distinctRemoteHosts.add(hostKeyId.toLowerCase());
+          remoteHosts.set(key, hostLabel);
         } else {
           hostLabel = localHostName();
-          hostIcon = "laptop";
           hasLocal = true;
         }
 
@@ -1828,9 +1832,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
           rep,
           pane,
           remoteHost,
-          hostKeyId,
           hostLabel,
-          hostIcon,
           groupId: groupObj.id,
           groupName: groupObj.name,
           groupIcon: groupIcon(groupObj, groupIdx),
@@ -1843,7 +1845,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
 
     // OMG 0.x commit `5014d4857`: omit redundant SSH host prefix when every
     // visible inbox row belongs to a single remote host (or when grouped by host).
-    const includeRemoteHost = activeGroupBy !== "host" && (distinctRemoteHosts.size > 1 || hasLocal);
+    const includeRemoteHost = !grouping.includes("host") && (remoteHosts.size > 1 || hasLocal);
     const fallbackNow = now();
     const totalTabs = tabAggregates.length;
 
@@ -2029,6 +2031,31 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
       return a.tabId - b.tabId;
     };
 
+    const byTime = activeSortBy === "created" ? sortByCreated : sortGroupOrHostByUpdated;
+    if (!activeGroupBy) {
+      return [{ id: "flat", kind: "flat", title: "", items: allItems.sort(byTime) }];
+    }
+
+    // The same host order applies to headings and inline groups. Keep the
+    // exact SSH identity (including user case), independent of its label.
+    const hostOrder = new Map<string, number>();
+    if (grouping.includes("host")) {
+      if (hasLocal) hostOrder.set("", 0);
+      for (const key of managedByKey.keys()) {
+        if (remoteHosts.has(key)) hostOrder.set(key, hostOrder.size);
+      }
+      const other = [...remoteHosts].filter(([key]) => !hostOrder.has(key))
+        .sort(([a, labelA], [b, labelB]) => labelA.localeCompare(labelB) || a.localeCompare(b));
+      for (const [key] of other) hostOrder.set(key, hostOrder.size);
+    }
+    const hostOf = (item: InboxItem) => item.remoteHost ? hostKey(item.remoteHost) : "";
+    const byContext = (a: InboxItem, b: InboxItem) => {
+      if (inlineGroup && a.groupId !== b.groupId) {
+        return (groupsById.get(a.groupId)?.index ?? 0) - (groupsById.get(b.groupId)?.index ?? 0);
+      }
+      return inlineHost ? hostOrder.get(hostOf(a))! - hostOrder.get(hostOf(b))! : 0;
+    };
+
     if (activeGroupBy === "status") {
       const buckets: Record<InboxBucket, InboxItem[]> = {
         attention: [],
@@ -2079,7 +2106,8 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
             kind: "status",
             bucket: id,
             title: SECTION_TITLES[id](),
-            items: buckets[id],
+            // Stable sort preserves the bucket's urgency/time rules within each cluster.
+            items: grouping.length > 1 ? buckets[id].sort(byContext) : buckets[id],
           });
         }
       }
@@ -2100,7 +2128,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
         const g = orderedGroups[i]!;
         const list = byGroup.get(g.id);
         if (!list || list.length === 0) continue;
-        list.sort(activeSortBy === "created" ? sortByCreated : sortGroupOrHostByUpdated);
+        list.sort((a, b) => byContext(a, b) || byTime(a, b));
         sections.push({
           id: `group-${g.id}`,
           kind: "group",
@@ -2112,74 +2140,26 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
       return sections;
     }
 
-    // `activeGroupBy === "host"`
-    const localItems: InboxItem[] = [];
-    const remoteByKey = new Map<string, { rawHost: string; label: string; icon: IconName; items: InboxItem[] }>();
+    const byHost = new Map<string, InboxItem[]>();
     for (const item of allItems) {
-      if (!item.remoteHost) {
-        localItems.push(item);
-      } else {
-        const key = hostKey(item.remoteHost);
-        const managed = managedByKey.get(key) ?? null;
-        let entry = remoteByKey.get(key);
-        if (!entry) {
-          entry = {
-            rawHost: managed?.host ?? item.remoteHost,
-            label: item.hostLabel,
-            icon: managed?.icon ?? "cloud",
-            items: [],
-          };
-          remoteByKey.set(key, entry);
-        }
-        entry.items.push(item);
-      }
+      const key = hostOf(item);
+      const list = byHost.get(key) ?? [];
+      list.push(item);
+      byHost.set(key, list);
     }
-
-    const hostComparator = activeSortBy === "created" ? sortByCreated : sortGroupOrHostByUpdated;
     const sections: InboxSection[] = [];
-
-    if (localItems.length > 0) {
-      localItems.sort(hostComparator);
+    for (const key of hostOrder.keys()) {
+      const items = byHost.get(key)!;
+      // Reserve host-local for the device even with an SSH alias named "local".
+      const id = !key ? "host-local" : key === "local" ? "host-remote:local" : `host-${encodeURIComponent(key)}`;
       sections.push({
-        id: "host-local",
+        id,
         kind: "host",
-        title: localHostName(),
-        icon: { kind: "ui", name: "laptop" },
-        items: localItems,
+        title: items[0]!.hostLabel,
+        icon: { kind: "ui", name: key ? managedByKey.get(key)?.icon ?? "cloud" : "laptop" },
+        items: items.sort(byTime),
       });
     }
-
-    const emittedHosts = new Set<string>();
-    for (const managed of managedList) {
-      const key = hostKey(managed.host);
-      if (emittedHosts.has(key)) continue;
-      const entry = remoteByKey.get(key);
-      if (!entry || entry.items.length === 0) continue;
-      emittedHosts.add(key);
-      entry.items.sort(hostComparator);
-      sections.push({
-        id: `host-${hostSlug(managed.host)}`,
-        kind: "host",
-        title: entry.label,
-        icon: { kind: "ui", name: entry.icon },
-        items: entry.items,
-      });
-    }
-
-    const ephemeral = [...remoteByKey.entries()]
-      .filter(([key]) => !emittedHosts.has(key))
-      .sort(([, a], [, b]) => a.label.localeCompare(b.label));
-    for (const [, entry] of ephemeral) {
-      entry.items.sort(hostComparator);
-      sections.push({
-        id: `host-${hostSlug(entry.rawHost)}`,
-        kind: "host",
-        title: entry.label,
-        icon: { kind: "ui", name: entry.icon },
-        items: entry.items,
-      });
-    }
-
     return sections;
   });
 
@@ -2246,10 +2226,12 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
     filterSig.set(query);
   }
 
-  function setGroupBy(next: InboxGroupBy): void {
-    if (!isValidGroupBy(next)) return;
+  function setGroupBy(value: InboxGroupBy | InboxGrouping): void {
+    const next = parseGrouping(value);
+    if (!next) return;
     prefsTouched = true;
-    if (untracked(groupBySig) === next) return;
+    const prev = untracked(groupBySig);
+    if (prev.length === next.length && prev.every((key, i) => key === next[i])) return;
     groupBySig.set(next);
     persistPrefs();
   }
@@ -2386,7 +2368,7 @@ export function startInbox(): void {
 export const inboxOpen: Accessor<boolean> = defaultInboxStore.open;
 export const inboxFocusRequest: Accessor<number> = defaultInboxStore.focusRequest;
 export const inboxFilter: Accessor<string> = defaultInboxStore.filter;
-export const inboxGroupBy: Accessor<InboxGroupBy> = defaultInboxStore.groupBy;
+export const inboxGroupBy: Accessor<InboxGrouping> = defaultInboxStore.groupBy;
 export const inboxSortBy: Accessor<InboxSortBy> = defaultInboxStore.sortBy;
 export const inboxSections: Accessor<InboxSection[]> = defaultInboxStore.sections;
 export const inboxAllSections: Accessor<InboxSection[]> = defaultInboxStore.allSections;
@@ -2415,7 +2397,7 @@ export function setInboxFilter(query: string): void {
   defaultInboxStore.setFilter(query);
 }
 
-export function setInboxGroupBy(groupBy: InboxGroupBy): void {
+export function setInboxGroupBy(groupBy: InboxGroupBy | InboxGrouping): void {
   defaultInboxStore.setGroupBy(groupBy);
 }
 

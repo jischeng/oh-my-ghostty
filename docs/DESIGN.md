@@ -103,7 +103,7 @@ Use the shared title, host and action slots in [the runtime extension example](.
 
 Use `sidebar-item` for regular tree text, `sidebar-control` for available tools and `sidebar-label` or `sidebar-label-selected` for secondary text. Keep status and error colors. A selected file retains its fill after focus returns to the terminal. Hover is lighter. File path tips open below the row so the first row leaves the toolbar visible.
 
-Inbox groups by Status, Group or Host. Measure both controls and allow at least 241 pt for the segmented version. The sort menu offers Updated, Created and Filter. The filter replaces the 32 pt toolbar in place. A focus ring follows keyboard navigation while only the active tab reports selected. Distinguish matching titles and subtitles with a short directory suffix or a session tab number before sorting. Keep display hints out of persisted activity snapshots.
+Inbox has independent Status, Group and Host toggles in that order. The first enabled field supplies the only section headings. Show shared fields once beside the heading. Cluster differing fields together and show them on each tab’s second line. With none selected, show a flat timeline. Time sorting applies within each cluster. Keep all three toggles, the checked Updated / Created menu and Search available as the rail narrows by collapsing the sort label first and then using icons. Search or / replaces the 32 pt toolbar in place. A focus ring follows keyboard navigation while only the active tab reports selected. Distinguish matching titles and subtitles with a short directory suffix or a session tab number before sorting. Keep display hints out of persisted activity snapshots.
 
 ## Icons
 

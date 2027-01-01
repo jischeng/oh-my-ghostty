@@ -29,15 +29,54 @@ for (const mode of ["dark", "light"] as const) {
       for (const width of [180, 209, 210, 220, 230, 240, 241, 260, 348]) {
         await app.press("id:width-" + width);
         await app.waitUntil(() => rect("header").width === width);
-        const small = app.count("id:inbox-group-menu") > 0;
-        const group = rect(small ? "group-menu" : "group-switch");
-        const button = rect("sort-toggle");
-        expect(group.x + group.width).toBeLessThanOrEqual(button.x);
-        expect(button.x + button.width).toBeLessThanOrEqual(width - 9);
-        expect(rect("sort-label").clipped).toBe(false);
+        let right = 0;
+        for (const name of ["group-status", "group-group", "group-host", "search", "sort-toggle"]) {
+          const button = rect(name);
+          expect(button.clipped).toBe(false);
+          expect(button.x).toBeGreaterThanOrEqual(right);
+          right = button.x + button.width;
+        }
+        expect(right).toBeLessThanOrEqual(width - 7);
+        if (width >= 260) expect(rect("sort-label").clipped).toBe(false);
         expect(rect("section-attention").y).toBe(top);
         if (width === 210 || width === 241) await app.screenshot(`.nsh/sidebar-${mode}-${width}.png`);
       }
+    } finally { app.dispose(); }
+  }, 60000);
+
+  test("Inbox combines groups and keeps the sort menu anchored in " + mode, async () => {
+    const app = await open("../inbox.harness.tsx", { ...options, width: 680, height: 520 });
+    try {
+      const rect = (id: string) => app.layout("id:inbox-" + id)!;
+      await app.waitFor("id:inbox-row-11");
+      await app.press("id:inbox-group-group");
+      await app.press("id:inbox-group-host");
+      await app.hover("id:btn-empty");
+      expect(app.count("id:inbox-row-11")).toBe(1);
+      expect(app.count("id:inbox-section-done")).toBe(1);
+      await app.screenshot(`.nsh/sidebar-${mode}-combined.png`);
+      for (const width of [260, 180]) {
+        await app.press("id:width-" + width);
+        await app.waitUntil(() => rect("header").width === width);
+        await app.press("id:inbox-sort-toggle");
+        await app.waitFor("id:inbox-sort-created");
+        const row = rect("sort-created");
+        const trigger = rect("sort-toggle");
+        expect(row.clipped).toBe(false);
+        expect(row.x).toBeGreaterThanOrEqual(8);
+        expect(row.x + row.width).toBeLessThanOrEqual(width);
+        expect(rect("sort-updated").y).toBeGreaterThanOrEqual(trigger.y + trigger.height);
+        await app.screenshot(`.nsh/sidebar-${mode}-sort-${width}.png`);
+        await app.keyboard.press("escape");
+        await app.waitUntil(() => app.count("id:inbox-sort-created") === 0);
+        expect(app.shows("id:inbox-sidebar")).toBe(true);
+      }
+      await app.press("id:inbox-sort-toggle");
+      await app.waitFor("id:inbox-sort-created");
+      await app.keyboard.press("end");
+      await app.keyboard.press("enter");
+      await app.waitUntil(() => app.texts("id:harness-state")[0]?.includes("sortBy=created"));
+      expect(app.texts("id:harness-state")[0]).toContain("focused=2 jumped= ");
     } finally { app.dispose(); }
   }, 60000);
 

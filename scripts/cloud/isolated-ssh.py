@@ -23,13 +23,16 @@ TARGET = "omg-ssh-test"
 # after a failed test. Do not signal a process found by name or by scanning
 # the remote machine. The default login shell matches the Cloud fixture.
 HOST = r"""
-import json, subprocess, sys, tempfile, time
+import json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 
 exe = Path.home() / ".local/share/oh-my-ghostty/session-runtime/versions" / sys.argv[1] / "omgd"
 with tempfile.TemporaryDirectory(prefix="omg-lifecycle-", dir="/tmp") as root:
     directory = Path(root)
     (directory / "policy.json").write_text(json.dumps({"host_idle_seconds": 3600}))
+    if sys.argv[2] == "test-forge":
+        os.environ["OMG_FORGE_REMOTE"] = root
+        os.environ["PATH"] = root + "/bin:" + os.environ["PATH"]
     proc = subprocess.Popen([str(exe), "host", root, "--", "/bin/bash", "--posix", "-l"],
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True)
@@ -105,7 +108,10 @@ def run(command: list[str], remote: str) -> int:
 def main(command: list[str]) -> int:
     if not Path("/.dockerenv").exists() or Path.home() != Path("/home/chengjisheng/omg-dev/home"):
         raise SystemExit("run inside omg-dev-ubuntu24")
-    if command == ["test-recovery"]:
+    fixture = command[0] if command else ""
+    if command == ["test-forge"]:
+        command = ["exec", "bash", "scripts/cloud/test-forge.sh", "--ssh"]
+    elif command == ["test-recovery"]:
         # Only named fixtures can use the exec path on a private SSH host.
         command = ["exec", "python3", "-B", "scripts/cloud/test-recovery.py"]
     elif command == ["test-file-links"]:
@@ -118,7 +124,7 @@ def main(command: list[str]) -> int:
         raise SystemExit("invalid staged runtime revision")
     ssh = ["/usr/bin/ssh", "-oBatchMode=yes", "-oConnectTimeout=5",
            "-oServerAliveInterval=5", "-oServerAliveCountMax=3", TARGET]
-    with subprocess.Popen([*ssh, shlex.join(["python3", "-u", "-c", HOST, revision])],
+    with subprocess.Popen([*ssh, shlex.join(["python3", "-u", "-c", HOST, revision, fixture])],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as control:
         try:
             remote = control.stdout.readline().strip()

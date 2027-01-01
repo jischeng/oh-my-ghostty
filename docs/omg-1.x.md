@@ -17,7 +17,7 @@
 
 | 功能 | 本轮完成 | 仍需验证或实现 |
 | --- | --- | --- |
-| [内置扩展](../src/extensions/builtins.tsx) | 统一登记 Inspector、底部面板、命令、快捷键、设置和生命周期。Files 与 Git 共用[只读编辑区](../src/extensions/editor.tsx)。可在 Settings → Plugins → Built-in 独立启停 | 新面板继续使用现有入口，按实际需求扩展 |
+| [内置扩展](../src/extensions/builtins.tsx) | 统一登记 Inspector、底部面板、命令、快捷键、设置和生命周期。Files、Git 与议题插件共用[只读编辑区](../src/extensions/editor.tsx)。可在 Settings → Plugins → Built-in 独立启停 | 新面板继续使用现有入口，按实际需求扩展 |
 | [Tab Groups](../src/extensions/tab-groups/README.md) | 给侧栏标签加一层可切换的分组，记录各组焦点，支持快捷切回和移动标签 | 新服务只按相同主机和完整 PTY UUID 集合恢复远端标签归属。仅数字编号相同无法恢复 |
 | [智能体会话](../src/extensions/agent-sessions/README.md) | 在本地窗格切换终端和 ACP 会话。原生呈现流式 Markdown、计划、工具、Diff 与审批。支持选区引用、按标题、ID 或日期检索当前目录已加载的历史、恢复对话及配置适配器 | 远端尚无双向管道，SSH 窗格禁止启动本地适配器。真实账号和模型需要单独验收 |
 | [Agent 图标](../src/extensions/agent-icons/README.md) | OMG Classic 插件提供 0.x 矢量图标。标签可按分屏位置展示各自的程序和状态，也可保留堆叠 | 仅支持可信内置扩展提供资源 |
@@ -26,6 +26,7 @@
 | [OMG Agent 集成](agent-integration.md) | 提供 OMG 原生命令与智能体操作说明，兼容已有 Rex 命令入口 | 受管 SSH 需要可确认的连接身份 |
 | [Quick Input](../src/extensions/quick-input/README.md) | 原生多行输入、按 Pane 隔离的草稿和队列、历史搜索、固定、拖高、中文组词保护。协议 10 在写入交互 PTY 前核对目标、代次、前台和密码态 | SSH 缺少可信前台进程组，仅允许手动发送和手动出队。自动出队限明确开启且能通过系统核验的本地 Agent |
 | [Git Inspector](git-inspector.md) | Git、Files 与 Quota 共用右侧面板，拖宽、窄窗覆盖、切换和收起保留终端及分屏。变更与历史 Diff 可展开，Escape 返回 | 写入时复核窗格、仓库和索引。支持文件或分块暂存、取消暂存、提交和 Amend。AI 草稿只取经用户确认的暂存摘录，真实计费服务待验收 |
+| [议题与 PR](../src/extensions/forge/README.md) | 在当前本地或 OMG SSH 窗格通过 gh / glab 浏览 GitHub、GitLab 的议题、PR 与 MR。支持切换仓库、状态筛选、搜索、讨论及原生 Diff | 只读，登录信息交给对应主机的 CLI。自托管域名须显式配置 |
 | [Files Inspector](../src/extensions/files/README.md) | 跟随当前窗格的已验证目录，支持筛选、子目录搜索和 Git 状态。点击文件进入[原生代码预览](../src/extensions/code-viewer/README.md)。主机或目录变化时关闭旧预览 | 支持离线 Markdown 预览，保留源码与行号定位。仅读取文件，远端需要受管 SSH 连接 |
 | [Agent Quota](../src/extensions/agent-quota/README.md) | 按目标主机查询 Codex、Claude、Antigravity，只挂载当前服务，支持账号来源、缓存、刷新及断线清空。远端不读取本机报告 | Codex 账号核对、Claude 报告切换及缓存失效已接入。真实登录数据待验收 |
 | [AI Rename](../src/extensions/ai-rename/README.md) | Session、Tab、Pane 使用独立展示名。手动命名优先，显式恢复才清除。默认停用扩展与外部请求。支持命令、设置、受限上下文、冷却、过期结果丢弃 | 需有可识别的 Agent 元数据。未使用真实计费服务 |

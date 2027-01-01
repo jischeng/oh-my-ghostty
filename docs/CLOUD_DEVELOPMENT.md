@@ -228,6 +228,8 @@ omg-dev isolated-ssh test-rust nexd --test remote_reliability_lifecycle
 omg-dev isolated-ssh test-gui tests/remote-reliability-gui.test.tsx
 omg-dev isolated-ssh test-gui scripts/cloud/agent-status.test.tsx scripts/cloud/agent-sessions-ssh.test.tsx
 omg-dev isolated-ssh test-file-links
+omg-dev exec bash scripts/cloud/test-forge.sh --target linux --headless
+omg-dev isolated-ssh test-forge
 omg-dev isolated-ssh ssh-omgd-e2e
 ./scripts/cloud/omg-dev exec cargo build --manifest-path crates/nexd/Cargo.toml
 ./scripts/cloud/omg-dev isolated-ssh test-recovery

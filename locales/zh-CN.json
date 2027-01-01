@@ -988,6 +988,21 @@
       "noComments": "暂无评论。",
       "resolved": "已解决",
       "unresolved": "未解决",
+      "check": {
+        "passed": "CI 通过",
+        "failed": "CI 失败",
+        "pending": "CI 进行中",
+        "canceled": "CI 已取消",
+        "skipped": "CI 已跳过",
+        "manual": "CI 待手动执行"
+      },
+      "blocker": {
+        "behind": "源分支需要更新",
+        "checks": "检查尚未通过",
+        "discussion": "仍有讨论待解决",
+        "policy": "尚未满足项目策略",
+        "waiting": "等待流水线完成"
+      },
       "outdated": "已过时",
       "noRecent": "近期动态中没有评论。",
       "files": "%{n} 个文件",

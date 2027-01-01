@@ -127,6 +127,15 @@ test("GitHub maps draft, conflict, changes, review and closed/merged PR states c
   }
 });
 
+test("GitHub keeps checks, approval and an outdated branch separate", async () => {
+  const row = repoData("pr").data.repository.pullRequests!.nodes[0]!;
+  const provider = github(repo, async () => ({ data: { repository: { pullRequest: {
+    ...row, body: "", mergeStateStatus: "BEHIND", statusCheckRollup: { state: "SUCCESS" },
+  } } } }));
+  const item = await provider.detail({ kind: "pr", number: 7, title: "", author: "", updated: "", labels: [], assignees: [], status: "open" });
+  expect(item).toMatchObject({ review: "approved", check: "passed", status: "blocked", blocker: "behind" });
+});
+
 test("GitHub gets detail and discussion on demand without N+1", async () => {
   const calls: string[][] = [];
   const provider = github(repo, async (argv) => {

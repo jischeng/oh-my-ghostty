@@ -128,6 +128,16 @@ function toItem(kind: Kind, value: unknown): Item {
     return item;
   }
 
+  // GitLab reports a decimal string, or "1000+" when the count is capped.
+  if (typeof raw.changes_count === "string" && /^\d+$/.test(raw.changes_count)) item.files = count(Number(raw.changes_count));
+  const pipeline = raw.head_pipeline ?? raw.pipeline;
+  if (pipeline) {
+    const state = line(record(pipeline).status);
+    if (state === "success") item.check = "passed";
+    else if (state === "failed") item.check = "failed";
+    else if (state === "manual" || state === "skipped" || state === "canceled") item.check = state;
+    else if (["created", "preparing", "running", "pending", "scheduled", "waiting_for_resource"].includes(state)) item.check = "pending";
+  }
   const head = line(raw.source_branch);
   const base = line(raw.target_branch);
   if (head) item.head = head;
@@ -148,6 +158,13 @@ function toItem(kind: Kind, value: unknown): Item {
     /^(?:draft\s*:|\[draft\]|\(draft\)|wip\s*:)/i.test(title);
   item.status = mergeStatus(raw, draft);
   const detailed = typeof raw.detailed_merge_status === "string" ? raw.detailed_merge_status.trim() : "";
+  if (item.status === "blocked") {
+    if (detailed === "need_rebase") item.blocker = "behind";
+    else if (detailed === "ci_still_running") item.blocker = "waiting";
+    else if (["ci_must_pass", "status_checks_must_pass"].includes(detailed)) item.blocker = "checks";
+    else if (detailed === "discussions_not_resolved" || raw.blocking_discussions_resolved === false) item.blocker = "discussion";
+    else if (detailed.includes("policy")) item.blocker = "policy";
+  }
   if (detailed === "requested_changes") item.review = "changes";
   else if (detailed === "not_approved") item.review = "required";
   else if (raw.approved === true) item.review = "approved";

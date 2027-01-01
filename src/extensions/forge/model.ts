@@ -25,6 +25,8 @@ export interface Item {
   deletions?: number;
   files?: number;
   comments?: number;
+  check?: "passed" | "failed" | "pending" | "canceled" | "skipped" | "manual";
+  blocker?: "behind" | "checks" | "discussion" | "policy" | "waiting";
 }
 export interface Detail extends Item {
   body: string;

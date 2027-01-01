@@ -218,6 +218,16 @@ test("merge request falls back conservatively without detailed_merge_status", as
   expect(page.items[9].review).toBe("approved");
 });
 
+test("GitLab shows a passing pipeline and the separate reason a merge is blocked", async () => {
+  const { query } = fake([[mr({ detailed_merge_status: "discussions_not_resolved", blocking_discussions_resolved: false,
+    changes_count: "2", pipeline: { status: "failed" }, head_pipeline: { status: "success" } }),
+    mr({ iid: 8, detailed_merge_status: "need_rebase", changes_count: "1000+", pipeline: { status: "running" } })]]);
+  const { items } = await gitlab(repo, query).list("pr", "open");
+  expect(items[0]).toMatchObject({ status: "blocked", blocker: "discussion", check: "passed", files: 2 });
+  expect(items[1]).toMatchObject({ status: "blocked", blocker: "behind", check: "pending" });
+  expect(items[1].files).toBeUndefined();
+});
+
 test("detail fetches by iid, validates iid and returns sanitized body", async () => {
   const { calls, query } = fake([
     mr({ iid: 7, detailed_merge_status: "not_approved", description: "Line\u0000 one\u0007\nLine two" }),

@@ -988,6 +988,21 @@
       "noComments": "No comments yet.",
       "resolved": "Resolved",
       "unresolved": "Unresolved",
+      "check": {
+        "passed": "CI passed",
+        "failed": "CI failed",
+        "pending": "CI pending",
+        "canceled": "CI canceled",
+        "skipped": "CI skipped",
+        "manual": "Manual CI step"
+      },
+      "blocker": {
+        "behind": "Update the source branch",
+        "checks": "Required checks have not passed",
+        "discussion": "Resolve outstanding discussions",
+        "policy": "Policy requirements are unmet",
+        "waiting": "Waiting for the pipeline"
+      },
       "outdated": "Outdated",
       "noRecent": "No comments in recent activity.",
       "files": "%{n} files",

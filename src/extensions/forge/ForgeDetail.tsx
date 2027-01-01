@@ -201,6 +201,20 @@ export function ForgeDetail(props: {
                     <Badge label={t(`ext.forge.review.${info().review!}`)} tone={info().review === "approved" ? "success" : "neutral"} />
                   ) : null}
                 </View>
+                {info().check || info().blocker ? (
+                  <View class="flex-row flex-wrap items-center gap-2 min-w-0" testID="forge-checks">
+                    {info().check ? (
+                      <View class="flex-row items-center gap-1">
+                        <Icon size={13} name={info().check === "passed" ? "doneCircle" : info().check === "failed" ? "errorCircle" : "activity"}
+                          tone={info().check === "passed" ? "status-done" : info().check === "failed" ? "status-error" : "fg-muted"} />
+                        <Text class="text-[12px] text-fg-secondary">{t(`ext.forge.check.${info().check!}`)}</Text>
+                      </View>
+                    ) : null}
+                    {info().blocker ? <Text class="text-[12px] text-fg-secondary min-w-0 shrink">
+                      {t(`ext.forge.blocker.${info().blocker!}`)}
+                    </Text> : null}
+                  </View>
+                ) : null}
               </View>
               <View class="flex-row border-b border-separator/70 pb-3">
                 <InspectorPillSwitch testID="forge-sections" collapsed={narrow()} label={t("ext.forge.details")}

@@ -218,6 +218,7 @@ test("Settings sidebar Extensions section lists enabled extension pages, highlig
   expect(app.shows("id:settings-nav-ext-quick-input")).toBe(true);
   expect(app.shows("id:settings-nav-ext-classic-agent-icons")).toBe(true);
   expect(app.shows("id:settings-nav-ext-tab-groups")).toBe(true);
+  expect(app.shows("id:settings-nav-ext-forge")).toBe(true);
   // Agent Quota has no preferences page (Antigravity auto-refreshes); AI Rename is disabled by default.
   expect(app.shows("id:settings-nav-ext-agent-quota")).toBe(false);
   expect(app.shows("id:settings-nav-ext-ai-rename")).toBe(false);
@@ -260,7 +261,7 @@ test("Settings sidebar Extensions section lists enabled extension pages, highlig
 
   // Disabling all extensions with preferences hides the entire Extensions section.
   await app.press("id:settings-nav-plugins");
-  for (const id of ["agent-sessions", "quick-input", "ai-rename", "tab-groups"]) {
+  for (const id of ["agent-sessions", "quick-input", "ai-rename", "tab-groups", "forge"]) {
     await app.press(`id:${id}-enabled`);
   }
   await app.waitUntil(() => !app.shows("id:settings-extensions-section"), { timeout: 5000 });
@@ -292,7 +293,7 @@ test("Settings sidebar Extensions collapsed state persists across reopens and co
   await app.press("id:settings-extensions-toggle");
   await app.waitUntil(() => !app.shows("id:settings-nav-ext-quick-input"), { timeout: 5000 });
   expect(app.accessibility("id:settings-extensions-toggle")?.expanded).toBe(false);
-  expect(app.texts("id:settings-extensions-count").join("")).toBe("4");
+  expect(app.texts("id:settings-extensions-count").join("")).toBe("5");
   await app.waitUntil(() => app.storage()["nex.settings.extensionsExpanded.v1"] === "false", { timeout: 5000 });
 
   // Back button still works cleanly while collapsed.
@@ -328,6 +329,7 @@ test("Settings sidebar Extensions collapsed state persists across reopens and co
   // Expanding brings the rows back and updates persisted state.
   await app2.press("id:settings-extensions-toggle");
   await app2.waitFor("id:settings-nav-ext-quick-input", { timeout: 5000 });
+  expect(app2.shows("id:settings-nav-ext-forge")).toBe(true);
   await app2.waitUntil(() => app2.storage()["nex.settings.extensionsExpanded.v1"] === "true", { timeout: 5000 });
 
   settings2.dispose();

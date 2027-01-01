@@ -68,6 +68,16 @@ function parse(kind: Kind, value: unknown): Item {
       : row.reviewDecision === "REVIEW_REQUIRED" ? "required" : undefined;
     item.base = line(row.baseRefName);
     item.head = line(row.headRefName);
+    if (item.status === "blocked") {
+      if (row.mergeStateStatus === "BEHIND") item.blocker = "behind";
+      if (row.mergeStateStatus === "UNSTABLE") item.blocker = "checks";
+    }
+    if (row.statusCheckRollup) {
+      const state = record(row.statusCheckRollup).state;
+      if (state === "SUCCESS") item.check = "passed";
+      else if (state === "FAILURE" || state === "ERROR") item.check = "failed";
+      else if (state === "PENDING" || state === "EXPECTED") item.check = "pending";
+    }
     item.files = count(row.changedFiles);
     item.additions = count(row.additions);
     item.deletions = count(row.deletions);
@@ -112,7 +122,8 @@ export function github(repo: Repository, query: Query): Provider {
       return { items: rows.map(row => parse(kind, row)), next: info.hasNextPage ? cursorValue(info.endCursor) : undefined };
     },
     async detail(item) {
-      const row = await single(item, summary(item.kind) + " body");
+      const checks = item.kind === "pr" ? " statusCheckRollup { state }" : "";
+      const row = await single(item, summary(item.kind) + " body" + checks);
       if (typeof row.body !== "string") throw new ForgeError("invalid");
       return { ...parse(item.kind, row), body: text(row.body) };
     },

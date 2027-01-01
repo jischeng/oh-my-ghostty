@@ -16,7 +16,7 @@
 - 切换 PR、MR 或议题，选择进行中、已关闭、已合并或所有状态。“已合并”只适用于 PR 和 MR。按更新时间倒序，每页 20 条。点击“加载更多”继续，分页时按编号去重。
 - 状态计数和搜索仅覆盖已加载内容。可按标题、编号、作者、负责人、标签或分支组合检索，例如 `#42 @kai macOS`。搜索内容保留在本地。PR 状态取自平台接口，标签不会替代审批结果。详情会分别显示平台提供的评审、CI 和阻塞原因，例如流水线已通过但仍有讨论待解决。显示“可合并”是上次读取时的平台状态，实际合并仍以网站为准。
 - 点击条目打开工作区预览，原终端保持运行。宽窗同时显示列表，窄窗暂时隐藏列表。列表聚焦后用上下方向键选择、Enter 打开、⌘F 或 Ctrl+F 搜索。Esc 从 Diff 返回详情，再返回列表或搜索框。
-- 详情展示离线 Markdown，不请求正文中的图片或自动访问链接。打开“讨论”和“变更”时才读取相应数据。变更只在内存中预览，不检出分支、不应用补丁。支持复制条目链接，打开网页遵循宿主链接偏好。
+- 详情以原生控件展示 Markdown 和折叠段落，不执行脚本、不请求正文中的图片，也不会自动访问链接。打开“讨论”和“变更”时才读取相应数据。变更只在内存中预览，不检出分支、不应用补丁。支持复制条目链接，打开网页遵循宿主链接偏好。
 - 右侧刷新重新识别仓库并读取第一页。详情工具栏刷新当前内容。切换主机、窗格或目录，关闭侧栏或停用插件都会释放旧详情，迟到的回复不再更新界面。
 
 ## 数据与限制
@@ -30,7 +30,7 @@ GitHub 通过 `gh api graphql` 读取列表与详情，讨论合并最近 30 条
 从独立 Cloud 工作树运行以下命令。第一组 NSH 测试还会被全量 `verify` 自动收集。后两组使用临时仓库和独立 PATH 的 CLI 替身，不需要外网或个人账号。
 
 ```sh
-./scripts/cloud/omg-dev test-headless tests/forge-*.test.ts tests/forge-app.test.tsx
+./scripts/cloud/omg-dev test-headless tests/forge-*.test.ts tests/forge-*.test.tsx
 ./scripts/cloud/omg-dev exec bash scripts/cloud/test-forge.sh --target linux --headless
 ./scripts/cloud/omg-dev isolated-ssh test-forge
 ```

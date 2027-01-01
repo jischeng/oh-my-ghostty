@@ -25,10 +25,15 @@ const classes: TextViewClasses = {
   rule: "bg-pane-border",
 };
 
+// Hosted issues often use <details> and <summary>. TextView turns simple
+// markup into native blocks, without a browser or script execution. Image
+// and link handling stay disabled, including for embedded HTML.
+const prose: MarkdownOptions = { ...options, html: true };
+
 /** An inline, selectable block for documents that already own their scroll view. */
 export function MarkdownBlock(props: { text: string; testID?: string }) {
   return (
-    <TextView testID={props.testID} markdown={props.text} options={options} classes={classes}
+    <TextView testID={props.testID} markdown={props.text} options={prose} classes={classes}
       selectable links="report" contextMenu={[{ id: "copy" }]} codeBlockActions={[{ id: "copy" }]}
       codeBlockLanguageLabel codeBlockScrollbar tableScrollbar />
   );

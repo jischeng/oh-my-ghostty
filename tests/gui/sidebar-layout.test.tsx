@@ -1,7 +1,7 @@
 // AppKit / GTK acceptance with local fixtures and an isolated terminal.
 import { expect, open, test } from "nsh/test";
 
-test("Inbox menu keeps navigation keys out of the terminal after a pointer press", async () => {
+test("Inbox menu keeps navigation keys out of the terminal for pointer and keyboard users", async () => {
   const app = await open("../../App.tsx", {
     platform: "macos", width: 520, height: 320,
     storage: { "nex.settings.v1": JSON.stringify({
@@ -34,8 +34,16 @@ test("Inbox menu keeps navigation keys out of the terminal after a pointer press
     await app.waitFor("id:inbox-filter");
     await app.keyboard.press("escape");
     await app.waitFor("id:inbox-sort-toggle");
+    // Escape from a keyboard-opened menu returns to the trigger, even with
+    // a live terminal waiting for focus behind the sidebar.
+    await app.keyboard.press("tab");
+    await app.keyboard.press("end");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:inbox-sort-updated");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.count("id:inbox-sort-updated"));
+    await app.keyboard.press("enter");
     // Choosing Filter replaces the menu trigger while a menu item has focus.
-    await app.press("id:inbox-sort-toggle");
     await app.waitFor("id:inbox-sort-filter");
     await app.keyboard.press("end");
     await app.keyboard.press("enter");

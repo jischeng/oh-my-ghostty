@@ -630,25 +630,29 @@ export function InboxSidebar(props: InboxSidebarProps) {
   };
 
   const openInlineFilter = () => {
-    // Keep focus in the list as the filter replaces its menu trigger.
+    // Keep focus in the sidebar as the filter replaces its menu trigger.
     // The menu may unmount before it can report its own close event.
-    if (untracked(menuOpen)) focusList();
+    if (untracked(menuOpen)) prepareFocusRestore();
     menuOpen.set(false);
     filterOpen.set(true);
     setTimeout(() => filterInputRef?.focus(), 0);
   };
 
-  // Keep the terminal from taking focus between a popup/input leaving and
-  // the list receiving focus. A click outside or Tab keeps its own target.
-  const focusList = () => {
+  // Closing the popup can report focus-out before the list, trigger or
+  // filter receives focus. Avoid refocusing the terminal in between.
+  const prepareFocusRestore = () => {
     restoringFocus = true;
     if (restoreTimer) clearTimeout(restoreTimer);
     setFocused(true);
-    rootRef?.focus();
     restoreTimer = setTimeout(() => {
       restoreTimer = null;
       restoringFocus = false;
     }, 100);
+  };
+
+  const focusList = () => {
+    prepareFocusRestore();
+    rootRef?.focus();
   };
 
   const closeInlineFilter = () => {
@@ -672,9 +676,10 @@ export function InboxSidebar(props: InboxSidebarProps) {
       return;
     } else if (reason === "pressOutside" || reason === "backdropPress") {
       setFocused(false);
-    } else if (!keyboardMenu) {
-      // NSH restores a keyboard-opened menu to its trigger. A pointer-opened
-      // menu can close with no native focus, so return to the list explicitly.
+    } else if (keyboardMenu) {
+      // NSH moves focus from the closing popup back to its trigger.
+      prepareFocusRestore();
+    } else {
       focusList();
     }
   };

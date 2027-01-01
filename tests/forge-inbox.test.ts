@@ -41,7 +41,7 @@ test("CLI process errors are safe and actionable, including remote stale targets
     const query = cliQuery(async () => result(error + " token=top_secret", code), true);
     await expect(query(["gh", "api"])).rejects.toMatchObject({ problem: expected, message: expected });
   }
-  for (const [raw, expected] of [["not JSON", "invalid"], [JSON.stringify({ errors: [{ message: "secret" }] }), "denied"]]) {
+  for (const [raw, expected] of [["not JSON", "invalid"], [JSON.stringify({ errors: [{ message: "secret" }] }), "invalid"]]) {
     await expect(cliQuery(async () => result(raw), true)(["glab", "api"])).rejects.toMatchObject({ problem: expected });
   }
   for (const [type, expected] of [["RATE_LIMITED", "rate"], ["UNAUTHENTICATED", "auth"], ["FORBIDDEN", "denied"]]) {
@@ -52,6 +52,20 @@ test("CLI process errors are safe and actionable, including remote stale targets
   for (const [reason, expected] of [["Pane command timed out", "timeout"], ["Pane command output exceeded 1 MiB", "large"]]) {
     const query = cliQuery(async () => { throw new Error(reason); }, true);
     await expect(query(["gh"])).rejects.toMatchObject({ problem: expected });
+  }
+});
+
+test("nonzero CLI exits distinguish permission, schema and rate errors without exposing response text", async () => {
+  for (const [message, type, expected] of [
+    ["gh: GraphQL request failed", "RATE_LIMITED", "rate"],
+    ["gh: Resource not accessible by integration", "FORBIDDEN", "denied"],
+    ["gh: GraphQL request failed", "GRAPHQL_VALIDATION_FAILED", "invalid"],
+    ["gh: Field 'statusCheckRollup' doesn't exist on type 'PullRequest'", "", "invalid"],
+    ["unexpected EOF", "", "connection"],
+  ]) {
+    const stdout = type ? JSON.stringify({ errors: [{ type, message: "do_not_show" }] }) : "do_not_show";
+    const query = cliQuery(async () => ({ ...result(message, 1), stdout: bytes(stdout) }), true);
+    await expect(query(["gh", "api", "graphql"])).rejects.toMatchObject({ problem: expected, message: expected });
   }
 });
 

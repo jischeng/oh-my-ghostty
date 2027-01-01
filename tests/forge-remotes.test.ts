@@ -99,6 +99,18 @@ test("repositories keeps fetch lines and canonicalizes official and alias hosts"
   expect(JSON.stringify(result)).not.toContain("x-access-token");
 });
 
+test("partial clone fetch filters are not part of the remote URL", () => {
+  const raw = [
+    "origin\thttps://github.com/Acme/App.git (fetch) [blob:none]",
+    "origin\thttps://github.com/Acme/App.git (push)",
+    "upstream\tgit@gitlab.com:team/cli.git (fetch) [blob:limit=200k]",
+    "push\tgit@gitlab.com:team/private.git (push) [blob:none]",
+    "malformed\tgit@gitlab.com:team/missing.git (fetch) [blob:none] trailing",
+    "spoof\u202e\thttps://github.com/Acme/Other.git (fetch)",
+  ].join("\n");
+  expect(repositories(raw).map(r => r.path)).toEqual(["Acme/App", "team/cli"]);
+});
+
 test("repositories accepts only explicitly mapped self-hosted domains", () => {
   const raw = [
     fetchLine("origin", "https://git.example.com:443/Team/Service.git"),

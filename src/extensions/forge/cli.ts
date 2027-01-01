@@ -34,10 +34,19 @@ function classify(message: string, code?: number): Problem {
   if (code === 127 || /command not found|no such file or directory|os error 2\b|\bENOENT\b/i.test(message)) return "missing";
   if (/rate[ _-]?limit|too many requests|\b429\b/i.test(message)) return "rate";
   if (code === 4 || /auth login|not logged|unauthenticated|authentication required|bad credentials|unauthorized|invalid token|\b401\b/i.test(message)) return "auth";
-  if (/forbidden|not[_ ]found|access denied|could not resolve to a repository|\b40[34]\b/i.test(message)) return "denied";
+  if (/forbidden|not[_ ]found|access denied|resource not accessible|insufficient[_ ]scopes|could not resolve to a repository|\b40[34]\b/i.test(message)) return "denied";
+  if (/validation[_ ]failed|undefinedField|cannot query field|field .+ does(n't| not) exist/i.test(message)) return "invalid";
   if (/timed? ?out|deadline exceeded/i.test(message)) return "timeout";
   if (/output exceeded|exec-limit/i.test(message)) return "large";
   return "connection";
+}
+
+// GraphQL errors may accompany a successful process exit or appear on
+// stdout alongside a generic nonzero CLI error. Never expose either stream.
+function graphqlProblem(data: unknown): Problem | null {
+  if (!data || typeof data !== "object" || !("errors" in data) || !Array.isArray(data.errors) || !data.errors.length) return null;
+  const problem = classify(JSON.stringify(data.errors));
+  return problem === "connection" ? "invalid" : problem;
 }
 
 async function execute(run: Run, argv: string[], git = false) {
@@ -52,7 +61,12 @@ async function execute(run: Run, argv: string[], git = false) {
   if (result.code !== 0) {
     const message = decode(result.stderr);
     if (git) throw new ForgeError(/not a git repository|不是.*git.*仓库/i.test(message) ? "notRepo" : "git");
-    throw new ForgeError(classify(message, result.code));
+    let reason = classify(message, result.code);
+    if (reason === "connection" && result.stdout.length) {
+      try { reason = graphqlProblem(JSON.parse(decode(result.stdout))) ?? reason; }
+      catch { /* The CLI may return non-JSON output on failure. */ }
+    }
+    throw new ForgeError(reason);
   }
   return decode(result.stdout);
 }
@@ -96,10 +110,8 @@ export function cliQuery(run: Run, posix: boolean): Query {
     const raw = await invoke(run, posix, argv);
     try {
       const data: unknown = JSON.parse(raw);
-      if (data && typeof data === "object" && "errors" in data && Array.isArray(data.errors) && data.errors.length) {
-        const problem = classify(JSON.stringify(data.errors));
-        throw new ForgeError(problem === "connection" ? "denied" : problem);
-      }
+      const problem = graphqlProblem(data);
+      if (problem) throw new ForgeError(problem);
       return data;
     } catch (error) {
       if (error instanceof ForgeError) throw error;

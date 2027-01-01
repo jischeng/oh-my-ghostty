@@ -139,10 +139,11 @@ export function repositories(
   if (typeof raw !== "string") return [];
   const entries: { repo: Repository; index: number }[] = [];
   for (const line of raw.split(/\r?\n/)) {
-    const match = /^(\S+)\s+(\S+)\s+\((fetch|push)\)$/.exec(line.trim());
+    // Partial clones append the active filter, e.g. "(fetch) [blob:none]".
+    const match = /^(\S+)\s+(\S+)\s+\(fetch\)(?:\s+\[[^\]\r\n]+\])?$/.exec(line.trim());
     const name = match?.[1];
     const url = match?.[2];
-    if (!match || match[3] !== "fetch" || name === undefined || url === undefined) continue;
+    if (!name || !url || UNSAFE.test(name) || /[\u202a-\u202e\u2066-\u2069]/.test(name)) continue;
     const parsed = parseRemote(url, hosts);
     if (!parsed) continue;
     entries.push({ repo: { remote: name, ...parsed }, index: entries.length });

@@ -49,6 +49,7 @@ name="OMG-$version-macos-aarch64"
 fp=$(tr '[:lower:]' '[:upper:]' <<<"$OMG_SIGNING_IDENTITY")
 
 mkdir -p "$(dirname "$dest")"
+dest="$(cd "$(dirname "$dest")" && pwd)/$(basename "$dest")"
 work="$(mktemp -d "$(dirname "$dest")/.omg-release.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/src" "$work/out"

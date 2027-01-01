@@ -46,13 +46,14 @@ for (const language of ["zh-CN", "en"]) test("forge list, preview, diff, focus a
       await press("forge-filter-menu");
       await app.chooseMenuItem(zh ? "冲突 1" : "Conflict 1");
     }
-    expect(app.count("id:forge-pr-185")).toBe(0);
-    await has("forge-pr-183");
+    // AppKit dismisses the native menu before the list applies its new rows.
+    await app.waitUntil(() => app.count("id:forge-pr-185") === 0 && app.shows("id:forge-pr-183"));
     if (app.shows("id:forge-filter-all")) await press("forge-filter-all");
     else {
       await press("forge-filter-menu");
       await app.chooseMenuItem(zh ? "全部 5" : "All 5");
     }
+    await has("forge-pr-185");
     await press("forge-scope");
     await app.chooseMenuItem(zh ? "已关闭" : "Closed");
     await has("forge-empty");
@@ -64,6 +65,7 @@ for (const language of ["zh-CN", "en"]) test("forge list, preview, diff, focus a
     await has("forge-pr-185");
     await press("forge-scope");
     await app.chooseMenuItem(zh ? "进行中" : "Open");
+    await app.waitUntil(() => app.texts("id:forge-scope").join("") === (zh ? "进行中" : "Open"));
     await has("forge-pr-185");
     await press("forge-refresh");
     await has("forge-pr-183");
@@ -118,7 +120,7 @@ for (const language of ["zh-CN", "en"]) test("forge list, preview, diff, focus a
     await app.waitUntil(() => !app.shows("id:palette-input"));
     for (const key of "board") await app.keyboard.press(key);
     expect(app.value("id:forge-search")).toBe("keyboard");
-    expect(app.count("id:forge-issue-62")).toBe(0);
+    await app.waitUntil(() => app.count("id:forge-issue-62") === 0);
     await app.keyboard.press("enter");
     await has("forge-body");
     expect(app.count("id:forge-sections-changes")).toBe(0);
@@ -150,6 +152,7 @@ for (const language of ["zh-CN", "en"]) test("forge list, preview, diff, focus a
     expect(app.texts("id:forge-error").join(" ")).not.toContain("PRIVATE_");
     await press("forge-remote");
     await app.chooseMenuItem("upstream · github.com/orbit/terminal");
+    await app.waitUntil(() => app.texts("id:forge-title").join("") === "orbit/terminal");
     await has("forge-pr-185");
     await press("forge-pr-185");
     await has("forge-body");

@@ -88,7 +88,7 @@ test("dragging moves only the slot, updates the number keys and leaves the draft
     await app.drop();
     await app.waitUntil(() => saved().inspectorOrder?.[0] === "agent-quota");
     // Persist the disabled panel's slot without assigning it a visible number.
-    expect(saved().inspectorOrder).toEqual(["agent-quota", "git", "files", "agent-status"]);
+    expect(saved().inspectorOrder).toEqual(["agent-quota", "git", "files", "agent-status", "forge"]);
     expect(app.count("id:inspector-tabs-agent-status")).toBe(0);
     expect(app.accessibility("id:inspector-tabs-git")?.selected).toBe(true);
     expect(app.layout("id:inspector-tabs-agent-quota")!.x).toBeLessThan(app.layout("id:inspector-tabs-git")!.x);
@@ -144,7 +144,7 @@ test("reordering skips disabled panels and keeps their saved positions on re-ena
     await app.waitFor("id:agent-quota-inspector");
     await app.drag("id:inspector-tabs-agent-quota", "id:inspector-tabs-git", { hold: 100 });
     await app.waitUntil(() => JSON.parse(app.storage()[key] ?? "{}").inspectorOrder?.[0] === "agent-quota");
-    expect(JSON.parse(app.storage()[key]).inspectorOrder).toEqual(["agent-quota", "files", "git", "agent-status"]);
+    expect(JSON.parse(app.storage()[key]).inspectorOrder).toEqual(["agent-quota", "files", "git", "agent-status", "forge"]);
     await app.keyboard.press("cmd+,");
     await app.waitFor("id:settings-nav-plugins");
     await app.press("id:settings-nav-plugins");
@@ -225,7 +225,7 @@ test("one modifier in Shortcuts controls all panels, including after reopening",
 }, 40000);
 
 test("custom aliases keep working, disabled panels give up their slots and a conflicting number is skipped", async () => {
-  const app = await workspace({ agentQuotaEnabled: false, shortcuts: { "view.toggleGit": "cmd+shift+9", "view.toggleSidebar": "alt+1" } });
+  const app = await workspace({ agentQuotaEnabled: false, forgeEnabled: false, shortcuts: { "view.toggleGit": "cmd+shift+9", "view.toggleSidebar": "alt+1" } });
   try {
     await app.keyboard.press("alt+1");
     expect(app.count("id:inspector")).toBe(0);

@@ -25,6 +25,15 @@ const classes: TextViewClasses = {
   rule: "bg-pane-border",
 };
 
+/** An inline, selectable block for documents that already own their scroll view. */
+export function MarkdownBlock(props: { text: string; testID?: string }) {
+  return (
+    <TextView testID={props.testID} markdown={props.text} options={options} classes={classes}
+      selectable links="report" contextMenu={[{ id: "copy" }]} codeBlockActions={[{ id: "copy" }]}
+      codeBlockLanguageLabel codeBlockScrollbar tableScrollbar />
+  );
+}
+
 export function MarkdownDocument(props: {
   text: string;
   id: string;

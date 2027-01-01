@@ -3,6 +3,7 @@
 // All bundled extensions register into the reactive ExtensionRegistry so
 // runtime `.nshpkg` overrides can cleanly supersede and roll back to them.
 import { cleanup, computed, effect, signal, untracked } from "nsh";
+import { forge } from "./forge/integration";
 import { agentSessions } from "./agent-sessions/integration";
 import type { Command } from "../state/commands";
 import { registerAgentIcons } from "../state/agentIcons";
@@ -129,6 +130,7 @@ const bundledBuiltins: BuiltIn[] = [
         keywords: "toggle agent status agents work progress waiting project host", run: () => toggleInspector("agent-status") },
     ],
   },
+  forge,
 ];
 
 for (const ext of bundledBuiltins) registerBuiltinExtension(ext);

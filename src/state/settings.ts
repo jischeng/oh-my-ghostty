@@ -216,6 +216,9 @@ export interface Settings {
   sidebarWidth: number;
   tabGroupsEnabled: boolean;
   gitInspectorEnabled: boolean;
+  forgeEnabled: boolean;
+  forgeGithubHosts: string;
+  forgeGitlabHosts: string;
   filesInspectorEnabled: boolean;
   quickInputEnabled: boolean;
   quickInputAutoSend: boolean;
@@ -369,6 +372,9 @@ export const defaultSettings: Settings = {
   sidebarWidth: 260,
   tabGroupsEnabled: true,
   gitInspectorEnabled: true,
+  forgeEnabled: true,
+  forgeGithubHosts: "",
+  forgeGitlabHosts: "",
   filesInspectorEnabled: true,
   quickInputEnabled: true,
   quickInputAutoSend: false,

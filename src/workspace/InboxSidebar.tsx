@@ -1,8 +1,8 @@
 // Rex-inspired persistent Left Sidebar Inbox view for OMG 1.0.
 //
-// Shows each open tab once. Status, Group and Host can be combined or
-// switched off for a flat timeline. Sorting and filtering share
-// a single compact `32pt` header row. Clicking any row jumps straight to that
+// Shows each open tab once. Status is the default view. Group and Host
+// are alternate views. The icon menu handles grouping within sections,
+// sorting, flat mode and filtering. Clicking any row jumps straight to that
 // session/tab/pane (revealing hidden Tab Groups) without closing Inbox mode.
 // Keyboard navigation (`↑`/`↓`, `Enter`, `Esc`, `/`) is strictly focus-scoped
 // so terminal typing is never intercepted while Inbox stays open in the rail.
@@ -30,7 +30,7 @@ import type { TabGroupIconName } from "../extensions/tab-groups/model";
 import { appearance } from "../state/appearance";
 import { t } from "../state/i18n";
 import { hostKey } from "../state/sshHosts";
-import { sidebarSide, sidebarWidth } from "../state/sidebar";
+import { sidebarSide } from "../state/sidebar";
 import {
   defaultInboxStore,
   formatInboxAge,
@@ -54,7 +54,7 @@ import {
   Icon,
   IconButton,
   SidebarSortMenu,
-  SidebarToggles,
+  SidebarViewSwitch,
   ProgramTile,
   rowFill,
   SearchField,
@@ -85,9 +85,8 @@ export interface InboxSidebarProps {
 }
 
 const GROUP_OPTIONS = [
-  { value: "status", icon: "activity", get label() { return t("inbox.groupStatus"); }, get accessibilityLabel() { return t("inbox.groupByStatus"); } },
-  { value: "group", icon: "layers", get label() { return t("inbox.groupGroup"); }, get accessibilityLabel() { return t("inbox.groupByGroup"); } },
-  { value: "host", icon: "server", get label() { return t("inbox.groupHost"); }, get accessibilityLabel() { return t("inbox.groupByHost"); } },
+  { value: "group", get label() { return t("inbox.groupGroup"); }, get accessibilityLabel() { return t("inbox.groupByGroup"); } },
+  { value: "host", get label() { return t("inbox.groupHost"); }, get accessibilityLabel() { return t("inbox.groupByHost"); } },
 ] as const;
 
 const SORT_OPTIONS = [
@@ -132,13 +131,13 @@ function statusDotTone(item: InboxItem): ColorToken | null {
   return null;
 }
 
-function stateLabel(item: InboxItem): string {
+function stateLabel(item: InboxItem, compact = false): string {
   switch (item.state) {
     case "Blocked": return t("inbox.needsAttention");
     case "Error": return t("activity.error");
     case "Bell": return t("inbox.notification");
-    case "Working": return item.progress != null ? t("inbox.workingProgress", { progress: item.progress }) : t("activity.working");
-    case "Done": return item.unread ? t("inbox.doneUnread") : t("activity.done");
+    case "Working": return !compact && item.progress != null ? t("inbox.workingProgress", { progress: item.progress }) : t("activity.working");
+    case "Done": return !compact && item.unread ? t("inbox.doneUnread") : t("activity.done");
     case "Idle": return t("activity.idle");
   }
 }
@@ -173,14 +172,13 @@ function labelSection(section: InboxSection, fields: InboxGrouping): InboxSectio
   };
 }
 
-function rowSubtitle(item: InboxItem): string {
-  if (item.bucket === "done" || item.bucket === "idle") return item.subtitle;
-  const parts: string[] = [];
-  if (item.subtitle) parts.push(item.subtitle);
-  if (item.message && item.message !== item.title) {
-    parts.push(item.message);
-  }
-  return parts.join(" · ") || item.subtitle;
+function rowSubtitle(item: InboxItem, inlineStatus: boolean): string {
+  // A group, host or flat view has no status headings. Keep progress in its
+  // dedicated slot and the unread indicator on the program tile.
+  const status = inlineStatus ? stateLabel(item, true) : "";
+  const detail = item.bucket === "attention" || item.bucket === "working" ? item.message : "";
+  return [status, item.subtitle, detail !== item.title ? detail : ""]
+    .filter((part, i, parts) => part && parts.indexOf(part) === i).join(" · ");
 }
 
 function rowTooltipText(item: InboxItem): string {
@@ -206,7 +204,6 @@ function rowTooltipText(item: InboxItem): string {
 function InboxHeaderBar(props: {
   groupBy: InboxGrouping;
   sortBy: InboxSortBy;
-  width: number;
   onGroupBy: (next: InboxGrouping) => void;
   onSortBy: (next: InboxSortBy) => void;
   onOpenFilter: () => void;
@@ -214,10 +211,26 @@ function InboxHeaderBar(props: {
   onMenuChange: (open: boolean, reason: OpenChangeReason) => void;
   onToolbarFocus: (focused: boolean) => void;
 }) {
-  // Two 10pt insets, an 8pt gap and the 24pt menu trigger. Measure the
-  // text capsule before collapsing so short labels still fit at 180pt.
-  const groupWidth = signal(0);
-  const iconGroups = () => props.width < groupWidth() + 20 + 8 + 24;
+  // Only the outer field controls the capsule, including for saved combinations.
+  const selectedView = () => GROUP_OPTIONS.find(o => o.value === props.groupBy[0])?.value;
+  const viewOptions = computed(() => {
+    const fields = props.groupBy;
+    const outer = fields[0];
+    const inside = GROUP_OPTIONS.filter(o => outer === "status" || (outer === "group" && o.value === "host"));
+    return [
+      ...inside.map(({ value }) => ({
+        id: value,
+        label: value === "group" ? t("inbox.clusterGroup") : t("inbox.clusterHost"),
+        checked: fields.includes(value),
+        onSelect: () => props.onGroupBy(fields.includes(value)
+          ? fields.filter(f => f !== value) : [...fields, value]),
+      })),
+      {
+        id: "flat", label: t("inbox.flat"), checked: !outer, closeOnSelect: true,
+        onSelect: () => props.onGroupBy(outer ? [] : ["status"]),
+      },
+    ];
+  });
   const field = () => props.sortBy === "updated" ? t("inbox.sortUpdated") : t("inbox.sortCreated");
   cleanup(() => props.onToolbarFocus(false));
   return (
@@ -227,24 +240,21 @@ function InboxHeaderBar(props: {
       onFocusIn={() => props.onToolbarFocus(true)}
       onFocusOut={() => props.onToolbarFocus(false)}
     >
-      <View class="shrink-0" onLayout={e => {
-        if (!iconGroups()) groupWidth.update(w => Math.max(w, e.bounds.size.width));
-      }}>
-        <SidebarToggles
-          testID="inbox-group"
-          label={t("inbox.groupBy")}
-          options={GROUP_OPTIONS}
-          value={props.groupBy}
-          onChange={props.onGroupBy}
-          iconsOnly={iconGroups()}
-        />
-      </View>
+      <SidebarViewSwitch
+        testID="inbox-group"
+        label={t("inbox.groupBy")}
+        options={GROUP_OPTIONS}
+        value={selectedView()}
+        resetLabel={t("inbox.resetView")}
+        onChange={view => props.onGroupBy([view ?? "status"])}
+      />
       <SidebarSortMenu
         testID="inbox-sort"
         label={t("inbox.sortBy", { field: field() })}
         filterLabel={t("inbox.filterPlaceholder")}
         value={props.sortBy}
         options={SORT_OPTIONS}
+        viewOptions={viewOptions()}
         onChange={props.onSortBy}
         onFilter={props.onOpenFilter}
         open={props.menuOpen}
@@ -256,6 +266,7 @@ function InboxHeaderBar(props: {
 
 function InboxRow(props: {
   item: InboxItem;
+  inlineStatus: boolean;
   cursor: boolean;
   nowMs: number;
   onSelect: (item: InboxItem) => void;
@@ -280,7 +291,7 @@ function InboxRow(props: {
   });
 
   const dotTone = () => statusDotTone(props.item);
-  const subtitle = () => rowSubtitle(props.item);
+  const subtitle = () => rowSubtitle(props.item, props.inlineStatus);
   const ageText = () => formatInboxAge(props.item.timestamp, props.nowMs);
   const hintSide = () => (sidebarSide() === "left" ? "right" : "left");
   const showProgress = () => props.item.bucket === "working" && props.item.progress != null;
@@ -442,7 +453,6 @@ export function InboxSidebar(props: InboxSidebarProps) {
   cleanup(() => clearInterval(timer));
   const currentNow = () => (nowMs(), clock());
 
-  const panelWidth = signal(untracked(sidebarWidth));
   const cursor = signal<number | null>(null);
   const listHovered = signal(false);
   const panelFocused = signal(false);
@@ -751,9 +761,6 @@ export function InboxSidebar(props: InboxSidebarProps) {
       focusable
       accessibilityLabel={t("inbox.title")}
       class="flex-1 min-h-0 min-w-0"
-      onLayout={(e) => {
-        if (e.bounds.size.width > 0) panelWidth.set(e.bounds.size.width);
-      }}
       onFocusIn={() => {
         if (restoringFocus) {
           restoringFocus = false;
@@ -776,10 +783,9 @@ export function InboxSidebar(props: InboxSidebarProps) {
           <InboxHeaderBar
             groupBy={store.groupBy()}
             sortBy={store.sortBy()}
-            width={panelWidth()}
             onGroupBy={(next) => {
               store.setGroupBy(next);
-              if (!untracked(toolbarFocused)) focusList();
+              if (!untracked(toolbarFocused) && !untracked(menuOpen)) focusList();
             }}
             onSortBy={(next) => store.setSortBy(next)}
             onOpenFilter={openInlineFilter}
@@ -871,6 +877,7 @@ export function InboxSidebar(props: InboxSidebarProps) {
                         {(item) => (
                           <InboxRow
                             item={item()}
+                            inlineStatus={s().kind !== "status"}
                             cursor={panelFocused() && !filterFocused() && cursor() === item().tabId}
                             nowMs={currentNow()}
                             onSelect={activateItem}

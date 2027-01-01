@@ -30,7 +30,7 @@ for (const mode of ["dark", "light"] as const) {
         await app.press("id:width-" + width);
         await app.waitUntil(() => rect("header").width === width);
         let right = 0;
-        for (const name of ["group-status", "group-group", "group-host", "sort-toggle"]) {
+        for (const name of ["group-group", "group-host", "sort-toggle"]) {
           const button = rect(name);
           expect(button.clipped).toBe(false);
           expect(button.x).toBeGreaterThanOrEqual(right);
@@ -38,7 +38,9 @@ for (const mode of ["dark", "light"] as const) {
         }
         expect(right).toBeLessThanOrEqual(width - 7);
         expect(rect("group").height).toBe(24);
-        expect(rect("group-status").height).toBe(20);
+        expect(app.count("id:inbox-group-status")).toBe(0);
+        expect(rect("group-group").height).toBe(20);
+        expect(rect("group-host").height).toBe(20);
         expect(rect("sort-toggle").width).toBe(24);
         expect(app.texts("id:inbox-sort-toggle")).toEqual([""]);
         expect(rect("section-attention").y).toBe(top);
@@ -53,7 +55,19 @@ for (const mode of ["dark", "light"] as const) {
       const rect = (id: string) => app.layout("id:inbox-" + id)!;
       await app.waitFor("id:inbox-row-11");
       await app.press("id:inbox-group-group");
+      await app.waitFor("id:inbox-section-group-0");
       await app.press("id:inbox-group-host");
+      await app.waitFor("id:inbox-section-host-local");
+      expect(app.accessibility("id:inbox-group-group")?.pressed).toBe("false");
+      await app.press("id:inbox-group-host");
+      await app.waitFor("id:inbox-section-done");
+      await app.press("id:inbox-sort-toggle");
+      await app.waitFor("id:inbox-sort-group");
+      await app.press("id:inbox-sort-group");
+      await app.press("id:inbox-sort-host");
+      await app.keyboard.press("escape");
+      await app.waitUntil(() => app.count("id:inbox-sort-group") === 0);
+      expect(app.texts("id:harness-state")[0]).toContain("groupBy=status,group,host");
       await app.hover("id:btn-empty");
       expect(app.count("id:inbox-row-11")).toBe(1);
       expect(app.count("id:inbox-section-done")).toBe(1);

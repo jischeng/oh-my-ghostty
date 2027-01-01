@@ -111,7 +111,7 @@ export interface InboxItem {
   state: InboxEffectiveState;
   /** Primary row line: concise tab title or urgent pane task title. */
   title: string;
-  /** Display-only context for two otherwise identical rows. */
+  /** Short directory hint when it distinguishes otherwise identical rows. */
   titleHint?: string;
   /** Session or path before the sidebar adds any inline grouping labels. */
   subtitle: string;
@@ -352,7 +352,7 @@ export function holdInboxOrder(
 
 /** Resolve only collisions, in model order before grouping, filtering or
  * sorting. Hints belong to this render, never to a persisted Done snapshot. */
-function distinguishInboxTabs(items: InboxItem[], sessions: readonly SessionInfo[]) {
+function distinguishInboxTabs(items: InboxItem[]) {
   const groups = new Map<string, InboxItem[]>();
   for (const item of items) {
     const key = item.title + "\0" + item.subtitle;
@@ -360,7 +360,6 @@ function distinguishInboxTabs(items: InboxItem[], sessions: readonly SessionInfo
     if (others) others.push(item);
     else groups.set(key, [item]);
   }
-  let positions: Map<number, number> | undefined;
   for (const group of groups.values()) {
     if (group.length < 2) continue;
     const counts = new Map<string, number>();
@@ -369,8 +368,7 @@ function distinguishInboxTabs(items: InboxItem[], sessions: readonly SessionInfo
       const path = remote ? shortRemotePath(pane.cwd, remoteHost ?? undefined, pane.title) : shortPath(pane.cwd);
       const parts = path.split(/[\\/]+/).filter(Boolean);
       if (parts[parts.length - 1] === title) parts.pop();
-      // Long shared prefixes are available in the tooltip. Prefer a short
-      // suffix or an unambiguous tab number over another truncated path.
+      // Keep identical directories identical. The tooltip has the full path.
       const options: string[] = [];
       for (let depth = 1; depth <= Math.min(3, parts.length); depth++) {
         const hint = cleanText(parts.slice(-depth).join("/"));
@@ -380,17 +378,9 @@ function distinguishInboxTabs(items: InboxItem[], sessions: readonly SessionInfo
       }
       return options;
     });
-    const sameSession = group.every(i => i.sessionId === group[0]!.sessionId);
     group.forEach((item, index) => {
       const path = hints[index]!.find(h => counts.get(h) === 1);
       if (path) item.titleHint = path;
-      else {
-        if (!positions) {
-          positions = new Map();
-          for (const session of sessions) session.tabs.forEach((tab, n) => positions!.set(tab.id, n + 1));
-        }
-        item.titleHint = sameSession ? `Tab ${positions.get(item.tabId)}` : `Tab #${item.tabId}`;
-      }
     });
   }
 }
@@ -2016,7 +2006,7 @@ export function createInboxStore(options: InboxStoreOptions): InboxStore {
       }
     }
 
-    distinguishInboxTabs(allItems, m.sessions);
+    distinguishInboxTabs(allItems);
 
     const sortByCreated = (a: InboxItem, b: InboxItem): number => {
       if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;

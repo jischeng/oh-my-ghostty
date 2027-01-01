@@ -91,8 +91,8 @@ const GROUP_OPTIONS = [
 ] as const;
 
 const SORT_OPTIONS = [
-  { value: "updated", icon: "history", get label() { return t("inbox.sortUpdated"); } },
-  { value: "created", icon: "calendarPlus", get label() { return t("inbox.sortCreated"); } },
+  { value: "updated", get label() { return t("inbox.sortUpdated"); } },
+  { value: "created", get label() { return t("inbox.sortCreated"); } },
 ] as const;
 
 const GROUP_GLYPHS: Readonly<Record<TabGroupIconName, string>> = {
@@ -203,8 +203,6 @@ function rowTooltipText(item: InboxItem): string {
   return lines.join("\n");
 }
 
-/** Collapse labels before sacrificing a direct action. Reserve the widest
- * measured field so changing the sort does not move the other controls. */
 function InboxHeaderBar(props: {
   groupBy: InboxGrouping;
   sortBy: InboxSortBy;
@@ -216,18 +214,16 @@ function InboxHeaderBar(props: {
   onMenuChange: (open: boolean, reason: OpenChangeReason) => void;
   onToolbarFocus: (focused: boolean) => void;
 }) {
-  const groupWidth = signal(132);
-  const sortWidth = signal(70);
-  // Side padding, gap between controls, search button, and the gap next to it.
-  const fixedWidth = 16 + 8 + 24 + 2;
-  const iconGroups = () => props.width < fixedWidth + groupWidth() + 24;
-  const iconSort = () => props.width < fixedWidth + groupWidth() + sortWidth();
+  // Two 10pt insets, an 8pt gap and the 24pt menu trigger. Measure the
+  // text capsule before collapsing so short labels still fit at 180pt.
+  const groupWidth = signal(0);
+  const iconGroups = () => props.width < groupWidth() + 20 + 8 + 24;
   const field = () => props.sortBy === "updated" ? t("inbox.sortUpdated") : t("inbox.sortCreated");
   cleanup(() => props.onToolbarFocus(false));
   return (
     <Toolbar
       accessibilityLabel={t("inbox.groupBy")}
-      class="h-8 px-2 flex-row items-center justify-between shrink-0"
+      class="h-8 px-2.5 flex-row items-center justify-between shrink-0"
       onFocusIn={() => props.onToolbarFocus(true)}
       onFocusOut={() => props.onToolbarFocus(false)}
     >
@@ -243,31 +239,17 @@ function InboxHeaderBar(props: {
           iconsOnly={iconGroups()}
         />
       </View>
-      <View class="shrink-0 flex-row items-center gap-0.5">
-        <IconButton
-          testID="inbox-search"
-          label={t("inbox.filterPlaceholder")}
-          tooltip={t("inbox.filterHint")}
-          icon="search"
-          size={14}
-          onPress={props.onOpenFilter}
-        />
-        <View class="shrink-0" onLayout={e => {
-          if (!iconSort()) sortWidth.update(w => Math.max(w, e.bounds.size.width));
-        }}>
-          <SidebarSortMenu
-            testID="inbox-sort"
-            title={t("inbox.sortTitle")}
-            label={t("inbox.sortBy", { field: field() })}
-            value={props.sortBy}
-            options={SORT_OPTIONS}
-            iconOnly={iconSort()}
-            onChange={props.onSortBy}
-            open={props.menuOpen}
-            onOpenChange={props.onMenuChange}
-          />
-        </View>
-      </View>
+      <SidebarSortMenu
+        testID="inbox-sort"
+        label={t("inbox.sortBy", { field: field() })}
+        filterLabel={t("inbox.filterPlaceholder")}
+        value={props.sortBy}
+        options={SORT_OPTIONS}
+        onChange={props.onSortBy}
+        onFilter={props.onOpenFilter}
+        open={props.menuOpen}
+        onOpenChange={props.onMenuChange}
+      />
     </Toolbar>
   );
 }
@@ -638,6 +620,9 @@ export function InboxSidebar(props: InboxSidebarProps) {
   };
 
   const openInlineFilter = () => {
+    // The filter replaces its own menu trigger. Do not leave the list's
+    // shortcuts suspended if the menu unmounts before its close event.
+    menuOpen.set(false);
     filterOpen.set(true);
     setTimeout(() => filterInputRef?.focus(), 0);
   };

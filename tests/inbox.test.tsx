@@ -222,7 +222,7 @@ test("effectivePaneState respects OSC activity, SSH attention, progress, bell, e
 // 2. All-open-tabs visibility, grouping (status/group/host), sorting (updated/created)
 // ---------------------------------------------------------------------------
 
-test("ambiguous inbox titles use the shortest directory suffix or the original tab position", () => {
+test("duplicate inbox titles only use directory hints when they distinguish a row", () => {
   const panes = ["/work/left/app", "/work/right/app", "/tmp/app", "/tmp/app", "/unique"]
     .map((cwd, i) => makePane(i + 1, { cwd }));
   const tabs = panes.map(p => makeTab(100 - p.id, [p.id]));
@@ -230,22 +230,22 @@ test("ambiguous inbox titles use the shortest directory suffix or the original t
   const store = createInboxStore({ model, focusedPaneId: () => null, storage: null });
   store.sync();
   const hints = () => tabs.map(tab => store.items().find(i => i.tabId === tab.id)?.titleHint);
-  const expected = ["left", "right", "Tab 3", "Tab 4", undefined];
+  const expected = ["left", "right", undefined, undefined, undefined];
   expect(hints()).toEqual(expected);
   store.setSortBy("created");
   store.setGroupBy("host");
   expect(hints()).toEqual(expected);
   store.setFilter("Tab 4");
-  expect(store.sections().flatMap(s => s.items).map(i => i.tabId)).toEqual([96]);
+  expect(store.sections()).toEqual([]);
   store.setFilter("");
-  // Closing a duplicate removes the display suffix without changing the title.
-  model.set({version: 2, sessions: [makeSession(3, "dev", tabs.slice(2, 3))], panes: panes.slice(2, 3)});
+  // The remaining tab no longer needs a directory suffix.
+  model.set({version: 2, sessions: [makeSession(3, "dev", tabs.slice(0, 1))], panes: panes.slice(0, 1)});
   store.sync();
   expect(store.items()[0]?.title).toBe("app");
   expect(store.items()[0]?.titleHint).toBe(undefined);
 });
 
-test("same-directory SSH tabs keep distinct hints without persisting the location or presentation", async () => {
+test("same-directory SSH tabs keep plain titles without persisting the location or presentation", async () => {
   const storage = makeMemoryStorage();
   const panes = [1, 2].map(id => makePane(id, {
     cwd: "/home/personal", title: "personal@cloud:~", program: "omgd",
@@ -256,14 +256,33 @@ test("same-directory SSH tabs keep distinct hints without persisting the locatio
   const store = createInboxStore({model, focusedPaneId: () => 2, storage, persistDebounceMs: 0});
   store.sync();
   const item = (id: number) => store.items().find(i => i.tabId === id)!;
-  expect(item(42).titleHint).toBe("Tab 2");
-  expect(item(71).titleHint).toBe("Tab 1");
+  expect(item(42).titleHint).toBe(undefined);
+  expect(item(71).titleHint).toBe(undefined);
+  expect(item(42).title).toBe(item(71).title);
   expect(item(42).subtitle).toBe("work");
   store.setSortBy("created");
-  expect(item(42).titleHint).toBe("Tab 2");
+  expect(item(42).titleHint).toBe(undefined);
   await store.flush();
   expect(storage.data[INBOX_STORAGE_KEY]).not.toContain("personal");
   expect(storage.data[INBOX_STORAGE_KEY]).not.toContain("Tab 2");
+});
+
+test("matching names across sessions keep user text and never gain a tab ID", () => {
+  const model: Model = {
+    version: 1,
+    panes: [makePane(1), makePane(2)],
+    sessions: [
+      makeSession(1, "work", [makeTab(19, [1], { name: "Tab 1" })]),
+      makeSession(2, "work", [makeTab(77, [2], { name: "Tab 1" })]),
+    ],
+  };
+  const store = createInboxStore({ model: () => model, focusedPaneId: () => null, storage: null });
+  store.sync();
+  store.setFilter("Tab 1");
+  expect(store.items().map(i => i.title)).toEqual(["Tab 1", "Tab 1"]);
+  expect(store.items().every(i => i.titleHint == null)).toBe(true);
+  store.setFilter("Tab #77");
+  expect(store.items()).toEqual([]);
 });
 
 test("all open tabs appear in Inbox (Idle bucket for plain tabs) while attentionCount stays 0", () => {
@@ -1512,9 +1531,12 @@ test("Rex-inspired InboxSidebar renders compact header, all-open-tabs Idle bucke
     // Compact 32pt borderless header renders with Status | Group | Host pill and Updated sort toggle (no filter bar at rest).
     expect(app.count("id:inbox-filter")).toBe(0);
     expect(app.layout("id:inbox-header")!.height).toBe(32);
-    expect(app.shows("id:inbox-group")).toBe(true);
+    expect(app.layout("id:inbox-group")!.height).toBe(24);
+    expect(app.layout("id:inbox-group-status")!.height).toBe(20);
+    expect(app.texts("id:inbox-group")).toEqual(["StatusGroupHost"]);
+    expect(app.texts("id:inbox-sort-toggle")).toEqual([""]);
     expect(app.accessibility("id:inbox-group-status")?.pressed).toBe("true");
-    expect(app.texts("id:inbox-sort-label")).toEqual(["Updated"]);
+    expect(app.accessibility("id:inbox-sort-toggle")?.label).toBe("Sort by Updated");
     expect(app.layout("id:inbox-sort-toggle")!.clipped).toBe(false);
 
     // Four non-empty sections in exact priority order: Needs Attention -> Working -> Done -> Idle.
@@ -1601,6 +1623,23 @@ test("Rex-inspired InboxSidebar renders compact header, all-open-tabs Idle bucke
   }
 }, 45000);
 
+test("Inbox shows matching shell and manual titles verbatim even after sorting", async () => {
+  const app = await open(HARNESS_RELATIVE, { platform: "macos", storage: inboxStorage(), width: 670, height: 512 });
+  try {
+    await app.waitFor("id:inbox-header");
+    await app.press("id:btn-duplicates");
+    await app.waitUntil(() => app.texts("id:inbox-idle-count")[0] === "4");
+    const titles = () => [30, 31, 32, 33].map(id => app.texts("id:inbox-title-" + id)[0]);
+    expect(titles()).toEqual(["omg", "omg", "Tab 1", "Tab 1"]);
+    await app.press("id:inbox-sort-toggle");
+    await app.press("id:inbox-sort-created");
+    await app.press("id:inbox-group-host");
+    expect(titles()).toEqual(["omg", "omg", "Tab 1", "Tab 1"]);
+    await app.press("id:inbox-row-33");
+    await app.waitUntil(() => app.texts("id:harness-state")[0]?.includes("focused=34 jumped=34"));
+  } finally { app.dispose(); }
+});
+
 test("InboxSidebar combines Status, Group and Host, keeps one row per tab and switches timestamps", async () => {
   const app = await open(HARNESS_RELATIVE, {
     platform: "macos",
@@ -1670,12 +1709,13 @@ test("InboxSidebar combines Status, Group and Host, keeps one row per tab and sw
 
     // Opening the picker never silently changes the sort field.
     await app.press("id:inbox-sort-toggle");
-    expect(app.texts("id:inbox-sort-label")).toEqual(["Updated"]);
+    expect(app.accessibility("id:inbox-sort-toggle")?.label).toBe("Sort by Updated");
     await app.waitFor("id:inbox-sort-created");
     expect(app.accessibility("id:inbox-sort-updated")?.checked).toBe("true");
     expect(app.accessibility("id:inbox-sort-created")?.checked).toBe("false");
     await app.press("id:inbox-sort-created");
-    await app.waitUntil(() => app.texts("id:inbox-sort-label")[0] === "Created");
+    await app.waitUntil(() => app.accessibility("id:inbox-sort-toggle")?.label === "Sort by Created");
+    expect(app.texts("id:inbox-sort-toggle")).toEqual([""]);
     expect(app.texts("id:inbox-age-13")).toEqual(["2h"]);
     expect(app.texts("id:inbox-age-12")).toEqual(["18m"]);
     expect(app.layout("id:inbox-row-12")!.y).toBeLessThan(app.layout("id:inbox-row-13")!.y);
@@ -1697,7 +1737,7 @@ test("InboxSidebar combines Status, Group and Host, keeps one row per tab and sw
   }
 }, 45000);
 
-test("Inbox fits both sort labels across the compact boundary and keeps the list still when filtering", async () => {
+test("Inbox keeps sorting icon-only at every width and opens filtering in place", async () => {
   const app = await open(HARNESS_RELATIVE, { platform: "macos", storage: inboxStorage(), width: 680, height: 600 });
   try {
     await app.waitFor("id:inbox-header");
@@ -1705,10 +1745,11 @@ test("Inbox fits both sort labels across the compact boundary and keeps the list
     for (const width of [348, 260, 241, 240, 230, 220, 210, 209, 192, 180, 260]) {
       await app.press("id:width-" + width);
       await app.waitUntil(() => rect("header").width === width);
-      if (width <= 210) expect(app.count("id:inbox-sort-label")).toBe(0);
-      if (width >= 260) expect(rect("sort-label").clipped).toBe(false);
+      expect(rect("sort-toggle").width).toBe(24);
+      expect(app.texts("id:inbox-sort-toggle")).toEqual([""]);
+      if (width >= 260) expect(app.texts("id:inbox-group")).toEqual(["StatusGroupHost"]);
       let right = 0;
-      for (const name of ["group-status", "group-group", "group-host", "search", "sort-toggle"]) {
+      for (const name of ["group-status", "group-group", "group-host", "sort-toggle"]) {
         const button = rect(name);
         expect(button.clipped).toBe(false);
         expect(button.x).toBeGreaterThanOrEqual(right);
@@ -1717,7 +1758,9 @@ test("Inbox fits both sort labels across the compact boundary and keeps the list
       expect(right).toBeLessThanOrEqual(width - 7);
     }
     const top = rect("section-attention").y;
-    await app.press("id:inbox-search");
+    await app.press("id:inbox-sort-toggle");
+    await app.waitFor("id:inbox-sort-filter");
+    await app.press("id:inbox-sort-filter");
     await app.waitFor("id:inbox-filter");
     expect(app.count("id:inbox-group")).toBe(0);
     expect(rect("section-attention").y).toBe(top);
@@ -1750,7 +1793,8 @@ test("Inbox sort menu owns its keys and closing it leaves the view intact", asyn
     expect(state()).toBe(original);
     await app.rightClick("id:inbox-sort-toggle");
     await app.waitFor("id:inbox-sort-created");
-    await app.keyboard.press("end");
+    await app.keyboard.press("home");
+    await app.keyboard.press("down");
     await app.keyboard.press("enter");
     await app.waitUntil(() => menu() === 0);
     expect(state()).toBe(original.replace("sortBy=updated", "sortBy=created"));
@@ -1771,12 +1815,11 @@ test("Inbox toolbar keyboard navigation returns to the list after sort and searc
     await app.keyboard.press("right");
     await app.keyboard.press("space");
     expect(app.accessibility("id:inbox-group-group")?.pressed).toBe("true");
-    for (let i = 0; i < 3; i++) await app.keyboard.press("right");
+    await app.keyboard.press("end");
     await app.keyboard.press("enter");
     await app.waitFor("id:inbox-sort-updated");
-    await app.keyboard.press("escape");
-    await app.waitUntil(() => app.count("id:inbox-sort-updated") === 0);
-    await app.keyboard.press("/");
+    await app.keyboard.press("end");
+    await app.keyboard.press("enter");
     await app.waitFor("id:inbox-filter");
     await app.keyboard.press("escape");
     await app.waitFor("id:inbox-group");
@@ -1792,7 +1835,10 @@ test("Inbox filter clears visible completions only and keeps the grouping when d
     await app.waitFor("id:inbox-row-13");
     await app.press("id:inbox-group-group");
     await app.press("id:inbox-group-host");
-    await app.press("id:inbox-search");
+    await app.press("id:inbox-sort-toggle");
+    await app.waitFor("id:inbox-sort-filter");
+    await app.press("id:inbox-sort-filter");
+    await app.waitFor("id:inbox-filter");
     await app.type("id:inbox-filter", "latency");
     await app.waitUntil(() => app.count("id:inbox-row-12") === 0);
     expect(app.count("id:inbox-row-13")).toBe(1);

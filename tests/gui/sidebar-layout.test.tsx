@@ -30,14 +30,17 @@ for (const mode of ["dark", "light"] as const) {
         await app.press("id:width-" + width);
         await app.waitUntil(() => rect("header").width === width);
         let right = 0;
-        for (const name of ["group-status", "group-group", "group-host", "search", "sort-toggle"]) {
+        for (const name of ["group-status", "group-group", "group-host", "sort-toggle"]) {
           const button = rect(name);
           expect(button.clipped).toBe(false);
           expect(button.x).toBeGreaterThanOrEqual(right);
           right = button.x + button.width;
         }
         expect(right).toBeLessThanOrEqual(width - 7);
-        if (width >= 260) expect(rect("sort-label").clipped).toBe(false);
+        expect(rect("group").height).toBe(24);
+        expect(rect("group-status").height).toBe(20);
+        expect(rect("sort-toggle").width).toBe(24);
+        expect(app.texts("id:inbox-sort-toggle")).toEqual([""]);
         expect(rect("section-attention").y).toBe(top);
         if (width === 210 || width === 241) await app.screenshot(`.nsh/sidebar-${mode}-${width}.png`);
       }
@@ -73,10 +76,18 @@ for (const mode of ["dark", "light"] as const) {
       }
       await app.press("id:inbox-sort-toggle");
       await app.waitFor("id:inbox-sort-created");
-      await app.keyboard.press("end");
+      await app.keyboard.press("home");
+      await app.keyboard.press("down");
       await app.keyboard.press("enter");
       await app.waitUntil(() => app.texts("id:harness-state")[0]?.includes("sortBy=created"));
       expect(app.texts("id:harness-state")[0]).toContain("focused=2 jumped= ");
+      await app.press("id:inbox-sort-toggle");
+      await app.waitFor("id:inbox-sort-filter");
+      await app.press("id:inbox-sort-filter");
+      await app.waitFor("id:inbox-filter");
+      await app.keyboard.press("escape");
+      await app.waitFor("id:inbox-sort-toggle");
+      expect(app.texts("id:harness-state")[0]).toContain("sortBy=created");
     } finally { app.dispose(); }
   }, 60000);
 

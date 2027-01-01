@@ -42,7 +42,15 @@ test("an SSH inspector runs the remote CLI only and loses its preview on target 
     await has("forge-body");
     expect(app.texts("id:forge-heading").join(" ")).toContain("Remote only");
     await app.screenshot(".nsh/forge/remote.png");
-    await app.keyboard.press("escape");
+    await app.press("id:forge-sections-changes");
+    await has("forge-unavailable");
+    expect(app.count("id:forge-detail")).toBe(0);
+    expect(app.count("id:forge-pr-185")).toBe(0);
+    await app.screenshot(".nsh/forge/remote-offline.png");
+    await app.waitFor("id:forge-pr-185", { timeout: 40000 });
+    expect(app.texts("id:forge-pr-185").join(" ")).toContain("Remote only");
+    expect(app.count("id:forge-detail")).toBe(0);
+    expect(app.count("id:forge-diff")).toBe(0);
     await app.press("id:forge-remote");
     await app.chooseMenuItem("upstream · github.com/orbit/terminal");
     await has("forge-error");

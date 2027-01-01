@@ -74,6 +74,7 @@ for (const language of ["zh-CN", "en"]) test("forge list, preview, diff, focus a
     expect(app.texts("id:forge-heading").join("")).toContain("Restore keyboard focus");
     expect(app.texts("id:forge-status").join("")).toBe(zh ? "可合并" : "Ready");
     expect(app.count("id:pane-terminal")).toBe(1);
+    expect(app.texts("id:forge-checks").join(" ")).toContain(zh ? "CI 通过" : "CI passed");
     for (const id of ["forge-remote", "forge-kind", "forge-scope", "forge-heading", "forge-sections-changes", "forge-copy", "forge-detail-close-btn"]) fit(id);
     checkDetail();
     await press("forge-pr-185");

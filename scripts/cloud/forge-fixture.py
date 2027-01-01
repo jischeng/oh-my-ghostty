@@ -57,6 +57,8 @@ path = next(arg for arg in args if arg.startswith("projects/"))
 assert path.startswith("projects/orbit%2Flabs%2Fterminal/")
 issue = "/issues" in path
 if path.endswith("/raw_diffs"):
+    if (root / "remote").is_file():
+        time.sleep(2)
     print("diff --git a/src/view.ts b/src/view.ts\nindex abc1234..def1234 100644\n--- a/src/view.ts\n+++ b/src/view.ts\n@@ -1,3 +1,4 @@\n function restore() {\n-  focus();\n+  resize();\n+  focusPrevious();\n }")
     sys.exit(0)
 
@@ -68,7 +70,7 @@ def issue_item(number, title, assigned):
 
 def review(number, title, status, author, branch):
     return dict(iid=number, title=title, state="opened", updated_at=date(4 + 185 - number), user_notes_count=2,
-                detailed_merge_status=status, author={"username": author}, labels=["workspace", "macOS"],
+                detailed_merge_status=status, head_pipeline={"status": "success"}, changes_count="2", author={"username": author}, labels=["workspace", "macOS"],
                 assignees=[{"username": "kai"}], source_branch=branch, target_branch="main",
                 description="Keep the keyboard focus on the active pane when the sidebar changes size.\n\n## What changed\n\n- Restore the previous pane after a resize.\n- Preserve the **search query** when the drawer closes.\n- Keep `Escape` scoped to the active view.\n\n## Verification\n\nTested in both light and dark appearances, including the minimum window size.")
 

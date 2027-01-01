@@ -630,8 +630,9 @@ export function InboxSidebar(props: InboxSidebarProps) {
   };
 
   const openInlineFilter = () => {
-    // The filter replaces its own menu trigger. Do not leave the list's
-    // shortcuts suspended if the menu unmounts before its close event.
+    // Keep focus in the list as the filter replaces its menu trigger.
+    // The menu may unmount before it can report its own close event.
+    if (untracked(menuOpen)) focusList();
     menuOpen.set(false);
     filterOpen.set(true);
     setTimeout(() => filterInputRef?.focus(), 0);
@@ -663,7 +664,13 @@ export function InboxSidebar(props: InboxSidebarProps) {
     if (open) {
       keyboardMenu = untracked(toolbarFocused);
       setFocused(true);
-    } else if (reason === "pressOutside" || reason === "focus" || reason === "backdropPress") {
+      // A pointer opens the menu without focusing an item. Move the native
+      // focus off the terminal so its key bindings can't consume menu keys.
+      if (!keyboardMenu) rootRef?.focus();
+    } else if (reason === "focus") {
+      // Tab can land within the toolbar. The root reports an actual exit.
+      return;
+    } else if (reason === "pressOutside" || reason === "backdropPress") {
       setFocused(false);
     } else if (!keyboardMenu) {
       // NSH restores a keyboard-opened menu to its trigger. A pointer-opened

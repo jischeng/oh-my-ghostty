@@ -1,5 +1,52 @@
-// AppKit / GTK acceptance. All data comes from the local fixtures.
+// AppKit / GTK acceptance with local fixtures and an isolated terminal.
 import { expect, open, test } from "nsh/test";
+
+test("Inbox menu keeps navigation keys out of the terminal after a pointer press", async () => {
+  const app = await open("../../App.tsx", {
+    platform: "macos", width: 520, height: 320,
+    storage: { "nex.settings.v1": JSON.stringify({
+      revision: 10, onboarded: true, askFullDiskAccess: false,
+      toolbarLayout: "left", sidebarWidth: 180, sidebarVisible: true,
+    }) },
+  });
+  try {
+    await app.waitFor("id:pane-terminal", { timeout: 20000 });
+    await app.waitFor("id:sidebar-list");
+    await app.keyboard.press(app.count("id:window-controls") ? "ctrl+shift+." : "cmd+.");
+    await app.waitFor("id:inbox-sort-toggle");
+    await app.press("id:inbox-group-host");
+    await app.waitFor("id:inbox-section-host-local");
+    await app.press("id:inbox-group-host");
+    await app.waitUntil(() => app.accessibility("id:inbox-group-host")?.pressed === "false");
+    await app.press("id:inbox-sort-toggle");
+    await app.waitFor("id:inbox-sort-group");
+    await app.keyboard.press("home");
+    await app.keyboard.press("down");
+    await app.keyboard.press("down");
+    await app.keyboard.press("space");
+    await app.waitUntil(() => app.accessibility("id:inbox-sort-group")?.checked === "true");
+    await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.accessibility("id:inbox-sort-host")?.checked === "true");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.count("id:inbox-sort-group"));
+    await app.keyboard.press("/");
+    await app.waitFor("id:inbox-filter");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:inbox-sort-toggle");
+    // Choosing Filter replaces the menu trigger while a menu item has focus.
+    await app.press("id:inbox-sort-toggle");
+    await app.waitFor("id:inbox-sort-filter");
+    await app.keyboard.press("end");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:inbox-filter");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:inbox-sort-toggle");
+    await app.drag("id:pane-terminal", { x: 0, y: 0 });
+    await app.keyboard.press("/");
+    expect(app.count("id:inbox-filter")).toBe(0);
+  } finally { app.dispose(); }
+}, 30000);
 
 for (const mode of ["dark", "light"] as const) {
   const options = {

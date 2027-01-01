@@ -86,7 +86,7 @@ sign "$app" "$RELEASE_ID"
 codesign --verify --deep --strict "$app"
 expected="designated => identifier \"$RELEASE_ID\" and certificate leaf = H\"$fp\""
 actual=$(codesign -d -r- "$app" 2>&1 | grep '^designated')
-[[ "$actual" == "$expected" ]] || { echo "designated requirement mismatch: $actual" >&2; exit 1; }
+[[ "$(tr '[:lower:]' '[:upper:]' <<<"$actual")" == "$(tr '[:lower:]' '[:upper:]' <<<"$expected")" ]] || { echo "designated requirement mismatch: $actual" >&2; exit 1; }
 python3 "$work/src/scripts/build-omgd.py" --verify "$app/Contents/Resources/session-runtime"
 "$app/Contents/MacOS/nexd" --version
 

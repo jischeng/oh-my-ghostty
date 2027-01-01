@@ -4,6 +4,7 @@ import { renamePane, renameTab } from "../../nex/actions";
 import { currentTab, focusedPaneId, model, paneInfo, status } from "../../nex/client";
 import { resolveTarget } from "../../nex/target";
 import type { PaneInfo } from "../../nex/types";
+import manifest from "../../../nsh.json";
 import { resolvedLocale } from "../../state/i18n";
 import { showToast } from "../../state/toasts";
 import { tabTitle, titleProvider } from "../../workspace/titles";
@@ -17,7 +18,8 @@ import { createLiveAgentSessions, decoratedTitle } from "./live";
 function secrets(): SecretStoreHost {
   if (platform.os !== "macos") return { ...createMemorySecretStoreHost(), ephemeral: true };
   return {
-    has: (id) => Nex.hasPluginSecret("com.jischeng.omg.nex.dev." + id),
+    // Same prefix as the native side's OMG_APP_ID: the bundle ID of this build.
+    has: (id) => Nex.hasPluginSecret(manifest.id + "." + id),
     get: (id) => Nex.aiRenameKey(id),
     set: (id, key) => Nex.setAiRenameKey(id, key),
     delete: (id) => Nex.setAiRenameKey(id, null),

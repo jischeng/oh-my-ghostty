@@ -60,23 +60,28 @@ fn emit(event: Json) {
 /// directory inherited by every shell (notably fish and Starship).
 /// Otherwise use `$XDG_CONFIG_HOME/omg-nex-dev`, `~/.config/omg-nex-dev`
 /// (macOS too, as Rex's `~/.config/rex`), `%APPDATA%\omg-nex-dev` on Windows.
+/// Release builds set `OMG_DATA_DIR_NAME=omg` at compile time.
 /// Not `NEX_HOME`: that is where the server keeps its data.
 pub fn config_dir() -> PathBuf {
+    const NAME: &str = match option_env!("OMG_DATA_DIR_NAME") {
+        Some(name) => name,
+        None => "omg-nex-dev",
+    };
     if let Some(dir) = std::env::var_os("OMG_CONFIG_DIR").map(PathBuf::from).filter(|dir| dir.is_absolute()) {
         return dir;
     }
     if cfg!(windows) {
         if let Ok(d) = std::env::var("APPDATA") {
-            return PathBuf::from(d).join("omg-nex-dev");
+            return PathBuf::from(d).join(NAME);
         }
     }
     if let Ok(d) = std::env::var("XDG_CONFIG_HOME") {
         if !d.is_empty() {
-            return PathBuf::from(d).join("omg-nex-dev");
+            return PathBuf::from(d).join(NAME);
         }
     }
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    home.join(".config").join("omg-nex-dev")
+    home.join(".config").join(NAME)
 }
 
 /// Starts the plugin thread (once) and sends its events to `events`:

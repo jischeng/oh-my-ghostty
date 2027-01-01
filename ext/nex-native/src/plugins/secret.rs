@@ -49,8 +49,15 @@ fn rename_service(id: &str) -> Result<String, String> {
     if !id.starts_with("omg.ai-rename.provider.") || id.len() > 8192 || id.chars().any(char::is_control) {
         return Err("invalid AI Rename key id".into());
     }
-    Ok(format!("com.jischeng.omg.nex.dev.{id}"))
+    Ok(format!("{APP_ID}.{id}"))
 }
+
+/// The app's bundle ID, the prefix of its Keychain services. Release builds
+/// set `OMG_APP_ID` at compile time to match `nsh.json`'s id.
+const APP_ID: &str = match option_env!("OMG_APP_ID") {
+    Some(id) => id,
+    None => "com.jischeng.omg.nex.dev",
+};
 
 fn rename_command(action: &str, service: &str, keychain: Option<&str>) -> Command {
     let account = std::env::var("USER").unwrap_or_else(|_| "nex".into());
@@ -97,7 +104,7 @@ fn rename_keys_are_confined_to_the_development_app() {
     assert!(rename_service("linear-api-key").is_err());
     assert!(rename_service("omg.ai-rename.provider.foo\nbar").is_err());
     assert_eq!(rename_service("omg.ai-rename.provider.demo").unwrap(),
-        "com.jischeng.omg.nex.dev.omg.ai-rename.provider.demo");
+        format!("{APP_ID}.omg.ai-rename.provider.demo"));
 }
 
 #[cfg(all(test, target_os = "macos"))]

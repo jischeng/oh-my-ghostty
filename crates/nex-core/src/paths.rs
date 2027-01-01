@@ -41,12 +41,19 @@ pub struct Endpoint {
     pub rex_listeners: Vec<String>,
 }
 
-/// `NEX_HOME`, else the platform's local data directory, `omg-nex-dev`.
+/// The data and plugin directory name: `omg-nex-dev` for development builds,
+/// `omg` when a release build sets `OMG_DATA_DIR_NAME` at compile time.
+pub const DATA_DIR_NAME: &str = match option_env!("OMG_DATA_DIR_NAME") {
+    Some(name) => name,
+    None => "omg-nex-dev",
+};
+
+/// `NEX_HOME`, else the platform's local data directory, [`DATA_DIR_NAME`].
 pub fn home() -> PathBuf {
     if let Some(dir) = std::env::var_os("NEX_HOME") {
         return from_start_folder(dir);
     }
-    dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("omg-nex-dev")
+    dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join(DATA_DIR_NAME)
 }
 
 pub fn endpoint_file() -> PathBuf {

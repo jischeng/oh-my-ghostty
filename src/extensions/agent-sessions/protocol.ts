@@ -53,7 +53,7 @@ export class Protocol {
     void this.listen(key);
     const hello = await this.request("initialize", {
       protocolVersion: 1, clientCapabilities: {},
-      clientInfo: { name: "omg", title: "Oh My Ghostty", version: "1.0.0-alpha.2" },
+      clientInfo: { name: "omg", title: "Oh My Ghostty", version: "1.0.0-alpha.3" },
     });
     if (hello.protocolVersion !== 1) throw new Error("This adapter did not negotiate ACP v1.");
     const rawInfo = object(hello.agentInfo);

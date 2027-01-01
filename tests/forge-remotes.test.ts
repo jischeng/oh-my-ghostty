@@ -101,7 +101,7 @@ test("repositories keeps fetch lines and canonicalizes official and alias hosts"
 
 test("repositories accepts only explicitly mapped self-hosted domains", () => {
   const raw = [
-    fetchLine("origin", "https://git.example.com/Team/Service.git"),
+    fetchLine("origin", "https://git.example.com:443/Team/Service.git"),
     fetchLine("gitlab", "git@gitlab.corp.example:platform/core.git"),
     fetchLine("github", "ssh://git@gh.corp.example:22/Org/Tool.git"),
     fetchLine("customport", "ssh://git@gitlab.corp.example:2222/platform/tools.git"),

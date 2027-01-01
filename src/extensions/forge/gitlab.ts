@@ -7,7 +7,7 @@ import {
   line,
   record,
   text,
-  type Comment,
+  timestamp,
   type Item,
   type Kind,
   type Provider,
@@ -17,14 +17,11 @@ import {
   type Status,
 } from "./model";
 
-const NOTE_LIMIT = 50;
-const NOTES_PER_PAGE = 100;
-const NOTES_MAX_PAGES = 5;
-
 // detailed_merge_status values that are not a conflict, draft, review request
 // or mergeable state are treated conservatively as blocked or unknown.
 const BLOCKED = new Set([
   "blocked_status",
+  "merge_time",
   "not_ready",
   "not_open",
   "not_mergeable",
@@ -56,10 +53,10 @@ function project(repo: Repository): string {
   return encodeURIComponent(path);
 }
 
-// GitLab's state=closed excludes merged requests; state=all includes them.
+// GitLab treats closed and merged as distinct states.
 function stateFor(scope: Scope): string {
   if (scope === "open") return "opened";
-  if (scope === "closed") return "closed";
+  if (scope === "closed" || scope === "merged") return scope;
   if (scope === "all") return "all";
   throw new ForgeError("invalid");
 }
@@ -96,21 +93,14 @@ function assignees(value: unknown): string[] {
 
 function mergeStatus(raw: Record<string, unknown>, draft: boolean): Status {
   const detailed = typeof raw.detailed_merge_status === "string" ? raw.detailed_merge_status.trim() : "";
-  if (detailed) {
-    if (detailed === "draft" || detailed === "draft_status") return "draft";
-    if (detailed === "mergeable") return draft ? "draft" : "ready";
-    if (detailed === "conflict") return "conflict";
-    if (detailed === "requested_changes") return "changes";
-    if (detailed === "not_approved") return "review";
-    if (BLOCKED.has(detailed)) return "blocked";
-    return "unknown";
-  }
-  if (draft) return "draft";
-  if (raw.has_conflicts === true) return "conflict";
-  if (raw.blocking_discussions_resolved === false) return "blocked";
-  const legacy = typeof raw.merge_status === "string" ? raw.merge_status.trim() : "";
-  if (legacy === "can_be_merged") return "ready";
-  if (legacy === "cannot_be_merged") return "blocked";
+  if (draft || detailed === "draft" || detailed === "draft_status") return "draft";
+  if (raw.has_conflicts === true || detailed === "conflict") return "conflict";
+  if (detailed === "requested_changes") return "changes";
+  if (detailed === "not_approved") return "review";
+  if (BLOCKED.has(detailed) || raw.blocking_discussions_resolved === false) return "blocked";
+  if (detailed === "mergeable") return "ready";
+  // Legacy merge_status knows about conflicts, not all approval/CI rules.
+  if (!detailed && raw.merge_status === "cannot_be_merged") return "blocked";
   return "unknown";
 }
 
@@ -118,12 +108,13 @@ function toItem(kind: Kind, value: unknown): Item {
   const raw = record(value);
   const number = itemNumber(raw.iid);
   const title = line(raw.title);
+  if (!title || !line(raw.state)) throw new ForgeError("invalid");
   const item: Item = {
     kind,
     number,
     title,
     author: user(raw.author),
-    updated: line(raw.updated_at),
+    updated: timestamp(raw.updated_at),
     labels: names(raw.labels),
     assignees: assignees(raw.assignees),
     status: "unknown",
@@ -163,11 +154,6 @@ function toItem(kind: Kind, value: unknown): Item {
   return item;
 }
 
-function note(value: unknown): Comment {
-  const raw = record(value);
-  return { author: user(raw.author), at: line(raw.created_at), body: text(raw.body) };
-}
-
 export function gitlab(repo: Repository, query: Query): Provider {
   const encoded = project(repo);
   const argv = (path: string, params?: Record<string, string | number>) =>
@@ -175,6 +161,7 @@ export function gitlab(repo: Repository, query: Query): Provider {
 
   return {
     async list(kind, scope, cursor) {
+      if (kind === "issue" && scope === "merged") throw new ForgeError("invalid");
       const section = resource(kind);
       const page = pageNumber(cursor);
       const filter = stateFor(scope);
@@ -188,6 +175,7 @@ export function gitlab(repo: Repository, query: Query): Provider {
         }),
       );
       const rows = array(result);
+      if (rows.length > PAGE_SIZE) throw new ForgeError("invalid");
       const items = rows.map((row) => toItem(kind, row));
       return rows.length === PAGE_SIZE ? { items, next: String(page + 1) } : { items };
     },
@@ -205,35 +193,38 @@ export function gitlab(repo: Repository, query: Query): Provider {
     },
 
     async discussion(item) {
-      const section = resource(item.kind);
-      const number = itemNumber(item.number);
-      const entries: Comment[] = [];
-      let partial = false;
-      for (let page = 1; page <= NOTES_MAX_PAGES; page++) {
-        const rows = array(
-          await query(
-            argv(`${section}/${number}/notes`, {
-              sort: "desc",
-              order_by: "created_at",
-              per_page: NOTES_PER_PAGE,
-              page,
-            }),
-          ),
-        );
-        for (const row of rows) {
-          const raw = record(row);
-          if (raw.system === true) continue;
-          if (entries.length === NOTE_LIMIT) {
-            partial = true;
-            break;
-          }
-          entries.push(note(raw));
-        }
-        if (partial) break;
-        if (rows.length < NOTES_PER_PAGE) break;
-        if (page === NOTES_MAX_PAGES) partial = true;
-      }
-      entries.reverse();
+      // Public projects can expose notes through GraphQL even when the
+      // REST /notes endpoint requires login. Use a single bounded read.
+      const field = item.kind === "pr" ? "mergeRequest" : "issue";
+      const iid = String(itemNumber(item.number));
+      const document = `query($project:ID!, $iid:String!) {
+        project(fullPath:$project) { ${field}(iid:$iid) { iid
+          notes(last:50) { pageInfo { hasPreviousPage } nodes {
+            author { username } system body createdAt resolvable resolved position { filePath newLine oldLine }
+          } }
+        } }
+      }`;
+      const response = record(await query(["glab", "api", "--hostname", repo.host, "graphql",
+        "-f", "query=" + document, "-f", "project=" + repo.path, "-f", "iid=" + iid]));
+      if (response.errors && array(response.errors).length) throw new ForgeError("invalid");
+      const data = record(response.data);
+      if (data.project === null) throw new ForgeError("denied");
+      const target = record(record(data.project)[field]);
+      if (target.iid !== iid) throw new ForgeError("invalid");
+      const notes = record(target.notes);
+      const partial = record(notes.pageInfo).hasPreviousPage;
+      const rows = array(notes.nodes).map(record);
+      if (typeof partial !== "boolean" || rows.length > 50) throw new ForgeError("invalid");
+      if (rows.some(row => typeof row.system !== "boolean")) throw new ForgeError("invalid");
+      const entries = rows.filter(row => row.system === false).map(row => {
+        if (typeof row.body !== "string") throw new ForgeError("invalid");
+        const position = row.position ? record(row.position) : null;
+        return {
+          author: user(row.author), at: timestamp(row.createdAt), body: text(row.body),
+          ...(position ? { path: line(position.filePath), line: count(position.newLine ?? position.oldLine) } : {}),
+          ...(row.resolvable ? { resolved: row.resolved === true } : {}),
+        };
+      });
       return { entries, partial };
     },
   };

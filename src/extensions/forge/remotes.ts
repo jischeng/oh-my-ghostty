@@ -91,16 +91,11 @@ function parseScheme(remote: string, hosts: ReadonlyMap<string, Provider>) {
   const target = resolveHost(host, hosts);
   if (!target) return undefined;
   if (port !== undefined) {
-    if (OFFICIAL.has(host)) {
-      const defaultPort = scheme === "https" ? "443" : "22";
-      const alias443 = scheme === "ssh" && SSH_OVER_443.has(host) && port === "443";
-      if (port !== defaultPort && !alias443) return undefined;
-    } else {
-      // A mapped self-hosted SSH endpoint may use a custom port; HTTPS item
-      // addresses always use the scheme default, so custom HTTPS ports are unsafe.
-      const numeric = Number(port);
-      if (scheme !== "ssh" || numeric < 1 || numeric > 65535) return undefined;
-    }
+    if (scheme === "https") {
+      if (port !== "443") return undefined;
+    } else if (OFFICIAL.has(host)) {
+      if (port !== "22" && !(SSH_OVER_443.has(host) && port === "443")) return undefined;
+    } else if (Number(port) < 1 || Number(port) > 65535) return undefined;
   }
   const path = projectPath(match[3] ?? "", target.provider, true);
   if (path === undefined) return undefined;

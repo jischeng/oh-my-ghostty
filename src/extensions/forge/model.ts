@@ -7,7 +7,7 @@ export interface Repository {
   path: string;
 }
 export type Kind = "pr" | "issue";
-export type Scope = "open" | "closed" | "all";
+export type Scope = "open" | "closed" | "merged" | "all";
 export type Status = "ready" | "conflict" | "changes" | "review" | "draft" | "blocked" | "unknown" | "open" | "closed" | "merged";
 export interface Item {
   kind: Kind;
@@ -34,6 +34,10 @@ export interface Comment {
   at: string;
   body: string;
   review?: "approved" | "changes" | "commented" | "dismissed";
+  path?: string;
+  line?: number;
+  resolved?: boolean;
+  outdated?: boolean;
 }
 export interface Discussion {
   entries: Comment[];
@@ -71,6 +75,11 @@ export function text(value: unknown): string {
 }
 export function line(value: unknown): string {
   return text(value).replace(/\s+/g, " ").trim().slice(0, 512);
+}
+export function timestamp(value: unknown): string {
+  const date = line(value);
+  if (!Number.isFinite(Date.parse(date))) throw new ForgeError("invalid");
+  return date;
 }
 export function count(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;

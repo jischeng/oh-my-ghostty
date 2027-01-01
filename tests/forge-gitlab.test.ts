@@ -96,11 +96,12 @@ test("list issues encodes host and subgroup project path with updated_at desc pa
   expect(param(argv, "page")).toBe("1");
 });
 
-test("list merge requests maps scopes and only all includes merged", async () => {
+test("list merge requests maps scopes and merged and closed are distinct", async () => {
   const { calls, query } = fake([
     [mr({ state: "closed", iid: 1 })],
     [mr({ state: "closed", iid: 1 })],
     [mr({ state: "merged", iid: 2 }), mr({ state: "closed", iid: 3 })],
+    [mr({ state: "merged", iid: 2 })],
   ]);
   const provider = gitlab(repo, query);
 
@@ -116,6 +117,9 @@ test("list merge requests maps scopes and only all includes merged", async () =>
   expect(param(calls[2], "state")).toBe("all");
   expect(all.items.map((item) => item.status)).toEqual(["merged", "closed"]);
   expect(all.items[0]).toMatchObject({ number: 2, head: "feature/search", base: "main", comments: 3 });
+  const merged = await provider.list("pr", "merged");
+  expect(param(calls[3], "state")).toBe("merged");
+  expect(merged.items[0].status).toBe("merged");
 });
 
 test("list paginates with PAGE_SIZE and carries cursor as page", async () => {
@@ -132,8 +136,8 @@ test("list paginates with PAGE_SIZE and carries cursor as page", async () => {
   expect(second.next).toBeUndefined();
   expect(second.items.map((item) => item.number)).toEqual([99]);
 
-  await expect(provider.list("issue", "open", "0")).rejects.toBeInstanceOf(ForgeError);
-  await expect(provider.list("issue", "open", "abc")).rejects.toBeInstanceOf(ForgeError);
+  await expect(provider.list("issue", "open", "0")).rejects.toMatchObject({ problem: "invalid" });
+  await expect(provider.list("issue", "open", "abc")).rejects.toMatchObject({ problem: "invalid" });
   expect(calls).toHaveLength(2);
 });
 
@@ -143,7 +147,7 @@ test("list rejects invalid scope, kind and response shapes", async () => {
 
   await expect(provider.list("pr", "bogus" as never)).rejects.toMatchObject({ problem: "invalid" });
   await expect(provider.list("other" as never, "open")).rejects.toMatchObject({ problem: "invalid" });
-  for (let index = 0; index < 8; index++) {
+  for (let index = 0; index < 9; index++) {
     await expect(provider.list("issue", "open")).rejects.toMatchObject({ problem: "invalid" });
   }
   let badPath: unknown;
@@ -152,7 +156,7 @@ test("list rejects invalid scope, kind and response shapes", async () => {
   } catch (error) {
     badPath = error;
   }
-  expect(badPath).toBeInstanceOf(ForgeError);
+  expect(badPath instanceof ForgeError).toBe(true);
   expect((badPath as ForgeError).problem).toBe("invalid");
 });
 
@@ -182,7 +186,7 @@ test("merge request status prefers detailed_merge_status and stays conservative"
   expect(byNumber[7]).toMatchObject({ status: "blocked" });
   expect(byNumber[8]).toMatchObject({ status: "unknown" });
   expect(byNumber[9]).toMatchObject({ status: "draft" });
-  expect(byNumber[10]).toMatchObject({ status: "ready" });
+  expect(byNumber[10]).toMatchObject({ status: "conflict" });
 });
 
 test("merge request falls back conservatively without detailed_merge_status", async () => {
@@ -200,7 +204,7 @@ test("merge request falls back conservatively without detailed_merge_status", as
   ];
   const page = await gitlab(repo, fake([batch]).query).list("pr", "open");
   expect(page.items.map((item) => item.status)).toEqual([
-    "ready",
+    "unknown",
     "blocked",
     "conflict",
     "blocked",
@@ -262,6 +266,8 @@ test("detail rejects mismatched iid and malformed payloads", async () => {
   const cases: unknown[] = [
     mr({ iid: 8 }),
     mr({ iid: "7" }),
+    mr({ title: "" }),
+    mr({ updated_at: null }),
     mr({ iid: 7, description: { raw: "x" } }),
     [],
     null,
@@ -272,121 +278,40 @@ test("detail rejects mismatched iid and malformed payloads", async () => {
   }
 });
 
-test("discussion requests recent notes and filters system messages", async () => {
-  const notes = [
-    { author: { username: "zoe" }, created_at: "2027-01-01T12:00:00Z", body: "Newest", system: false },
-    { author: { username: "bot" }, created_at: "2027-01-01T11:00:00Z", body: "assigned", system: true },
-    { author: { username: "lin" }, created_at: "2027-01-01T10:00:00Z", body: "Older\u0000", system: false },
-  ];
-  const { calls, query } = fake([notes]);
+const threadItem = {
+  kind: "pr" as const, number: 7, title: "", author: "", updated: "", labels: [], assignees: [], status: "unknown" as const,
+};
+const note = { author: { username: "zoe" }, createdAt: "2027-01-01T12:00:00Z", body: "Hello", system: false };
+function thread(nodes: unknown[], partial = false, iid = "7") {
+  const target = { iid, notes: { pageInfo: { hasPreviousPage: partial }, nodes } };
+  return { data: { project: { mergeRequest: target, issue: target } } };
+}
+
+test("discussion is a bounded read of public notes, excluding system events", async () => {
+  const { calls, query } = fake([thread([{ ...note, system: true }, note]), thread([note], true)]);
   const provider = gitlab(repo, query);
-  const result = await provider.discussion({
-    kind: "pr",
-    number: 7,
-    title: "",
-    author: "",
-    updated: "",
-    labels: [],
-    assignees: [],
-    status: "ready",
-  });
-  expect(calls[0][6]).toBe("projects/team%2Fsub%2Fservice/merge_requests/7/notes");
-  expect(param(calls[0], "sort")).toBe("desc");
-  expect(param(calls[0], "order_by")).toBe("created_at");
-  expect(param(calls[0], "page")).toBe("1");
-  expect(result).toEqual({
-    partial: false,
-    entries: [
-      { author: "lin", at: "2027-01-01T10:00:00Z", body: "Older" },
-      { author: "zoe", at: "2027-01-01T12:00:00Z", body: "Newest" },
-    ],
-  });
-});
-
-test("discussion marks partial only when an older non-system note is beyond the limit", async () => {
-  const make = (count: number, prefix: string) =>
-    Array.from({ length: count }, (_, index) => ({
-      author: { username: "lin" },
-      created_at: "2027-01-01T00:00:00Z",
-      body: `${prefix}-${index}`,
-      system: false,
-    }));
-  const exactly = make(50, "n");
-  const exactRun = fake([exactly]);
-  const exact = await gitlab(repo, exactRun.query).discussion({
-    kind: "issue",
-    number: 12,
-    title: "",
-    author: "",
-    updated: "",
-    labels: [],
-    assignees: [],
-    status: "open",
-  });
-  expect(exact.entries).toHaveLength(50);
-  expect(exact.partial).toBe(false);
-  expect(exact.entries[0].body).toBe("n-49");
-  expect(exact.entries[49].body).toBe("n-0");
-  expect(exactRun.calls).toHaveLength(1);
-
-  const overflow = make(51, "m");
-  const overflowRun = fake([overflow]);
-  const partial = await gitlab(repo, overflowRun.query).discussion({
-    kind: "issue",
-    number: 12,
-    title: "",
-    author: "",
-    updated: "",
-    labels: [],
-    assignees: [],
-    status: "open",
-  });
-  expect(partial.entries).toHaveLength(50);
-  expect(partial.entries[0].body).toBe("m-49");
-  expect(partial.entries[49].body).toBe("m-0");
-  expect(partial.partial).toBe(true);
-  expect(overflowRun.calls).toHaveLength(1);
-});
-
-test("discussion pages past system-only pages and validates responses", async () => {
-  const systemOnly = Array.from({ length: 100 }, (_, index) => ({
-    author: { username: "bot" },
-    created_at: "2027-01-01T00:00:00Z",
-    body: "system event",
-    system: true,
-  }));
-  const real = [
-    { author: { username: "zoe" }, created_at: "2027-01-01T01:00:00Z", body: "later", system: false },
-  ];
-  const { calls, query } = fake([systemOnly, real]);
-  const result = await gitlab(repo, query).discussion({
-    kind: "issue",
-    number: 12,
-    title: "",
-    author: "",
-    updated: "",
-    labels: [],
-    assignees: [],
-    status: "open",
-  });
+  const result = await provider.discussion(threadItem);
+  expect(calls[0].slice(0, 5)).toEqual(["glab", "api", "--hostname", "gitlab.example.com", "graphql"]);
+  expect(param(calls[0], "query")).toContain("mergeRequest(iid:$iid)");
+  expect(param(calls[0], "query")).toContain("notes(last:50)");
+  expect(param(calls[0], "project")).toBe("team/sub/service");
+  expect(param(calls[0], "iid")).toBe("7");
+  expect(result).toEqual({ partial: false, entries: [{ author: "zoe", at: note.createdAt, body: "Hello" }] });
+  expect((await provider.discussion({ ...threadItem, kind: "issue" })).partial).toBe(true);
+  expect(param(calls[1], "query")).toContain("issue(iid:$iid)");
   expect(calls).toHaveLength(2);
-  expect(param(calls[1], "page")).toBe("2");
-  expect(result).toEqual({
-    partial: false,
-    entries: [{ author: "zoe", at: "2027-01-01T01:00:00Z", body: "later" }],
-  });
+});
 
-  const malformed = gitlab(repo, fake([{}]).query);
-  await expect(
-    malformed.discussion({
-      kind: "issue",
-      number: 12,
-      title: "",
-      author: "",
-      updated: "",
-      labels: [],
-      assignees: [],
-      status: "open",
-    }),
-  ).rejects.toMatchObject({ problem: "invalid" });
+test("GitLab preserves positions and resolution on code review notes", async () => {
+  const row = { ...note, resolvable: true, resolved: false, position: { filePath: "src/old.rs", newLine: null, oldLine: 5 } };
+  const result = await gitlab(repo, fake([thread([row])]).query).discussion(threadItem);
+  expect(result.entries[0]).toMatchObject({ path: "src/old.rs", line: 5, resolved: false });
+});
+
+test("discussion rejects mismatched numbers, missing data and broken notes", async () => {
+  for (const payload of [null, {}, { errors: [{}] }, thread([], false, "8"), thread([{ ...note, body: null }]),
+    thread([{ ...note, createdAt: "broken" }]), thread(Array(51).fill(note))]) {
+    const provider = gitlab(repo, fake([payload]).query);
+    await expect(provider.discussion(threadItem)).rejects.toMatchObject({ problem: "invalid" });
+  }
 });

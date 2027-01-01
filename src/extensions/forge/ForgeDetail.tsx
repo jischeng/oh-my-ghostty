@@ -49,7 +49,7 @@ function Metadata(props: { item: Item }) {
           <Text class="text-[12px] font-mono text-fg-secondary line-clamp-1 shrink min-w-0"
             style={{ textOverflow: "ellipsis-middle" }} tooltip={tooltip(item().head)}>{item().head}</Text>
           <Icon name="arrowRight" size={12} tone="fg-muted" />
-          <Text class="text-[12px] font-mono text-fg-secondary line-clamp-1 shrink min-w-0"
+          <Text testID="forge-base" class="text-[12px] font-mono text-fg-secondary line-clamp-1 shrink-0 max-w-[42%]"
             style={{ textOverflow: "ellipsis-middle" }} tooltip={tooltip(item().base)}>{item().base}</Text>
         </View>
       ) : null}

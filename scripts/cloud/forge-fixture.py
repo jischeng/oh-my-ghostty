@@ -80,7 +80,7 @@ items = [
 ] if issue else [
     review(185, "Restore keyboard focus when the sidebar changes size", "mergeable", "mira", "workspace/restore-focus"),
     review(183, "Keep local and remote workspace histories separate", "conflict", "kai", "sessions/history"),
-    review(179, "Display the active branch in compact tabs", "requested_changes", "luna", "tabs/branch"),
+    review(179, "Display the active branch in compact tabs", "requested_changes", "luna", "feature/workspace/keep-the-currently-active-git-branch-visible-when-the-terminal-header-is-too-narrow-to-fit-every-tab"),
     review(176, "Add a command for switching review queues", "not_approved", "alex", "commands/queue"),
     review(172, "Improve scrolling in long Markdown documents", "not_approved", "mira", "markdown/scroll"),
 ]

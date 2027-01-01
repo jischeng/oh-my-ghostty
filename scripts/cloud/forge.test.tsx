@@ -77,6 +77,7 @@ for (const language of ["zh-CN", "en"]) test("forge list, preview, diff, focus a
     expect(app.texts("id:forge-checks").join(" ")).toContain(zh ? "CI 通过" : "CI passed");
     for (const id of ["forge-remote", "forge-kind", "forge-scope", "forge-heading", "forge-sections-changes", "forge-copy", "forge-detail-close-btn"]) fit(id);
     checkDetail();
+    const baseWidth = app.layout("id:forge-base")!.width;
     await press("forge-pr-185");
     await shot("overview");
     await press("forge-sections-discussion");
@@ -99,6 +100,12 @@ for (const language of ["zh-CN", "en"]) test("forge list, preview, diff, focus a
     await app.keyboard.press("enter");
     await has("forge-heading");
     expect(app.texts("id:forge-heading").join("")).toContain("Keep local");
+    await app.keyboard.press("escape");
+    // Long source branches must leave a short target branch fully readable.
+    await press("forge-pr-179");
+    await has("forge-body");
+    fit("forge-base");
+    expect(app.layout("id:forge-base")!.width).toBeGreaterThan(baseWidth - 1);
     await app.keyboard.press("escape");
     await press("forge-kind-issue");
     await has("forge-issue-64");

@@ -92,29 +92,32 @@ export const extraConfig = (config: readonly Config[]) =>
   config.filter(c => !isMode(c) && !isModel(c) && !isEffort(c));
 export const selected = (c: Config) => c.options.find(o => o.value === c.value);
 
-// Preserve the adapter's order for selection. The tiny ring describes the
-// named effort even when different models expose a different subset.
-const effortNames = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-
-function effortRank(value: string) {
-  const key = value.trim().toLowerCase();
-  return key === "none" ? 0 : effortNames.indexOf(key);
+// Effort values belong to the adapter and can differ between models. Use the
+// advertised option order as the single source of truth for every visual
+// representation. Names such as 'ultra' or 'persistent' are model-specific and
+// must not be forced into a global ladder.
+export function effortIndex(value: string, options: readonly Choice[]): number {
+  return options.findIndex(option => option.value === value);
 }
+
+const compactEffortLabels = new Set(["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
 export function effortLevels(options: readonly Choice[]) {
-  return options.map(({ value, label }, i) => {
-    const rank = effortRank(value);
-    const fraction = rank >= 0 ? rank / (effortNames.length - 1) : i / Math.max(1, options.length - 1);
-    return { value, fraction, label: effortRank(label) >= 0 ? label.toLowerCase() : label };
-  });
+  const last = Math.max(1, options.length - 1);
+  return options.map(({ value, label }, index) => ({
+    value,
+    fraction: index / last,
+    label: compactEffortLabels.has(label.trim().toLowerCase()) ? label.toLowerCase() : label,
+  }));
 }
 
-/** The model chip has four bars. Show a neutral mark for an unknown current value. */
+/** The model chip has four bars. Unknown values stay neutral instead of being
+ * presented as a made-up middle intensity. */
 export function effortTier(value: string, options: readonly Choice[]): number {
-  const rank = effortRank(value);
-  if (rank >= 0) return [0, 1, 1, 2, 3, 4, 4][rank];
-  const i = options.findIndex(o => o.value === value);
-  return i < 0 || options.length < 2 ? 2 : Math.round(i * 4 / (options.length - 1));
+  const index = effortIndex(value, options);
+  return index < 0 || options.length < 2
+    ? 0
+    : Math.round(index * 4 / (options.length - 1));
 }
 
 /** Compact elapsed time for "Worked for Xs" / "Thought for Xs". */

@@ -555,7 +555,7 @@ export function SSHHostsSection() {
   void refresh();
 
   const serverReady = () =>
-    catalog()?.status !== "unsupported" && status().state === "connected" && (status().server?.protocol ?? 0) >= 9;
+    catalog()?.status !== "unsupported" && status().state === "connected" && (status().server?.protocol ?? 0) >= 11;
 
   const editingHost = computed(() => {
     const key = editingHostKey();

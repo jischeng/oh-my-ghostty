@@ -201,11 +201,16 @@ test("Timing, Transcript work folds, token formatting and effort tiers work clea
   expect(formatCompactTokens(200_000)).toBe("200K");
   const named = ["off", "minimal", "low", "medium", "high", "xhigh", "max"].map(value => ({ value, label: value }));
   expect(effortLevels(named).map(o => o.fraction)).toEqual([0, 1/6, 2/6, .5, 4/6, 5/6, 1]);
-  expect(named.map(o => effortTier(o.value, named))).toEqual([0, 1, 1, 2, 3, 4, 4]);
+  expect(named.map(o => effortTier(o.value, named))).toEqual([0, 1, 1, 2, 3, 3, 4]);
   const custom = ["弱", "中", "强"].map(value => ({ value, label: value }));
   expect(effortLevels(custom).map(o => o.fraction)).toEqual([0, .5, 1]);
   expect(effortLevels(custom).map(o => o.label)).toEqual(["弱", "中", "强"]);
-  expect(effortTier("unknown", custom)).toBe(2);
+  expect(effortTier("unknown", custom)).toBe(0);
+  const modelSpecific = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+    .map(value => ({ value, label: value.toUpperCase() }));
+  expect(effortLevels(modelSpecific).at(-1)).toEqual({ value: "persistent", fraction: 1, label: "PERSISTENT" });
+  expect(effortLevels([{ value: "high", label: "High" }])[0]!.label).toBe("high");
+  expect(effortTier("ultra", modelSpecific)).toBe(3);
 
   let rows: Row[] = [{ id: 1, kind: "user", text: "Fix bug", startedAt: 1000 }];
   rows = timeline(rows, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking..." } }, false, 1200);

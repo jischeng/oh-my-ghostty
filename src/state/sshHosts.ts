@@ -446,7 +446,7 @@ export async function provisionManagedSSHHost(
   }
   if (!opts.request) {
     const s = untracked(status);
-    if (s.state !== "connected" || (s.server?.protocol ?? 0) < 9) {
+    if (s.state !== "connected" || (s.server?.protocol ?? 0) < 11) {
       const msg = "Connect to a compatible OMG session server first.";
       if (!opts.quiet) showToast({ kind: "error", title: `Couldn't check ${target}`, body: msg });
       return { ok: false, status: "offline", revision: null, message: msg };
@@ -556,9 +556,30 @@ export async function openManagedSSHHostTab(
   const s = untracked(status);
   if (s.state !== "connected" || (s.server?.protocol ?? 0) < 9) {
     if (!opts.quiet) {
-      showToast({ kind: "error", title: `Couldn't connect to ${target}`, body: "Waiting for a compatible OMG session server." });
+      showToast({ kind: "error", title: "Couldn't connect to " + target, body: "Waiting for a compatible OMG session server." });
     }
     return false;
+  }
+
+  // A host can remain pinned in the sidebar after it was added without
+  // installing the matching runtime. Probe the exact revision before creating
+  // a remote tab, and install it through the explicit managed-host path when
+  // it is missing. Ad-hoc SSH destinations never enter this branch.
+  if (managedHostOf(target) && (s.server?.protocol ?? 0) >= 11) {
+    let runtime = await provisionManagedSSHHost(target, { install: false, quiet: true });
+    if (!runtime.ok && runtime.status === "uninstalled") {
+      runtime = await provisionManagedSSHHost(target, { install: true });
+    }
+    if (!runtime.ok) {
+      if (!opts.quiet) {
+        showToast({
+          kind: "error",
+          title: "Couldn't open tab on " + target,
+          body: runtime.message || "Check SSH access and install the matching omgd runtime.",
+        });
+      }
+      return false;
+    }
   }
 
   const allSessions = untracked(sessions);

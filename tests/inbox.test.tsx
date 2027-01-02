@@ -222,7 +222,7 @@ test("effectivePaneState respects OSC activity, SSH attention, progress, bell, e
 // 2. All-open-tabs visibility, grouping (status/group/host), sorting (updated/created)
 // ---------------------------------------------------------------------------
 
-test("ambiguous inbox titles use the shortest directory suffix or the original tab position", () => {
+test("duplicate inbox titles only use directory hints when they distinguish a row", () => {
   const panes = ["/work/left/app", "/work/right/app", "/tmp/app", "/tmp/app", "/unique"]
     .map((cwd, i) => makePane(i + 1, { cwd }));
   const tabs = panes.map(p => makeTab(100 - p.id, [p.id]));
@@ -230,22 +230,22 @@ test("ambiguous inbox titles use the shortest directory suffix or the original t
   const store = createInboxStore({ model, focusedPaneId: () => null, storage: null });
   store.sync();
   const hints = () => tabs.map(tab => store.items().find(i => i.tabId === tab.id)?.titleHint);
-  const expected = ["left", "right", "Tab 3", "Tab 4", undefined];
+  const expected = ["left", "right", undefined, undefined, undefined];
   expect(hints()).toEqual(expected);
   store.setSortBy("created");
   store.setGroupBy("host");
   expect(hints()).toEqual(expected);
   store.setFilter("Tab 4");
-  expect(store.sections().flatMap(s => s.items).map(i => i.tabId)).toEqual([96]);
+  expect(store.sections()).toEqual([]);
   store.setFilter("");
-  // Closing a duplicate removes the display suffix without changing the title.
-  model.set({version: 2, sessions: [makeSession(3, "dev", tabs.slice(2, 3))], panes: panes.slice(2, 3)});
+  // The remaining tab no longer needs a directory suffix.
+  model.set({version: 2, sessions: [makeSession(3, "dev", tabs.slice(0, 1))], panes: panes.slice(0, 1)});
   store.sync();
   expect(store.items()[0]?.title).toBe("app");
   expect(store.items()[0]?.titleHint).toBe(undefined);
 });
 
-test("same-directory SSH tabs keep distinct hints without persisting the location or presentation", async () => {
+test("same-directory SSH tabs keep plain titles without persisting the location or presentation", async () => {
   const storage = makeMemoryStorage();
   const panes = [1, 2].map(id => makePane(id, {
     cwd: "/home/personal", title: "personal@cloud:~", program: "omgd",
@@ -256,14 +256,33 @@ test("same-directory SSH tabs keep distinct hints without persisting the locatio
   const store = createInboxStore({model, focusedPaneId: () => 2, storage, persistDebounceMs: 0});
   store.sync();
   const item = (id: number) => store.items().find(i => i.tabId === id)!;
-  expect(item(42).titleHint).toBe("Tab 2");
-  expect(item(71).titleHint).toBe("Tab 1");
+  expect(item(42).titleHint).toBe(undefined);
+  expect(item(71).titleHint).toBe(undefined);
+  expect(item(42).title).toBe(item(71).title);
   expect(item(42).subtitle).toBe("work");
   store.setSortBy("created");
-  expect(item(42).titleHint).toBe("Tab 2");
+  expect(item(42).titleHint).toBe(undefined);
   await store.flush();
   expect(storage.data[INBOX_STORAGE_KEY]).not.toContain("personal");
   expect(storage.data[INBOX_STORAGE_KEY]).not.toContain("Tab 2");
+});
+
+test("matching names across sessions keep user text and never gain a tab ID", () => {
+  const model: Model = {
+    version: 1,
+    panes: [makePane(1), makePane(2)],
+    sessions: [
+      makeSession(1, "work", [makeTab(19, [1], { name: "Tab 1" })]),
+      makeSession(2, "work", [makeTab(77, [2], { name: "Tab 1" })]),
+    ],
+  };
+  const store = createInboxStore({ model: () => model, focusedPaneId: () => null, storage: null });
+  store.sync();
+  store.setFilter("Tab 1");
+  expect(store.items().map(i => i.title)).toEqual(["Tab 1", "Tab 1"]);
+  expect(store.items().every(i => i.titleHint == null)).toBe(true);
+  store.setFilter("Tab #77");
+  expect(store.items()).toEqual([]);
 });
 
 test("all open tabs appear in Inbox (Idle bucket for plain tabs) while attentionCount stays 0", () => {
@@ -432,7 +451,7 @@ test("grouping by status / group / host and sorting by updated / created with St
   store.sync();
 
   // 1. Default `groupBy = "status"`, `sortBy = "updated"`:
-  expect(store.groupBy()).toBe("status");
+  expect(store.groupBy()).toEqual(["status"]);
   expect(store.sortBy()).toBe("updated");
   expect(store.sections().map((s) => [s.id, s.title, s.items.map((i) => i.tabId)])).toEqual([
     ["attention", "Needs Attention", [13]],
@@ -501,10 +520,100 @@ test("grouping by status / group / host and sorting by updated / created with St
     now: () => clock + 60_000,
   });
   await hydratedStore.load();
-  expect(hydratedStore.groupBy()).toBe("host");
+  expect(hydratedStore.groupBy()).toEqual(["host"]);
   expect(hydratedStore.sortBy()).toBe("updated");
   expect(hydratedStore.tabMeta().get(10)!.createdAt).toBe(t10Created);
   expect(hydratedStore.tabMeta().get(13)!.createdAt).toBe(t13Created);
+});
+
+test("Inbox restores any combination and flat mode without disturbing legacy preferences", async () => {
+  const storage = makeMemoryStorage();
+  const create = () => createInboxStore({
+    model: () => ({ version: 1, sessions: [], panes: [] }),
+    focusedPaneId: () => null,
+    storage,
+  });
+  const first = create();
+  first.setGroupBy(["host", "group", "status", "host"]);
+  first.setSortBy("created");
+  await first.flush();
+  const second = create();
+  await second.load();
+  expect(second.groupBy()).toEqual(["status", "group", "host"]);
+  expect(second.sortBy()).toBe("created");
+  second.setGroupBy([]);
+  await second.flush();
+  const flat = create();
+  await flat.load();
+  expect(flat.groupBy()).toEqual([]);
+  storage.data[INBOX_PREFS_STORAGE_KEY] = JSON.stringify({ groupBy: ["unknown"], sortBy: "created" });
+  const invalid = create();
+  await invalid.load();
+  expect(invalid.groupBy()).toEqual(["status"]);
+  expect(invalid.sortBy()).toBe("created");
+});
+
+test("Inbox clusters rows within each section in group and host order and never duplicates a tab", () => {
+  const hosts = ["alpha", "cloud", "", "alpha", "", "cloud", "cloud"];
+  const panes = hosts.map((host, index) => makePane(index + 1, {
+    context: { location: host ? { Ssh: { host, session: "work" } } : "Local", state: "Ready", generation: "g" },
+    last_output_ms: (index + 1) * 60_000,
+  }));
+  const model = { version: 1, panes, sessions: [makeSession(1, "dev", panes.map(p => makeTab(p.id, [p.id])))] };
+  const store = createInboxStore({
+    model: () => model,
+    focusedPaneId: () => null,
+    tabGroups: () => ({
+      groups: [{ id: 0, name: "Main" }, { id: 1, name: "Ship" }],
+      membership: { 1: 1, 2: 0, 3: 1, 4: 0, 5: 0, 6: 1, 7: 0 },
+      active: 0,
+    }),
+    managedHosts: () => [{
+      host: "cloud", label: "Prod 99", icon: "server", status: "ready",
+      omgdRevision: null, lastError: null, addedAt: 0, lastCheckedAt: 0,
+    }],
+    storage: null,
+    now: () => 1_700_000_000_000,
+  });
+  store.sync();
+  const ids = () => store.items().map(i => i.tabId);
+  const counts = () => [store.attentionCount(), store.unreadCount(), store.doneCount()];
+  const initial = counts();
+  store.setGroupBy(["host", "status", "group"]);
+  expect(store.sections().map(s => s.id)).toEqual(["idle"]);
+  expect(ids()).toEqual([5, 2, 7, 4, 3, 6, 1]);
+  expect(store.items()[1]!.hostLabel).toBe("Prod 99");
+  store.setFilter("dev");
+  expect(ids()).toEqual([5, 2, 7, 4, 3, 6, 1]);
+  store.setFilter("Prod 99");
+  expect(ids()).toEqual([2, 7, 6]);
+  store.setFilter("");
+  // Order follows the toolbar, even when Host was clicked first.
+  for (const pair of [["host", "group"], ["group", "host"]] as const) {
+    store.setGroupBy(pair);
+    expect(store.groupBy()).toEqual(["group", "host"]);
+    expect(store.sections().map(s => s.items.map(i => i.tabId))).toEqual([[5, 2, 7, 4], [3, 6, 1]]);
+  }
+  store.setGroupBy(["status", "host"]);
+  expect(ids()).toEqual([3, 5, 2, 6, 7, 1, 4]);
+  store.setGroupBy(["group", "status"]);
+  expect(ids()).toEqual([2, 4, 5, 7, 1, 3, 6]);
+  store.setGroupBy([]);
+  expect(ids()).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  expect(counts()).toEqual(initial);
+});
+
+test("Inbox host sections distinguish a remote local alias and case-sensitive SSH users", () => {
+  const panes = ["", "local", "Dev@box", "dev@box", "Dev@BOX"].map((host, index) => makePane(index + 1, {
+    context: { location: host ? { Ssh: { host, session: "work" } } : "Local", state: "Ready", generation: "g" },
+  }));
+  const model = { version: 1, panes, sessions: [makeSession(1, "dev", panes.map(p => makeTab(p.id, [p.id])))] };
+  const store = createInboxStore({ model: () => model, focusedPaneId: () => null, storage: null, initialGroupBy: "host" });
+  store.sync();
+  expect(new Set(store.sections().map(s => s.id)).size).toBe(4);
+  expect(store.sections()[0]!.id).toBe("host-local");
+  expect(store.sections()[0]!.items.map(i => i.tabId)).toEqual([1]);
+  expect(store.sections().find(s => s.items.length > 1)!.items.map(i => i.tabId).sort()).toEqual([3, 5]);
 });
 
 // ---------------------------------------------------------------------------
@@ -1047,7 +1156,7 @@ test("Tab-level aggregation: multi-pane split tab produces 1 item, escalates on 
 test("singleton inbox API exports toggle open state, filter, groupBy, sortBy, counts, and actions cleanly", () => {
   defaultInboxStore.reset();
   expect(inboxOpen()).toBe(false);
-  expect(inboxGroupBy()).toBe("status");
+  expect(inboxGroupBy()).toEqual(["status"]);
   expect(inboxSortBy()).toBe("updated");
   expect(inboxAttentionCount()).toBe(0);
   expect(inboxUnreadCount()).toBe(0);
@@ -1056,9 +1165,9 @@ test("singleton inbox API exports toggle open state, filter, groupBy, sortBy, co
   expect(inboxItems()).toEqual([]);
 
   setInboxGroupBy("group");
-  expect(inboxGroupBy()).toBe("group");
+  expect(inboxGroupBy()).toEqual(["group"]);
   setInboxGroupBy("host");
-  expect(inboxGroupBy()).toBe("host");
+  expect(inboxGroupBy()).toEqual(["host"]);
   setInboxSortBy("created");
   expect(inboxSortBy()).toBe("created");
   toggleInboxSortBy();
@@ -1419,12 +1528,18 @@ test("Rex-inspired InboxSidebar renders compact header, all-open-tabs Idle bucke
   });
   try {
     await app.waitFor("id:inbox-sidebar");
-    // Compact 32pt borderless header renders with Status | Group | Host pill and Updated sort toggle (no filter bar at rest).
+    // Status is the unselected default. The two alternate views share the capsule.
     expect(app.count("id:inbox-filter")).toBe(0);
     expect(app.layout("id:inbox-header")!.height).toBe(32);
-    expect(app.shows("id:inbox-group-switch")).toBe(true);
-    expect(app.accessibility("id:inbox-group-status")?.selected).toBe(true);
-    expect(app.texts("id:inbox-sort-label")).toEqual(["Updated"]);
+    expect(app.layout("id:inbox-group")!.height).toBe(24);
+    expect(app.count("id:inbox-group-status")).toBe(0);
+    expect(app.layout("id:inbox-group-group")!.height).toBe(20);
+    expect(app.layout("id:inbox-group-host")!.height).toBe(20);
+    expect(app.texts("id:inbox-group")).toEqual(["GroupHost"]);
+    expect(app.texts("id:inbox-sort-toggle")).toEqual([""]);
+    expect(app.accessibility("id:inbox-group-group")?.pressed).toBe("false");
+    expect(app.accessibility("id:inbox-group-host")?.pressed).toBe("false");
+    expect(app.accessibility("id:inbox-sort-toggle")?.label).toBe("Sort by Updated");
     expect(app.layout("id:inbox-sort-toggle")!.clipped).toBe(false);
 
     // Four non-empty sections in exact priority order: Needs Attention -> Working -> Done -> Idle.
@@ -1511,7 +1626,24 @@ test("Rex-inspired InboxSidebar renders compact header, all-open-tabs Idle bucke
   }
 }, 45000);
 
-test("InboxSidebar header switches Group / Host / Status, toggles Updated / Created timestamps, and adapts cleanly under <210px width", async () => {
+test("Inbox shows matching shell and manual titles verbatim even after sorting", async () => {
+  const app = await open(HARNESS_RELATIVE, { platform: "macos", storage: inboxStorage(), width: 670, height: 512 });
+  try {
+    await app.waitFor("id:inbox-header");
+    await app.press("id:btn-duplicates");
+    await app.waitUntil(() => app.texts("id:inbox-idle-count")[0] === "4");
+    const titles = () => [30, 31, 32, 33].map(id => app.texts("id:inbox-title-" + id)[0]);
+    expect(titles()).toEqual(["omg", "omg", "Tab 1", "Tab 1"]);
+    await app.press("id:inbox-sort-toggle");
+    await app.press("id:inbox-sort-created");
+    await app.press("id:inbox-group-host");
+    expect(titles()).toEqual(["omg", "omg", "Tab 1", "Tab 1"]);
+    await app.press("id:inbox-row-33");
+    await app.waitUntil(() => app.texts("id:harness-state")[0]?.includes("focused=34 jumped=34"));
+  } finally { app.dispose(); }
+});
+
+test("Inbox switches between Group and Host, restores default status headings and keeps sort order", async () => {
   const app = await open(HARNESS_RELATIVE, {
     platform: "macos",
     width: 640,
@@ -1522,11 +1654,20 @@ test("InboxSidebar header switches Group / Host / Status, toggles Updated / Crea
   try {
     await app.waitFor("id:inbox-header");
 
-    // 1. Switch grouping to Tab Group (`Group`): renders `Main` (3 tabs) and `Ship` (2 tabs).
-    await app.press("id:inbox-group-group");
+    const toggle = (field: string) => app.press("id:inbox-group-" + field);
+    const pressed = (field: string) => app.accessibility("id:inbox-group-" + field)?.pressed;
+    const selected = () => ["group", "host"].map(pressed);
+    expect(selected()).toEqual(["false", "false"]);
+    await toggle("group");
+    expect(selected()).toEqual(["true", "false"]);
+    expect(app.count("id:inbox-section-working")).toBe(0);
+    expect(app.texts("id:inbox-subtitle-11")[0]).toContain("Working · deeproute · Indexing");
+    expect(app.texts("id:inbox-subtitle-11")[0]).not.toContain("45%");
+    expect(app.texts("id:inbox-progress-11")).toEqual(["45%"]);
+    expect(app.texts("id:inbox-subtitle-14")).toEqual(["Idle · solar-oasis"]);
     await app.waitFor("id:inbox-section-group-0");
     await app.waitFor("id:inbox-section-group-1");
-    expect(app.accessibility("id:inbox-group-group")?.selected).toBe(true);
+    expect(pressed("group")).toBe("true");
     expect(app.texts("id:inbox-section-title-group-0")).toEqual(["Main"]);
     expect(app.texts("id:inbox-section-count-group-0")).toEqual(["3"]);
     expect(app.texts("id:inbox-section-title-group-1")).toEqual(["Ship"]);
@@ -1534,20 +1675,26 @@ test("InboxSidebar header switches Group / Host / Status, toggles Updated / Crea
     expect(app.layout("id:inbox-section-group-0")!.y).toBeLessThan(app.layout("id:inbox-section-group-1")!.y);
 
     // 2. Switch grouping to Machine/Host (`Host`): renders `This Mac` (4 tabs) and `cloud-1` (1 tab).
-    await app.press("id:inbox-group-host");
+    await toggle("host");
+    expect(selected()).toEqual(["false", "true"]);
+    expect(app.count("id:inbox-section-group-0")).toBe(0);
     await app.waitFor("id:inbox-section-host-local");
     await app.waitFor("id:inbox-section-host-cloud-1");
-    expect(app.accessibility("id:inbox-group-host")?.selected).toBe(true);
+    expect(pressed("host")).toBe("true");
     expect(app.texts("id:inbox-section-title-host-local")).toEqual(["This Mac"]);
     expect(app.texts("id:inbox-section-count-host-local")).toEqual(["4"]);
     expect(app.texts("id:inbox-section-title-host-cloud-1")).toEqual(["cloud-1"]);
     expect(app.texts("id:inbox-section-count-host-cloud-1")).toEqual(["1"]);
-    // Redundant host prefix is omitted in Host view!
-    expect(app.texts("id:inbox-subtitle-13")).toEqual(["solar-oasis"]);
+    // Even a read Done item without a dot still shows its state.
+    expect(app.texts("id:inbox-subtitle-13")).toEqual(["Done · solar-oasis"]);
+    for (const tab of [10, 11, 12, 13, 14]) expect(app.count("id:inbox-row-" + tab)).toBe(1);
 
-    // 3. Switch back to Status, bump tab 13 to `now` (`Updated`), then toggle to `Created`!
-    await app.press("id:inbox-group-status");
+    // Pressing the active segment again returns directly to status sections.
+    await toggle("host");
+    expect(selected()).toEqual(["false", "false"]);
     await app.waitFor("id:inbox-section-done");
+    expect(app.count("id:inbox-section-flat")).toBe(0);
+    expect(app.texts("id:inbox-subtitle-13")).toEqual(["cloud-1 · solar-oasis"]);
     await app.press("id:btn-bump");
     await app.waitUntil(() => app.texts("id:inbox-age-13")[0] === "now");
     // Under Updated sort, tab 13 (`now`) sits above tab 12 (`18m`).
@@ -1555,26 +1702,92 @@ test("InboxSidebar header switches Group / Host / Status, toggles Updated / Crea
 
     // Opening the picker never silently changes the sort field.
     await app.press("id:inbox-sort-toggle");
-    expect(app.texts("id:inbox-sort-label")).toEqual(["Updated"]);
-    expect(app.menu()?.[0]?.checked).toBe(true);
-    await app.chooseMenuItem("Sort by Created");
-    await app.waitUntil(() => app.texts("id:inbox-sort-label")[0] === "Created");
+    expect(app.accessibility("id:inbox-sort-toggle")?.label).toBe("Sort by Updated");
+    await app.waitFor("id:inbox-sort-created");
+    expect(app.accessibility("id:inbox-sort-updated")?.checked).toBe("true");
+    expect(app.accessibility("id:inbox-sort-created")?.checked).toBe("false");
+    await app.press("id:inbox-sort-created");
+    await app.waitUntil(() => app.accessibility("id:inbox-sort-toggle")?.label === "Sort by Created");
+    expect(app.texts("id:inbox-sort-toggle")).toEqual([""]);
     expect(app.texts("id:inbox-age-13")).toEqual(["2h"]);
     expect(app.texts("id:inbox-age-12")).toEqual(["18m"]);
     expect(app.layout("id:inbox-row-12")!.y).toBeLessThan(app.layout("id:inbox-row-13")!.y);
 
-    // 4. Narrow sidebar swaps the switch for the group menu.
     await app.press("id:btn-narrow");
-    await app.waitFor("id:inbox-group-menu");
-    expect(app.count("id:inbox-group-switch")).toBe(0);
-    expect(app.layout("id:inbox-group-menu")!.clipped).toBe(false);
-    expect(app.layout("id:inbox-sort-toggle")!.clipped).toBe(false);
+    await toggle("host");
+    expect(selected()).toEqual(["false", "true"]);
+    await toggle("group");
+    expect(selected()).toEqual(["true", "false"]);
+    await toggle("group");
+    expect(selected()).toEqual(["false", "false"]);
+    expect(app.accessibility("id:inbox-sort-toggle")?.label).toBe("Sort by Created");
+    // Local precedes cloud within Done, even if cloud is more recent.
+    await app.press("id:inbox-sort-toggle");
+    await app.press("id:inbox-sort-host");
+    await app.press("id:inbox-sort-updated");
+    expect(app.accessibility("id:inbox-sort-toggle")?.label).toContain("Cluster by host");
+    expect(app.layout("id:inbox-row-12")!.y).toBeLessThan(app.layout("id:inbox-row-13")!.y);
+    await app.press("id:inbox-clear-done");
+    expect(app.count("id:inbox-section-done")).toBe(0);
+    expect(app.texts("id:inbox-idle-count")).toEqual(["3"]);
   } finally {
     app.dispose();
   }
 }, 45000);
 
-test("Inbox fits both sort labels across the compact boundary and keeps the list still when filtering", async () => {
+test("Inbox menu combines secondary fields without lighting both segments and exits flat mode", async () => {
+  const app = await open(HARNESS_RELATIVE, { platform: "macos", storage: inboxStorage(), width: 680, height: 600 });
+  try {
+    await app.waitFor("id:inbox-header");
+    const selected = () => ["group", "host"].map(f => app.accessibility("id:inbox-group-" + f)?.pressed);
+    const menu = async () => {
+      await app.press("id:inbox-sort-toggle");
+      await app.waitFor("id:inbox-sort-flat");
+    };
+    const closeMenu = async () => {
+      await app.keyboard.press("escape");
+      await app.waitUntil(() => app.count("id:inbox-sort-flat") === 0);
+    };
+    await menu();
+    await app.press("id:inbox-sort-host");
+    await app.press("id:inbox-sort-group");
+    expect(app.accessibility("id:inbox-sort-host")?.checked).toBe("true");
+    expect(app.accessibility("id:inbox-sort-group")?.checked).toBe("true");
+    await closeMenu();
+    expect(selected()).toEqual(["false", "false"]);
+    expect(app.texts("id:inbox-section-title-working")).toEqual(["Working · Ship · Local"]);
+    expect(app.texts("id:inbox-subtitle-11")[0]).toContain("deeproute · Indexing");
+    expect(app.texts("id:inbox-subtitle-12")).toEqual(["Main · Local · solar-oasis"]);
+    expect(app.texts("id:inbox-subtitle-13")).toEqual(["Ship · cloud-1 · solar-oasis"]);
+    expect(app.count("id:inbox-clear-done")).toBe(1);
+    for (const tab of [10, 11, 12, 13, 14]) expect(app.count("id:inbox-row-" + tab)).toBe(1);
+
+    await app.press("id:inbox-group-group");
+    await menu();
+    expect(app.count("id:inbox-sort-group")).toBe(0);
+    await app.press("id:inbox-sort-host");
+    await closeMenu();
+    expect(selected()).toEqual(["true", "false"]);
+    expect(app.texts("id:inbox-section-title-group-0")).toEqual(["Main · Local"]);
+    expect(app.texts("id:inbox-subtitle-13")).toEqual(["Done · cloud-1 · solar-oasis"]);
+    await app.press("id:inbox-group-group");
+    await app.waitFor("id:inbox-section-done");
+    expect(app.texts("id:inbox-section-title-done")).toEqual(["Done"]);
+    await menu();
+    await app.press("id:inbox-sort-flat");
+    await app.waitFor("id:inbox-section-flat");
+    expect(app.count("id:inbox-section-title-flat")).toBe(0);
+    expect(app.texts("id:inbox-subtitle-12")).toEqual(["Done · solar-oasis"]);
+    expect(selected()).toEqual(["false", "false"]);
+    await menu();
+    expect(app.accessibility("id:inbox-sort-flat")?.checked).toBe("true");
+    await app.press("id:inbox-sort-flat");
+    await app.waitFor("id:inbox-section-attention");
+    expect(selected()).toEqual(["false", "false"]);
+  } finally { app.dispose(); }
+});
+
+test("Inbox keeps sorting icon-only at every width and opens filtering in place", async () => {
   const app = await open(HARNESS_RELATIVE, { platform: "macos", storage: inboxStorage(), width: 680, height: 600 });
   try {
     await app.waitFor("id:inbox-header");
@@ -1582,24 +1795,122 @@ test("Inbox fits both sort labels across the compact boundary and keeps the list
     for (const width of [348, 260, 241, 240, 230, 220, 210, 209, 192, 180, 260]) {
       await app.press("id:width-" + width);
       await app.waitUntil(() => rect("header").width === width);
-      const small = app.count("id:inbox-group-menu") > 0;
-      if (width <= 240) expect(small).toBe(true);
-      if (width >= 260) expect(small).toBe(false);
-      const group = rect(small ? "group-menu" : "group-switch");
-      const sort = rect("sort-toggle");
-      expect(group.clipped || sort.clipped || rect("sort-label").clipped).toBe(false);
-      expect(group.x + group.width).toBeLessThanOrEqual(sort.x);
-      expect(sort.x + sort.width).toBeLessThanOrEqual(width - 9);
+      expect(rect("sort-toggle").width).toBe(24);
+      expect(app.texts("id:inbox-sort-toggle")).toEqual([""]);
+      expect(app.texts("id:inbox-group")).toEqual(["GroupHost"]);
+      let right = 0;
+      for (const name of ["group-group", "group-host", "sort-toggle"]) {
+        const button = rect(name);
+        expect(button.clipped).toBe(false);
+        expect(button.x).toBeGreaterThanOrEqual(right);
+        right = button.x + button.width;
+      }
+      expect(right).toBeLessThanOrEqual(width - 7);
     }
     const top = rect("section-attention").y;
     await app.press("id:inbox-sort-toggle");
-    await app.chooseMenuItem("Filter…");
+    await app.waitFor("id:inbox-sort-filter");
+    await app.press("id:inbox-sort-filter");
     await app.waitFor("id:inbox-filter");
-    expect(app.count("id:inbox-group-switch")).toBe(0);
+    expect(app.count("id:inbox-group")).toBe(0);
     expect(rect("section-attention").y).toBe(top);
     await app.keyboard.press("escape");
-    await app.waitFor("id:inbox-group-switch");
+    await app.waitFor("id:inbox-group");
     expect(rect("section-attention").y).toBe(top);
+  } finally { app.dispose(); }
+});
+
+test("Inbox sort menu owns its keys and closing it leaves the view intact", async () => {
+  const app = await open(HARNESS_RELATIVE, { platform: "macos", storage: inboxStorage(), width: 670, height: 512 });
+  try {
+    await app.waitFor("id:inbox-row-11");
+    const state = () => app.texts("id:harness-state")[0];
+    const original = state();
+    const menu = () => app.count("id:inbox-sort-created");
+    await app.keyboard.press("down");
+    await app.press("id:inbox-sort-toggle");
+    await app.waitFor("id:inbox-sort-created");
+    await app.keyboard.press("backspace");
+    await app.keyboard.press("down");
+    await app.keyboard.press("up");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => menu() === 0);
+    expect(app.shows("id:inbox-sidebar")).toBe(true);
+    expect(state()).toBe(original);
+    await app.press("id:inbox-sort-toggle");
+    await app.press("id:width-260");
+    await app.waitUntil(() => menu() === 0);
+    expect(state()).toBe(original);
+    await app.rightClick("id:inbox-sort-toggle");
+    await app.waitFor("id:inbox-sort-created");
+    await app.keyboard.press("home");
+    await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => menu() === 0);
+    expect(state()).toBe(original.replace("sortBy=updated", "sortBy=created"));
+    await app.press("id:inbox-sort-toggle");
+    await app.waitFor("id:inbox-sort-created");
+    expect(app.accessibility("id:inbox-sort-created")?.checked).toBe("true");
+    await app.keyboard.press("escape");
+    await app.keyboard.press("/");
+    await app.waitFor("id:inbox-filter");
+  } finally { app.dispose(); }
+});
+
+test("Inbox toolbar keyboard navigation returns to the list after sort and search", async () => {
+  const app = await open(HARNESS_RELATIVE, { platform: "macos", storage: inboxStorage(), width: 670, height: 512 });
+  try {
+    await app.waitFor("id:inbox-row-11");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("space");
+    expect(app.accessibility("id:inbox-group-group")?.pressed).toBe("true");
+    await app.keyboard.press("right");
+    await app.keyboard.press("space");
+    expect(app.accessibility("id:inbox-group-group")?.pressed).toBe("false");
+    expect(app.accessibility("id:inbox-group-host")?.pressed).toBe("true");
+    await app.keyboard.press("space");
+    await app.waitFor("id:inbox-section-working");
+    await app.keyboard.press("end");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:inbox-sort-updated");
+    await app.keyboard.press("end");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:inbox-filter");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:inbox-group");
+    await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.texts("id:harness-state")[0]?.includes("focused=3 jumped=3"));
+  } finally { app.dispose(); }
+});
+
+test("Inbox filter clears visible completions only and keeps the grouping when dismissed", async () => {
+  const app = await open(HARNESS_RELATIVE, { platform: "macos", storage: inboxStorage(), width: 670, height: 512 });
+  try {
+    await app.waitFor("id:inbox-row-13");
+    await app.press("id:inbox-sort-toggle");
+    await app.waitFor("id:inbox-sort-filter");
+    await app.press("id:inbox-sort-group");
+    await app.press("id:inbox-sort-host");
+    await app.press("id:inbox-sort-filter");
+    await app.waitFor("id:inbox-filter");
+    await app.type("id:inbox-filter", "latency");
+    await app.waitUntil(() => app.count("id:inbox-row-12") === 0);
+    expect(app.count("id:inbox-row-13")).toBe(1);
+    expect(app.texts("id:inbox-section-title-done")).toEqual(["Done · Ship · cloud-1"]);
+    expect(app.texts("id:inbox-subtitle-13")).toEqual(["solar-oasis"]);
+    await app.press("id:inbox-clear-done");
+    await app.waitUntil(() => app.count("id:inbox-section-done") === 0);
+    expect(app.texts("id:harness-state")[0]).toContain("done=1");
+    expect(app.texts("id:inbox-idle-count")).toEqual(["1"]);
+    await app.press("id:inbox-filter-clear");
+    await app.press("id:inbox-filter-dismiss");
+    await app.waitFor("id:inbox-section-done");
+    expect(app.count("id:inbox-row-12")).toBe(1);
+    expect(app.texts("id:inbox-idle-count")).toEqual(["2"]);
+    expect(app.accessibility("id:inbox-group-group")?.pressed).toBe("false");
+    expect(app.accessibility("id:inbox-group-host")?.pressed).toBe("false");
+    expect(app.texts("id:harness-state")[0]).toContain("groupBy=status,group,host");
   } finally { app.dispose(); }
 });
 

@@ -148,6 +148,15 @@ function Harness() {
     store.sync();
   };
 
+  const showDuplicateTitles = () => {
+    model.set({
+      version: 2,
+      sessions: [session(3, "work", [tab(30, 31), tab(31, 32), tab(32, 33, "Tab 1"), tab(33, 34, "Tab 1")])],
+      panes: [pane(31), pane(32), pane(33), pane(34)],
+    });
+    store.sync();
+  };
+
   const bumpPane4ToNewest = () => {
     clockSig.update((t) => t + 10 * 60_000);
     model.set({
@@ -191,6 +200,7 @@ function Harness() {
           <View role="button" testID="btn-bump" onPress={bumpPane4ToNewest} class="h-6"><Text>Bump</Text></View>
           <View role="button" testID="btn-reopen" onPress={() => open.set(true)} class="h-6"><Text>Reopen</Text></View>
           <View role="button" testID="btn-narrow" onPress={() => width.set(192)} class="h-6"><Text>Narrow</Text></View>
+          <View role="button" testID="btn-duplicates" onPress={showDuplicateTitles} class="h-6"><Text>Duplicates</Text></View>
           <View class="flex-row flex-wrap gap-1">
             {[180, 192, 209, 210, 220, 230, 240, 241, 260, 348].map(n => (
               <View testID={`width-${n}`} role="button" class="p-1" onPress={() => width.set(n)}>

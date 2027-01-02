@@ -1,13 +1,14 @@
 // Rex-inspired persistent Left Sidebar Inbox view for OMG 1.0.
 //
-// Shows ALL open tabs at the Tab level with serene, borderless grouping
-// (`Status` | `Group` | `Host`) and sorting (`Updated` | `Created`) controls on
-// a single compact `32pt` header row. Clicking any row jumps straight to that
+// Shows each open tab once. Status is the default view. Group and Host
+// are alternate views. The icon menu handles grouping within sections,
+// sorting, flat mode and filtering. Clicking any row jumps straight to that
 // session/tab/pane (revealing hidden Tab Groups) without closing Inbox mode.
 // Keyboard navigation (`↑`/`↓`, `Enter`, `Esc`, `/`) is strictly focus-scoped
 // so terminal typing is never intercepted while Inbox stays open in the rail.
 
 import { cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View, type InputRef, type ViewRef } from "nsh";
+import { Toolbar, type OpenChangeReason } from "nsh/base";
 import { Icon as NshIcon } from "nsh-icon";
 import {
   Briefcase,
@@ -28,14 +29,15 @@ import { paneView } from "../extensions/pane";
 import type { TabGroupIconName } from "../extensions/tab-groups/model";
 import { appearance } from "../state/appearance";
 import { t } from "../state/i18n";
-import { sidebarSide, sidebarWidth } from "../state/sidebar";
+import { hostKey } from "../state/sshHosts";
+import { sidebarSide } from "../state/sidebar";
 import {
   defaultInboxStore,
   formatInboxAge,
   holdInboxOrder,
   INBOX_TICK_MS,
   startInbox,
-  type InboxGroupBy,
+  type InboxGrouping,
   type InboxItem,
   type InboxOrderGroup,
   type InboxSection,
@@ -51,8 +53,8 @@ import {
   glassOn,
   Icon,
   IconButton,
-  InspectorPillSwitch,
-  SidebarMenuButton,
+  SidebarSortMenu,
+  SidebarViewSwitch,
   ProgramTile,
   rowFill,
   SearchField,
@@ -83,9 +85,13 @@ export interface InboxSidebarProps {
 }
 
 const GROUP_OPTIONS = [
-  { value: "status", get label() { return t("inbox.groupStatus"); }, get accessibilityLabel() { return t("inbox.groupByStatus"); } },
   { value: "group", get label() { return t("inbox.groupGroup"); }, get accessibilityLabel() { return t("inbox.groupByGroup"); } },
   { value: "host", get label() { return t("inbox.groupHost"); }, get accessibilityLabel() { return t("inbox.groupByHost"); } },
+] as const;
+
+const SORT_OPTIONS = [
+  { value: "updated", get label() { return t("inbox.sortUpdated"); } },
+  { value: "created", get label() { return t("inbox.sortCreated"); } },
 ] as const;
 
 const GROUP_GLYPHS: Readonly<Record<TabGroupIconName, string>> = {
@@ -125,13 +131,13 @@ function statusDotTone(item: InboxItem): ColorToken | null {
   return null;
 }
 
-function stateLabel(item: InboxItem): string {
+function stateLabel(item: InboxItem, compact = false): string {
   switch (item.state) {
     case "Blocked": return t("inbox.needsAttention");
     case "Error": return t("activity.error");
     case "Bell": return t("inbox.notification");
-    case "Working": return item.progress != null ? t("inbox.workingProgress", { progress: item.progress }) : t("activity.working");
-    case "Done": return item.unread ? t("inbox.doneUnread") : t("activity.done");
+    case "Working": return !compact && item.progress != null ? t("inbox.workingProgress", { progress: item.progress }) : t("activity.working");
+    case "Done": return !compact && item.unread ? t("inbox.doneUnread") : t("activity.done");
     case "Idle": return t("activity.idle");
   }
 }
@@ -140,14 +146,39 @@ function rowTitle(item: InboxItem): string {
   return item.titleHint ? [item.title, item.titleHint].join(" · ") : item.title;
 }
 
-function rowSubtitle(item: InboxItem): string {
-  if (item.bucket === "done" || item.bucket === "idle") return item.subtitle;
-  const parts: string[] = [];
-  if (item.subtitle) parts.push(item.subtitle);
-  if (item.message && item.message !== item.title) {
-    parts.push(item.message);
-  }
-  return parts.join(" · ") || item.subtitle;
+/** Share common context in the one heading. Compute it after filtering and
+ * hover stabilization, so it always describes the rows actually on screen. */
+function labelSection(section: InboxSection, fields: InboxGrouping): InboxSection {
+  if (fields.length < 2) return section;
+  const { items } = section;
+  const first = items[0]!;
+  const group = fields.indexOf("group") > 0;
+  const host = fields.indexOf("host") > 0;
+  const sameGroup = group && items.every(i => i.groupId === first.groupId);
+  const firstHost = hostKey(first.remoteHost ?? "");
+  const sameHost = host && items.every(i => hostKey(i.remoteHost ?? "") === firstHost);
+  const hostName = (item: InboxItem) => item.remoteHost ? item.hostLabel : t("common.local");
+  const join = (...parts: string[]) => parts.filter((v, i) => v && parts.indexOf(v) === i).join(" · ");
+  const title = join(section.title, sameGroup ? first.groupName : "", sameHost ? hostName(first) : "");
+  const rowGroup = group && !sameGroup;
+  const rowHost = host && !sameHost;
+  if (!rowGroup && !rowHost) return { ...section, title };
+  return {
+    ...section, title,
+    items: items.map(item => ({
+      ...item,
+      subtitle: join(rowGroup ? item.groupName : "", rowHost ? hostName(item) : "", item.subtitle),
+    })),
+  };
+}
+
+function rowSubtitle(item: InboxItem, inlineStatus: boolean): string {
+  // A group, host or flat view has no status headings. Keep progress in its
+  // dedicated slot and the unread indicator on the program tile.
+  const status = inlineStatus ? stateLabel(item, true) : "";
+  const detail = item.bucket === "attention" || item.bucket === "working" ? item.message : "";
+  return [status, item.subtitle, detail !== item.title ? detail : ""]
+    .filter((part, i, parts) => part && parts.indexOf(part) === i).join(" · ");
 }
 
 function rowTooltipText(item: InboxItem): string {
@@ -170,62 +201,72 @@ function rowTooltipText(item: InboxItem): string {
   return lines.join("\n");
 }
 
-/** One 32pt toolbar. Measure the non-shrinking controls on this platform,
- * retaining the minimum for the widest standard label across sort changes. */
 function InboxHeaderBar(props: {
-  groupBy: InboxGroupBy;
+  groupBy: InboxGrouping;
   sortBy: InboxSortBy;
-  width: number;
-  onGroupBy: (next: InboxGroupBy) => void;
+  onGroupBy: (next: InboxGrouping) => void;
   onSortBy: (next: InboxSortBy) => void;
   onOpenFilter: () => void;
+  menuOpen: boolean;
+  onMenuChange: (open: boolean, reason: OpenChangeReason) => void;
+  onToolbarFocus: (focused: boolean) => void;
 }) {
-  // Reserve 10pt at each edge and a 12pt gap. Keep the measurements when
-  // the picker collapses, so crossing the boundary cannot make it oscillate.
-  const groupWidth = signal(136);
-  const sortWidth = signal(73);
-  const narrow = () => props.width < groupWidth() + sortWidth() + 2 * 10 + 12;
+  // Only the outer field controls the capsule, including for saved combinations.
+  const selectedView = () => GROUP_OPTIONS.find(o => o.value === props.groupBy[0])?.value;
+  const viewOptions = computed(() => {
+    const fields = props.groupBy;
+    const outer = fields[0];
+    const inside = GROUP_OPTIONS.filter(o => outer === "status" || (outer === "group" && o.value === "host"));
+    return [
+      ...inside.map(({ value }) => ({
+        id: value,
+        label: value === "group" ? t("inbox.clusterGroup") : t("inbox.clusterHost"),
+        checked: fields.includes(value),
+        onSelect: () => props.onGroupBy(fields.includes(value)
+          ? fields.filter(f => f !== value) : [...fields, value]),
+      })),
+      {
+        id: "flat", label: t("inbox.flat"), checked: !outer, closeOnSelect: true,
+        onSelect: () => props.onGroupBy(outer ? [] : ["status"]),
+      },
+    ];
+  });
   const field = () => props.sortBy === "updated" ? t("inbox.sortUpdated") : t("inbox.sortCreated");
+  cleanup(() => props.onToolbarFocus(false));
   return (
-    <View class="h-8 px-2.5 flex-row items-center justify-between shrink-0">
-      <View class="shrink min-w-0" onLayout={e => {
-        if (!narrow()) groupWidth.update(width => Math.max(width, e.bounds.size.width));
-      }}>
-        <InspectorPillSwitch
-          testID="inbox-group-switch"
-          optionID="inbox-group"
-          label={t("inbox.groupBy")}
-          options={GROUP_OPTIONS}
-          value={props.groupBy}
-          onChange={props.onGroupBy}
-          collapsed={narrow()}
-          menuPrefix={t("inbox.byPrefix")}
-          compact
-          focusable={false}
-        />
-      </View>
-      <View class="shrink-0" onLayout={e => sortWidth.update(width => Math.max(width, e.bounds.size.width))}>
-        <SidebarMenuButton
-          testID="inbox-sort-toggle"
-          labelID="inbox-sort-label"
-          focusable={false}
-          label={t("inbox.sortBy", { field: field() })}
-          title={field()}
-          hint={t("inbox.sortHint")}
-          items={() => [
-            { label: t("inbox.sortByUpdated"), checked: props.sortBy === "updated", onSelect: () => props.onSortBy("updated") },
-            { label: t("inbox.sortByCreated"), checked: props.sortBy === "created", onSelect: () => props.onSortBy("created") },
-            { type: "separator" },
-            { label: t("inbox.filterMenu"), onSelect: props.onOpenFilter },
-          ]}
-        />
-      </View>
-    </View>
+    <Toolbar
+      accessibilityLabel={t("inbox.groupBy")}
+      class="h-8 px-2.5 flex-row items-center justify-between shrink-0"
+      onFocusIn={() => props.onToolbarFocus(true)}
+      onFocusOut={() => props.onToolbarFocus(false)}
+    >
+      <SidebarViewSwitch
+        testID="inbox-group"
+        label={t("inbox.groupBy")}
+        options={GROUP_OPTIONS}
+        value={selectedView()}
+        resetLabel={t("inbox.resetView")}
+        onChange={view => props.onGroupBy([view ?? "status"])}
+      />
+      <SidebarSortMenu
+        testID="inbox-sort"
+        label={t("inbox.sortBy", { field: field() })}
+        filterLabel={t("inbox.filterPlaceholder")}
+        value={props.sortBy}
+        options={SORT_OPTIONS}
+        viewOptions={viewOptions()}
+        onChange={props.onSortBy}
+        onFilter={props.onOpenFilter}
+        open={props.menuOpen}
+        onOpenChange={props.onMenuChange}
+      />
+    </Toolbar>
   );
 }
 
 function InboxRow(props: {
   item: InboxItem;
+  inlineStatus: boolean;
   cursor: boolean;
   nowMs: number;
   onSelect: (item: InboxItem) => void;
@@ -250,7 +291,7 @@ function InboxRow(props: {
   });
 
   const dotTone = () => statusDotTone(props.item);
-  const subtitle = () => rowSubtitle(props.item);
+  const subtitle = () => rowSubtitle(props.item, props.inlineStatus);
   const ageText = () => formatInboxAge(props.item.timestamp, props.nowMs);
   const hintSide = () => (sidebarSide() === "left" ? "right" : "left");
   const showProgress = () => props.item.bucket === "working" && props.item.progress != null;
@@ -391,7 +432,7 @@ function InboxRow(props: {
 }
 
 interface SectionMeta {
-  kind: InboxGroupBy;
+  kind: InboxSection["kind"];
   bucket?: InboxSection["bucket"];
   title: string;
   icon?: InboxSectionIcon;
@@ -412,12 +453,13 @@ export function InboxSidebar(props: InboxSidebarProps) {
   cleanup(() => clearInterval(timer));
   const currentNow = () => (nowMs(), clock());
 
-  const panelWidth = signal(untracked(sidebarWidth));
   const cursor = signal<number | null>(null);
   const listHovered = signal(false);
   const panelFocused = signal(false);
   const filterOpen = signal(false);
   const filterFocused = signal(false);
+  const menuOpen = signal(false);
+  const toolbarFocused = signal(false);
 
   let rootRef: ViewRef | undefined;
   let filterInputRef: InputRef | undefined;
@@ -455,7 +497,7 @@ export function InboxSidebar(props: InboxSidebarProps) {
 
   // OMG 0.x pointer-hold stability: keep surviving tab rows stationary while
   // hovered, while immediately re-laying out when grouping or sorting changes.
-  const displayedSections = computed<InboxSection[]>(() => {
+  const orderedSections = computed<InboxSection[]>(() => {
     const fresh = store.sections();
     const query = store.filter().trim();
     const curGroupBy = store.groupBy();
@@ -493,7 +535,7 @@ export function InboxSidebar(props: InboxSidebarProps) {
         .filter((item): item is InboxItem => item != null);
       if (items.length > 0) {
         const meta = freshMeta.get(group.id) ?? heldMeta.get(group.id);
-        const sectionMeta: SectionMeta = meta ?? { kind: curGroupBy, title: group.id };
+        const sectionMeta: SectionMeta = meta ?? { kind: curGroupBy[0] ?? "flat", title: group.id };
         heldMeta.set(group.id, sectionMeta);
         out.push({
           id: group.id,
@@ -508,6 +550,7 @@ export function InboxSidebar(props: InboxSidebarProps) {
     return out;
   });
 
+  const displayedSections = computed(() => orderedSections().map(s => labelSection(s, store.groupBy())));
   const flatItems = computed<InboxItem[]>(() => displayedSections().flatMap((s) => s.items));
 
   const showFilterBar = computed(
@@ -516,6 +559,7 @@ export function InboxSidebar(props: InboxSidebarProps) {
 
   const suspended = computed(
     () =>
+      menuOpen() ||
       !!props.keyboardSuspended ||
       overlay() !== null ||
       find() !== null ||
@@ -548,18 +592,13 @@ export function InboxSidebar(props: InboxSidebarProps) {
     }
   };
 
-  const clearDone = () => {
-    // Allow cleared Done tabs to relocate immediately into Idle while hovered.
-    const clearedIds = new Set(
-      untracked(store.allSections)
-        .flatMap((s) => s.items)
-        .filter((i) => i.bucket === "done")
-        .map((i) => i.tabId),
-    );
+  const clearDone = (visible: InboxItem[]) => {
+    // Filtered-out or newly regrouped tabs are outside this header's scope.
+    const clearedIds = new Set(visible.filter(i => i.bucket === "done").map(i => i.tabId));
     heldOrder = heldOrder
       .map((g) => ({ id: g.id, tabIds: g.tabIds.filter((id) => !clearedIds.has(id)) }))
       .filter((g) => g.tabIds.length > 0);
-    store.clearDone();
+    store.clearDone(clearedIds);
     const cur = untracked(cursor);
     if (cur != null && !untracked(flatItems).some((r) => r.tabId === cur)) {
       cursor.set(untracked(flatItems)[0]?.tabId ?? null);
@@ -591,25 +630,58 @@ export function InboxSidebar(props: InboxSidebarProps) {
   };
 
   const openInlineFilter = () => {
+    // Keep focus in the sidebar as the filter replaces its menu trigger.
+    // The menu may unmount before it can report its own close event.
+    if (untracked(menuOpen)) prepareFocusRestore();
+    menuOpen.set(false);
     filterOpen.set(true);
     setTimeout(() => filterInputRef?.focus(), 0);
   };
 
-  const closeInlineFilter = () => {
-    // Keep panel focus steady across the filter input unmount so the async
-    // `onFocusOut` from the departing `<Input>` does not cause `Panes.tsx` to
-    // steal focus into the background terminal before `rootRef.focus()` lands.
+  // Closing the popup can report focus-out before the list, trigger or
+  // filter receives focus. Avoid refocusing the terminal in between.
+  const prepareFocusRestore = () => {
     restoringFocus = true;
     if (restoreTimer) clearTimeout(restoreTimer);
-    store.setFilter("");
-    filterOpen.set(false);
-    filterFocused.set(false);
     setFocused(true);
-    rootRef?.focus();
     restoreTimer = setTimeout(() => {
       restoreTimer = null;
       restoringFocus = false;
     }, 100);
+  };
+
+  const focusList = () => {
+    prepareFocusRestore();
+    rootRef?.focus();
+  };
+
+  const closeInlineFilter = () => {
+    store.setFilter("");
+    filterOpen.set(false);
+    filterFocused.set(false);
+    focusList();
+  };
+
+  let keyboardMenu = false;
+  const changeMenu = (open: boolean, reason: OpenChangeReason) => {
+    menuOpen.set(open);
+    if (open) {
+      keyboardMenu = untracked(toolbarFocused);
+      setFocused(true);
+      // A pointer opens the menu without focusing an item. Move the native
+      // focus off the terminal so its key bindings can't consume menu keys.
+      if (!keyboardMenu) rootRef?.focus();
+    } else if (reason === "focus") {
+      // Tab can land within the toolbar. The root reports an actual exit.
+      return;
+    } else if (reason === "pressOutside" || reason === "backdropPress") {
+      setFocused(false);
+    } else if (keyboardMenu) {
+      // NSH moves focus from the closing popup back to its trigger.
+      prepareFocusRestore();
+    } else {
+      focusList();
+    }
   };
 
   const activateFilteredOrSelected = () => {
@@ -657,14 +729,23 @@ export function InboxSidebar(props: InboxSidebarProps) {
       }, { when: "always", overFocused: true, repeat: true });
       bind("enter", activateFilteredOrSelected, { when: "always", overFocused: true });
     } else {
-      bind("down", () => moveCursor(1), { when: "always", overFocused: true, repeat: true });
-      bind("up", () => moveCursor(-1), { when: "always", overFocused: true, repeat: true });
-      bind("enter", () => {
-        const rows = untracked(flatItems);
-        const cur = untracked(cursor);
-        const target = rows.find((r) => r.tabId === cur) ?? rows.find((r) => r.active) ?? rows[0];
-        if (target) activateItem(target);
-      }, { when: "always", overFocused: true });
+      // The focused toolbar owns arrows and Enter, including the sort trigger.
+      if (!toolbarFocused()) {
+        bind("down", () => moveCursor(1), { when: "always", overFocused: true, repeat: true });
+        bind("up", () => moveCursor(-1), { when: "always", overFocused: true, repeat: true });
+        bind("enter", () => {
+          const rows = untracked(flatItems);
+          const cur = untracked(cursor);
+          const target = rows.find((r) => r.tabId === cur) ?? rows.find((r) => r.active) ?? rows[0];
+          if (target) activateItem(target);
+        }, { when: "always", overFocused: true });
+        bind("backspace", () => {
+          const cur = untracked(cursor);
+          if (cur == null) return;
+          const target = untracked(flatItems).find((r) => r.tabId === cur);
+          if (target?.dismissible) dismissItem(target);
+        }, { when: "notEditing", overFocused: true });
+      }
       bind("escape", () => {
         if (untracked(store.filter).length > 0) {
           store.setFilter("");
@@ -675,12 +756,6 @@ export function InboxSidebar(props: InboxSidebarProps) {
         }
       }, { when: "always", overFocused: true });
       bind("/", openInlineFilter, { when: "notEditing", overFocused: true });
-      bind("backspace", () => {
-        const cur = untracked(cursor);
-        if (cur == null) return;
-        const target = untracked(flatItems).find((r) => r.tabId === cur);
-        if (target?.dismissible) dismissItem(target);
-      }, { when: "notEditing", overFocused: true });
     }
 
     cleanup(() => {
@@ -698,9 +773,6 @@ export function InboxSidebar(props: InboxSidebarProps) {
       focusable
       accessibilityLabel={t("inbox.title")}
       class="flex-1 min-h-0 min-w-0"
-      onLayout={(e) => {
-        if (e.bounds.size.width > 0) panelWidth.set(e.bounds.size.width);
-      }}
       onFocusIn={() => {
         if (restoringFocus) {
           restoringFocus = false;
@@ -713,7 +785,7 @@ export function InboxSidebar(props: InboxSidebarProps) {
       }}
       onFocusOut={() => {
         filterFocused.set(false);
-        if (restoringFocus) return;
+        if (restoringFocus || untracked(menuOpen)) return;
         cursor.set(null);
         setFocused(false);
       }}
@@ -723,10 +795,15 @@ export function InboxSidebar(props: InboxSidebarProps) {
           <InboxHeaderBar
             groupBy={store.groupBy()}
             sortBy={store.sortBy()}
-            width={panelWidth()}
-            onGroupBy={(next) => store.setGroupBy(next)}
+            onGroupBy={(next) => {
+              store.setGroupBy(next);
+              if (!untracked(toolbarFocused) && !untracked(menuOpen)) focusList();
+            }}
             onSortBy={(next) => store.setSortBy(next)}
             onOpenFilter={openInlineFilter}
+            menuOpen={menuOpen()}
+            onMenuChange={changeMenu}
+            onToolbarFocus={toolbarFocused.set}
           />
         }>
           <View class="px-2.5 shrink-0">
@@ -772,43 +849,47 @@ export function InboxSidebar(props: InboxSidebarProps) {
               <Each of={displayedSections()} key={(s) => s.id}>
                 {(s, sectionIdx) => (
                   <View testID={`inbox-section-${s().id}`} class={sectionIdx() > 0 ? "mt-3" : "mt-0.5"}>
-                    <View class="h-7 flex-row items-center px-2 gap-1.5">
-                      {s().icon ? (
-                        <View class="w-3.5 h-3.5 items-center justify-center shrink-0">
-                          <SectionGlyph icon={s().icon!} />
-                        </View>
-                      ) : null}
-                      <Text
-                        testID={`inbox-section-title-${s().id}`}
-                        role="header"
-                        class="flex-1 line-clamp-1 text-[11.5px] font-medium text-sidebar-label"
-                      >
-                        {s().title}
-                      </Text>
-                      {s().id === "done" ? (
-                        <View
-                          testID="inbox-clear-done"
-                          role="button"
-                          accessibilityLabel={t("inbox.clearDone")}
-                          class={`px-1.5 py-0.5 rounded-[4px] ${glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover"}`}
-                          style={colorTransition()}
-                          onPress={clearDone}
+                    <If when={s().kind !== "flat"}>
+                      <View class="h-7 flex-row items-center px-2 gap-1.5">
+                        {s().icon ? (
+                          <View class="w-3.5 h-3.5 items-center justify-center shrink-0">
+                            <SectionGlyph icon={s().icon!} />
+                          </View>
+                        ) : null}
+                        <Text
+                          testID={`inbox-section-title-${s().id}`}
+                          role="header"
+                          tooltip={tooltip(s().title, "bottom", "start")}
+                          class="flex-1 min-w-0 line-clamp-1 text-[11.5px] font-medium text-sidebar-label"
                         >
-                          <Text class="text-[11px] font-medium text-sidebar-label">{t("common.clear")}</Text>
-                        </View>
-                      ) : s().id === "attention" ? (
-                        <Count tone="sidebar-label" testID="inbox-attention-count" value={s().items.length} />
-                      ) : s().id === "idle" ? (
-                        <Count tone="sidebar-label" testID="inbox-idle-count" value={s().items.length} />
-                      ) : s().kind !== "status" ? (
-                        <Count tone="sidebar-label" testID={`inbox-section-count-${s().id}`} value={s().items.length} />
-                      ) : null}
-                    </View>
+                          {s().title}
+                        </Text>
+                        {s().id === "done" ? (
+                          <View
+                            testID="inbox-clear-done"
+                            role="button"
+                            accessibilityLabel={t("inbox.clearDone")}
+                            class={`px-1.5 py-0.5 rounded-[4px] ${glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover"}`}
+                            style={colorTransition()}
+                            onPress={() => clearDone(s().items)}
+                          >
+                            <Text class="text-[11px] font-medium text-sidebar-label">{t("common.clear")}</Text>
+                          </View>
+                        ) : s().id === "attention" ? (
+                          <Count tone="sidebar-label" testID="inbox-attention-count" value={s().items.length} />
+                        ) : s().id === "idle" ? (
+                          <Count tone="sidebar-label" testID="inbox-idle-count" value={s().items.length} />
+                        ) : s().kind !== "status" ? (
+                          <Count tone="sidebar-label" testID={`inbox-section-count-${s().id}`} value={s().items.length} />
+                        ) : null}
+                      </View>
+                    </If>
                     <View class="gap-0.5">
                       <Each of={s().items} key={(item) => item.tabId}>
                         {(item) => (
                           <InboxRow
                             item={item()}
+                            inlineStatus={s().kind !== "status"}
                             cursor={panelFocused() && !filterFocused() && cursor() === item().tabId}
                             nowMs={currentNow()}
                             onSelect={activateItem}

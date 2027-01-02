@@ -1,5 +1,60 @@
-// AppKit / GTK acceptance. All data comes from the local fixtures.
+// AppKit / GTK acceptance with local fixtures and an isolated terminal.
 import { expect, open, test } from "nsh/test";
+
+test("Inbox menu keeps navigation keys out of the terminal for pointer and keyboard users", async () => {
+  const app = await open("../../App.tsx", {
+    platform: "macos", width: 520, height: 320,
+    storage: { "nex.settings.v1": JSON.stringify({
+      revision: 10, onboarded: true, askFullDiskAccess: false,
+      toolbarLayout: "left", sidebarWidth: 180, sidebarVisible: true,
+    }) },
+  });
+  try {
+    await app.waitFor("id:pane-terminal", { timeout: 20000 });
+    await app.waitFor("id:sidebar-list");
+    await app.keyboard.press(app.count("id:window-controls") ? "ctrl+shift+." : "cmd+.");
+    await app.waitFor("id:inbox-sort-toggle");
+    await app.press("id:inbox-group-host");
+    await app.waitFor("id:inbox-section-host-local");
+    await app.press("id:inbox-group-host");
+    await app.waitUntil(() => app.accessibility("id:inbox-group-host")?.pressed === "false");
+    await app.press("id:inbox-sort-toggle");
+    await app.waitFor("id:inbox-sort-group");
+    await app.keyboard.press("home");
+    await app.keyboard.press("down");
+    await app.keyboard.press("down");
+    await app.keyboard.press("space");
+    await app.waitUntil(() => app.accessibility("id:inbox-sort-group")?.checked === "true");
+    await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.accessibility("id:inbox-sort-host")?.checked === "true");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.count("id:inbox-sort-group"));
+    await app.keyboard.press("/");
+    await app.waitFor("id:inbox-filter");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:inbox-sort-toggle");
+    // Escape from a keyboard-opened menu returns to the trigger, even with
+    // a live terminal waiting for focus behind the sidebar.
+    await app.keyboard.press("tab");
+    await app.keyboard.press("end");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:inbox-sort-updated");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.count("id:inbox-sort-updated"));
+    await app.keyboard.press("enter");
+    // Choosing Filter replaces the menu trigger while a menu item has focus.
+    await app.waitFor("id:inbox-sort-filter");
+    await app.keyboard.press("end");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:inbox-filter");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:inbox-sort-toggle");
+    await app.drag("id:pane-terminal", { x: 0, y: 0 });
+    await app.keyboard.press("/");
+    expect(app.count("id:inbox-filter")).toBe(0);
+  } finally { app.dispose(); }
+}, 30000);
 
 for (const mode of ["dark", "light"] as const) {
   const options = {
@@ -29,15 +84,79 @@ for (const mode of ["dark", "light"] as const) {
       for (const width of [180, 209, 210, 220, 230, 240, 241, 260, 348]) {
         await app.press("id:width-" + width);
         await app.waitUntil(() => rect("header").width === width);
-        const small = app.count("id:inbox-group-menu") > 0;
-        const group = rect(small ? "group-menu" : "group-switch");
-        const button = rect("sort-toggle");
-        expect(group.x + group.width).toBeLessThanOrEqual(button.x);
-        expect(button.x + button.width).toBeLessThanOrEqual(width - 9);
-        expect(rect("sort-label").clipped).toBe(false);
+        let right = 0;
+        for (const name of ["group-group", "group-host", "sort-toggle"]) {
+          const button = rect(name);
+          expect(button.clipped).toBe(false);
+          expect(button.x).toBeGreaterThanOrEqual(right);
+          right = button.x + button.width;
+        }
+        expect(right).toBeLessThanOrEqual(width - 7);
+        expect(rect("group").height).toBe(24);
+        expect(app.count("id:inbox-group-status")).toBe(0);
+        expect(rect("group-group").height).toBe(20);
+        expect(rect("group-host").height).toBe(20);
+        expect(rect("sort-toggle").width).toBe(24);
+        expect(app.texts("id:inbox-sort-toggle")).toEqual([""]);
         expect(rect("section-attention").y).toBe(top);
         if (width === 210 || width === 241) await app.screenshot(`.nsh/sidebar-${mode}-${width}.png`);
       }
+    } finally { app.dispose(); }
+  }, 60000);
+
+  test("Inbox combines groups and keeps the sort menu anchored in " + mode, async () => {
+    const app = await open("../inbox.harness.tsx", { ...options, width: 680, height: 520 });
+    try {
+      const rect = (id: string) => app.layout("id:inbox-" + id)!;
+      await app.waitFor("id:inbox-row-11");
+      await app.press("id:inbox-group-group");
+      await app.waitFor("id:inbox-section-group-0");
+      await app.press("id:inbox-group-host");
+      await app.waitFor("id:inbox-section-host-local");
+      expect(app.accessibility("id:inbox-group-group")?.pressed).toBe("false");
+      await app.press("id:inbox-group-host");
+      await app.waitFor("id:inbox-section-done");
+      await app.press("id:inbox-sort-toggle");
+      await app.waitFor("id:inbox-sort-group");
+      await app.press("id:inbox-sort-group");
+      await app.press("id:inbox-sort-host");
+      await app.keyboard.press("escape");
+      await app.waitUntil(() => app.count("id:inbox-sort-group") === 0);
+      expect(app.texts("id:harness-state")[0]).toContain("groupBy=status,group,host");
+      await app.hover("id:btn-empty");
+      expect(app.count("id:inbox-row-11")).toBe(1);
+      expect(app.count("id:inbox-section-done")).toBe(1);
+      await app.screenshot(`.nsh/sidebar-${mode}-combined.png`);
+      for (const width of [260, 180]) {
+        await app.press("id:width-" + width);
+        await app.waitUntil(() => rect("header").width === width);
+        await app.press("id:inbox-sort-toggle");
+        await app.waitFor("id:inbox-sort-created");
+        const row = rect("sort-created");
+        const trigger = rect("sort-toggle");
+        expect(row.clipped).toBe(false);
+        expect(row.x).toBeGreaterThanOrEqual(8);
+        expect(row.x + row.width).toBeLessThanOrEqual(width);
+        expect(rect("sort-updated").y).toBeGreaterThanOrEqual(trigger.y + trigger.height);
+        await app.screenshot(`.nsh/sidebar-${mode}-sort-${width}.png`);
+        await app.keyboard.press("escape");
+        await app.waitUntil(() => app.count("id:inbox-sort-created") === 0);
+        expect(app.shows("id:inbox-sidebar")).toBe(true);
+      }
+      await app.press("id:inbox-sort-toggle");
+      await app.waitFor("id:inbox-sort-created");
+      await app.keyboard.press("home");
+      await app.keyboard.press("down");
+      await app.keyboard.press("enter");
+      await app.waitUntil(() => app.texts("id:harness-state")[0]?.includes("sortBy=created"));
+      expect(app.texts("id:harness-state")[0]).toContain("focused=2 jumped= ");
+      await app.press("id:inbox-sort-toggle");
+      await app.waitFor("id:inbox-sort-filter");
+      await app.press("id:inbox-sort-filter");
+      await app.waitFor("id:inbox-filter");
+      await app.keyboard.press("escape");
+      await app.waitFor("id:inbox-sort-toggle");
+      expect(app.texts("id:harness-state")[0]).toContain("sortBy=created");
     } finally { app.dispose(); }
   }, 60000);
 

@@ -523,7 +523,7 @@ export interface InspectorPillOption<T extends string> {
   readonly tooltip?: string;
 }
 
-/** Compact switch for Git, Agents and Inbox. */
+/** Compact single-choice switch for Git and Agents. */
 export function InspectorPillSwitch<T extends string>(props: {
   testID: string;
   label: string;

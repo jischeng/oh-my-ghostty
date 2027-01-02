@@ -291,7 +291,7 @@ export function AgentPane(props: Props) {
             <View class="absolute" style={{ left: menuLeft(), bottom: menuBottom() }}>
               <ModelPicker
                 composing={composing}
-                width={Math.min(412, contentWidth())}
+                width={Math.min(600, contentWidth())}
                 height={menuHeight()}
                 model={current()}
                 effort={effortConfig(state().config)}
@@ -299,7 +299,7 @@ export function AgentPane(props: Props) {
                 onSelectModel={value => void chat.configure(current(), value)}
                 onSelectEffort={value => {
                   const c = effortConfig(state().config);
-                  if (c) void chat.configure(c, value);
+                  if (c) return chat.configure(c, value);
                 }}
                 onClose={() => picker.set(null)}
               />

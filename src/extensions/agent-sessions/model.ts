@@ -92,6 +92,34 @@ export const extraConfig = (config: readonly Config[]) =>
   config.filter(c => !isMode(c) && !isModel(c) && !isEffort(c));
 export const selected = (c: Config) => c.options.find(o => o.value === c.value);
 
+// Effort values belong to the adapter and can differ between models. Use the
+// advertised option order as the single source of truth for every visual
+// representation. Names such as 'ultra' or 'persistent' are model-specific and
+// must not be forced into a global ladder.
+export function effortIndex(value: string, options: readonly Choice[]): number {
+  return options.findIndex(option => option.value === value);
+}
+
+const compactEffortLabels = new Set(["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+
+export function effortLevels(options: readonly Choice[]) {
+  const last = Math.max(1, options.length - 1);
+  return options.map(({ value, label }, index) => ({
+    value,
+    fraction: index / last,
+    label: compactEffortLabels.has(label.trim().toLowerCase()) ? label.toLowerCase() : label,
+  }));
+}
+
+/** The model chip has four bars. Unknown values stay neutral instead of being
+ * presented as a made-up middle intensity. */
+export function effortTier(value: string, options: readonly Choice[]): number {
+  const index = effortIndex(value, options);
+  return index < 0 || options.length < 2
+    ? 0
+    : Math.round(index * 4 / (options.length - 1));
+}
+
 /** Compact elapsed time for "Worked for Xs" / "Thought for Xs". */
 export function formatElapsed(ms: number): string {
   const clamped = Math.max(0, ms);

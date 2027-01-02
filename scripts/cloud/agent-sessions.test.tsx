@@ -43,8 +43,12 @@ test("agent welcome, model/effort picker, conversation styles, approval, diff, h
     expect(app.layout("id:agent-welcome-name")!.y).toBe(head.y);
     expect(app.layout("id:agent-composer")!.y).toBe(dock.y);
     await shot("01-welcome-picker");
-    await app.press("id:agent-effort-options-2");
-    await app.waitUntil(() => app.accessibility("id:agent-effort-options-2")?.pressed === "true");
+    const slider = "id:agent-effort-slider";
+    const rail = app.layout(slider)!;
+    await app.drag(slider + " >> role:adjustable", { x: rail.width / 2 - 5 });
+    await app.waitUntil(() => app.texts(slider + "-label").includes("high"));
+    await app.waitUntil(() => !!app.accessibility("id:agent-model-chip")?.label?.includes("High"));
+    await shot("01-welcome-picker-high");
     await app.waitUntil(() => app.enabled("id:agent-model-option-0"));
     await app.keyboard.press("escape");
     await app.waitUntil(() => app.count("id:agent-model-picker") === 0);

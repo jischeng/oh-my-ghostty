@@ -69,10 +69,10 @@ Use the system UI font at 13 for body text, 11 for captions and 15 bold for page
 | `IconButton` | `nsh/base` Button | toolbar, pane, plain, capsule; pressed, dim, disabled |
 | `Switch` | `nsh/base` Switch | — |
 | `PopupSelect` | `nsh/base` Select | Rex's value + ⌃⌄ badge pop-up |
-| `Segmented` | `ToggleGroup` / `Toggle` | text or icon + text, compact for short choices in a popup |
+| `Segmented` | `ToggleGroup` / `Toggle` | text or icon + text |
 | `MeterRing` / `LevelMark` | `nsh/base/plot` arcs / native views | continuous usage with a numeric value, stepped intensity for discrete levels |
 | `Stepper` | `NumberInput` | with unit |
-| `Slider` | `nsh/base` Slider | — |
+| `Slider` / `LevelSlider` | `nsh/base` Slider | numeric range or ordered levels with a centered label and a 26 pt track |
 | `TextField` | `Input` | normal, mono, large |
 | `Tile` | View (radio) | accent ring when selected |
 | `Section` / `Card` / `Row` / `DisclosureRow` / `Footnote` / `Value` / `AppIcon` | — | inset-grouped forms |
@@ -103,7 +103,7 @@ Use the shared title, host and action slots in [the runtime extension example](.
 
 Use `sidebar-item` for regular tree text, `sidebar-control` for available tools and `sidebar-label` or `sidebar-label-selected` for secondary text. Keep status and error colors. A selected file retains its fill after focus returns to the terminal. Hover is lighter. File path tips open below the row so the first row leaves the toolbar visible.
 
-Inbox groups by Status, Group or Host. Measure both controls and allow at least 241 pt for the segmented version. The sort menu offers Updated, Created and Filter. The filter replaces the 32 pt toolbar in place. A focus ring follows keyboard navigation while only the active tab reports selected. Distinguish matching titles and subtitles with a short directory suffix or a session tab number before sorting. Keep display hints out of persisted activity snapshots.
+Inbox opens with status sections by default. Only Group and Host appear in the compact 24 pt capsule. Selecting one switches the section headings. Pressing the active choice again restores status sections. Show status on the second line in views without status headings. The icon-only sort menu offers Updated, Created, optional clustering within a section, a flat list and Filter. The tooltip and accessible name describe the active sort and any extra options. Clustering keeps group before host and time order within a cluster. Show shared fields once beside the heading and differing fields on each tab’s second line. Filter or / replaces the 32 pt toolbar in place. A focus ring follows keyboard navigation while only the active tab reports selected. For matching titles and subtitles, show a short directory suffix only if it distinguishes the tab. Never append tab numbers or IDs. Keep display hints out of persisted activity snapshots.
 
 ## Icons
 
@@ -177,6 +177,7 @@ Durations come from `motion` and pass through `duration()` (Snappy ×1, Natural 
 | Tab bar | Hover reveals Close in its reserved slot. Selecting a tab brings it into view. | instant | — |
 | Inspector | Hover shows the short neutral grip. The terminal follows the drag directly. | colour and opacity | `motion.hover` |
 | Sidebar | a subtle fill and brighter text on hover, fixed 24 pt slot for Close and activity, tooltip towards the terminal | instant, delayed tooltip | `tab-hover` / `glass-hover` |
+| Level slider | Drag previews a level. Release commits it. | Low-rate ripples while the picker is open, still under reduced motion or Off. The gradient remains without shaders. | 24 fps |
 | Activity marks (working) | pulse | keyframe `pulse` | 1400 ms loop |
 | Switch | knob slides | transform transition | spring(700, 38) |
 | Popovers (palette, switcher, activity, notices, dialogs) | appear | opacity + scale transition on mount (`PanelFrame`) | `motion.popover` × animation style |

@@ -1,7 +1,7 @@
 # OMG 1.x 开发路线
 
 2026 年 12 月 29 日建立 `nex/main`，首个稳定版目标为 **OMG 1.0.0**。
-源码标识为 `1.0.0-alpha.4`。1.x 从 `1.0.0-alpha.3` 起公开发布，alpha.3 缺少 Sparkle 公钥，0.x 无法升级到它，由 alpha.4 修复。沿用 OMG 的普通、成功、错误和等待确认四套图标。首次引导使用普通和成功图标。Settings → General 可选默认图标。macOS 和 Windows 默认根据未读状态临时切换图标，优先显示等待确认，其次是错误和成功。开发 Bundle ID 为 `com.jischeng.omg.nex.dev`，避免和 0.x、OMG Dev、原版 Nex 冲突。默认数据目录和插件目录名为 `omg-nex-dev`。正式版由 `scripts/package-omg-release.sh` 构建，编译期设置 `OMG_APP_ID=com.jischeng.omg` 与 `OMG_DATA_DIR_NAME=omg`，沿用 0.x 的持久自签名证书，不做公证。0.x 通过 Sparkle appcast 升级到 1.x，1.x 之后通过 nsh 更新器读取 `latest.json`。macOS 不区分大小写，`omg` 与 0.x 的 `OMG` 目录相同，允许覆盖 0.x 数据。显式的 `NEX_HOME` 和 `NEX_SERVER_BIN` 会覆盖默认路径，请给测试使用单独的目录和二进制。上游更新与统计已停用。仓库内的上游安装脚本仍指向 Nex。
+源码标识为 `1.0.0-alpha.5`。1.x 从 `1.0.0-alpha.3` 起公开发布，alpha.3 缺少 Sparkle 公钥，0.x 无法升级到它，由 alpha.4 修复。沿用 OMG 的普通、成功、错误和等待确认四套图标。首次引导使用普通和成功图标。Settings → General 可选默认图标。macOS 和 Windows 默认根据未读状态临时切换图标，优先显示等待确认，其次是错误和成功。开发 Bundle ID 为 `com.jischeng.omg.nex.dev`，避免和 0.x、OMG Dev、原版 Nex 冲突。默认数据目录和插件目录名为 `omg-nex-dev`。正式版由 `scripts/package-omg-release.sh` 构建，编译期设置 `OMG_APP_ID=com.jischeng.omg` 与 `OMG_DATA_DIR_NAME=omg`，沿用 0.x 的持久自签名证书，不做公证。0.x 通过 Sparkle appcast 升级到 1.x，1.x 之后通过 nsh 更新器读取 `latest.json`。macOS 不区分大小写，`omg` 与 0.x 的 `OMG` 目录相同，允许覆盖 0.x 数据。显式的 `NEX_HOME` 和 `NEX_SERVER_BIN` 会覆盖默认路径，请给测试使用单独的目录和二进制。上游更新与统计已停用。仓库内的上游安装脚本仍指向 Nex。
 
 ## 为什么继续做 OMG
 

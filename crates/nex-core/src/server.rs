@@ -50,7 +50,7 @@ pub const VERSION: &str = match option_env!("NEX_VERSION") {
 pub(crate) const TERM_PROGRAM: &str = "OMG";
 pub(crate) const TERM_PROGRAM_VERSION: &str = match option_env!("OMG_VERSION") {
     Some(version) => version,
-    None => "1.0.0-alpha.4",
+    None => "1.0.0-alpha.5",
 };
 
 /// How the server starts.

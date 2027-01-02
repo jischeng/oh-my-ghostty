@@ -10,6 +10,7 @@ export { tooltip } from "./tooltip";
 export { icons, iconUri, type IconName } from "./icons";
 export { Icon, type IconTone } from "./icon";
 export { Button, IconButton, PickerButton, Pressable, PreserveInputFocus, ToolbarToggle, type ButtonVariant, type ButtonSize, type IconButtonVariant } from "./button";
+export { LevelSlider } from "./level-slider";
 export { Switch, PopupSelect, Segmented, Stepper, Slider, TextField, Tile, SearchField, type Option } from "./controls";
 export { Section, Card, Row, DisclosureRow, Footnote, Value, AppIcon, Caption, ControlStrip, StripCell } from "./form";
 export { Keycap, ShortcutChip, StatusDot, ProgressBar, MeterRing, LevelMark, ShellTile, Badge, Count, ACTIVITY_TONE } from "./marks";

@@ -1,8 +1,8 @@
 {
   "name": "OMG",
   "id": "com.jischeng.omg.nex.dev",
-  "version": "1.0.0-alpha.3",
-  "build": 100,
+  "version": "1.0.0-alpha.4",
+  "build": 101,
   "appearance": "system",
   "theme": "theme.json",
   "icon": {

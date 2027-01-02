@@ -24,6 +24,9 @@ REPO_SLUG=jischeng/oh-my-ghostty
 RELEASE_ID=com.jischeng.omg
 DATA_DIR_NAME=omg
 UPDATER_PUBLIC_KEY=V9EiyNZ2wa7MsrChNPe39NNrktaUtvSzrUSc0x++C+Q=
+# 0.x's Sparkle rejects an update that drops its EdDSA key (it allows rotation,
+# not removal), so every release app keeps SUPublicEDKey.
+SPARKLE_PUBLIC_KEY=5oid6CANuDnOWeNWfNljTv/mzdKBVGMw1o5j7naHwYY=
 
 [[ ! -e "$dest" ]] || { echo "Choose a fresh output directory instead of $dest" >&2; exit 1; }
 [[ "$(uname -m)" == arm64 ]] || { echo "Release builds are arm64-only for now" >&2; exit 1; }
@@ -72,6 +75,8 @@ info="$app/Contents/Info.plist"
 [[ "$(plutil -extract CFBundleIdentifier raw "$info")" == "$RELEASE_ID" ]] || { echo "unexpected bundle id" >&2; exit 1; }
 plutil -replace CFBundleVersion -string "$build" "$info"
 plutil -replace OMGSourceRevision -string "$revision" "$info"
+plutil -replace SUPublicEDKey -string "$SPARKLE_PUBLIC_KEY" "$info"
+plutil -replace SUEnableAutomaticChecks -bool false "$info"
 
 # Sign nexd, then the app, pinned to the release certificate. The session
 # runtime keeps its ad hoc signatures: its manifest hashes those exact bytes.
@@ -138,6 +143,9 @@ ET.indent(tree, space="    ")
 tree.write(dest, xml_declaration=True, encoding="utf-8")
 EOF
 "$SPARKLE_BIN/sign_update" --account "$RELEASE_ID" --verify "$out/$name.dmg" "$sparkle_sig"
+# The key Sparkle will read from the updated app must be the one signing it.
+[[ "$("$SPARKLE_BIN/generate_keys" --account "$RELEASE_ID" -p | tail -1)" == "$SPARKLE_PUBLIC_KEY" ]] || { echo "Sparkle key mismatch" >&2; exit 1; }
+[[ "$(plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist")" == "$SPARKLE_PUBLIC_KEY" ]] || { echo "missing SUPublicEDKey" >&2; exit 1; }
 cp "$OMG_PREVIOUS_RELEASE_DIR/altstore-source.json" "$out/"
 (cd "$out" && shasum -a 256 "$name.dmg" "$name.tar.gz" latest.json > SHA256SUMS.txt)
 mv "$work/pkg/OMG.app" "$out/OMG.app"

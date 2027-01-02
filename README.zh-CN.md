@@ -6,7 +6,7 @@
 
 OMG 是面向本地与远程开发的终端工作区。1.x 基于 [Nex](https://github.com/huacnlee/nex)，沿用它的会话、标签页、分屏和终端渲染。
 
-**1.0.0-alpha.3 是 OMG 1.x 的首个 Alpha 发布版**（macOS，Apple 芯片）。已安装的 OMG 0.x 会直接更新到该版本。正式版使用 `com.jischeng.omg` 和 `omg` 数据及插件目录；开发版继续使用独立的应用标识、会话和插件目录。上游自动更新和使用统计已关闭。
+**1.0.0-alpha.4 是 OMG 1.x 当前的 Alpha 发布版**（macOS，Apple 芯片）。已安装的 OMG 0.x 会直接更新到该版本。正式版使用 `com.jischeng.omg` 和 `omg` 数据及插件目录；开发版继续使用独立的应用标识、会话和插件目录。上游自动更新和使用统计已关闭。
 
 - [智能体会话](src/extensions/agent-sessions/README.md) · [Quick Input](src/extensions/quick-input/README.md) · [Agent Quota](src/extensions/agent-quota/README.md) · [AI Rename](src/extensions/ai-rename/README.md) · [标签组](src/extensions/tab-groups/README.md)
 - [智能体状态](src/extensions/agent-status/README.md) · [智能体图标](src/extensions/agent-icons/README.md) · [终端文件链接](docs/terminal-file-links.md)

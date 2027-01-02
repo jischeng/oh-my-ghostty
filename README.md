@@ -6,7 +6,7 @@ English · [简体中文](README.zh-CN.md)
 
 OMG is a terminal workspace for local and remote development. The 1.x line builds on [Nex](https://github.com/huacnlee/nex) and keeps its sessions, tabs, panes and terminal rendering.
 
-**1.0.0-alpha.3 is the first OMG 1.x alpha release** (macOS, Apple silicon). OMG 0.x installs update to it in place. The release app uses `com.jischeng.omg` and the `omg` data and plugin directories; the development app keeps its own bundle identity, session store and plugin folder. Upstream updates and usage reporting are disabled.
+**1.0.0-alpha.4 is the current OMG 1.x alpha release** (macOS, Apple silicon). OMG 0.x installs update to it in place. The release app uses `com.jischeng.omg` and the `omg` data and plugin directories; the development app keeps its own bundle identity, session store and plugin folder. Upstream updates and usage reporting are disabled.
 
 - [Agent Sessions](src/extensions/agent-sessions/README.md) · [Quick Input](src/extensions/quick-input/README.md) · [Agent Quota](src/extensions/agent-quota/README.md) · [AI Rename](src/extensions/ai-rename/README.md) · [Tab Groups](src/extensions/tab-groups/README.md)
 - [Agent Status](src/extensions/agent-status/README.md) · [Agent icon themes](src/extensions/agent-icons/README.md) · [Terminal file links](docs/terminal-file-links.md)

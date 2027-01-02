@@ -488,7 +488,7 @@ export function SettingsWindow() {
       backdrop={secondaryWindowMaterial().backdrop}
       closeOnEscape
     >
-      <View class="flex-1 flex-row" macos={{ backdrop: glassOn() ? glassBackdrop() : undefined }} testID="settings-window">
+      <View class="flex-1 flex-row antialiased" macos={{ backdrop: glassOn() ? glassBackdrop() : undefined }} testID="settings-window">
         <Sidebar />
         <View
           class={`flex-1 ${glassOn() ? "" : "bg-settings-detail"}`}

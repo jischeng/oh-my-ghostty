@@ -49,7 +49,7 @@ export function DiagnosticsContent() {
     return () => clearInterval(timer);
   });
   return (
-    <View class="flex-1 bg-background" testID="diagnostics-window">
+    <View class="flex-1 bg-background antialiased" testID="diagnostics-window">
       <Header />
       <View class="flex-1 flex-row">
         <NetworkPage />

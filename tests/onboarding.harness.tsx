@@ -12,7 +12,7 @@ function Harness() {
   applyAppearance();
   return (
     <Window id="main" title="OMG">
-      <View class="flex-1 bg-chrome p-2">
+      <View class="flex-1 antialiased bg-chrome p-2">
         <View class="flex-1">
           <Onboarding />
         </View>

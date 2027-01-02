@@ -226,7 +226,7 @@ function Workspace() {
 
   return (
     <View
-      class={`flex-1 ${glassOn() ? "" : "bg-chrome"}`}
+      class={`flex-1 antialiased ${glassOn() ? "" : "bg-chrome"}`}
       // Glass: the whole window is one sheet of glass (what is behind the
       // window shows through, blurred), lightly tinted with the chrome.
       style={glassOn() ? glassGround(color("chrome"), windowFocused()) : undefined}

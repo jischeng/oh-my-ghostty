@@ -1,6 +1,6 @@
 // Shared NSH chrome for built-in Inspector panels. Layout and event routing
 // live in the host. The components here know nothing about sessions or Git.
-import { cleanup, computed, context, effect, keymap, reduceMotion, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
+import { cleanup, computed, context, effect, keymap, reduceMotion, Scroll, signal, Text, untracked, View, type JSX, type ViewRef } from "nsh";
 import { Button as BaseButton, Tab, Tabs, type Align, type Placement } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { appearance } from "../state/appearance";
@@ -799,8 +799,16 @@ export function InspectorRow(props: {
   children?: JSX.Element;
   multiline?: boolean;
   selected?: boolean;
+  hovered?: boolean;
+  onHoverChange?: (hovered: boolean) => void;
 }) {
   const preserve = PreserveInputFocus();
+  const localHoveredId = signal<string | null>(null);
+  const isHovered = () => props.hovered !== undefined ? props.hovered : localHoveredId() === props.testID;
+  const setHovered = (value: boolean) => {
+    if (props.onHoverChange) props.onHoverChange(value);
+    else localHoveredId.set(value ? props.testID : untracked(localHoveredId) === props.testID ? null : untracked(localHoveredId));
+  };
   return (
     <BaseButton
       testID={props.testID}
@@ -809,12 +817,13 @@ export function InspectorRow(props: {
       selected={props.selected}
       focusable={preserve() ? false : undefined}
       onPress={props.onPress}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
       class={`mx-1 px-2 flex-row gap-2 items-center rounded-(--radius-row) focus-visible:outline-2 focus-visible:outline-ring ${props.multiline ? "py-1.5" : "h-[30px]"}`}
       style={{
         ...colorTransition(),
-        backgroundColor: props.selected ? rowFill(true) : undefined,
+        backgroundColor: rowFill(!!props.selected, isHovered()),
       }}
-      hoverStyle={props.selected ? undefined : { backgroundColor: rowFill(false, true) }}
       activeStyle={{ backgroundColor: pressedFill() }}
     >
       {props.children}

@@ -5,8 +5,8 @@ import {
 
 // One request for the visible page. Descriptions, reviews and comments are
 // queried separately so a long thread cannot crowd out the entire list.
-const summary = (kind: Kind) => `
-  title state updatedAt author { login } ${kind === "pr" ? "totalCommentsCount" : "comments { totalCount }"}
+const summary = (kind: Kind, withComments = true) => `
+  title state updatedAt author { login } ${kind === "pr" ? "totalCommentsCount" : withComments ? "comments { totalCount }" : ""}
   labels(first: 20) { nodes { name } } assignees(first: 20) { nodes { login } }
   ${kind === "pr" ? "isDraft mergeable mergeStateStatus reviewDecision headRefName baseRefName additions deletions changedFiles" : ""}
 `;
@@ -23,6 +23,7 @@ const reviewFields = `
   }
 `;
 const comments = "comments(last: 30) { pageInfo { hasPreviousPage } nodes { author { login } createdAt body } }";
+const issueCommentsWithCount = "comments(last: 30) { totalCount pageInfo { hasPreviousPage } nodes { author { login } createdAt body } }";
 
 function state(row: Record<string, unknown>, kind: Kind): Status {
   if (row.state === "CLOSED") return "closed";
@@ -107,6 +108,43 @@ export function github(repo: Repository, query: Query): Provider {
     if (row.number !== item.number) throw new ForgeError("invalid");
     return row;
   }
+  function parseDiscussion(kind: Kind, row: Record<string, unknown>) {
+    const entries: Comment[] = [];
+    let partial = false;
+    function recent(raw: unknown, limit: number) {
+      const connection = record(raw);
+      const previous = record(connection.pageInfo).hasPreviousPage;
+      const rows = nodes(connection);
+      if (typeof previous !== "boolean" || rows.length > limit) throw new ForgeError("invalid");
+      if (previous) partial = true;
+      return rows;
+    }
+    function append(entry: Record<string, unknown>, extra: Partial<Comment> = {}) {
+      if (typeof entry.body !== "string") throw new ForgeError("invalid");
+      entries.push({
+        author: login(entry.author), body: text(entry.body), at: timestamp(entry.submittedAt ?? entry.createdAt), ...extra,
+      });
+    }
+    for (const entry of recent(row.comments, 30)) append(entry);
+    if (kind === "pr") {
+      for (const entry of recent(row.reviews, 20)) {
+        if (entry.state === "PENDING" || (entry.state === "COMMENTED" && !entry.body)) continue;
+        const review = entry.state === "APPROVED" ? "approved" : entry.state === "CHANGES_REQUESTED" ? "changes"
+          : entry.state === "DISMISSED" ? "dismissed" : "commented";
+        append(entry, { review });
+      }
+      for (const thread of recent(row.reviewThreads, 12)) {
+        for (const entry of recent(thread.comments, 4)) {
+          if (entry.state !== "SUBMITTED") continue;
+          append(entry, {
+            path: line(thread.path), line: count(thread.line ?? thread.originalLine),
+            resolved: thread.isResolved === true, outdated: thread.isOutdated === true,
+          });
+        }
+      }
+    }
+    return { entries: entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)), partial };
+  }
   return {
     async list(kind, scope, cursor) {
       const field = kind === "pr" ? "pullRequests" : "issues";
@@ -129,41 +167,17 @@ export function github(repo: Repository, query: Query): Provider {
     },
     async discussion(item) {
       const row = await single(item, comments + (item.kind === "pr" ? " " + reviewFields : ""));
-      const entries: Comment[] = [];
-      let partial = false;
-      function recent(raw: unknown, limit: number) {
-        const connection = record(raw);
-        const previous = record(connection.pageInfo).hasPreviousPage;
-        const rows = nodes(connection);
-        if (typeof previous !== "boolean" || rows.length > limit) throw new ForgeError("invalid");
-        if (previous) partial = true;
-        return rows;
-      }
-      function append(entry: Record<string, unknown>, extra: Partial<Comment> = {}) {
-        if (typeof entry.body !== "string") throw new ForgeError("invalid");
-        entries.push({
-          author: login(entry.author), body: text(entry.body), at: timestamp(entry.submittedAt ?? entry.createdAt), ...extra,
-        });
-      }
-      for (const entry of recent(row.comments, 30)) append(entry);
-      if (item.kind === "pr") {
-        for (const entry of recent(row.reviews, 20)) {
-          if (entry.state === "PENDING" || (entry.state === "COMMENTED" && !entry.body)) continue;
-          const review = entry.state === "APPROVED" ? "approved" : entry.state === "CHANGES_REQUESTED" ? "changes"
-            : entry.state === "DISMISSED" ? "dismissed" : "commented";
-          append(entry, { review });
-        }
-        for (const thread of recent(row.reviewThreads, 12)) {
-          for (const entry of recent(thread.comments, 4)) {
-            if (entry.state !== "SUBMITTED") continue;
-            append(entry, {
-              path: line(thread.path), line: count(thread.line ?? thread.originalLine),
-              resolved: thread.isResolved === true, outdated: thread.isOutdated === true,
-            });
-          }
-        }
-      }
-      return { entries: entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)), partial };
+      return parseDiscussion(item.kind, row);
+    },
+    async thread(item) {
+      const checks = item.kind === "pr" ? " statusCheckRollup { state }" : "";
+      const discussionFields = item.kind === "pr" ? comments + " " + reviewFields : issueCommentsWithCount;
+      const row = await single(item, summary(item.kind, item.kind === "pr") + " body" + checks + " " + discussionFields);
+      if (typeof row.body !== "string") throw new ForgeError("invalid");
+      return {
+        detail: { ...parse(item.kind, row), body: text(row.body) },
+        discussion: parseDiscussion(item.kind, row),
+      };
     },
   };
 }

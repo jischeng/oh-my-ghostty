@@ -30,7 +30,13 @@ if host == "github.com":
     assert "graphql" in args and not any("mutation" in arg for arg in args)
     row = dict(number=185, title="Preserve focus after a workspace switch", state="OPEN",
                author={"login": "alex"}, updatedAt=date(2), labels={"nodes": [{"name": "ui"}]},
-               assignees={"nodes": []}, totalCommentsCount=1, comments={"totalCount": 0}, headRefName="switch-focus",
+               assignees={"nodes": []}, totalCommentsCount=1,
+               comments={"totalCount": 1, "pageInfo": {"hasPreviousPage": False}, "nodes": [
+                   {"author": {"login": "sam"}, "createdAt": date(1), "body": "Confirmed on macOS and Linux."}
+               ]},
+               reviews={"pageInfo": {"hasPreviousPage": False}, "nodes": []},
+               reviewThreads={"pageInfo": {"hasPreviousPage": False}, "nodes": []},
+               headRefName="switch-focus",
                baseRefName="main", mergeable="MERGEABLE", isDraft=False, reviewDecision="APPROVED",
                mergeStateStatus="CLEAN", additions=16, deletions=4, changedFiles=2)
     rows = dict(nodes=[row], pageInfo={"hasNextPage": False, "endCursor": None})

@@ -2,99 +2,242 @@ import { cleanup, Clipboard, computed, keymap, openUrl, Scroll, signal, Text, Vi
 import { t } from "../../state/i18n";
 import { settings } from "../../state/settings";
 import { dismissToast, showToast } from "../../state/toasts";
-import { Badge, Button, Icon, IconButton, InspectorPillSwitch, MarkdownBlock, tooltip } from "../../ui";
-import { closeEditor } from "../editor";
 import { dialogsOpen, overlay } from "../../state/ui";
+import { Badge, Button, color, Icon, IconButton, InspectorPillSwitch, MarkdownBlock, tooltip, translucent, type ColorToken } from "../../ui";
+import { closeEditor } from "../editor";
 import { DiffViewer } from "../code-viewer/DiffViewer";
 import { ViewerToolbar } from "../code-viewer/ViewerBars";
+import { repoId, type ForgeCache } from "./cache";
 import { age, failure, indicator, service, statusLabel } from "./format";
 import { problem } from "./inbox";
 import { reference } from "./list";
-import type { Detail, Discussion, Item, Problem, Provider, Repository } from "./model";
+import type { Detail, Discussion, Item, Problem, Provider, Repository, Status, Thread } from "./model";
 import { itemUrl } from "./remotes";
 
-function useRead<T>(read: () => Promise<T>, current: () => boolean) {
-  const data = signal<T | null>(null);
-  const error = signal<Problem | null>(null);
-  const loading = signal(false);
-  async function load() {
-    if (!current() || loading()) return;
-    loading.set(true);
-    error.set(null);
-    data.set(null);
-    try {
-      const result = await read();
-      if (current()) data.set(result);
-    } catch (e) {
-      if (current()) error.set(problem(e));
-    } finally {
-      if (current()) loading.set(false);
-    }
+function statusToneToken(status: Status): ColorToken {
+  switch (status) {
+    case "open":
+    case "ready":
+      return "status-done";
+    case "merged":
+    case "review":
+      return "status-working";
+    case "conflict":
+    case "changes":
+      return "status-error";
+    case "blocked":
+      return "status-blocked";
+    default:
+      return "fg-secondary";
   }
-  return { load, data, error, loading };
 }
 
-function Metadata(props: { item: Item }) {
-  const item = () => props.item;
-  const stats = () => [
-    item().additions != null ? "+" + item().additions : "",
-    item().deletions != null ? "−" + item().deletions : "",
-    item().files != null ? t("ext.forge.files", { n: item().files! }) : "",
-  ].filter(Boolean).join("  ");
+function StatusPill(props: { status: Status }) {
+  const mark = () => indicator(props.status);
+  const tone = () => statusToneToken(props.status);
   return (
-    <View class="gap-2 min-w-0">
-      {item().head && item().base ? (
-        <View class="flex-row items-center min-w-0 gap-1.5" testID="forge-branches">
-          <Icon name="gitBranch" size={13} tone="fg-muted" />
-          <Text class="text-[12px] font-mono text-fg-secondary line-clamp-1 shrink min-w-0"
-            style={{ textOverflow: "ellipsis-middle" }} tooltip={tooltip(item().head)}>{item().head}</Text>
-          <Icon name="arrowRight" size={12} tone="fg-muted" />
-          <Text testID="forge-base" class="text-[12px] font-mono text-fg-secondary line-clamp-1 shrink-0 max-w-[42%]"
-            style={{ textOverflow: "ellipsis-middle" }} tooltip={tooltip(item().base)}>{item().base}</Text>
-        </View>
-      ) : null}
-      {stats() ? <Text testID="forge-stats" class="font-mono text-[12px] text-fg-secondary">{stats()}</Text> : null}
-      {item().assignees.length ? <Text testID="forge-assignees" class="text-[12px] text-fg-secondary">
-        {t("ext.forge.assignees") + "   " + item().assignees.map(u => "@" + u).join(", ")}
-      </Text> : null}
-      {item().labels.length ? <Text testID="forge-labels" class="text-[12px] text-fg-secondary">
-        {t("ext.forge.labels") + "   " + item().labels.join(" · ")}
-      </Text> : null}
+    <View
+      class="h-6 px-2.5 rounded-full flex-row items-center gap-1.5 shrink-0 border"
+      style={{
+        backgroundColor: translucent(color(tone()), 0.14),
+        borderColor: translucent(color(tone()), 0.34),
+      }}
+    >
+      <Icon name={mark().icon} tone={mark().tone} size={13} />
+      <Text testID="forge-status" class={`text-[12px] font-semibold text-${mark().tone}`}>
+        {statusLabel(props.status)}
+      </Text>
     </View>
   );
 }
 
-function Conversation(props: { data: Discussion; site: string }) {
+function BranchAndStats(props: { item: Item }) {
+  const item = () => props.item;
+  const hasBranches = () => Boolean(item().head && item().base);
+  const hasStats = () => item().additions != null || item().deletions != null || item().files != null;
+  if (!hasBranches() && !hasStats()) return null;
   return (
-    <View testID="forge-thread" class="gap-4">
-      {props.data.partial ? <Text class="text-[12px] text-fg-muted">{t("ext.forge.partial", { site: props.site })}</Text> : null}
-      {!props.data.entries.length ? <Text class="text-[13px] text-fg-secondary">
-        {props.data.partial ? t("ext.forge.noRecent") : t("ext.forge.noComments")}
-      </Text> : null}
-      <Each of={props.data.entries}>{entry => (
-        <View class="gap-2 min-w-0 pb-4 border-b border-separator/60" testID="forge-comment">
-          <View class="flex-row items-center gap-2 min-w-0">
-            <Text class="text-[13px] font-semibold text-foreground shrink min-w-0 line-clamp-1">
-              {entry().author || t("common.unknown")}
-            </Text>
-            {entry().review ? <Badge label={t(`ext.forge.review.${entry().review!}`)}
-              tone={entry().review === "approved" ? "success" : "neutral"} /> : null}
-            <Text class="text-[11px] text-fg-muted shrink-0" tooltip={tooltip(entry().at)}>{age(entry().at)}</Text>
+    <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
+      {hasBranches() ? (
+        <View class="flex-row items-center min-w-0 shrink gap-1.5" testID="forge-branches">
+          <Icon name="gitBranch" size={12} tone="fg-muted" />
+          <View class="px-1.5 py-0.5 rounded-[4px] bg-field border border-pane-border/70 min-w-0 shrink">
+            <Text class="text-[11.5px] font-mono text-foreground line-clamp-1"
+              style={{ textOverflow: "ellipsis-middle" }} tooltip={tooltip(item().head)}>{item().head}</Text>
           </View>
-          {entry().path || entry().resolved != null ? (
-            <View class="flex-row gap-2 items-center min-w-0" testID="forge-comment-location">
-              <Icon name="discussion" size={13} tone="fg-muted" />
-              <Text class="font-mono text-[12px] text-fg-secondary min-w-0 shrink line-clamp-1"
-                style={{ textOverflow: "ellipsis-middle" }} tooltip={tooltip(entry().path ?? "")}>
-                {(entry().path ?? "") + (entry().line ? ":" + entry().line : "")}
-              </Text>
-              {entry().outdated ? <Badge label={t("ext.forge.outdated")} tone="neutral" /> : null}
-              {entry().resolved != null ? <Badge label={t(entry().resolved ? "ext.forge.resolved" : "ext.forge.unresolved")}
-                tone={entry().resolved ? "success" : "neutral"} /> : null}
-            </View>
-          ) : null}
-          {entry().body ? <MarkdownBlock text={entry().body} /> : null}
+          <Icon name="arrowRight" size={11} tone="fg-muted" />
+          <View class="px-1.5 py-0.5 rounded-[4px] bg-field border border-pane-border/70 shrink-0 max-w-[42%]">
+            <Text testID="forge-base" class="text-[11.5px] font-mono text-foreground line-clamp-1"
+              style={{ textOverflow: "ellipsis-middle" }} tooltip={tooltip(item().base)}>{item().base}</Text>
+          </View>
         </View>
+      ) : null}
+      {hasStats() ? (
+        <View testID="forge-stats" class="flex-row items-center gap-2 shrink-0">
+          {item().additions != null ? (
+            <Text class="font-mono text-[12px] font-semibold text-status-done" style={{ fontVariant: ["tabular-nums"] }}>
+              {"+" + item().additions}
+            </Text>
+          ) : null}
+          {item().deletions != null ? (
+            <Text class="font-mono text-[12px] font-semibold text-status-error" style={{ fontVariant: ["tabular-nums"] }}>
+              {"−" + item().deletions}
+            </Text>
+          ) : null}
+          {item().files != null ? (
+            <Text class="text-[12px] text-fg-secondary" style={{ fontVariant: ["tabular-nums"] }}>
+              {t("ext.forge.files", { n: item().files! })}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function MetaPills(props: { item: Item }) {
+  const item = () => props.item;
+  if (!item().labels.length && !item().assignees.length) return null;
+  return (
+    <View class="flex-row flex-wrap items-center gap-1.5 min-w-0">
+      {item().labels.length ? (
+        <View testID="forge-labels" class="flex-row flex-wrap items-center gap-1.5">
+          <Each of={item().labels}>{label => (
+            <View class="h-5 px-2 rounded-full bg-field border border-pane-border/80 items-center justify-center">
+              <Text class="text-[11px] font-medium text-fg-secondary">{label()}</Text>
+            </View>
+          )}</Each>
+        </View>
+      ) : null}
+      {item().assignees.length ? (
+        <View testID="forge-assignees" class="flex-row flex-wrap items-center gap-1.5">
+          <Each of={item().assignees}>{user => (
+            <View class="h-5 px-2 rounded-full bg-field/55 border border-pane-border/60 items-center justify-center">
+              <Text class="text-[11px] text-fg-secondary">{"@" + user()}</Text>
+            </View>
+          )}</Each>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function ChecksBanner(props: { item: Item }) {
+  const item = () => props.item;
+  const showReview = () => Boolean(item().review && item().review !== "changes" && item().status !== "review");
+  if (!item().check && !item().blocker && !showReview()) return null;
+  return (
+    <View
+      testID="forge-checks"
+      class="rounded-(--radius-card) border border-pane-border bg-field/40 px-3.5 py-2.5 flex-row flex-wrap items-center gap-2.5 min-w-0"
+    >
+      {item().check ? (
+        <View class="flex-row items-center gap-1.5 shrink-0">
+          <Icon
+            size={14}
+            name={item().check === "passed" ? "doneCircle" : item().check === "failed" ? "errorCircle" : "activity"}
+            tone={item().check === "passed" ? "status-done" : item().check === "failed" ? "status-error" : "fg-muted"}
+          />
+          <Text class="text-[12.5px] font-medium text-foreground">{t(`ext.forge.check.${item().check!}`)}</Text>
+        </View>
+      ) : null}
+      {showReview() ? (
+        <Badge label={t(`ext.forge.review.${item().review!}`)} tone={item().review === "approved" ? "success" : "neutral"} />
+      ) : null}
+      {item().blocker ? (
+        <Text class="text-[12px] text-fg-secondary min-w-0 shrink">{t(`ext.forge.blocker.${item().blocker!}`)}</Text>
+      ) : null}
+    </View>
+  );
+}
+
+function CommentCard(props: {
+  testID?: string;
+  author: string;
+  at: string;
+  badge?: { label: string; tone?: "neutral" | "success" | "accent" };
+  location?: { path?: string; line?: number; outdated?: boolean; resolved?: boolean };
+  body: string;
+  bodyTestID?: string;
+  emptyText?: string;
+  onLinkPress: (url: string) => void;
+}) {
+  return (
+    <View testID={props.testID} class="rounded-(--radius-card) border border-pane-border overflow-hidden min-w-0 bg-pane">
+      <View class="bg-field/65 px-3.5 py-2 border-b border-pane-border/70 flex-row items-center gap-2 min-w-0">
+        <Text class="text-[13px] font-semibold text-foreground shrink min-w-0 line-clamp-1">
+          {props.author || t("common.unknown")}
+        </Text>
+        {props.badge ? <Badge label={props.badge.label} tone={props.badge.tone ?? "neutral"} /> : null}
+        <View class="flex-1" />
+        <Text class="text-[11.5px] text-fg-muted shrink-0" tooltip={tooltip(props.at)}>{age(props.at)}</Text>
+      </View>
+      {props.location ? (
+        <View
+          testID="forge-comment-location"
+          class="bg-field/30 px-3.5 py-1.5 border-b border-pane-border/55 flex-row gap-2 items-center min-w-0"
+        >
+          <Icon name="discussion" size={13} tone="fg-muted" />
+          <Text class="font-mono text-[12px] text-fg-secondary min-w-0 shrink line-clamp-1"
+            style={{ textOverflow: "ellipsis-middle" }} tooltip={tooltip(props.location.path ?? "")}>
+            {(props.location.path ?? "") + (props.location.line ? ":" + props.location.line : "")}
+          </Text>
+          {props.location.outdated ? <Badge label={t("ext.forge.outdated")} tone="neutral" /> : null}
+          {props.location.resolved != null ? (
+            <Badge label={t(props.location.resolved ? "ext.forge.resolved" : "ext.forge.unresolved")}
+              tone={props.location.resolved ? "success" : "neutral"} />
+          ) : null}
+        </View>
+      ) : null}
+      <View class="px-4 py-3.5 min-w-0">
+        {props.body ? (
+          <MarkdownBlock text={props.body} testID={props.bodyTestID} onLinkPress={props.onLinkPress} />
+        ) : (
+          <Text testID={props.bodyTestID} class="text-[13px] text-fg-muted">{props.emptyText ?? t("ext.forge.noBody")}</Text>
+        )}
+      </View>
+    </View>
+  );
+}
+
+function Conversation(props: {
+  data: Discussion;
+  site: string;
+  onLinkPress: (url: string) => void;
+}) {
+  return (
+    <View testID="forge-thread" class="gap-3 min-w-0">
+      <View class="flex-row items-center gap-2 pt-1">
+        <View class="h-px flex-1 bg-separator/60" />
+        <Text class="text-[11.5px] font-medium text-fg-muted shrink-0">
+          {t("ext.forge.discussion") + (props.data.entries.length ? " · " + props.data.entries.length + (props.data.partial ? "+" : "") : "")}
+        </Text>
+        <View class="h-px flex-1 bg-separator/60" />
+      </View>
+      {props.data.partial ? <Text class="text-[12px] text-fg-muted">{t("ext.forge.partial", { site: props.site })}</Text> : null}
+      {!props.data.entries.length ? (
+        <Text class="text-[12.5px] text-fg-muted">
+          {props.data.partial ? t("ext.forge.noRecent") : t("ext.forge.noComments")}
+        </Text>
+      ) : null}
+      <Each of={props.data.entries}>{entry => (
+        <CommentCard
+          testID="forge-comment"
+          author={entry().author}
+          at={entry().at}
+          badge={entry().review ? {
+            label: t(`ext.forge.review.${entry().review!}`),
+            tone: entry().review === "approved" ? "success" : "neutral",
+          } : undefined}
+          location={entry().path || entry().resolved != null ? {
+            path: entry().path,
+            line: entry().line,
+            outdated: entry().outdated,
+            resolved: entry().resolved,
+          } : undefined}
+          body={entry().body}
+          onLinkPress={props.onLinkPress}
+        />
       )}</Each>
     </View>
   );
@@ -113,16 +256,18 @@ export function ForgeDetail(props: {
   item: Item;
   provider: Provider;
   patch: () => Promise<string>;
+  cache?: ForgeCache;
+  scope?: string;
   current: () => boolean;
   onClose: () => void;
 }) {
-  const { repo, item, provider } = props;
+  const { repo, item, provider, cache, scope } = props;
   const url = itemUrl(repo, item);
   const site = service(repo);
   const compact = signal(false);
   const narrow = signal(false);
   let confirmation: number | undefined;
-  const tab = signal<"details" | "discussion" | "changes">("details");
+  const tab = signal<"details" | "changes">("details");
   let alive = true;
   const current = () => alive && props.current();
   cleanup(() => {
@@ -130,19 +275,103 @@ export function ForgeDetail(props: {
     if (confirmation != null) dismissToast(confirmation);
     props.onClose();
   });
-  const details = useRead<Detail>(() => provider.detail(item), current);
-  const discussion = useRead<Discussion>(() => provider.discussion(item), current);
-  const patch = useRead<string>(props.patch, current);
-  const selected = () => tab() === "details" ? details : tab() === "changes" ? patch : discussion;
-  const showPatch = computed(() => tab() === "changes" && !!patch.data());
-  const info = computed(() => details.data() ?? item);
+
+  const detailData = signal<Detail | null>(null);
+  const discussionData = signal<Discussion | null>(null);
+  const detailError = signal<Problem | null>(null);
+  const discussionError = signal<Problem | null>(null);
+  const threadLoading = signal(false);
+
+  const patchData = signal<string | null>(null);
+  const patchError = signal<Problem | null>(null);
+  const patchLoading = signal(false);
+
+  async function fetchThread(): Promise<Thread> {
+    if (provider.thread) return provider.thread(item);
+    const [detailResult, discussionResult] = await Promise.allSettled([provider.detail(item), provider.discussion(item)]);
+    if (detailResult.status === "rejected") throw detailResult.reason;
+    if (discussionResult.status === "fulfilled") {
+      return { detail: detailResult.value, discussion: discussionResult.value };
+    }
+    return { detail: detailResult.value, discussionError: problem(discussionResult.reason) };
+  }
+
+  async function loadThread(force = false) {
+    if (!current() || threadLoading()) return;
+    threadLoading.set(true);
+    detailError.set(null);
+    discussionError.set(null);
+    let hydrated = detailData() !== null;
+    try {
+      if (cache && scope) {
+        const cached = await cache.getThread(scope, repo, item.kind, item.number, item.updated);
+        if (!current()) return;
+        if (cached) {
+          detailData.set(cached.thread.detail);
+          discussionData.set(cached.thread.discussion ?? null);
+          hydrated = true;
+          if (!force && cached.fresh) return;
+        }
+      }
+      const result = cache && scope
+        ? await cache.dedupe(`thread|${scope}|${repoId(repo)}|${item.kind}|${item.number}`, fetchThread)
+        : await fetchThread();
+      if (!current()) return;
+      detailData.set(result.detail);
+      if (result.discussion) {
+        discussionData.set(result.discussion);
+        discussionError.set(null);
+        if (cache && scope) void cache.setThread(scope, repo, item.kind, item.number, item.updated, result);
+      } else if (result.discussionError) {
+        discussionError.set(result.discussionError);
+      }
+    } catch (e) {
+      if (current()) detailError.set(problem(e));
+    } finally {
+      if (current()) threadLoading.set(false);
+    }
+  }
+
+  async function loadPatch(force = false) {
+    if (!current() || patchLoading()) return;
+    patchLoading.set(true);
+    patchError.set(null);
+    const updated = detailData()?.updated ?? item.updated;
+    try {
+      if (!force && cache && scope) {
+        const cached = cache.getPatch(scope, repo, item.number, updated);
+        if (cached !== null) {
+          patchData.set(cached);
+          return;
+        }
+      }
+      const result = cache && scope
+        ? await cache.dedupe(`patch|${scope}|${repoId(repo)}|${item.number}|${updated}`, props.patch)
+        : await props.patch();
+      if (!current()) return;
+      patchData.set(result);
+      if (cache && scope) cache.setPatch(scope, repo, item.number, updated, result);
+    } catch (e) {
+      if (current()) patchError.set(problem(e));
+    } finally {
+      if (current()) patchLoading.set(false);
+    }
+  }
+
+  const showPatch = computed(() => tab() === "changes" && !!patchData());
+  const info = computed(() => detailData() ?? item);
+  const activeLoading = () => tab() === "changes" ? patchLoading() : threadLoading();
   const openLabel = () => t("ext.forge.open", { site });
-  const commentLabel = () => {
-    const loaded = discussion.data();
+  const conversationLabel = () => {
+    const loaded = discussionData();
     const n = loaded ? loaded.entries.length : info().comments;
-    return t("ext.forge.discussion") + (n ? " · " + n + (loaded?.partial ? "+" : "") : "");
+    return t("ext.forge.conversation") + (n ? " · " + n + (loaded?.partial ? "+" : "") : "");
   };
-  void details.load();
+  const changesLabel = () => {
+    const files = info().files;
+    return t("ext.forge.diff") + (files != null ? " · " + files : "");
+  };
+  void loadThread(false);
 
   async function copy() {
     if (!current()) return;
@@ -151,16 +380,17 @@ export function ForgeDetail(props: {
     if (result === "written") showToast({ kind: "success", title: t("ext.forge.copied") }, 2000);
     if (result === "failed") showToast({ kind: "error", title: t("ext.forge.copyFailed") });
   }
-  function open() {
+  function openExternal(targetUrl: string) {
     if (!current() || settings().linkHandling === "neverOpen") return;
+    if (!/^https?:\/\//i.test(targetUrl)) return;
     const run = async () => {
       if (!current() || settings().linkHandling === "neverOpen") return;
-      if (!(await openUrl(url).catch(() => null))?.opened) showToast({ kind: "error", title: t("ext.forge.openFailed") });
+      if (!(await openUrl(targetUrl).catch(() => null))?.opened) showToast({ kind: "error", title: t("ext.forge.openFailed") });
     };
     if (settings().linkHandling === "alwaysOpen") void run();
     else {
       if (confirmation != null) dismissToast(confirmation);
-      confirmation = showToast({ kind: "info", title: openLabel(), body: url, action: { label: t("common.open"), run } });
+      confirmation = showToast({ kind: "info", title: openLabel(), body: targetUrl, action: { label: t("common.open"), run } });
     }
   }
 
@@ -171,76 +401,103 @@ export function ForgeDetail(props: {
         narrow.set(e.bounds.size.width < 285);
       }}>
       {showPatch() ? (
-        <Patch data={patch.data()!} title={repo.path + " " + reference(repo, item)} back={() => tab.set("details")} />
+        <Patch data={patchData()!} title={repo.path + " " + reference(repo, item)} back={() => tab.set("details")} />
       ) : (
         <View class="flex-1 min-h-0 min-w-0 flex-col">
           <ViewerToolbar id="forge-detail" title={repo.path + " " + reference(repo, item)} path={url}
             icon={item.kind === "pr" ? "gitPullRequest" : "issue"} onClose={closeEditor}
-            loading={selected().loading()} onReload={() => void selected().load()} reloadLabel={t("common.refresh")}
+            loading={activeLoading()}
+            onReload={() => tab() === "changes" ? void loadPatch(true) : void loadThread(true)}
+            reloadLabel={t("common.refresh")}
             actions={<>
               <IconButton testID="forge-copy" variant="pane" icon="link" label={t("ext.forge.copy")} onPress={() => void copy()} />
               {settings().linkHandling !== "neverOpen" ? <IconButton testID="forge-open" variant="pane" icon="externalLink"
-                label={openLabel()} tooltip={url} onPress={open} /> : null}
+                label={openLabel()} tooltip={url} onPress={() => openExternal(url)} /> : null}
             </>} />
           <Scroll testID="forge-document" class="flex-1 min-h-0" contentClass="items-center">
-            <View class={compact() ? "w-full px-4 py-2 gap-2 min-w-0" : "w-full px-5 py-5 gap-4 min-w-0"} style={{ maxWidth: 850 }}>
-              <View class={compact() ? "gap-1 min-w-0" : "gap-2.5 min-w-0"}>
-                <View class="flex-row items-center min-w-0 gap-2">
-                  <Text class="text-[13px] font-medium text-fg-secondary line-clamp-1 shrink min-w-0">{info().author || t("common.unknown")}</Text>
-                  <Text class="text-[12px] text-fg-muted line-clamp-1 shrink min-w-0" tooltip={tooltip(repo.host)}>{repo.host}</Text>
-                  <Text class="text-[12px] text-fg-muted shrink-0" tooltip={tooltip(info().updated)}>{age(info().updated)}</Text>
-                </View>
+            <View class={compact() ? "w-full px-4 py-2.5 gap-3 min-w-0" : "w-full px-6 py-5 gap-4 min-w-0"} style={{ maxWidth: 880 }}>
+              <View class={compact() ? "gap-2 pb-2.5 border-b border-separator/70 min-w-0" : "gap-2.5 pb-3.5 border-b border-separator/70 min-w-0"}>
                 <Text testID="forge-heading" role="header" class="font-bold text-foreground"
-                  style={{ fontSize: compact() ? 17 : 21, userSelect: "text" }}>{info().title}</Text>
-                <View class="flex-row items-center gap-2 min-w-0">
-                  <Icon name={indicator(info().status).icon} tone={indicator(info().status).tone} size={15} />
-                  <Text testID="forge-status" class={`text-[13px] font-semibold text-${indicator(info().status).tone}`}>
-                    {statusLabel(info().status)}
+                  style={{ fontSize: compact() ? 17 : 21, userSelect: "text" }}>
+                  {info().title}
+                  <Text class="font-normal text-fg-muted">{" " + reference(repo, item)}</Text>
+                </Text>
+                <View class="flex-row flex-wrap items-center gap-2 min-w-0">
+                  <StatusPill status={info().status} />
+                  <Text class="text-[12.5px] font-semibold text-foreground shrink min-w-0 line-clamp-1">
+                    {info().author || t("common.unknown")}
                   </Text>
-                  {info().review && info().review !== "changes" && info().status !== "review" ? (
-                    <Badge label={t(`ext.forge.review.${info().review!}`)} tone={info().review === "approved" ? "success" : "neutral"} />
+                  <Text class="text-[12px] text-fg-muted line-clamp-1 shrink min-w-0" tooltip={tooltip(repo.host)}>
+                    {repo.host}
+                  </Text>
+                  <Text class="text-[12px] text-fg-muted shrink-0" tooltip={tooltip(info().updated)}>
+                    {age(info().updated)}
+                  </Text>
+                </View>
+                <BranchAndStats item={info()} />
+                <MetaPills item={info()} />
+              </View>
+
+              {item.kind === "pr" ? (
+                <View class="flex-row items-center">
+                  <InspectorPillSwitch testID="forge-sections" collapsed={narrow()} label={t("ext.forge.conversation")}
+                    options={[
+                      { value: "details", label: conversationLabel() },
+                      { value: "changes", label: changesLabel() },
+                    ] as const}
+                    value={tab()} onChange={v => {
+                      tab.set(v);
+                      if (v === "changes" && patchData() == null) void loadPatch(false);
+                    }} />
+                </View>
+              ) : null}
+
+              {tab() === "details" ? (
+                <View class="gap-4 min-w-0" testID="forge-overview">
+                  {threadLoading() && !detailData() ? (
+                    <Text testID="forge-detail-loading" class="text-[13px] text-fg-secondary">{t("common.loading")}</Text>
+                  ) : null}
+                  {detailError() ? (
+                    <View class="gap-3 items-start" testID="forge-detail-error">
+                      <Text class="text-[13px] text-destructive">{failure(detailError()!, repo)}</Text>
+                      <Button label={t("common.retry")} onPress={() => void loadThread(true)} />
+                    </View>
+                  ) : null}
+                  {detailData() ? (
+                    <>
+                      <CommentCard
+                        author={info().author}
+                        at={info().updated}
+                        badge={{ label: t("ext.forge.author"), tone: "neutral" }}
+                        body={detailData()!.body}
+                        bodyTestID="forge-body"
+                        emptyText={t("ext.forge.noBody")}
+                        onLinkPress={openExternal}
+                      />
+                      <ChecksBanner item={info()} />
+                      {discussionData() ? (
+                        <Conversation data={discussionData()!} site={site} onLinkPress={openExternal} />
+                      ) : discussionError() ? (
+                        <View class="gap-2 items-start" testID="forge-thread-error">
+                          <Text class="text-[12.5px] text-destructive">{failure(discussionError()!, repo)}</Text>
+                          <Button size="sm" label={t("common.retry")} onPress={() => void loadThread(true)} />
+                        </View>
+                      ) : null}
+                    </>
                   ) : null}
                 </View>
-                {info().check || info().blocker ? (
-                  <View class="flex-row flex-wrap items-center gap-2 min-w-0" testID="forge-checks">
-                    {info().check ? (
-                      <View class="flex-row items-center gap-1">
-                        <Icon size={13} name={info().check === "passed" ? "doneCircle" : info().check === "failed" ? "errorCircle" : "activity"}
-                          tone={info().check === "passed" ? "status-done" : info().check === "failed" ? "status-error" : "fg-muted"} />
-                        <Text class="text-[12px] text-fg-secondary">{t(`ext.forge.check.${info().check!}`)}</Text>
-                      </View>
-                    ) : null}
-                    {info().blocker ? <Text class="text-[12px] text-fg-secondary min-w-0 shrink">
-                      {t(`ext.forge.blocker.${info().blocker!}`)}
-                    </Text> : null}
-                  </View>
-                ) : null}
-              </View>
-              <View class="flex-row border-b border-separator/70 pb-3">
-                <InspectorPillSwitch testID="forge-sections" collapsed={narrow()} label={t("ext.forge.details")}
-                  options={[{ value: "details", label: t("ext.forge.details") }, { value: "discussion", label: commentLabel() },
-                    ...(item.kind === "pr" ? [{ value: "changes" as const, label: t("ext.forge.diff") }] : [])] as const}
-                  value={tab()} onChange={v => {
-                    tab.set(v);
-                    if (selected().data() == null) void selected().load();
-                  }} />
-              </View>
-              {selected().loading() ? <Text testID="forge-detail-loading" class="text-[13px] text-fg-secondary">{t("common.loading")}</Text> : null}
-              {selected().error() ? (
-                <View class="gap-3 items-start" testID="forge-detail-error">
-                  <Text class="text-[13px] text-destructive">{failure(selected().error()!, repo)}</Text>
-                  <Button label={t("common.retry")} onPress={() => void selected().load()} />
+              ) : (
+                <View class="gap-3 min-w-0">
+                  {patchLoading() ? <Text testID="forge-detail-loading" class="text-[13px] text-fg-secondary">{t("common.loading")}</Text> : null}
+                  {patchError() ? (
+                    <View class="gap-3 items-start" testID="forge-detail-error">
+                      <Text class="text-[13px] text-destructive">{failure(patchError()!, repo)}</Text>
+                      <Button label={t("common.retry")} onPress={() => void loadPatch(true)} />
+                    </View>
+                  ) : null}
+                  {patchData() === "" ? <Text class="text-[13px] text-fg-muted">{t("ext.forge.emptyDiff")}</Text> : null}
                 </View>
-              ) : null}
-              {tab() === "details" && details.data() ? (
-                <View class="gap-4 min-w-0" testID="forge-overview">
-                  <Metadata item={info()} />
-                  {details.data()!.body ? <MarkdownBlock text={details.data()!.body} testID="forge-body" /> :
-                    <Text class="text-[13px] text-fg-muted">{t("ext.forge.noBody")}</Text>}
-                </View>
-              ) : null}
-              {tab() === "discussion" && discussion.data() ? <Conversation data={discussion.data()!} site={site} /> : null}
-              {tab() === "changes" && patch.data() === "" ? <Text class="text-[13px] text-fg-muted">{t("ext.forge.emptyDiff")}</Text> : null}
+              )}
             </View>
           </Scroll>
         </View>

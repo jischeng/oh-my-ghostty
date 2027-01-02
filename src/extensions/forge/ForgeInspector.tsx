@@ -7,19 +7,28 @@ import {
   InspectorSectionHeader, SearchField, SidebarMenuButton, tooltip,
 } from "../../ui";
 import { closeEditor, openEditor } from "../editor";
+import { itemKey, sameRepo } from "./cache";
 import { ForgeDetail } from "./ForgeDetail";
 import { age, failure, indicator, rowHint, statusLabel } from "./format";
 import { createInbox, type Inbox, type Source } from "./inbox";
 import { groupOf, groups, matches, reference, type Filter } from "./list";
 import type { Item, Kind, Repository, Scope } from "./model";
 
-function Row(props: { repo: Repository; item: Item; selected: boolean; onPress: () => void }) {
+function Row(props: {
+  repo: Repository;
+  item: Item;
+  selected: boolean;
+  hovered: boolean;
+  onHoverChange: (hovered: boolean) => void;
+  onPress: () => void;
+}) {
   const item = () => props.item;
   const id = () => reference(props.repo, item());
   const status = () => indicator(item().status);
   const secondary = () => props.selected ? "text-sidebar-label-selected" : "text-sidebar-label";
   return (
-    <InspectorRow testID={`forge-${item().kind}-${item().number}`} multiline selected={props.selected}
+    <InspectorRow testID={`forge-${item().kind}-${item().number}`} multiline
+      selected={props.selected} hovered={props.hovered} onHoverChange={props.onHoverChange}
       label={[id(), item().title, statusLabel(item().status)].join(" · ")} tooltip={rowHint(item())} onPress={props.onPress}>
       <View class="flex-1 min-w-0 flex-row items-start gap-2 py-1">
         <View class="pt-0.5"><Icon name={status().icon} size={14} tone={status().tone} /></View>
@@ -98,40 +107,67 @@ export function ForgeInspector(props: { target: PaneTarget; source: Source; regi
   const filter = signal<Filter>("all");
   const search = signal(false);
   const query = signal("");
-  const selected = signal<Item | null>(null);
+  const cursorKey = signal<string | null>(null);
+  const hoveredKey = signal<string | null>(null);
+  const opened = signal<{ repo: Repository; item: Item } | null>(null);
   const focused = signal(false);
   const listFocused = signal(false);
   const searchFocused = signal(false);
   const returning = signal(false);
   const matchesQuery = computed(() => box.rows().filter(item => matches(item, query())));
   const visible = computed(() => matchesQuery().filter(item => filter() === "all" || groupOf(item) === filter()));
+  const activeKey = computed(() => {
+    const cursor = cursorKey();
+    if (cursor) return cursor;
+    const currentDoc = opened();
+    if (currentDoc && sameRepo(currentDoc.repo, box.repo())) {
+      return itemKey(currentDoc.item.kind, currentDoc.item.number);
+    }
+    return null;
+  });
+  const activeHover = computed(() => {
+    const k = hoveredKey();
+    return k && visible().some(item => itemKey(item.kind, item.number) === k) ? k : null;
+  });
   let root: ViewRef | undefined;
   let list: ListRef | undefined;
   let input: InputRef | undefined;
-  let document: Item | null = null;
   let disposed = false;
+
   function close() {
-    if (!document) return;
-    document = null;
+    if (!untracked(opened)) return;
+    opened.set(null);
     closeEditor();
   }
   function show(item: Item) {
     const repo = box.repo();
     if (!repo || disposed || !source.current() || !visible().includes(item)) return;
-    selected.set(item);
-    if (document === item) return;
-    document = item;
-    openEditor(target, () => <ForgeDetail repo={repo} item={item} provider={source.provider(repo)} patch={() => source.patch(repo, item)}
-      current={() => !disposed && source.current() && box.repo() === repo && document === item}
-      onClose={() => {
-        if (document !== item) return;
-        document = null;
-        if (!disposed && source.current() && !editorOpen() && !settingsOpen() && !overlay() && !dialogsOpen() && !find()) {
-          // Claim focus before the terminal schedules its own restoration.
-          inspectorFocused.set(true);
-          returning.set(true);
-        }
-      }} />);
+    const key = itemKey(item.kind, item.number);
+    cursorKey.set(key);
+    const prev = untracked(opened);
+    if (prev && sameRepo(prev.repo, repo) && itemKey(prev.item.kind, prev.item.number) === key) return;
+    const doc = { repo, item };
+    opened.set(doc);
+    openEditor(target, () => (
+      <ForgeDetail
+        repo={repo}
+        item={item}
+        provider={source.provider(repo)}
+        patch={() => source.patch(repo, item)}
+        cache={source.caching?.cache}
+        scope={source.caching?.scope}
+        current={() => !disposed && source.current() && sameRepo(box.repo(), repo) && untracked(opened) === doc}
+        onClose={() => {
+          if (untracked(opened) !== doc) return;
+          opened.set(null);
+          if (!disposed && source.current() && !editorOpen() && !settingsOpen() && !overlay() && !dialogsOpen() && !find()) {
+            // Claim focus before the terminal schedules its own restoration.
+            inspectorFocused.set(true);
+            returning.set(true);
+          }
+        }}
+      />
+    ));
   }
   // Schedule from the surviving panel. The editor has been unmounted and
   // the overlay drawer may need a layout pass before its input is focusable.
@@ -139,7 +175,7 @@ export function ForgeInspector(props: { target: PaneTarget; source: Source; regi
     if (!returning()) return;
     const timer = setTimeout(() => {
       returning.set(false);
-      if (disposed || document || !source.current() || editorOpen() || settingsOpen() || overlay() || dialogsOpen() || find()) {
+      if (disposed || untracked(opened) || !source.current() || editorOpen() || settingsOpen() || overlay() || dialogsOpen() || find()) {
         if (!focused()) inspectorFocused.set(false);
         return;
       }
@@ -151,30 +187,34 @@ export function ForgeInspector(props: { target: PaneTarget; source: Source; regi
   function resetFilter() {
     filter.set("all");
     query.set("");
-    selected.set(null);
+    cursorKey.set(null);
+    hoveredKey.set(null);
   }
   function select(options: { kind?: Kind; scope?: Scope; repo?: Repository }) {
     if (disposed || !source.current()) return;
-    close();
+    const currentDoc = untracked(opened);
+    if (options.repo && currentDoc && !sameRepo(options.repo, currentDoc.repo)) close();
     resetFilter();
     void box.select(options);
   }
   function refresh() {
     if (disposed || !source.current() || box.loading()) return;
-    close();
-    selected.set(null);
+    hoveredKey.set(null);
     void box.refresh();
   }
   function move(delta: number) {
     const rows = visible();
     if (!rows.length) return;
-    const index = rows.findIndex(item => item.number === selected()?.number);
+    const current = activeKey();
+    const index = rows.findIndex(item => itemKey(item.kind, item.number) === current);
     const next = index < 0 ? (delta > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, index + delta));
-    selected.set(rows[next]!);
+    const targetItem = rows[next]!;
+    cursorKey.set(itemKey(targetItem.kind, targetItem.number));
     list?.scrollToIndex({ index: next, viewPosition: 0.5, animated: false });
   }
   function submit() {
-    const item = visible().find(row => row.number === selected()?.number) ?? visible()[0];
+    const current = activeKey();
+    const item = visible().find(row => itemKey(row.kind, row.number) === current) ?? visible()[0];
     if (item) show(item);
   }
   function startSearch() {
@@ -211,7 +251,7 @@ export function ForgeInspector(props: { target: PaneTarget; source: Source; regi
     close();
     if (untracked(focused) || untracked(returning)) inspectorFocused.set(false);
   });
-  untracked(() => void box.refresh());
+  untracked(() => void box.init());
   const remote = target.location === "Local" ? undefined : target.location.Ssh.host;
   const repoName = () => box.repo()?.path ?? t("ext.forge.title");
   const hint = () => box.repo() ? box.repo()!.host + "/" + box.repo()!.path : undefined;
@@ -228,17 +268,17 @@ export function ForgeInspector(props: { target: PaneTarget; source: Source; regi
         leading={box.repos().length > 1 ? <SidebarMenuButton testID="forge-remote" labelID="forge-title" align="start"
           title={repoName()} label={t("ext.forge.remote") + " · " + hint()} hint={hint()}
           items={() => box.repos().map(repo => ({ label: repo.remote + " · " + repo.host + "/" + repo.path,
-            checked: box.repo() === repo, onSelect: () => select({ repo }) }))} /> : undefined}
+            checked: sameRepo(box.repo(), repo), onSelect: () => select({ repo }) }))} /> : undefined}
         trailing={<>
           {box.repo() ? <IconButton icon="search" size={14} variant="pane" testID="forge-find" label={t("ext.forge.search")}
             active={search()} onPress={() => search() ? endSearch() : startSearch()} /> : null}
           <InspectorRefresh buttonTestID="forge-refresh" label={t("ext.forge.refresh")} isRefreshing={box.loading()} onPress={refresh} />
         </>}
         below={box.repo() ? <Filters inbox={box} items={matchesQuery()} width={width()} filter={filter()}
-          onFilter={value => { close(); filter.set(value); selected.set(null); root?.focus(); }} select={select} /> : null} />
+          onFilter={value => { filter.set(value); cursorKey.set(null); hoveredKey.set(null); root?.focus(); }} select={select} /> : null} />
       {search() ? <View class="px-3 pb-2">
         <SearchField variant="sidebar" testID="forge-search" inputRef={ref => { input = ref; }} autoFocus
-          value={query()} placeholder={t("ext.forge.search")} onChange={v => { close(); query.set(v); selected.set(null); }}
+          value={query()} placeholder={t("ext.forge.search")} onChange={v => { query.set(v); cursorKey.set(null); }}
           onFocus={() => searchFocused.set(true)} onBlur={() => searchFocused.set(false)} onSubmit={submit}
           onClear={() => query.set("")} clearLabel={t("common.clear")} onDismiss={endSearch} />
       </View> : null}
@@ -250,15 +290,37 @@ export function ForgeInspector(props: { target: PaneTarget; source: Source; regi
       ) : box.loading() && !box.rows().length ? (
         <InspectorNote testID="forge-loading" icon="spinner" text={t("common.loading")} />
       ) : visible().length ? (
-        <List class="flex-1 min-h-0" testID="forge-list" contentClass="pb-2" each={visible()} ref={ref => { list = ref; }}
-          keyExtractor={item => item.kind + item.number} estimatedItemSize={66}>
-          {item => <Row repo={box.repo()!} item={item()} selected={item().number === selected()?.number} onPress={() => show(item())} />}
-        </List>
+        <View class="flex-1 min-h-0" onMouseLeave={() => hoveredKey.set(null)}>
+          <List class="flex-1 min-h-0" testID="forge-list" contentClass="pb-2" each={visible()} ref={ref => { list = ref; }}
+            keyExtractor={item => itemKey(item.kind, item.number)} estimatedItemSize={66}>
+            {item => {
+              const key = () => itemKey(item().kind, item().number);
+              return (
+                <Row
+                  repo={box.repo()!}
+                  item={item()}
+                  selected={key() === activeKey()}
+                  hovered={activeHover() === key()}
+                  onHoverChange={over => {
+                    const k = key();
+                    hoveredKey.set(over ? k : untracked(hoveredKey) === k ? null : untracked(hoveredKey));
+                  }}
+                  onPress={() => show(item())}
+                />
+              );
+            }}
+          </List>
+        </View>
       ) : (
         <InspectorNote testID="forge-empty" icon={box.kind() === "pr" ? "gitPullRequest" : "issue"}
           text={filtered() ? t("ext.forge.noMatch") : box.kind() === "pr" ? t("ext.forge.emptyPr") : t("ext.forge.emptyIssues")}
           action={filtered() ? { label: t("ext.forge.clear"), onPress: resetFilter, testID: "forge-clear" } : undefined} />
       )}
+      {box.error() && box.rows().length && !box.next() ? (
+        <View class="px-3 py-1.5 border-t border-separator/50 min-w-0">
+          <Text class="text-[11px] text-destructive line-clamp-2">{failure(box.error()!, box.repo())}</Text>
+        </View>
+      ) : null}
       {box.next() ? (
         <View class="px-3 py-2 border-t border-separator/50 gap-1 min-w-0">
           {box.error() ? <Text class="text-[11px] text-destructive">{failure(box.error()!, box.repo())}</Text> : null}

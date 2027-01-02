@@ -176,7 +176,7 @@ export function gitlab(repo: Repository, query: Query): Provider {
   const argv = (path: string, params?: Record<string, string | number>) =>
     invocation(repo.host, `projects/${encoded}/${path}`, params);
 
-  return {
+  const api: Provider = {
     async list(kind, scope, cursor) {
       if (kind === "issue" && scope === "merged") throw new ForgeError("invalid");
       const section = resource(kind);
@@ -244,5 +244,19 @@ export function gitlab(repo: Repository, query: Query): Provider {
       });
       return { entries, partial };
     },
+
+    async thread(item) {
+      const [detailResult, discussionResult] = await Promise.allSettled([api.detail(item), api.discussion(item)]);
+      if (detailResult.status === "rejected") throw detailResult.reason;
+      if (discussionResult.status === "fulfilled") {
+        return { detail: detailResult.value, discussion: discussionResult.value };
+      }
+      const err = discussionResult.reason;
+      return {
+        detail: detailResult.value,
+        discussionError: err instanceof ForgeError ? err.problem : "connection",
+      };
+    },
   };
+  return api;
 }

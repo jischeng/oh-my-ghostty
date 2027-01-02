@@ -45,6 +45,11 @@ export interface Discussion {
   entries: Comment[];
   partial: boolean;
 }
+export interface Thread {
+  detail: Detail;
+  discussion?: Discussion;
+  discussionError?: Problem;
+}
 export interface Page {
   items: Item[];
   next?: string;
@@ -55,6 +60,7 @@ export interface Provider {
   list(kind: Kind, scope: Scope, cursor?: string): Promise<Page>;
   detail(item: Item): Promise<Detail>;
   discussion(item: Item): Promise<Discussion>;
+  thread?(item: Item): Promise<Thread>;
 }
 
 export type Problem = "notRepo" | "git" | "noRemote" | "missing" | "auth" | "denied" | "rate" | "timeout" | "large" | "invalid" | "connection" | "unavailable";

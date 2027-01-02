@@ -6,6 +6,7 @@ import { focusedPaneId, focusedPaneTarget, paneInfo } from "../../nex/client";
 import { t } from "../../state/i18n";
 import { settings, setSetting } from "../../state/settings";
 import { Button, Card, InspectorNote, Row, Section, TextField } from "../../ui";
+import { forgeCache, targetScope } from "./cache";
 import { cliQuery, configuredHosts, discover, readPatch, type Run } from "./cli";
 import { github } from "./github";
 import { gitlab } from "./gitlab";
@@ -32,6 +33,12 @@ function Panel() {
       discover: () => discover(run, hosts, posix),
       patch: (repo, item) => readPatch(run, posix, repo, item),
       provider: repo => repo.provider === "github" ? github(repo, query) : gitlab(repo, query),
+      caching: {
+        cache: forgeCache,
+        scope: targetScope(target.location),
+        cwd: target.cwd,
+        hostsKey: gh() + "\0" + glab(),
+      },
     };
     return [{ target, source }];
   });

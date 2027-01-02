@@ -982,6 +982,8 @@
       "hours": "%{n}h ago",
       "days": "%{n}d ago",
       "details": "Details",
+      "conversation": "Conversation",
+      "author": "Author",
       "discussion": "Discussion",
       "partial": "Showing recent activity. Open on %{site} for the full conversation.",
       "noBody": "No description provided.",

@@ -982,6 +982,8 @@
       "hours": "%{n} 小时前",
       "days": "%{n} 天前",
       "details": "详情",
+      "conversation": "对话",
+      "author": "作者",
       "discussion": "讨论",
       "partial": "仅显示近期动态，可在 %{site} 查看完整讨论。",
       "noBody": "暂无描述。",

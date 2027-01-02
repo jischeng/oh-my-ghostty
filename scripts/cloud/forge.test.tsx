@@ -81,13 +81,11 @@ for (const language of ["zh-CN", "en"]) test("forge list, preview, diff, focus a
     checkDetail();
     const baseWidth = app.layout("id:forge-base")!.width;
     await press("forge-pr-185");
-    await shot("overview");
-    await press("forge-sections-discussion");
     await has("forge-thread");
     expect(app.count("id:forge-comment")).toBe(2);
     expect(app.texts("id:forge-comment-location").join(" ")).toContain("src/view.ts:42");
     expect(app.texts("id:forge-thread").join("")).not.toContain("PRIVATE_");
-    await shot("discussion");
+    await shot("overview");
     await press("forge-sections-changes");
     await has("forge-diff");
     await shot("diff");
@@ -123,11 +121,10 @@ for (const language of ["zh-CN", "en"]) test("forge list, preview, diff, focus a
     await app.waitUntil(() => app.count("id:forge-issue-62") === 0);
     await app.keyboard.press("enter");
     await has("forge-body");
+    await has("forge-thread");
     expect(app.count("id:forge-sections-changes")).toBe(0);
     expect(app.texts("id:forge-assignees").join("")).toContain("@kai");
     await shot("issue");
-    await press("forge-sections-discussion");
-    await has("forge-thread");
     await app.setViewport(520, 320);
     await app.waitUntil(() => !app.shows("id:inspector"));
     checkDetail();
@@ -143,11 +140,18 @@ for (const language of ["zh-CN", "en"]) test("forge list, preview, diff, focus a
     await app.setViewport(1240, 780);
     await app.keyboard.press("escape");
     await app.waitUntil(() => !app.shows("id:forge-search"));
+    // Re-open issue #64 (from disk cache) and confirm switching to PRs keeps the detail visible.
+    await press("forge-issue-64");
+    await has("forge-body");
     await press("forge-kind-pr");
     await has("forge-pr-185");
+    expect(app.count("id:forge-detail")).toBe(1);
+    expect(app.texts("id:forge-heading").join("")).toContain("Keyboard focus leaves search");
+    // Switching to another remote closes the previous repo's detail view.
     await press("forge-remote");
     await app.chooseMenuItem("mirror · no-login.example/team/terminal");
     await has("forge-error");
+    expect(app.count("id:forge-detail")).toBe(0);
     expect(app.texts("id:forge-error").join(" ")).toContain("glab auth login --hostname no-login.example");
     expect(app.texts("id:forge-error").join(" ")).not.toContain("PRIVATE_");
     await press("forge-remote");
@@ -156,7 +160,9 @@ for (const language of ["zh-CN", "en"]) test("forge list, preview, diff, focus a
     await has("forge-pr-185");
     await press("forge-pr-185");
     await has("forge-body");
+    await has("forge-thread");
     expect(app.texts("id:forge-heading").join("")).toContain("Preserve focus");
+    expect(app.texts("id:forge-thread").join(" ")).toContain("Confirmed on macOS");
     await app.setViewport(920, 610);
     await app.wait(220);
     fit("forge-sections-changes");

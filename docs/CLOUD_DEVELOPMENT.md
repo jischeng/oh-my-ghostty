@@ -63,7 +63,7 @@ Cloud host runs Ubuntu 20.04 (32 vCPU / 62 GiB RAM). OMG 1.0 requires Ubuntu 24.
 ### Installed Toolchains (`omg-dev-ubuntu24`)
 
 - **OS:** Ubuntu 24.04 LTS
-- **NSH:** `0.11.1` (SHA-256 verified, `/opt/nsh/bin/nsh`)
+- **NSH:** `0.12.0` (SHA-256 verified, `/opt/nsh/bin/nsh`)
 - **Rust:** `stable` (`1.101.0`, `rustfmt`, `clippy`, `/opt/rust`)
 - **Zig:** `0.17.1` (SHA-256 verified, `/opt/zig/zig-x86_64-linux-0.17.1`)
 - **Bun:** `1.5.0` (`/opt/bun/bin/bun`)
@@ -150,7 +150,7 @@ omg-dev cache-stats
 
 The development image includes `fonts-noto-cjk` so Chinese filenames can be checked visually. On an older image, run `omg-dev exec fc-list :lang=zh family` before reviewing the screens. An empty list means glyphs may be missing even when the text and layout assertions pass. Use an isolated Fontconfig directory for that run or a fresh image. Leave shared containers running.
 
-NSH 0.11.1 natively launches an isolated Xvfb display for `--target linux --headless` while rendering the full real GTK4 + WebKitGTK 6.0 window and supporting real pointer hover, split actions, keyboard input, and PNG screenshots (`app.screenshot(...)`).
+NSH 0.12.0 natively launches an isolated Xvfb display for `--target linux --headless` while rendering the full real GTK4 + WebKitGTK 6.0 window and supporting real pointer hover, split actions, keyboard input, and PNG screenshots (`app.screenshot(...)`).
 
 `omg-dev test-gui` and `omg-dev gui-smoke` automatically set:
 - `LIBGL_ALWAYS_SOFTWARE=1`

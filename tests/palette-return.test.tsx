@@ -13,6 +13,10 @@ test("Escape dismisses direct Rename and returns to the chosen result for a nest
   const rename = "id:palette-row-tab.rename";
   try {
     await app.waitFor("id:pane-terminal", { timeout: 20000 });
+    await app.waitUntil(() => {
+      const name = app.accessibility(tab)?.name;
+      return !!name && !name.startsWith("nsh-");
+    }, { timeout: 10000 });
     const initial = app.accessibility(tab)!.name;
     // The shortcut uses the same direct entry as a double click on the tab.
     await app.keyboard.press("ctrl+alt+r");

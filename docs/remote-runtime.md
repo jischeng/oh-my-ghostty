@@ -21,7 +21,7 @@ OMG 1.0.0-alpha.2 使用宿主协议 **11**，新增[受管 SSH 端口转发](po
 
 ## 开发和打包
 
-在 macOS 上使用 NSH 0.11.1、Python 3.12、Xcode 工具链、Rustup 和 mise 管理的 Zig 0.17.1。完整构建包含本机 macOS、Linux x86_64 和 Linux aarch64。构建脚本会用 Rustup 准备 Linux target。只做本机实验可加 `--native-only`。
+在 macOS 上使用 NSH 0.12.0、Python 3.12、Xcode 工具链、Rustup 和 mise 管理的 Zig 0.17.1。完整构建包含本机 macOS、Linux x86_64 和 Linux aarch64。构建脚本会用 Rustup 准备 Linux target。只做本机实验可加 `--native-only`。
 
 ```sh
 python3 scripts/build-omgd.py

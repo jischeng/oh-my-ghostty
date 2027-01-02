@@ -4,8 +4,8 @@ ARG DEBIAN_FRONTEND=noninteractive
 ARG UID=1002
 ARG GID=1002
 ARG USERNAME=chengjisheng
-ARG NSH_VERSION=0.11.1
-ARG NSH_SHA256=2458511b198e31e2c561a5ca4ac34bc84d0f4bcf3359eff6980d3c23385087b5
+ARG NSH_VERSION=0.12.0
+ARG NSH_SHA256=51bfac1ad4a0cda659142aa786fb90de2f141ef26c8c93571348c13a9a693cb0
 ARG ZIG_VERSION=0.17.1
 ARG ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
 ARG SCCACHE_VERSION=0.23.0
@@ -96,7 +96,7 @@ RUN mkdir -p /opt/zig && \
     ln -sf "/opt/zig/zig-x86_64-linux-${ZIG_VERSION}/zig" /usr/local/bin/zig && \
     rm -f /tmp/zig.tar.xz
 
-# Install NSH 0.11.1 (exact version from .github/workflows/ci.yml)
+# Install NSH 0.12.0 (exact version from .github/workflows/ci.yml)
 RUN curl -fsSL --retry 3 "https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o /tmp/nsh.tar.gz && \
     echo "${NSH_SHA256}  /tmp/nsh.tar.gz" | sha256sum -c - && \
     tar -xzf /tmp/nsh.tar.gz -C /opt && \

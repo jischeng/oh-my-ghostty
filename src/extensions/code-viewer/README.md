@@ -30,7 +30,7 @@ src/extensions/code-viewer/
 
 ### Why `nsh/base` `Editor` & `DiffView`?
 
-Both components are compiled natively into NSH 0.11.1 in Rust (`nsh-base` default features `editor` + `highlight`):
+Both components are compiled natively into NSH 0.12.0 in Rust (`nsh-base` default features `editor` + `highlight`):
 
 - **`Editor` (`CodeViewer`)**: Backed by `ropey::Rope`, native viewport virtualization (`visible_rows`), non-blocking off-thread `syntect` (`two-face`, 50+ languages) in 25 ms slices with viewport-first highlighting and instant `Guess` on deep line jumps, native `regex-cursor` find, `readOnly` text selection & clipboard copy, folding, soft wrap, horizontal scroll, and adaptive Dark/Light token colors.
 - **`DiffView` (`DiffViewer`)**: Backed by `imara-diff` (Histogram + git indent heuristic) and a native unified-patch parser (`git diff` / `git show` / `diff -u`), with side-by-side (`split`) and `unified` layouts, synchronized horizontal scrolling across split panes, inline word/char diffs (`wordAlt` / `word` / `char` / `none`), per-side native cross-row text selection (never bleeding into gutter numbers or the opposite column), gutter line-range selection, collapsible context & multi-file commit headers, and `DiffDecoration` support for Find-in-Diff highlighting.
